@@ -42,6 +42,10 @@
   - **Out:** PNG, BMP, PCX, and JPEG (quality chosen).
   - **Layers:** Paint's own layered format (PNG pieces in a ZIP, as OpenRaster does), so layers survive saving.
 - **The clipboard:** copy and paste pictures (CLIP's image format), paste as a new layer or a new picture.
+- **Several pictures at once** (toolkit-parity-plan.md 5, steps M3 and M6, 2026-12-16): each a child window of the
+  toolkit's MDI area, maximised alone as Paint's window always was; New, Open, Paste as New Picture, and a picture
+  handed to the running Paint (Images' Edit, Files' Open of a kind Paint has) each a picture of its own; the Window
+  menu; View's Keep Session.
 - **DOS-era touches:** a picture reduced to 256 or 16 colours, with a palette chosen (an optimised palette, the VGA's
   default, a file's), dithered or not, for DOS games and VGA work.
 
@@ -172,6 +176,6 @@ JPEG out. Phase F added the rest of this plan's editor:
   side) and the history spilled to disk; the clone stamp; the lasso; the curve tool; text from font files; the
   viewer's part (full screen, slideshow, lossless turns of a JPEG, a picture's details, the filmstrip: Images').
 - **The rest of the plan not built:** moving a selection or its pixels; the brush's hardness and antialiasing;
-  recolour; the ink effect; bicubic resizing; JPEG's quality asked; paste as a new picture; previews in the
-  dialogs; effects and saving on a thread with progress; MMX inner loops; 16 colours as 4-bit files (they are
-  written as 8 bits); a palette saved to a file; the Loop A smoke and the P4 and 486 timings.
+  recolour; the ink effect; bicubic resizing; JPEG's quality asked; previews in the dialogs; effects and saving on a
+  thread with progress; MMX inner loops; 16 colours as 4-bit files (they are written as 8 bits); a palette saved to
+  a file; the Loop A smoke and the P4 and 486 timings.

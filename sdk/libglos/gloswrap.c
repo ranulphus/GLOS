@@ -21,6 +21,7 @@
 #include <dirent.h>
 #include <dpmi.h>
 #include <fcntl.h>
+#include <io.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -234,6 +235,20 @@ int __wrap_open(const char *path, int flags, ...)
     va_end(ap);
     glos_libc_lock();
     r = __real_open(path, flags, mode);
+    glos_libc_unlock();
+    return r;
+}
+int __real__chmod(const char *path, int func, ...);       /* (2026-12-16, parity plan G4: the toolkit's gui_set_attr) */
+int __wrap__chmod(const char *path, int func, ...);
+int __wrap__chmod(const char *path, int func, ...)
+{
+    va_list ap;
+    int attr, r;
+    va_start(ap, func);
+    attr = va_arg(ap, int);             /* (read whether it was given or not: func 0 reads, 1 sets) */
+    va_end(ap);
+    glos_libc_lock();
+    r = __real__chmod(path, func, attr);
     glos_libc_unlock();
     return r;
 }

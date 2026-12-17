@@ -1,0 +1,56 @@
+# The Control Panel on bindings (docs/v1/toolkit-parity-plan.md 4, step B4: each widget bound to its setting by the
+# toolkit's gui_bind_setting, Apply through the binder): Apply greyed while nothing is changed; a change makes it
+# usable, and typed back to the file's value it is greyed again; a setting changed elsewhere while its page shows (the
+# script's `set`: glos config set, another app) shows at once, and the time zone's place follows it (no polling); a
+# setting the user has changed keeps the user's, the status bar saying so. A kind of file added (no widget's value:
+# Apply usable all the same, gui_bind_touch) with a program SET refuses: Apply refuses it, the list marked and
+# revealed, nothing set; the kinds follow GLOS.CFG's [open] changed elsewhere; the kind put right, Apply writes both
+# changes, greys itself and gives the keyboard to OK. A change made after and Cancel: given up, nothing set. The
+# Date and Time page's clock rows are the machine's: masked, as control-zone.txt's.
+run CONTROL.EXE time
+wait "Control Panel"
+shot unchanged "Control Panel" 146 168 440 46
+key alt+s end
+type x
+shot changed "Control Panel" 146 168 440 46
+key backspace
+shot back "Control Panel" 146 168 440 46
+set time zone JST-9
+pause 300
+shot elsewhere "Control Panel" 146 168 440 46
+key alt+s home shift+end
+type mine.example.org
+set time server theirs.example.org
+pause 300
+shot kept "Control Panel" 146 168 440 46
+key ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab
+key alt+a
+wait "Add"
+key home shift+end
+type .xyz\n
+wait "Add" new
+type EDIT?.EXE\n
+gone "Add"
+shot added "Control Panel"
+key alt+p
+shot refused "Control Panel"
+set open .TXT WRITE.EXE
+pause 300
+shot kinds-elsewhere "Control Panel"
+key end alt+c
+wait "Change"
+key home shift+end
+type NOTEPAD.EXE\n
+gone "Change"
+key alt+p
+shot applied "Control Panel"
+key ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab
+key alt+s home shift+end
+type given.up.example.org
+key esc
+gone "Control Panel"
+expect CONTROL start
+expect CONTROL refused [open] .XYZ: not a DOS path
+expect CONTROL set [time] server = mine.example.org
+expect CONTROL set [open] .XYZ = NOTEPAD.EXE
+expect CONTROL end

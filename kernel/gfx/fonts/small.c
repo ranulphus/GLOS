@@ -171,5 +171,5 @@ static const struct gfx_glyph glyphs[] = {
 };
 
 const struct gfx_font gfx_font_small = {
-    "DejaVu Sans Book 9", 12, 9, 0x20, 224, glyphs, bits, 224, 0, 0
+    "DejaVu Sans Book 9", 12, 9, 0x20, 224, glyphs, bits, 224, 0, 0, 0
 };

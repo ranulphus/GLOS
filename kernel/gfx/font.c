@@ -2,7 +2,8 @@
  * font (kernel/gfx/fonts/, made by tools/mkfont.py), or its smoothed glyphs
  * when the toolkit has given them (M10, gfx_smooth). A code point the font
  * hasn't got is drawn as its box; a byte that isn't UTF-8 is taken for the
- * Latin-1 character it would be. */
+ * Latin-1 character it would be. A font with `need` (the toolkit's scaled
+ * fonts) is asked for the text's glyphs before they are drawn. */
 #include "gfx.h"
 
 /* The code point at p (of n bytes), and the bytes it took. */
@@ -103,6 +104,8 @@ s32 gfx_text(struct gfx_surface *s, s32 x, s32 y, const struct gfx_font *f, cons
     const struct gfx_aa *aa = 0;
     s32 i, used;
     n = length(text, n);
+    if (f->need)                                /* (R1: the toolkit's scaled fonts: the text's glyphs made first) */
+        f->need(f, text, n);
     if (smooth && s->fmt.bpp != 8) {
         for (aa = smooth; aa && aa->font != f; aa = aa->next) ;
         if (aa && s->dev && s->dev->sync)

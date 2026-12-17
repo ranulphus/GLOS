@@ -716,5 +716,5 @@ static const struct gfx_range more[] = {
 };
 
 const struct gfx_font gfx_font_mono = {
-    "DejaVu Sans Mono Book 11", 14, 11, 0x20, 352, glyphs, bits, 821, more, 25
+    "DejaVu Sans Mono Book 11", 14, 11, 0x20, 352, glyphs, bits, 821, more, 25, 0
 };

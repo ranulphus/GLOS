@@ -1,14 +1,29 @@
 #loopa-run-only (the host has no other program to start)
-# Images' Edit (apps/images; phase E): the picture shown is opened in Paint, the editor beside it; Paint closed,
-# Images is as it was.
+# Images' Edit (apps/images; phase E; parity plan M6): the picture shown is opened in Paint, the editor beside it, by
+# SHELL's OPEN with PAINT.EXE (API 2.31): no Paint runs, so one is started with it. Paint minimised (Alt+Space and
+# Minimise, the window menu's), Images has the keyboard again: the next picture (PgDn) and Edit again: the Paint that
+# runs takes documents (gui_on_open), so GLOS hands it the file (its log says so) and brings it back to the front, the
+# picture a second one in it: its window "B.JPG - Paint", and no "A.PNG - Paint" left (no second Paint). Paint closed
+# (neither picture changed: no question), Images is as it was.
 run IMAGES.EXE C:\GUI\IMG\A.PNG
 wait "A.PNG - Images"
 key e
 wait "A.PNG - Paint"
-key alt+f4
+key alt+space
+pause 500
+key n
+pause 1000
+key pgdn
+wait "B.JPG - Images"
+key e
+logged GLOS-SHELL handoff prog=
+wait "B.JPG - Paint"
 gone "A.PNG - Paint"
+key alt+f4
+gone "B.JPG - Paint"
 pause 1000
 key alt+f4
-gone "A.PNG - Images"
+gone "B.JPG - Images"
 expect IMAGES edit C:\GUI\IMG\A.PNG
+expect IMAGES edit C:\GUI\IMG\B.JPG
 expect IMAGES end

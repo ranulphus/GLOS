@@ -188,13 +188,18 @@ int files_open(const char *path)
     gui_path_up(dir);
     if (d) {
         snprintf(ext + 1, sizeof ext - 1, "%s", d + 1);
-        if (setting("open", ext, prog, sizeof prog) > 0 && prog[0]) {      /* [open] says */
-            char cmd[400];
-            if (strchr(prog, '\\') || strchr(prog, ':'))
-                snprintf(cmd, sizeof cmd, "%s %s", prog, path);
-            else
-                snprintf(cmd, sizeof cmd, "%s\\%s %s", files_home, prog, path);
-            return files_run(cmd, dir);
+        if (setting("open", ext, prog, sizeof prog) > 0 && prog[0]) {      /* [open] says: SHELL's OPEN of the file
+                                                   by its kind, which starts that program with it (in GLOS's folder
+                                                   when the setting names no other) or, if it is running and takes
+                                                   documents, hands the file to it (API 2.31; parity plan M6: a
+                                                   picture into the Paint that is open), and keeps it among the
+                                                   recent documents */
+            if (glos_open(path, NULL, NULL) < 0) {
+                gui_message(desk, GUI_T("Files"), GUI_T("GLOS couldn't start it."), GUI_MB_OK);
+                return -1;
+            }
+            say("open", path);
+            return 0;
         }
     }
     if (ext_in(path, "EXE COM"))

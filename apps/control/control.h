@@ -8,7 +8,8 @@
 void look_add(struct gui_widget *side, struct gui_window *win, struct gui_widget *path, struct gui_widget *style,
               const char *const *values, struct gui_widget *start, struct gui_widget *start_off,
               struct gui_widget *colour, const char *argv0);
-void look_poll(void);                   /* the picture follows the field and the list */
+void look_sync(int now);                /* the picture follows the fields and the list (B4: as they change, not polled;
+                                           typing: once it stops a moment; now: at once) */
 void look_loaded(void);                 /* the page read: a program in both start fields out of start_off's */
 
 /* status.c: how things are now, under a page's settings */
@@ -24,7 +25,10 @@ void status_add_zone(struct gui_widget *page, struct gui_widget *field);        
 void status_add_saver(struct gui_widget *tabs, int page_n, struct gui_widget *page, struct gui_widget *choice,
                       const char *const *values, const char *argv0);    /* the Saver page's saver, running small */
 void status_add_secrets(struct gui_widget *page);        /* the Secrets page: the store's state, Unlock, the master password */
-void status_poll(void);                 /* read again (the network once a second, the pads each time) */
+void status_poll(void);                 /* the machine's state read again (the network once a second, the pads each
+                                           time): none of it a setting */
+void status_settings_sync(void);        /* (B4) what follows a setting's widget as it changes: the services' list, the
+                                           time zone's place, the saver running small (and the page shown) */
 void status_display_changed(void);      /* (M5) the monitor's line read again at the next poll */
 
 /* custres.c (display modes M5): the monitor's EDID edited, as CRU edits one, and written as GLOS's override */
@@ -40,7 +44,8 @@ int status_caps(const char *section, const char *key, char *out, size_t room);
 void devices_add(struct gui_window *win, struct gui_widget *page, struct gui_widget *field, const char *argv0);
 /* (2026-11-23) The Devices page's Settings: control.c's, the page of a section shown ("display", "sound" ...). */
 void control_show_section(const char *section);
-void devices_poll(void);                /* read again every two seconds; the chosen one's lines each time */
+void devices_poll(void);                /* read again every two seconds (the chosen one's lines with them) */
+void devices_sync(void);                /* (B4) the chosen one's lines, as the setting's field says now */
 
 /* padmap.c: the Joystick page's "By pressing..." beside the Mapping field (its words found by moving and pressing) */
 void padmap_add(struct gui_widget *row, struct gui_widget *field);

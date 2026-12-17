@@ -9,7 +9,9 @@
  *
  * Turn off / Turn on: a device one of GLOS's drivers can have is named in the page's setting ([devices] off) or
  * taken out of it; the Control Panel's Apply writes it, and it takes effect when GLOS next starts (the drivers
- * look as GLOS starts). Turning off the network card GLOS uses, or a USB controller, is asked about first.
+ * look as GLOS starts). Turning off the network card GLOS uses, or a USB controller, is asked about first. The
+ * chosen one's lines follow the setting's field as it changes and the tree's choice (parity plan B4: told, not
+ * polled; the devices themselves are read every two seconds).
  *
  * "CONTROL usb devices=N" on stdout when the USB devices plugged in change (the suite's), as the USB page said
  * it before the tree moved here. */
@@ -486,8 +488,21 @@ void devices_poll(void)
             printf("CONTROL usb devices=%d\n", usb);
             fflush(stdout);
         }
+        info();                                 /* (their states read again) */
     }
-    info();
+}
+
+void devices_sync(void)                         /* (B4: the setting's field changed, here or elsewhere) */
+{
+    if (d_tree)
+        info();
+}
+
+static void tree_on(struct gui_widget *w, int what)    /* another device chosen: its lines */
+{
+    (void)w;
+    if (what == GUI_ON_SELECT)
+        info();
 }
 
 /* ---- Turn off, Turn on */
@@ -530,6 +545,7 @@ static void toggle(struct gui_widget *b, int what)
         }
     }
     gui_set_text(d_field, line);
+    gui_send(d_field, GUI_ON_CHANGE);           /* (the binder's, Apply's to write, as typed: B4) */
     printf("CONTROL devices off=%s\n", line);
     fflush(stdout);
     info();
@@ -544,6 +560,7 @@ void devices_add(struct gui_window *win, struct gui_widget *page, struct gui_wid
     d_field = field;
     d_tree = gui_tree(page);
     gui_grow(d_tree, 1);
+    gui_on(d_tree, tree_on, 0);
     d_info = gui_list(page, 1, NULL, NULL);     /* (its lines: read and chosen, never typed into; six in sight) */
     gui_size(d_info, 0, 6 * 16 + 4);
     row = gui_hbox(page, 6, 0);

@@ -1,6 +1,8 @@
 # The Terminal's saved sessions (apps/term; phase F, docs/v1/phase-f.md): File's Sessions...: one made, with a
-# keep-alive, a log's file, two tunnels and a look of its own, and saved; a second of the kind Serial (COM2 at
-# 9600, 7 bits, even parity, RTS and CTS), saved twice; a port that is none is told and put right; Open makes a tab for it
+# keep-alive, a log's file, two tunnels (Add with no port first: the port marked) and a look of its own, and saved; a second of the kind Serial (COM2 at
+# 9600, 7 bits, even parity, RTS and CTS), saved twice, the first time without a name (its field marked: Save wants
+# one); a port that is none is marked as Save is refused (the toolkit's checks, parity plan V4: the port revealed,
+# its reason on the dialog's status bar; a message box before) and put right; Open makes a tab for it
 # and types the session's SSH command into the tab's shell (the host's stand-in has one shell and no SSH, and
 # in Loop A nothing listens there: the tab is not looked at here; the look is terminal.txt's, the login by a
 # session the sshc suite's); the session chosen in the list again and removed; the tab closed, the Terminal
@@ -22,6 +24,8 @@ type 30
 key alt+f
 type C:\\TERM\\LAB.LOG
 key ctrl+tab
+key alt+d
+shot sess-notunnel "Sessions"
 key alt+t
 type 8080
 key alt+g
@@ -49,18 +53,19 @@ key alt+p
 key home shift+end
 type 99999
 key alt+s
-key enter
-key alt+p
+shot sess-refused "Sessions"
 key home shift+end
 type 2222
 key alt+s
 shot sess-saved "Sessions"
 key alt+w
-type console
 key alt+d
 key down down down
 key alt+h
 type com2
+key alt+s
+shot sess-noname "Sessions"
+type console
 key alt+s
 key ctrl+tab
 key ctrl+tab
@@ -95,7 +100,6 @@ type exit\n
 gone "Terminal"
 expect TERM session saved lab tunnels=2 colours=3 font=3
 expect TERM session wrong
-expect TERM session saved lab tunnels=2 colours=3 font=3
 expect TERM tab new tabs=2
 expect TERM connect lab
 expect TERM tab closed tabs=1

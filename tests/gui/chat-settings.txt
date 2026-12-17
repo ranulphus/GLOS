@@ -1,0 +1,33 @@
+# Chat's settings checked (apps/chat; docs/v1/toolkit-parity-plan.md 3, step V4): a new network's settings, asked for
+# first (CHAT -network Checks, as chat-net.txt's): a server with a space, a nick that begins with a digit and a
+# channel without its # are each marked as the keyboard leaves them; OK (Enter) is refused, the server given the
+# keyboard, its reason on the dialog's status bar; put right it is unmarked; the nick's reason as it has the keyboard;
+# all put right, OK keeps them (nothing reached the network unchecked).
+run CHAT.EXE -network Checks
+wait "Chat - Checks"
+said CHAT network new Checks
+wait "Chat Settings"
+key ctrl+a
+type irc example.net
+key alt+n
+type 9lives
+key alt+c
+type glos #help
+key tab
+shot marked "Chat Settings"
+key enter
+shot refused "Chat Settings"
+key ctrl+a
+type irc.example.net
+key alt+n
+shot nick "Chat Settings"
+key ctrl+a
+type lives9
+key alt+c ctrl+a
+type #glos #help
+key enter
+gone "Chat Settings"
+said CHAT settings irc.example.net 6697 tls nick=lives9 join=#glos #help again=1 logs=0 quiet=0 plain=0 tell=1
+key alt+f4
+gone "Chat - Checks"
+expect CHAT end

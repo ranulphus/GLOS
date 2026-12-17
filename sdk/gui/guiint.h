@@ -67,6 +67,9 @@ struct gui_ext {
                                            (64 pixels or more a side), or NULL */
     unsigned pic_key;                   /* ... made from the picture gui_style_picture gave that key ... */
     int pic_w, pic_h;                   /* ... for a ground this size (a block: the block's) */
+    unsigned char shape;                /* (S4, while edged) its style's shape (GUI_SHAPE_): hit_edged asks it */
+    struct gfx_rect shown;              /* (S4, a button with GUI_SHAPE_PICTURE) where its class last drew its
+                                           picture: what the mouse hits */
     void (*left)(struct gui_widget *w); /* (G2, a grid's editor) told as the keyboard leaves it (gui_check_left) */
     struct gui_binder *bind;            /* (B1) the binder w is bound in (bind.c: its bindings there are w's), or NULL */
     struct gui_binder *binders;         /* (B1, a window's root's) its window's binders, freed with it */
@@ -105,6 +108,18 @@ struct gui_bind_ops {
     void (*setting)(const struct glos_ev *ev);          /* (gui_step) GLOS_EV_SETTING: bound settings follow */
 };
 extern const struct gui_bind_ops *gui_bind_ops;
+/* (B4) What would link more than a value's binding needs is in files of its own, which bind.c reaches through these:
+   bindset.c's gui_bind_setting (sdk/config's schema and checks: cfg.o and tz.o) sets gui_bind_cfg_check and calls
+   gui_bind_setting_k with the schema's entry; bindgrid.c's gui_bind_grid (grid.c) calls gui_bind_grid_with with the
+   grid's making. A program that binds values alone (the Terminal's Sessions, Chat's settings) links neither. */
+struct cfg_key;
+extern int (*gui_bind_cfg_check)(const struct cfg_key *k, const char *value, char *why, int room);
+int gui_bind_setting_k(struct gui_binder *b, struct gui_widget *w, const struct cfg_key *k, const char *section,
+                       const char *key);
+struct gui_widget *gui_bind_grid_with(struct gui_binder *b, struct gui_widget *parent, const struct gui_table *t,
+                                      struct gui_widget *(*make)(struct gui_widget *parent, const struct gui_column *cols,
+                                                                 int n, const struct gui_grid_model *model),
+                                      void (*flags)(struct gui_widget *w, unsigned flags));
 /* (V2) The region's separators for a template: its decimal mark, thousands mark (a space for none), the time's and
    the date's, and a NUL (mask.c's seps). */
 void gui_template_seps(char seps[5]);
@@ -174,6 +189,26 @@ struct gui_pic {
 int gui_style_pic(const struct gui_widget *w, struct gui_pic *p);
 void gui_picture_draw(struct gui_widget *w, struct gfx_surface *s, const struct gfx_rect *clip);
 void gui_picture_forget(struct gui_widget *w);
+/* (S4) A button's look from its style (style.c's gui_style_btn: 1 if its style has a look, a shape or a picture),
+   drawn and measured by btnlook.c for the button class (basic.c), whose state it is told. */
+struct gui_btnlook {
+    int look, shape, place;                     /* GUI_BTN_, GUI_SHAPE_, GUI_PLACE_ */
+    const unsigned *pic[4];                     /* normal (NULL: none), pointed at, pressed, off (NULL: made from
+                                                   normal) */
+    int pw, ph;
+};
+int gui_style_btn(const struct gui_widget *w, struct gui_btnlook *b);
+#define GUI_BS_PRESSED 1                        /* (gui_btnlook_draw's state) held down, the pointer on it */
+#define GUI_BS_HOT     2                        /* the pointer over it */
+#define GUI_BS_CHECKED 4                        /* (a toggle) checked */
+void gui_btnlook_measure(struct gui_widget *w, const struct gui_btnlook *b, int *pw, int *ph);
+void gui_btnlook_draw(struct gui_widget *w, struct gfx_surface *s, const struct gui_btnlook *b, int state);
+int gui_btnlook_hot(const struct gui_btnlook *b);      /* its look changes as the pointer comes and goes */
+/* (S4) Shapes: row y's span [*a, *b) of shape (GUI_SHAPE_ROUNDED, _ROUND; else the whole row) in a w by h rectangle
+   (empty: *a == *b); x, y in r's shape; (edged) x, y in w's whole and its shape (hit_edged's, the button's). */
+void gui_shape_span(int shape, int w, int h, int y, int *a, int *b);
+int gui_shape_has(int shape, const struct gfx_rect *r, int x, int y);
+int gui_style_in(const struct gui_widget *w, int x, int y);
 struct gui_style_stats {                        /* (the host tests': tests/host/style_test.c) */
     unsigned entered;                           /* styled widgets' scopes put in force */
     unsigned pushed;                            /* entries pushed for styles (a widget's, its children's ambient) */
@@ -192,7 +227,33 @@ struct gui_fontstate {
 void gui_fonts_save(struct gui_fontstate *f);
 void gui_fonts_load(const struct gui_fontstate *f);
 int gui_fonts_base(struct gui_fontstate *f);    /* as the theme has them: 1 (0: none kept yet, no gui_init) */
-void gui_fonts_style(int face, int step, struct gfx_aa list[3]);       /* a style's face at the theme's size + step */
+void gui_fonts_style(int face, int step, int px, struct gfx_aa list[3]);       /* a style's face at the theme's size
+                                                   and step more, or (R1) at px pixels to the em (0: by the step) */
+/* (scaled.c, parity plan R1) The scaled fonts' cache, for fonts.c and the host tests (tests/host/rtext_test.c). */
+struct gui_scaled_stats {
+    unsigned fonts;                             /* fonts made */
+    unsigned made;                              /* glyphs rasterised */
+    unsigned dropped;                           /* glyphs dropped to make room */
+    unsigned packed;                            /* times the cache was packed */
+    unsigned refused;                           /* glyphs not made (no room for the text being drawn) */
+    unsigned flushed;                           /* times every glyph was dropped (smoothing changed, a smaller budget) */
+};
+extern struct gui_scaled_stats gui_scaled_stats;
+void gui_scaled_smoothing(int on);              /* glyphs made with their coverage (on) or without: all made again */
+const struct gfx_aa *gui_scaled_aa(const struct gfx_font *f);  /* a scaled font's (or a copy's) coverage, or NULL */
+unsigned gui_scaled_filled(void);               /* the cache's bytes in use */
+void gui_scaled_link(void);                     /* gui_scaled_ops set: the scaled fonts put to fonts.c's use */
+struct gui_scaled_ops {                         /* scaled.c's, which fonts.c calls through (a program that makes no
+                                                   scaled font doesn't link scaled.c) */
+    const struct gfx_font *(*font)(int family, unsigned style, int px);   /* gui_font_scaled */
+    const struct gfx_aa *(*aa)(const struct gfx_font *f);                 /* gui_scaled_aa */
+    void (*smoothing)(int on);                                            /* gui_scaled_smoothing */
+};
+extern const struct gui_scaled_ops *gui_scaled_ops;     /* (fonts.c) NULL until gui_scaled_link */
+extern struct gfx_aa gui_aa_scaled;             /* (fonts.c) every smoothing list's end; the scaled fonts' coverage after
+                                                   it */
+int gui_fonts_smoothing(void);                  /* (fonts.c) [display] font_smoothing as last read */
+int gui_style_font_set(struct gui_style *s, int face, int step, int px);   /* (style.c) stylefont.c's, checked */
 
 /* ---- core.c */
 struct gui_widget *gui_hit(struct gui_widget *w, int x, int y);
@@ -201,6 +262,7 @@ void gui_place(struct gui_widget *w, int x, int y, int cw, int ch);    /* w->r, 
 void gui_set_mnemonic(struct gui_widget *w, const char *text);
 struct gui_window *gui_window_of(unsigned id);
 unsigned gui_now(void);
+unsigned gui_dblclick_ms(void);                /* (G4) a double click's time ([input] double_click) */
 void gui_win_realize(struct gui_window *w, int x, int y, int anywhere);
 int gui_shortcut_parse(const char *s, unsigned *key, unsigned *mods);
 int gui_visible_in(struct gui_widget *w);               /* it and its parents not hidden */
@@ -277,6 +339,40 @@ int gui_scroll_show(struct gui_widget *area, struct gui_widget *w);    /* (basic
 void gui_adopt(struct gui_widget *w, struct gui_widget *parent);       /* moved, with what is in it, to the end of
                                                    parent's children (another window's too) */
 
+/* ---- mdi.c (parity plan M2): MDI areas and their children. Reached through gui_mdi_ops, which gui_mdi sets, so that a
+   program with no MDI links none of mdi.c, frame.c or theme.c (core.c and menu.c name only the pointer). For a window
+   whose `mdi` is set, core.c asks it what it would otherwise ask GLOS for that window (a child has none: id 0). */
+struct gui_mdi_ops {
+    void (*children)(struct gui_window *parent);        /* (paint, the parent laid out) its children's damage drawn
+                                                           into their buffers, and where they show damaged in it */
+    void (*shown)(struct gui_window *child, int on);    /* (gui_show, gui_close_later) placed and made active; gone */
+    void (*title)(struct gui_window *w);                /* (gui_title, gui_window_icon, gui_win_realize) a child's frame
+                                                           drawn again; a parent's title (joined to its maximised
+                                                           child's) given to GLOS */
+    int (*origin)(struct gui_window *child, int *x, int *y);   /* (gui_origin) its client area on the screen */
+    void (*resize)(struct gui_window *child, int cw, int ch);  /* (gui_resize) */
+    void (*closed)(struct gui_window *w);               /* (gui_close, first) a child out of its area; a parent's
+                                                           children closed with it, the area told nothing */
+    void (*active)(struct gui_window *parent);          /* (GLOS's focus event) the parent has the keyboard, or not */
+    void (*reveal)(struct gui_window *child);           /* (gui_reveal) a widget in it revealed: it restored if
+                                                           minimised, active, its area with its parent's keyboard */
+    int (*bar_lead)(struct gui_window *parent);         /* (menu.c) a maximised child's icon's room at the bar's left */
+    void (*bar_draw)(struct gui_widget *bar, struct gfx_surface *s);   /* (menu.c) its icon and boxes */
+    int (*bar_event)(struct gui_widget *bar, struct gui_ev *e);        /* (menu.c) a press or release on them: 1 */
+};
+extern const struct gui_mdi_ops *gui_mdi_ops;
+/* core.c's, for mdi.c: a child's damage drawn into its back buffer (its client size, in fmt): 1 and where in b, or 0;
+   a child's keys (gui_win_key: 1 taken; the parent's own, F1 and its menu bar's, left), its pointer (PRESS, RELEASE,
+   MOVE in its coordinates: as GLOS would give its window), its wheel (1 taken), the pointer gone from it. */
+int gui_win_paint(struct gui_window *win, const struct gfx_fmt *fmt, struct gfx_rect *b);
+int gui_win_key(struct gui_window *win, struct gui_ev *e);
+void gui_win_mouse(struct gui_window *win, const struct gui_ev *e);
+int gui_win_wheel(struct gui_window *win, const struct gui_ev *e);
+void gui_win_leave(struct gui_window *win);
+unsigned gui_win_handle(const struct gui_window *w);    /* the GLOS window it shows in: its own, a child's parent's */
+void gui_win_cursor(struct gui_window *w, int shape);   /* the pointer's shape over it (GLOS_CURSOR_) */
+int gui_menu_open_now(const struct gui_menu *m);        /* (menu.c) m is showing (a level of the open menu) */
+
 /* ---- menu.c */
 void gui_menu_to(struct gui_menu *m, struct gui_widget *w, void (*fn)(struct gui_widget *w, int id));
                                                 /* the menu's choice to w's fn, not the window's on_command */
@@ -323,8 +419,8 @@ void gui_res_choice_chars(struct gui_widget *w, int chars);
 
 /* vlist.c's, for list.c (gui_list on the virtual list) */
 void gui_vlist_hooks(struct gui_widget *w, void (*sort)(struct gui_widget *w, int col, int down), void (*drop)(void *ctx));
-int gui_vlist_is_chosen(struct gui_widget *w, unsigned long id);
 void *gui_vlist_ctx(struct gui_widget *w);     /* its model's ctx */
+void gui_vlist_set_ctx(struct gui_widget *w, void *ctx);       /* (undo.c's, M3) another ctx, the rows told again */
 /* (parity plan G1) The grid: a virtual list whose detail view is grid.c's (vlist.c tests its record, NULL in every
    other list). vlist.c's, for grid.c: the record made the list's (and its class the grid's: 0, or -1 if w isn't a
    plain virtual list), found, the rows' room less a bar across at its foot, the current row moved as a key moves it
@@ -334,6 +430,12 @@ int gui_vl_make_grid(struct gui_widget *w, struct gui_grid *g);
 struct gui_grid *gui_vl_grid(struct gui_widget *w);
 void gui_vl_foot(struct gui_widget *w, int foot);
 void gui_vl_go(struct gui_widget *w, int row, int extend);
+/* (G4) one of its icon views is shown; where a drag's drop would go (-1: none); a row's name in an icon view (its
+   place, if the row is on the screen: 1, else 0); the row at a point of an icon view (-1: none) */
+int gui_vl_icons(struct gui_widget *w);
+int gui_vl_drop_at(struct gui_widget *w);
+int gui_vl_label(struct gui_widget *w, int row, struct gfx_rect *r);
+int gui_vl_row_at(struct gui_widget *w, int x, int y);
 /* grid.c's, for vlist.c: the detail view drawn (the vertical bar aside), an event (1 or 0 taken or not; -1 the
    list's), measured, laid out, freed with the list; gui_vlist_columns' and _set_columns' (set 1); rows changed. Through
    gui_grid_ops (vlist.c's), which grid.c's constructors set: so a program that makes no grid links none of grid.c
@@ -346,12 +448,12 @@ struct gui_grid_ops {
     void (*free)(struct gui_widget *w);
     void (*columns)(struct gui_widget *w, int *order, int *widths, int set);
     void (*changed)(struct gui_widget *w);
+    void (*view)(struct gui_widget *w);  /* (G4) the list's view is changing: an edit committed (or given up) */
 };
 extern const struct gui_grid_ops *gui_grid_ops;
 /* vtree.c's, for list.c (gui_tree on the virtual tree) */
 void gui_vtree_hooks(struct gui_widget *w, void (*opening)(struct gui_widget *w, unsigned long id), void (*drop)(void *ctx));
 void *gui_vtree_ctx(struct gui_widget *w);
-void gui_vlist_sort_show(struct gui_widget *w, int col, int down);
 
 /* prtstate.c's, for print.c: the PC's parallel ports (at most room), and a port's state in words ("ready") */
 int gui_printers_read(struct glos_sys_printer *lp, int room);

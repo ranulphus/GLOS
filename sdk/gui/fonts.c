@@ -19,7 +19,13 @@
  * (Parity plan S1, docs/v1/toolkit-parity-plan.md 6) A style's scope (style.c) writes another face and size into
  * the slots while a styled widget is drawn, measured or sent an event, and puts them back after: gui_fonts_style,
  * gui_fonts_save and gui_fonts_load. The smoothing list follows it: the coverage of each size a style asks for is
- * read once (cov[]) and kept, and a scope gives the 2D library a list of its own (a pointer switched). */
+ * read once (cov[]) and kept, and a scope gives the 2D library a list of its own (a pointer switched).
+ *
+ * (Parity plan R1) A style with a size in pixels, or a scaled font's face, puts scaled fonts in the slots (scaled.c,
+ * through gui_scaled_ops: the face, its bold, mono in the same style, at the size); their smoothing is their own
+ * coverage, which scaled.c makes with their glyphs. Every smoothing list ends with gui_aa_scaled, after which scaled.c
+ * links each scaled font's coverage by its own address, so a scaled font an app or a label holds is smoothed whatever
+ * list is in force. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +50,11 @@ static struct {                         /* SMOOTH.DAT's coverage by [size][which
     int tried;
 } cov[3][3];
 static struct gui_fontstate base_fs;    /* the fonts as the theme has them (a base scope's: style.c) */
+struct gfx_aa gui_aa_scaled;            /* (R1) every smoothing list's end: its own font NULL (never matched); the scaled
+                                           fonts' coverage linked after it (scaled.c) */
+const struct gui_scaled_ops *gui_scaled_ops;    /* (R1) scaled.c's, once a program uses scaled fonts; NULL before */
+
+int gui_fonts_smoothing(void) { return smoothing; }
 
 static unsigned le32(const unsigned char *p)
 {
@@ -225,10 +236,10 @@ static const struct gfx_aa *cov_list(int size, const int kind[3], struct gfx_aa 
     for (i = 0; i < 3; i++)
         if (cov[size][kind[i]].glyph) {
             list[k].font = &slot[i], list[k].glyph = cov[size][kind[i]].glyph, list[k].bits = cov[size][kind[i]].bits;
-            list[k].next = k ? &list[k - 1] : NULL;
+            list[k].next = k ? &list[k - 1] : &gui_aa_scaled;  /* (R1: the scaled fonts' after them) */
             k++;
         }
-    return k ? &list[k - 1] : NULL;
+    return k ? &list[k - 1] : &gui_aa_scaled;
 }
 
 /* The slots' contents: size `size`'s fonts kind[0..2]. */
@@ -251,6 +262,8 @@ static void smooth(void)
             if (s != base_size)
                 cov_free(s);
     smoothing = glos_setting_get("display", "font_smoothing", v, sizeof v, 0) == 0 && !strcmp(v, "on");
+    if (gui_scaled_ops)                         /* (R1: the scaled fonts' glyphs made with their coverage, or not) */
+        gui_scaled_ops->smoothing(smoothing);
     smooth_set(cov_list(base_size, base_kind, aa));
 }
 
@@ -303,18 +316,64 @@ int gui_fonts_base(struct gui_fontstate *f)
     return 1;
 }
 
+/* (R1) A scaled style's fonts put in force: the face (a bitmap one's counterpart, or a family with style bits) at px
+   pixels in the UI's slot, its bold in the bold one, mono in the face's style in mono's; their smoothing (each
+   scaled font's coverage, by the slot's address) in `list`. 0: not there (no PDFFONTS.DAT, no memory), nothing
+   changed. */
+static int scaled_style(int face, int px, struct gfx_aa list[3])
+{
+    const struct gfx_font *f[3];
+    unsigned style = 0;
+    int family = GUI_FAMILY_SANS, i;
+    if (face == GUI_FONT_THEME)
+        family = base_kind[0] == 2 ? GUI_FAMILY_MONO : GUI_FAMILY_SANS;
+    else if (face == GUI_FONT_BOLD)
+        style = GUI_FS_BOLD;
+    else if (face == GUI_FONT_MONO)
+        family = GUI_FAMILY_MONO;
+    else if (face != GUI_FONT_SANS)
+        family = face & ~(GUI_FS_BOLD | GUI_FS_ITALIC), style = (unsigned)face & (GUI_FS_BOLD | GUI_FS_ITALIC);
+    if (!gui_scaled_ops)                        /* (none linked: stylefont.c links them for a style that wants them) */
+        return 0;
+    f[0] = gui_scaled_ops->font(family, style, px);
+    f[1] = gui_scaled_ops->font(family, style | GUI_FS_BOLD, px);
+    f[2] = gui_scaled_ops->font(GUI_FAMILY_MONO, style, px);
+    if (!f[0] || !f[1] || !f[2])
+        return 0;
+    for (i = 0; i < 3; i++) {
+        const struct gfx_aa *a = gui_scaled_ops->aa(f[i]);
+        slot[i] = *f[i];
+        list[i].font = &slot[i], list[i].glyph = a->glyph, list[i].bits = a->bits;
+        list[i].next = i ? &list[i - 1] : &gui_aa_scaled;
+    }
+    smooth_set(smoothing ? &list[2] : NULL);
+    return 1;
+}
+
 /* A style's fonts put in force: the face (GUI_FONT_SANS, _BOLD, _MONO; GUI_FONT_THEME: as the theme has it) at the
    theme's text size and `step` more (-1 to +2, kept within the three sizes there are; without FONTS.DAT the size in
    force). The UI's slot holds the face, its bold's the face's bold (mono's is mono), mono's mono, each of the size:
    every widget keeping gui_font or gui_bold (a label made before, or under a mono theme) draws in the face. Their
-   smoothing list goes in `list` (the caller's, kept while they are in force). */
-void gui_fonts_style(int face, int step, struct gfx_aa list[3])
+   smoothing list goes in `list` (the caller's, kept while they are in force). (R1) With px, or a scaled font's face
+   (GUI_FAMILY_ with GUI_FS_ bits), scaled fonts: at px pixels, or a step's (9, 11, 14); without them the nearest
+   bitmap face (serif is sans) and size. */
+void gui_fonts_style(int face, int step, int px, struct gfx_aa list[3])
 {
+    static const int step_px[3] = { 9, 11, 14 };        /* (the bitmap sizes' pixels to the em: DejaVu's) */
     int size = base_size + step, kind[3];
     if (size < 0)
         size = 0;
     if (size > 2)
         size = 2;
+    if (px || face > GUI_FONT_MONO) {
+        if (scaled_style(face, px ? px : step_px[size], list))
+            return;
+        if (px)                                 /* (no scaled fonts: the bitmap size nearest) */
+            size = px <= 10 ? 0 : px <= 12 ? 1 : 2;
+        if (face > GUI_FONT_MONO)
+            face = (face & ~(GUI_FS_BOLD | GUI_FS_ITALIC)) == GUI_FAMILY_MONO ? GUI_FONT_MONO
+                   : face & GUI_FS_BOLD ? GUI_FONT_BOLD : GUI_FONT_SANS;
+    }
     if (!size_ready(size))
         size = base_size;
     if (face == GUI_FONT_THEME) {

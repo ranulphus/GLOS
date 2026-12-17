@@ -63,6 +63,7 @@ rmdir
 chdir
 getcwd
 chmod
+_chmod
 utime
 ftruncate
 fsync

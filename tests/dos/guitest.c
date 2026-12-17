@@ -3004,6 +3004,78 @@ static void vtree(void)
     say("vtree", "", 0);
 }
 
+/* ---- a tree asked again (gui_tree_refresh, 2026-12-16): its nodes the app's paths that are there, each node's
+   user its path; the top's made by asking for them too. Change takes A\A2 away (X with it) and puts A\A3 and D
+   in; Top and A ask for the top's and A's children again. */
+static struct gui_widget *ra_tree;
+static int ra_changed;
+static const char *const ra_paths[] = { "A", "A\\A1", "A\\A2", "A\\A2\\X", "A\\A3", "B", "B\\B1", "C", "C\\C1", "D" };
+#define RA_N ((int)(sizeof ra_paths / sizeof ra_paths[0]))
+
+static int ra_there(const char *p)
+{
+    return ra_changed ? strncmp(p, "A\\A2", 4) != 0 : strcmp(p, "A\\A3") && strcmp(p, "D");
+}
+
+static int ra_under(const char *p, const char *up)     /* p is under up (up "": the top) */
+{
+    size_t k = strlen(up);
+    return !k || (!strncmp(p, up, k) && p[k] == '\\');
+}
+
+static void ra_on(struct gui_widget *w, int what)
+{
+    struct gui_node *n = gui_tree_opening(w);
+    const char *up = n ? (const char *)gui_node_user(n) : "";
+    int i, j, more;
+    if (what != GUI_ON_CHANGE)
+        return;
+    say("asked %s", n ? up : "the top", 0);
+    for (i = 0; i < RA_N; i++) {
+        const char *p = ra_paths[i], *name = up[0] ? p + strlen(up) + 1 : p;
+        if (!ra_there(p) || strlen(p) <= strlen(up) || !ra_under(p, up) || strchr(name, '\\'))
+            continue;
+        for (more = 0, j = 0; j < RA_N; j++)
+            more |= ra_there(ra_paths[j]) && strlen(ra_paths[j]) > strlen(p) && ra_under(ra_paths[j], p);
+        gui_tree_add(w, n, name, gui_icon("folder", 0), (void *)p, more);
+    }
+}
+
+static void ra_change(struct gui_widget *w, int what)
+{
+    (void)w, (void)what;
+    ra_changed = 1;
+    say("changed%s", "", 0);
+}
+
+static void ra_again(struct gui_widget *w, int what)  /* (the button's id: 0 the top, 1 A) */
+{
+    struct gui_node *a = gui_tree_child(ra_tree, NULL, "A");
+    (void)what;
+    if (!w->id || a)
+        gui_tree_refresh(ra_tree, w->id ? a : NULL);
+    say("chosen %s", gui_node_text(gui_tree_get(ra_tree)), 0);
+}
+
+static void tree_again(void)
+{
+    struct gui_widget *box, *row;
+    win = gui_window("GUITEST Tree asked again", 300, 260, 0);
+    box = gui_vbox(win->root, -1, -1);
+    gui_grow(box, 1);
+    row = gui_hbox(box, -1, 0);
+    gui_button(row, "&Change", ra_change, 0);
+    gui_button(row, "&Top", ra_again, 0);
+    gui_button(row, "&A", ra_again, 1);
+    ra_tree = gui_tree(box);
+    gui_on(ra_tree, ra_on, 0);
+    gui_tree_refresh(ra_tree, NULL);            /* (the top's: asked for) */
+    status = gui_status(win);
+    gui_show(win, 1);
+    gui_focus(ra_tree);
+    say("tree again", "", 0);
+}
+
 /* ---- background work (toolkit 2, step C4) */
 static struct gui_widget *kl;
 static int kn;                                  /* the rows that have arrived */
@@ -3139,6 +3211,8 @@ int main(int argc, char **argv)
         icons_page();
     else if (!strcmp(what, "vtree"))
         vtree();
+    else if (!strcmp(what, "treeagain"))
+        tree_again();
     else if (!strcmp(what, "tasks"))
         tasks();
     else if (!strcmp(what, "views"))

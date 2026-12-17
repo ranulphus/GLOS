@@ -14,7 +14,9 @@
 #ifdef __DJGPP__
 #include <dir.h>
 #include <dos.h>
+#include <io.h>
 #endif
+#include <errno.h>
 
 #include "glos/cp.h"
 #include "guiint.h"
@@ -101,6 +103,8 @@ static void from_find(const struct ffblk *f, const char *name, struct gui_dirent
     e->size = e->dir ? 0 : f->ff_fsize;
     e->date = f->ff_fdate ? f->ff_fdate : (1 << 5) | 1;        /* (none: 1980's first day, as stat's was) */
     e->time = f->ff_fdate ? f->ff_ftime : 0;
+    e->attr = (unsigned char)(f->ff_attrib & (GUI_ATTR_READONLY | GUI_ATTR_HIDDEN | GUI_ATTR_SYSTEM
+                                              | GUI_ATTR_ARCHIVE));    /* (G4) */
 }
 
 /* A find that is not gone through to its end: with long file names DOS keeps a handle for it, which the
@@ -111,6 +115,43 @@ static void find_end(struct ffblk *f)
         while (findnext(f) == 0)
             ;
 }
+#endif
+
+#ifndef __DJGPP__
+/* (G4) On the host, DOS's attributes are a table of the run's: a path's (as native() makes it) that gui_set_attr set;
+   any other file has the archive's (DOS sets it on every file written), a folder none. A read-only file's time isn't
+   set and it isn't deleted, as DOS refuses both. */
+static struct hattr {
+    char *path;
+    unsigned char attr;
+} *hattrs;
+static int nhattrs;
+
+static int hattr_at(const char *native_path)
+{
+    int i;
+    for (i = 0; i < nhattrs; i++)
+        if (!strcmp(hattrs[i].path, native_path))
+            return i;
+    return -1;
+}
+
+static unsigned hattr_of(const char *native_path, int dir)
+{
+    int i = hattr_at(native_path);
+    return i >= 0 ? hattrs[i].attr : dir ? 0 : GUI_ATTR_ARCHIVE;
+}
+
+static void hattr_gone(const char *native_path)
+{
+    int i = hattr_at(native_path);
+    if (i >= 0) {
+        free(hattrs[i].path);
+        hattrs[i] = hattrs[--nhattrs];
+    }
+}
+
+static int read_only(const char *native_path) { return (hattr_of(native_path, 0) & GUI_ATTR_READONLY) != 0; }
 #endif
 
 int gui_stat(const char *path, struct gui_dirent *e)
@@ -139,6 +180,9 @@ int gui_stat(const char *path, struct gui_dirent *e)
     e->dir = S_ISDIR(st.st_mode) != 0;
     e->size = e->dir ? 0 : (unsigned long)st.st_size;
     dos_time(st.st_mtime, &e->date, &e->time);
+#ifndef __DJGPP__
+    e->attr = (unsigned char)hattr_of(buf, e->dir);
+#endif
     return 0;
 }
 
@@ -405,13 +449,65 @@ int gui_rmdir(const char *path)
 int gui_unlink(const char *path)
 {
     char buf[512];
+#ifndef __DJGPP__
+    native(path, buf, sizeof buf);
+    if (read_only(buf)) {
+        errno = EACCES;
+        return -1;
+    }
+    hattr_gone(buf);
+#endif
     return unlink(native(path, buf, sizeof buf));
 }
 
 int gui_rename(const char *from, const char *to)
 {
     char a[512], b[512];
-    return rename(native(from, a, sizeof a), native(to, b, sizeof b));
+    int r = rename(native(from, a, sizeof a), native(to, b, sizeof b));
+#ifndef __DJGPP__
+    {                                           /* (its attributes go with it) */
+        int i = r == 0 && strcmp(a, b) ? hattr_at(a) : -1;
+        char *p = i >= 0 ? strdup(b) : NULL;
+        if (p) {
+            hattr_gone(b);
+            i = hattr_at(a);
+            free(hattrs[i].path);
+            hattrs[i].path = p;
+        }
+    }
+#endif
+    return r;
+}
+
+int gui_set_attr(const char *path, unsigned attr)
+{
+    attr &= GUI_ATTR_READONLY | GUI_ATTR_HIDDEN | GUI_ATTR_SYSTEM | GUI_ATTR_ARCHIVE;
+#ifdef __DJGPP__
+    return _chmod(path, 1, (int)attr) < 0 ? -1 : 0;
+#else
+    {
+        char buf[512];
+        struct stat st;
+        int i;
+        if (stat(native(path, buf, sizeof buf), &st) != 0)
+            return -1;
+        if ((i = hattr_at(buf)) < 0) {
+            struct hattr *m = realloc(hattrs, (size_t)(nhattrs + 1) * sizeof *m);
+            char *p = strdup(buf);
+            if (!m || !p) {
+                free(p);
+                if (m)
+                    hattrs = m;
+                return -1;
+            }
+            hattrs = m;
+            i = nhattrs++;
+            hattrs[i].path = p;
+        }
+        hattrs[i].attr = (unsigned char)attr;
+        return 0;
+    }
+#endif
 }
 
 int gui_set_time(const char *path, unsigned short date, unsigned short tm)
@@ -427,6 +523,13 @@ int gui_set_time(const char *path, unsigned short date, unsigned short tm)
     g.tm_min = (tm >> 5) & 63;
     g.tm_sec = (tm & 31) * 2;
     g.tm_isdst = -1;
+#ifndef __DJGPP__
+    native(path, buf, sizeof buf);
+    if (read_only(buf)) {                       /* (DOS opens the file to write its time: refused) */
+        errno = EACCES;
+        return -1;
+    }
+#endif
     {                                           /* (mktime's zone and utime's own DOS calls are not among the C
                                                    library's locked ones: in a program with tasks, under its lock) */
         int r;

@@ -10,7 +10,7 @@
  *
  *   CONTROLS [PAGE] [-today YYYYMMDD]   at that page (buttons, text, numbers, lists, tabs, rich, code, terminal,
  *                                       canvas, meters, calendar, props, wizard, dialogs, menus, styles, masks,
- *                                       grid, binding); the calendar's today fixed (the scripts')
+ *                                       grid, binding, mdi); the calendar's today fixed (the scripts')
  *
  * What the widgets told it goes to stdout as "CONTROLS ..." lines (the scripts'). */
 #include <stdarg.h>
@@ -31,8 +31,8 @@ struct controls_snip {
 #define WIN_H    430                    /* (as large as 640x480 allows, with the task bar) */
 #define BOTTOM_H 146                    /* the grid's and the code's height, kept as the window grows */
 #define GRID_W   196
-#define PAGES    20
-#define WIDGETS  32                     /* (a page's widgets in its list: the Binding page has 26) */
+#define PAGES    24
+#define WIDGETS  40                     /* (a page's widgets in its list: the Styles page has 33) */
 
 struct page {
     const char *key, *title;
@@ -419,6 +419,7 @@ int main(int argc, char **argv)
     page_masks();
     page_grid();
     page_binding();
+    page_mdi();
     for (i = 0; i < npages; i++) {              /* every widget's name in Find's list; the first's properties shown */
         for (k = 0; k < pages[i].n; k++)
             gui_combo_add(find, pages[i].wtitle[k]);

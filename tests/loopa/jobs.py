@@ -18304,6 +18304,7 @@ class GuiDriver:
         self.agent, self.out, self.bits, self.dac6, self.appdir = agent, out, bits, dac6, appdir
         self.bad, self.notes, self.procs, self.expects, self.unset = [], [], [], [], []
         self.heard = {}                         # said: how many of each line have been waited for already
+        self.before = None                      # the settings at the script's start (put_back)
 
     @staticmethod
     def _listen(p):
@@ -18407,9 +18408,46 @@ class GuiDriver:
         if (x, y) != (px, py):
             self.agent.ssh("glos mouse %d %d" % (x - px, y - py))
 
+    def settings(self):
+        """GLOS's settings as `glos config` lists them: {(section, key): value}, the ones at their default left out
+        (a program's section as glos config takes it: program:NAME)."""
+        got = {}
+        for line in self.agent.ssh("glos config")[1].replace("\r", "").split("\n"):
+            m = re.match(r"^\[(.+?)\] (\S+) = (.*)$", line)
+            if m and not m.group(3).endswith(" (default)"):
+                got[(m.group(1).replace(" ", ":", 1), m.group(2))] = m.group(3)
+        return got
+
+    def put_back(self):
+        """(2026-12-17) The settings as they were at the script's start: what it changed (by the app's Apply, or by
+        `set`/`config`) set back, what it added unset. control-apply's Apply left [open] .XYZ, and `set open .TXT`
+        unset at its end took .TXT away: the next script's File Types page differed on every machine."""
+        if self.before is None:
+            return
+        now = self.settings()
+        listed = lambda sec: sec == "open" or sec.startswith("program:")   # (sections whose keys' order is the
+        for sec in sorted({k[0] for k in set(now) | set(self.before) if listed(k[0])}):   # file's: a list's order)
+            was = [k for k in self.before if k[0] == sec]
+            if [(k, self.before[k]) for k in was] == [(k, now[k]) for k in now if k[0] == sec]:
+                continue
+            for k in [k for k in now if k[0] == sec]:   # (taken out and put back in the order they had)
+                self.agent.ssh("glos config unset %s %s" % k)
+            for k in was:
+                self.agent.ssh("glos config set %s %s %s" % (k[0], k[1], self.before[k]))
+        for k in sorted(set(now) | set(self.before)):
+            if listed(k[0]) or now.get(k) == self.before.get(k):
+                continue
+            if k in self.before:
+                self.agent.ssh("glos config set %s %s %s" % (k[0], k[1], self.before[k]))
+            else:
+                self.agent.ssh("glos config unset %s %s" % k)
+        self.before = None
+
     def play(self, script):
         self.script = os.path.splitext(os.path.basename(script))[0]     # (its goldens: build/host/gui/SCRIPT/)
         self.log0, self.logged = len(self.agent.log()), {}     # (logged: GLOS's log from this script's start on)
+        text = open(os.path.join(ROOT, script)).read()          # (a script that may change settings: what they were)
+        self.before = self.settings() if re.search(r"^(run CONTROL|set |config |theme |text )", text, re.M) else None
         for n, line in enumerate(open(os.path.join(ROOT, script)), 1):
             if line.lstrip().startswith("#"):   # (a comment: not split into words, whatever quotes it has)
                 continue
@@ -18468,10 +18506,18 @@ class GuiDriver:
                 # once, takes no notice of N)
                 count = int(args[1]) if len(args) > 1 and args[1].isdigit() else 0
                 floor = getattr(self, "run_floor", 0) if getattr(self, "fresh_wait", False) else 0
-                self.fresh_wait = False
-                shown = lambda d: sum(1 for w in d["win"] if w["shown"] and w["title"] == args[0] and w["kind"] != "bar"
-                                      and w["id"] > floor)
-                if not self.until(lambda d: shown(d) == count if count else shown(d) >= 1, 120):
+                if len(args) > 1 and args[1] == "new":  # wait "TITLE" new: one newer than the last wait's (an app's
+                    floor = max(floor, getattr(self, "wait_id", 0))     # second prompt of the same title, the first
+                self.fresh_wait = False                                 # perhaps not yet gone)
+                seen = []
+                def shown(d):
+                    ids = [w["id"] for w in d["win"] if w["shown"] and w["title"] == args[0] and w["kind"] != "bar"
+                           and w["id"] > floor]
+                    seen[:] = ids
+                    return len(ids)
+                if self.until(lambda d: shown(d) == count if count else shown(d) >= 1, 120):
+                    self.wait_id = max(seen) if seen else 0
+                else:
                     self.bad.append("wait-%d" % n)
                     if floor and self.window(args[0]):
                         self.notes.append("wait-%d: only a window %r from before the run" % (n, args[0]))
@@ -18615,6 +18661,7 @@ class GuiDriver:
         for sec, key in self.unset:
             self.agent.ssh("glos config unset %s %s" % (sec, key))
         self.unset = []
+        self.put_back()
         lines = text.split("\n")
         for e in self.expects:
             if e not in lines:
@@ -20401,10 +20448,10 @@ def filesnet_case(profile, vcard, card, bits):
     a container: the browser started on an address of it; a host met for the first time asked about and kept;
     the login by the key; its folder listed, a folder there gone into and left again; a file copied to this PC
     (its bytes), a larger one (SHA-256), a long name as DOS can have it; a file of this PC pasted there (SHA-256
-    in the container); a folder made, renamed and deleted there. Then with no key: the password asked for, a
-    wrong one refused and asked again, the right one in; and a saved session (SESSIONS.CFG beside the known
-    hosts, as the Terminal keeps it) asked for by its name in Go's Connect to a Computer: its computer and port,
-    logged in to with the session's own key, no password asked."""
+    in the container); a folder made (its name edited in place), renamed in place and deleted there. Then with no
+    key: the password asked for, a wrong one refused and asked again, the right one in; and a saved session
+    (SESSIONS.CFG beside the known hosts, as the Terminal keeps it) asked for by its name in Go's Connect to a
+    Computer: its computer and port, logged in to with the session's own key, no password asked."""
     import hashlib
     import threading
     tag = "%s-%s" % (profile, vcard)
@@ -20517,24 +20564,21 @@ def filesnet_case(profile, vcard, card, bits):
         checks["sent"] = said(fl, "FILES pasted 1 copied", 300, count=2)
         checks["sent-sum"] = srv.run("sha256sum docs/README.TXT").split()[:1] == [hashlib.sha256(up).hexdigest()]
         checks["sent-listed"] = said(fl, "FILES site listed 3 " + base + "/docs")
-        # a folder made, renamed, deleted there
+        # a folder made there (newfolder, its name edited in place once the listing shows it: parity plan G4),
+        # renamed in place (F2), deleted
         keys("ctrl+shift+n")
+        checks["made"] = said(fl, "FILES site made newfolder") and said(fl, "FILES naming newfolder")
         time.sleep(1.5)
         typed("made\\n")
-        checks["made"] = said(fl, "FILES site made newfoldermade") or said(fl, "FILES site made made", 5)
-        made = "newfoldermade" if "FILES site made newfoldermade" in bytes(fl.said).decode("latin-1") else "made"
-        checks["made-there"] = made in srv.run("ls docs")
-        keys("home")                            # folders first: deep, then the new one (by name): find it
-        if made < "deep":
-            pass
-        else:
-            keys("down")
+        checks["made-there"] = said(fl, "FILES site renamed made") and "made" in srv.run("ls docs")
+        said(fl, "FILES site listed 4 " + base + "/docs", 60, count=2)     # (the listing after the rename)
+        keys("home", "down")                    # folders first, by name: deep, then made
         keys("f2")
+        checks["naming"] = said(fl, "FILES naming made")
         time.sleep(1.5)
-        keys("ctrl+a")
         typed("renamed\\n")
         checks["renamed"] = said(fl, "FILES site renamed renamed") and "renamed" in srv.run("ls docs")
-        said(fl, "FILES site listed 4 " + base + "/docs", 60, count=2)
+        said(fl, "FILES site listed 4 " + base + "/docs", 60, count=3)
         keys("home", "down", "del")             # deep, renamed: the second
         time.sleep(1.5)
         keys("alt+y")
@@ -21553,7 +21597,7 @@ def sshc_case(profile, vcard, card, bits):
             for _ in range(8):                  # what isn't one; the list's place
                 time.sleep(1.5)
                 f = [l.split() for l in src[start:] if l.startswith("GUI focus ")]
-                if f and f[-1][2] == "vlist" and len(f[-1]) == 7:
+                if f and f[-1][2] in ("vlist", "grid") and len(f[-1]) == 7:    # (Files' details: a grid since G4)
                     return tuple(int(a) for a in f[-1][3:])
                 if not f or f[-1][2] == "terminal":     # (nothing moved, or the terminal has it: Tab is the shell's)
                     break
@@ -23129,6 +23173,10 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
         maps = len(re.findall(r"GLOS-SHLIB map psp=", text))
         checks["shlib-map"] = maps > 0 and "GLOS-SHLIB refuse" not in text
         info += " (GUI.SHL mapped %d times)" % maps
+    elif tag_prefix == "native":                # (S4: the Makefile's SHARED_APPS, CALC and NOTEPAD, map it as they start;
+        maps = len(re.findall(r"GLOS-SHLIB map psp=", text))    # never refused, as GUITESTS in the gui suite)
+        checks["shlib-refuse"] = "GLOS-SHLIB refuse" not in text
+        info += " (GUI.SHL mapped %d times)" % maps if maps else ""
     for n in notes:
         print("    %s-%s %s" % (tag_prefix, tag, n))
     bad = [k for k, v in checks.items() if not v]
@@ -23358,6 +23406,190 @@ def shlib_case(profile, card):
     checks["done"] = hx_done(text)
     bad = [k for k, v in checks.items() if not v]
     for n in notes + said:                      # (and SHLTEST's own lines, each mode's last: what it saw)
+        print("    %s %s" % (name, n))
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
+def shl_stat(agent):
+    """glos stat's figures for shared libraries: (its line; the copies in memory, [(name, ver, stamp, pages, users)];
+    the apps by program, {"CALC.EXE": {"held": KB, "lib": (name, shared_kb, own_kb) or None}}; mem's free_kb and
+    heap_kb). None for a part the line hasn't got (glos stat's line is cut at 4 KB)."""
+    out = agent.ssh("glos stat", timeout=60)[1]
+    m = re.search(r'"shlib":(\[.*?\])', out)
+    copies = [(a, b, c, int(d), int(e)) for a, b, c, d, e in re.findall(
+        r'\{"name":"(\w+)","ver":"([\d.]+)","stamp":"(\w+)","pages":(\d+),"users":(\d+)\}', m.group(1))] if m else None
+    apps = {}
+    for a in re.finditer(r'\{"id":\d+,"program":"([^"]+)",[^{}]*?"held_kb":(\d+)[^{}]*?(?:,"lib":\{"name":"(\w+)",'
+                         r'"ver":"[\d.]+","shared_kb":(\d+),"own_kb":(\d+)\})?\}', out):
+        apps[re.split(r"[\\/:]", a.group(1))[-1].upper()] = {
+            "held": int(a.group(2)), "lib": (a.group(3), int(a.group(4)), int(a.group(5))) if a.group(3) else None}
+    mem = re.search(r'"mem":\{"total_kb":\d+,"free_kb":(\d+),"heap_kb":(\d+)', out)
+    return out, copies, apps, int(mem.group(1)) if mem else None, int(mem.group(2)) if mem else None
+
+
+def shlib_suite(kind, *case):
+    """The shlib suite's cases in one matrix: S2's (shlib_case) and S4's (shlib_two_case)."""
+    return (shlib_case if kind == "s2" else shlib_two_case)(*case)
+
+
+# The shared toolkit's S4 (shlib-two): a desktop as the native suite's (bf6's G200 at 16 bits, the 486's VBE at 8),
+# the network card as the shlib suite's.
+SHLIB_TWO_CASES = [("bf6", "g200", "ne2kpci", 16), ("486dx2", "vbe", "ne2k", 8)]
+SHLIB_TWO_SCRIPTS = {                           # (GuiDriver's words: tests/host/glosshim.c's commands)
+    "start": ['run CALC.EXE -n', 'wait "Calculator"', 'run NOTEPAD.EXE', 'wait "Untitled - Notepad"'],
+    # (more of the toolkit at work: Notepad's Find and Replace, Open and Print dialogs; a sum in the calculator)
+    "use": ['key ctrl+h', 'wait "Find and replace"', 'key esc', 'gone "Find and replace"',
+            'key ctrl+o', 'wait "Open"', 'key esc', 'gone "Open"',
+            'key ctrl+p', 'wait "Print"', 'key esc', 'gone "Print"',
+            'key alt+tab', 'pause 1500', 'type 12+7*3=', 'expect CALC = 57'],
+    "close": ['key alt+f4', 'gone "Calculator"', 'wait "Untitled - Notepad"', 'key alt+f4', 'gone "Untitled - Notepad"',
+              'expect CALC end', 'expect NOTEPAD end'],
+}
+
+
+def shlib_two_case(profile, vcard, card, bits):
+    """The shared toolkit's step S4 (docs/v1/shared-toolkit-plan.md 10, S4; 8.2): CALC and NOTEPAD running at once,
+    started as a person starts them (each in a machine of its own: [dos] apps_in_machines, the default), twice in one
+    GLOS: shared (C:\\TEST: the Makefile's SHARED_APPS, the stub), then static (C:\\TEST\\STATIC: `make
+    shared-statics`, the same apps linked with libgui.a as before S3 and S4). Each time started, put to work
+    (Notepad's Find and Replace, Open and Print dialogs; a sum in the calculator) and closed; glos stat after the
+    start and after the work:
+    - shared: one copy of GUI.SHL (the file's version, stamp and pages), users=2; each app's lib its code's pages
+      shared (the copy's: in neither app's held_kb) and its own toolkit frames (own_kb) within the library's data
+      part (its initialised data and bss, in pages: the plan's "at most"); one load, a map for each, no refuse; the
+      copy freed at the last one's end (glos shlib linger 0);
+    - static: no copy, no lib, no map;
+    - the figures (the plan's 8.2, "today" against shared, by real apps): each app's held_kb both ways and the
+      shared one's own toolkit frames; the copy's KB once; GLOS's free memory before and with both running (mem's
+      free_kb counts the disk cache's frames as free), the kernel heap; the copy counted once by GLOS's free memory
+      too (the rest besides the apps' own frames, the copy and the heap's growth the same both ways)."""
+    tag = "%s-%s-%d" % (profile, vcard, bits)
+    name = "shlib-two-" + tag
+    hdr = shl_header()
+    out = os.path.join(ROOT, "out", name)
+    os.makedirs(out, exist_ok=True)
+    extra = []
+    for d, b in (("/TEST/", "build/apps/"), ("/TEST/STATIC/", "build/apps/static/")):
+        extra += ["--file", "%sCALC.EXE=%sCALC.EXE" % (b, d), "--file", "%sNOTEPAD.EXE=%sNOTEPAD.EXE" % (b, d)]
+        for f in ("SMOOTH.DAT", "FONTS.DAT", "ICONS.DAT"):      # (beside each program: fonts.c, icons.c)
+            extra += ["--file", "sdk/gui/fonts/%s=%s%s" % (f, d, f)]
+    agent = Agent(name, profile, card, ["--card", vcard] + extra + [
+        "--cmd", "SERSAY HX-START shlib-two", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=2400)
+    agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
+                   "-o", "ControlPersist=600"]
+    checks, notes, figs = {"listen": agent.listening()}, [], {}
+    own_max = (hdr["data"] + hdr["bss"] + 4095) // 4096 * 4    # (the data part's pages, every one touched)
+    copy_kb = (hdr["ncode"] + hdr["ninit"]) * 4
+
+    def since(mark):
+        return agent.log()[mark:]
+
+    def lines(text, word):
+        return [l for l in text.split("\n") if word in l]
+
+    def play(g, phase, part):
+        path = os.path.join(out, "%s-%s.txt" % (phase, part))
+        open(path, "w").write("\n".join(SHLIB_TWO_SCRIPTS[part]) + "\n")
+        g.play(os.path.relpath(path, ROOT))
+        checks["%s-%s" % (phase, part)] = not g.bad
+        if g.bad:
+            notes.append("%s-%s: %s %s" % (phase, part, " ".join(g.bad), " ".join(g.notes)))
+            del g.bad[:]
+
+    try:
+        if checks["listen"]:
+            checks["linger-0"] = agent.ssh("glos shlib linger 0")[1].strip() == "shlib linger=0"
+            checks["on"] = agent.ssh("glos display on 640x480x%d" % bits)[0] == 0
+            t0, line = time.time(), ""
+            while time.time() - t0 < 60 and not line.startswith("display on mode="):
+                line = agent.ssh("glos display")[1]
+                time.sleep(0.5)
+            checks["mode"] = (" 640x480x%d " % bits) in line
+            for phase, appdir in (("shared", "C:\\TEST\\"), ("static", "C:\\TEST\\STATIC\\")):
+                mark = len(agent.log())
+                _, copies, _, free0, heap0 = shl_stat(agent)
+                checks[phase + "-none-before"] = copies == []
+                g = GuiDriver(agent, out, bits, False, appdir)
+                f = figs[phase] = {"free0": free0, "heap0": heap0}
+                for part, when in (("start", "idle"), ("use", "used")):
+                    play(g, phase, part)
+                    st, copies, apps, free, heap = shl_stat(agent)
+                    c, n = apps.get("CALC.EXE"), apps.get("NOTEPAD.EXE")
+                    f[when] = {"calc": c, "notepad": n, "free": free, "heap": heap}
+                    if not st.rstrip().endswith("}"):
+                        notes.append("%s %s: glos stat's line cut (%d bytes)" % (phase, when, len(st)))
+                    both = c is not None and n is not None
+                    checks["%s-%s-apps" % (phase, when)] = both
+                    if phase == "shared":
+                        libs = [x["lib"] for x in (c, n) if x and x["lib"]]
+                        checks["shared-%s-one-copy" % when] = copies is not None and len(copies) == 1 \
+                            and copies[0][:4] == ("GUI", hdr["ver"], hdr["stamp"], hdr["ncode"] + hdr["ninit"]) \
+                            and copies[0][4] == 2
+                        checks["shared-%s-frames-once" % when] = both and len(libs) == 2 \
+                            and all(x[0] == "GUI" and x[1] == hdr["ncode"] * 4 for x in libs)
+                        checks["shared-%s-own" % when] = len(libs) == 2 and all(0 < x[2] <= own_max for x in libs)
+                        if not (checks["shared-%s-one-copy" % when] and checks["shared-%s-frames-once" % when]):
+                            notes.append("shared %s: copies=%r apps=%r" % (when, copies, apps))
+                    else:
+                        checks["static-%s-no-lib" % when] = copies == [] and both and not c["lib"] and not n["lib"]
+                play(g, phase, "close")
+                said = g.finish(limit=180)
+                checks[phase + "-ends"] = not g.bad
+                if g.bad:
+                    notes.append("%s ends: %s %s %r" % (phase, " ".join(g.bad), " ".join(g.notes), said[-300:]))
+                if phase == "shared":           # (linger 0: the copy freed at the last one's end)
+                    t1 = time.time()
+                    while time.time() - t1 < 30 and "GLOS-SHLIB free name=GUI" not in since(mark):
+                        time.sleep(0.5)
+                t = since(mark)
+                f["machines"] = sum(len(lines(t, "GLOS-NDOS start prog=%s.EXE" % p)) for p in ("CALC", "NOTEPAD"))
+                if phase == "shared":
+                    checks["shared-load-map-free"] = len(lines(t, "GLOS-SHLIB load name=GUI")) == 1 \
+                        and len(lines(t, "GLOS-SHLIB map ")) == 2 and "GLOS-SHLIB refuse" not in t \
+                        and len(lines(t, "GLOS-SHLIB free name=GUI")) == 1
+                    notes.append("shared: %r" % lines(t, "GLOS-SHLIB"))
+                else:
+                    checks["static-no-map"] = "GLOS-SHLIB" not in t
+            # The figures: each app's held_kb both ways and the shared one's own toolkit frames, the copy once. And
+            # GLOS's own view: the free memory both running took, less the apps' own frames (and the copy's, shared),
+            # less the kernel heap's growth (the first desktop's, in the shared phase: 86 KB on the bf6, 293 on the
+            # 486), is the same both ways within a quarter of the copy (the windows' page tables, 4 KB a context):
+            # counted per user, the copy would add 560 KB.
+            for when in ("idle", "used"):
+                sh, st = figs["shared"].get(when, {}), figs["static"].get(when, {})
+                checks["shared-%s-free-once" % when] = False
+                row = []
+                for app in ("calc", "notepad"):
+                    a, b = sh.get(app), st.get(app)
+                    if a and b and a["lib"]:
+                        row.append("%s static=%d shared=%d (own=%d) less=%d" % (
+                            app.upper(), b["held"], a["held"], a["lib"][2], b["held"] - a["held"]))
+                if len(row) == 2 and None not in (sh.get("free"), st.get("free"), figs["shared"]["free0"],
+                                                  figs["static"]["free0"]):
+                    tot_st = st["calc"]["held"] + st["notepad"]["held"]
+                    tot_sh = sh["calc"]["held"] + sh["notepad"]["held"]
+                    row.append("both: static=%d shared=%d+copy %d=%d less=%d" % (
+                        tot_st, tot_sh, copy_kb, tot_sh + copy_kb, tot_st - tot_sh - copy_kb))
+                    used_st, used_sh = figs["static"]["free0"] - st["free"], figs["shared"]["free0"] - sh["free"]
+                    heap_st, heap_sh = st["heap"] - figs["static"]["heap0"], sh["heap"] - figs["shared"]["heap0"]
+                    rest = (used_sh - tot_sh - copy_kb - heap_sh) - (used_st - tot_st - heap_st)
+                    checks["shared-%s-free-once" % when] = abs(rest) <= copy_kb // 4
+                    row.append("free used: static=%d shared=%d (besides the apps' own and the copy: %d, %d; heap %+d, "
+                               "%+d; the rest's difference %+d)" % (used_st, used_sh, used_st - tot_st,
+                                                                     used_sh - tot_sh - copy_kb, heap_st, heap_sh, rest))
+                notes.append("figures %s: %s" % (when, "; ".join(row) if row else "none"))
+            notes.append("copy: %d pages (%d KB); own at most %d KB; machines started: shared %s, static %s" % (
+                copy_kb // 4, copy_kb, own_max, figs.get("shared", {}).get("machines"),
+                figs.get("static", {}).get("machines")))
+        checks["exit"] = agent.ssh("glos exit", timeout=300)[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "kernel-ro-write" not in text
+    checks["done"] = hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    for n in notes:
         print("    %s %s" % (name, n))
     return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)), \
         not bad
@@ -23831,9 +24063,13 @@ def main():
     if a.suite == "fmsynth":                    # (sdk/fm on plain DOS and in a GLOS session: bf6 raw)
         cases = [b for b in ([a.boot] if a.boot else ["default"])]
         return 0 if all(r[1] for r in matrix(lambda b: fmsynth_case(b), [(b,) for b in cases], a.jobs)) else 1
-    if a.suite == "shlib":                      # (the shared toolkit's S2: SHLTEST, APITEST's MODULES; bf6 and the 486)
-        cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
-        return 0 if all(r[1] for r in matrix(shlib_case, cases, a.jobs)) else 1
+    if a.suite == "shlib":                      # (the shared toolkit's S2: SHLTEST, APITEST's MODULES; S4: shlib-two,
+        # CALC and NOTEPAD at once, shared and static; bf6 and the 486. SHLIB_ONLY=two or s2: those cases alone)
+        only = os.environ.get("SHLIB_ONLY", "")
+        cases = [("s2",) + c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if only != "two"] \
+            + [("two",) + c for c in SHLIB_TWO_CASES if only != "s2"]
+        cases = [c for c in cases if not a.profile or c[1] in a.profile]
+        return 0 if all(r[1] for r in matrix(shlib_suite, cases, a.jobs)) else 1
     if a.suite == "api":                        # (API 2.0: bf6 raw, the 486 with HIMEMX)
         if os.environ.get("API_ONLY") == "net":     # (API_ONLY=net: the network's case alone)
             wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]

@@ -1,5 +1,6 @@
 /* check_test.c - checks and their marks (make host-test; docs/v1/toolkit-parity-plan.md 3, step V3). The toolkit's
- * checks (a port, a host's name, a host and port, an address, a DOS name, a path, a setting as SET checks it), each
+ * checks (a port, a host's name, a host and port, a server (V4), an address, a DOS name, a path, a setting as SET
+ * checks it, a setting of lines in an editor line by line), each
  * with an empty value wanted or optional. Then a window's: a field the keyboard only passes through isn't marked; one
  * changed and left is (its reason its tooltip, and on the status bar while it has the keyboard, the bar's text put
  * back after); a default button and one with GUI_CHECKS held back while anything is wrong, the first wrong widget
@@ -68,6 +69,16 @@ int main(void)
     gui_check_host(NULL, "a b", why, sizeof why, NULL);
     CHECK(!strcmp(why, "Letters, digits and hyphens only"), "host's reason, begun with a capital: %s", why);
     CHECK(is(gui_check_hostport, "example.com:22", NULL) == 0 && is(gui_check_hostport, "a:0", NULL) == -1, "hostport");
+    CHECK(is(gui_check_server, "irc.libera.chat", NULL) == 0 && is(gui_check_server, "127.0.0.1", NULL) == 0
+          && is(gui_check_server, "localhost", NULL) == 0 && is(gui_check_server, "a-1.b2", NULL) == 0
+          && is(gui_check_server, "1e100.net", NULL) == 0 && is(gui_check_server, "", GUI_CHECK_OPTIONAL) == 0,
+          "server: right ones");
+    CHECK(is(gui_check_server, "", NULL) == -1 && is(gui_check_server, "a b", NULL) == -1
+          && is(gui_check_server, "host:22", NULL) == -1 && is(gui_check_server, "me@host", NULL) == -1
+          && is(gui_check_server, "a..b", NULL) == -1 && is(gui_check_server, ".a", NULL) == -1
+          && is(gui_check_server, "a.", NULL) == -1 && is(gui_check_server, "-a.b", NULL) == -1
+          && is(gui_check_server, "a-.b", NULL) == -1 && is(gui_check_server, "999.0.0.1", NULL) == -1
+          && is(gui_check_server, "10.0.0", NULL) == -1, "server: wrong ones");
     CHECK(is(gui_check_ipv4, "10.0.0.1", NULL) == 0 && is(gui_check_ipv4, "10.0.0", NULL) == -1
           && is(gui_check_ipv4, "", GUI_CHECK_OPTIONAL) == 0 && is(gui_check_ipv4, "", NULL) == -1, "ipv4");
     CHECK(is(gui_check_dosname, "NOTES.TXT", NULL) == 0 && is(gui_check_dosname, "NOTES", NULL) == 0
@@ -102,6 +113,17 @@ int main(void)
           && gui_check_setting(s, "net", NULL) == -1 && gui_check_setting(NULL, "net", "hostname") == -1,
           "setting: no such setting refused");
     CHECK(s->ext && s->ext->check_ctx == (void *)cfg_find("net", "hostname"), "setting: a refusal changed its check");
+    gui_close(sw);
+    /* (V4) a setting of lines in an editor: line by line, CRs and empty lines left out, as SET is given them */
+    sw = gui_window("lines", 200, 80, 0);
+    s = gui_editor(sw->root);
+    gui_place(sw->root, 0, 0, sw->w, sw->h);
+    CHECK(gui_check_setting(s, "program", "env") == 0, "lines: set");
+    gui_editor_set(s, "A=1\r\n\r\nPATH=C:\\A;C:\\B\r\n", strlen("A=1\r\n\r\nPATH=C:\\A;C:\\B\r\n"));
+    CHECK(gui_check_all(sw) == 0 && gui_errors(sw) == 0, "lines: right, %d marks", gui_errors(sw));
+    gui_editor_set(s, "A=1\nNO VALUE\n", strlen("A=1\nNO VALUE\n"));
+    CHECK(gui_check_all(sw) == -1 && gui_errors(sw) == 1 && gui_tip_of(s) && !strcmp(gui_tip_of(s), "NAME=VALUE"),
+          "lines: the second wrong, %s", gui_tip_of(s) ? gui_tip_of(s) : "(no reason)");
     gui_close(sw);
 
     /* ---- a window's: two pages of tabs, the second with a field of its own */

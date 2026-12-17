@@ -279,8 +279,8 @@ static void finish(int finished)
     T.bubble = NULL;
     close_rings();
     T.steps = NULL;
-    if (T.owner && T.owner->id)
-        glos_focus(T.owner->id);
+    if (T.owner && gui_win_handle(T.owner))    /* (an MDI child's: its parent's window) */
+        glos_focus(gui_win_handle(T.owner));
     if (done)
         done(at, finished);
 }

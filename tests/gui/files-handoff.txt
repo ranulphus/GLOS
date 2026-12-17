@@ -1,0 +1,33 @@
+#loopa-run-only (Files' Open starts programs, which only GLOS runs)
+# Files' Open of a picture into the running Paint (apps/files, apps/paint; toolkit-parity-plan.md 5.6, M6): with the
+# kinds .BMP and .GIF Paint's (this script's [open] settings, taken away at its end), Files' Open (Enter in the
+# browser) is SHELL's OPEN of the file by its kind: C.BMP starts Paint with it. Paint minimised (Alt+Space and
+# Minimise, the window menu's), Files has the keyboard again; D.GIF opened: the Paint that runs takes documents
+# (gui_on_open), so GLOS hands it the file (its log says so) and brings it back to the front, a second picture in it:
+# its window "D.GIF - Paint", and no "C.BMP - Paint" left (no second Paint). Paint closed (no question), then Files.
+config open .BMP PAINT.EXE
+config open .GIF PAINT.EXE
+run FILES.EXE -browse C:\GUI\IMG
+wait "C:\GUI\IMG - Files"
+type c.bmp
+key enter
+said FILES open C:\GUI\IMG\C.BMP
+wait "C.BMP - Paint"
+key alt+space
+pause 500
+key n
+pause 1000
+type d.gif
+key enter
+said FILES open C:\GUI\IMG\D.GIF
+logged GLOS-SHELL handoff prog=
+wait "D.GIF - Paint"
+gone "C.BMP - Paint"
+key alt+f4
+gone "D.GIF - Paint"
+pause 1000
+key alt+f4
+gone "C:\GUI\IMG - Files"
+expect FILES open C:\GUI\IMG\C.BMP
+expect FILES open C:\GUI\IMG\D.GIF
+expect FILES end 

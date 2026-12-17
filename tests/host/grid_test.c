@@ -15,7 +15,12 @@
  * the model's mark and the app's (gui_grid_cell_error) drawn in the error colour.
  * G3, rows: GUI_GRID_ADD's new row after the model's rows, its cells never asked for; typing in it asks add, then set
  * on the row added; Del asks del for the rows chosen (refused: nothing changes; done: the current place's row the
- * current one); Ctrl+C copies the rows chosen in their order, the shown columns' cells as shown, a tab between. */
+ * current one); Ctrl+C copies the rows chosen in their order, the shown columns' cells as shown, a tab between.
+ * G4: a virtual list made a grid, without GUI_GRID_CELLS: F2's text chosen whole and replaced, Enter staying on the
+ * row, Tab on along the row (an editor, a check's cell framed and turned by Space, Shift alone not ending it, Shift+Tab
+ * back); an empty cell neither edited nor drawn; a column hidden (not asked for, the current column moved off it) and
+ * shown again; a drag's drop place drawn; a slow second press editing after a double click's time, a double click and
+ * a first press not; an icon view's name edited over the icon's name, the view changed committing it. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -67,6 +72,8 @@ static struct gui_cell last_in;
 static char last_text[32];
 static const char *const abc[] = { "A", "B", "C", NULL };
 
+static int empty_row = -1;               /* (G4: its number and check empty) */
+
 static int e_place(int row) { return flip ? nrows - 1 - row : row; }
 static int e_count(void *ctx) { (void)ctx; return nrows; }
 static unsigned long e_id(void *ctx, int row) { (void)ctx; return er[e_place(row)].id; }
@@ -86,6 +93,8 @@ static void e_cell(void *ctx, int row, int col, struct gui_cell *out)
     struct erow *r = &er[e_place(row)];
     (void)ctx;
     beyond += row < 0 || row >= nrows;          /* (the new row's cells: never asked for) */
+    if (col >= 0 && col < COLS)
+        colseen[col] = 1;
     switch (col) {
     case 0:
         out->text = r->text;
@@ -102,6 +111,15 @@ static void e_cell(void *ctx, int row, int col, struct gui_cell *out)
     case 4: out->text = r->code; break;
     default: out->text = "fixed";
     }
+    if (row == empty_row && (col == 1 || col == 2))
+        out->flags |= GUI_CELL_EMPTY;
+}
+
+static void l_row(void *ctx, int row, struct gui_vrow *out)    /* (G4: the same rows as a list's, for its icon views) */
+{
+    (void)ctx;
+    out->cell[0] = er[e_place(row)].text;
+    out->id = er[e_place(row)].id;
 }
 
 static int e_set(void *ctx, int row, int col, const struct gui_cell *in, char *why, int room)
@@ -562,6 +580,174 @@ int main(void)
               "Del: %d rows, current %d, %d chosen", nrows, gui_vlist_get(w), gui_vlist_chosen(w, NULL, 0));
         gui_close(win);
     }
+    /* ==== G4: a list made a grid (gui_vlist_grid) edited as a list's names are (no GUI_GRID_CELLS), its icon views,
+       a slow second press, a column shown and hidden, an empty cell, a drop's place */
+    {
+        struct gui_column ec[6];
+        struct gui_grid_model em;
+        struct gui_model lm;
+        struct gui_widget *ed;
+        struct gui_ev ev;
+        struct gfx_rect lr;
+        int k, y0;
+        for (i = 0; i < EROWS; i++) {
+            memset(&er[i], 0, sizeof er[i]);
+            er[i].id = (unsigned long)i + 1;
+            snprintf(er[i].text, sizeof er[i].text, "t%d", i);
+            snprintf(er[i].code, sizeof er[i].code, "%06d", i);
+            er[i].num = i * 100;
+        }
+        nrows = 20, flip = 0, sets = 0, changes = 0;
+        memset(ec, 0, sizeof ec);
+        for (i = 0; i < 6; i++)
+            ec[i].size = sizeof ec[i], ec[i].head = "E", ec[i].width = 50, ec[i].flags = GUI_COL_EDIT;
+        ec[1].kind = GUI_CELL_NUMBER, ec[1].decimals = 2;
+        ec[2].kind = GUI_CELL_CHECK;
+        ec[3].kind = GUI_CELL_CHOICE, ec[3].items = abc;
+        ec[4].tmpl = "000-000";
+        ec[5].flags = 0;                        /* (not editable: "fixed") */
+        memset(&em, 0, sizeof em);
+        em.size = sizeof em;
+        em.count = e_count, em.id = e_id, em.cell = e_cell, em.set = e_set, em.find = e_find;
+        memset(&lm, 0, sizeof lm);
+        lm.count = e_count, lm.row = l_row, lm.find = e_find;
+        win = gui_window("names", 420, 260, 0);
+        w = gui_vlist(win->root, 1, NULL, NULL, &lm);
+        gui_grow(w, 1);
+        CHECK(gui_vlist_grid(w, ec, 6, &em) == 0, "gui_vlist_grid");
+        gui_on(w, on_edit, 0);
+        gui_grid_flags(w, GUI_GRID_SLOW);
+        gui_show(win, 1);
+        redraw_all(win);
+        gui_focus(w);
+        gui_vlist_set(w, 3);
+        y0 = w->r.y + 1 + GUI_ROW_H + 3;
+
+        /* F2: the text chosen whole, typing takes its place; Enter commits and stays on the row */
+        press_key(win, 0x3C, 0, 0);
+        ed = win->focus;
+        CHECK(ed != w && !strcmp(gui_get_text(ed), "t3"), "F2 without the current cell: an edit");
+        typing(win, "new");
+        CHECK(!strcmp(gui_get_text(ed), "new"), "the text chosen whole, replaced: %s", gui_get_text(ed));
+        press_key(win, GUI_K_ENTER, 13, 0);
+        CHECK(sets == 1 && !strcmp(er[3].text, "new") && win->focus == w && gui_vlist_get(w) == 3,
+              "Enter: set, the row kept (%d)", gui_vlist_get(w));
+
+        /* Tab: on along the row, an editor in the next editable cell; a check's cell framed, Space turns it, a
+           modifier key alone doesn't end it; past the last editable one, the row */
+        press_key(win, 0x3C, 0, 0);
+        press_key(win, GUI_K_TAB, 9, 0);
+        CHECK(win->focus != w && !strcmp(gui_get_text(win->focus), "3.00") && gui_grid_cell(w, &row, &col) == 0
+              && col == 1, "Tab: the number's editor (%d)", col);
+        press_key(win, GUI_K_TAB, 9, GLOS_MOD_SHIFT);
+        CHECK(win->focus != w && !strcmp(gui_get_text(win->focus), "new") && gui_grid_cell(w, &row, &col) == 0
+              && col == 0, "Shift+Tab: back to the name (%d)", col);
+        press_key(win, GUI_K_TAB, 9, 0);
+        press_key(win, GUI_K_TAB, 9, 0);
+        CHECK(win->focus == w && gui_grid_cell(w, &row, &col) == 0 && col == 2, "Tab: a check's cell (%d)", col);
+        redraw_all(win);
+        CHECK(pixel(win, w->r.x + 1 + 100 + 3, y0 + 3 * GUI_ROW_H + 3) == GUI_ROLE(GLOS_ROLE_FIELD),
+              "the check's cell framed: %06X", pixel(win, w->r.x + 1 + 100 + 3, y0 + 3 * GUI_ROW_H + 3));
+        press_key(win, 0x2A, 0, 0);             /* (Shift, alone) */
+        k = er[3].on;
+        press_key(win, GUI_K_SPACE, ' ', 0);
+        CHECK(er[3].on == !k && gui_grid_cell(w, &row, &col) == 0 && col == 2, "Space turned it");
+        press_key(win, GUI_K_TAB, 9, GLOS_MOD_SHIFT);
+        CHECK(win->focus != w && !strcmp(gui_get_text(win->focus), "3.00"), "Shift+Tab: the number's editor again");
+        press_key(win, GUI_K_ESC, 27, 0);
+        CHECK(win->focus == w, "Esc: the row");
+        press_key(win, GUI_K_ESC, 27, 0);
+        redraw_all(win);
+        CHECK(pixel(win, w->r.x + 1 + 100 + 3, y0 + 3 * GUI_ROW_H + 3) == GUI_ROLE(GLOS_ROLE_CHOSEN),
+              "no cell framed: %06X", pixel(win, w->r.x + 1 + 100 + 3, y0 + 3 * GUI_ROW_H + 3));
+
+        /* an empty cell: not editable, nothing drawn */
+        nrows = 20;
+        er[5].num = 777;
+        CHECK(gui_grid_edit(w, 5, 1) == 0, "a number edited");
+        press_key(win, GUI_K_ESC, 27, 0);
+        empty_row = 5;
+        CHECK(gui_grid_edit(w, 5, 1) == -1 && gui_grid_edit(w, 5, 2) == -1, "an empty cell not edited");
+        gui_vlist_set(w, 0);
+        redraw_all(win);
+        CHECK(pixel(win, w->r.x + 1 + 50 + 25, y0 + 5 * GUI_ROW_H + GUI_ROW_H / 2) == GUI_ROLE(GLOS_ROLE_FIELD)
+              && pixel(win, w->r.x + 1 + 100 + 25, y0 + 5 * GUI_ROW_H + GUI_ROW_H / 2) == GUI_ROLE(GLOS_ROLE_FIELD),
+              "an empty cell drawn as nothing");
+        empty_row = -1;
+
+        /* a column hidden and shown again after the grid was made */
+        gui_grid_go(w, 2, 1);
+        gui_grid_show(w, 1, 0);
+        CHECK(gui_grid_cell(w, &row, &col) == 0 && col == 0 && gui_grid_edit(w, 2, 1) == -1,
+              "hidden: the current column moved off it (%d), not edited", col);
+        reset();
+        redraw_all(win);
+        CHECK(!colseen[1], "hidden: not asked for");
+        gui_grid_show(w, 1, 1);
+        redraw_all(win);
+        CHECK(colseen[1] && gui_grid_edit(w, 2, 1) == 0, "shown again");
+        press_key(win, GUI_K_ESC, 27, 0);
+
+        /* a drag over it: the drop's place, a line at the row's edge */
+        memset(&ev, 0, sizeof ev);
+        ev.type = GUI_EV_DRAG, ev.x = w->r.x + 40, ev.y = y0 + 4 * GUI_ROW_H + 2;
+        gui_event_to(w, &ev);
+        redraw_all(win);
+        CHECK(pixel(win, w->r.x + 40, y0 + 4 * GUI_ROW_H - 1) == GUI_ROLE(GLOS_ROLE_MARK), "the drop's place: %06X",
+              pixel(win, w->r.x + 40, y0 + 4 * GUI_ROW_H - 1));
+        ev.type = GUI_EV_DRAG_LEAVE;
+        gui_event_to(w, &ev);
+        redraw_all(win);
+        CHECK(pixel(win, w->r.x + 40, y0 + 4 * GUI_ROW_H - 1) != GUI_ROLE(GLOS_ROLE_MARK), "the drag gone");
+
+        /* a slow second press on the row chosen alone: the edit, once a double click's time has gone by */
+        gui_vlist_set(w, 6);
+        k = sets;
+        memset(&ev, 0, sizeof ev);
+        ev.type = GUI_EV_PRESS, ev.x = w->r.x + 20, ev.y = y0 + 6 * GUI_ROW_H + 3, ev.button = 1, ev.buttons = 1;
+        ev.clicks = 1;
+        gui_event_to(w, &ev);
+        ev.type = GUI_EV_RELEASE, ev.buttons = 0;
+        gui_event_to(w, &ev);
+        CHECK(win->focus == w, "a slow second press: not at once");
+        gui_step(gui_dblclick_ms() + 50);
+        CHECK(win->focus != w && !strcmp(gui_get_text(win->focus), "t6"), "a slow second press: the edit");
+        press_key(win, GUI_K_ESC, 27, 0);
+        ev.type = GUI_EV_PRESS, ev.buttons = 1;  /* (a double click: no edit) */
+        gui_event_to(w, &ev);
+        ev.type = GUI_EV_RELEASE, ev.buttons = 0;
+        gui_event_to(w, &ev);
+        ev.type = GUI_EV_PRESS, ev.buttons = 1, ev.clicks = 2;
+        gui_event_to(w, &ev);
+        ev.type = GUI_EV_RELEASE, ev.buttons = 0;
+        gui_event_to(w, &ev);
+        gui_step(gui_dblclick_ms() + 50);
+        CHECK(win->focus == w, "a double click: no edit");
+        ev.clicks = 1;                          /* (a press on another row: chosen, no edit) */
+        ev.type = GUI_EV_PRESS, ev.buttons = 1, ev.y = y0 + 8 * GUI_ROW_H + 3;
+        gui_event_to(w, &ev);
+        ev.type = GUI_EV_RELEASE, ev.buttons = 0;
+        gui_event_to(w, &ev);
+        gui_step(gui_dblclick_ms() + 50);
+        CHECK(win->focus == w && gui_vlist_get(w) == 8, "a first press: chosen, no edit");
+
+        /* an icon view: the names (column 0) edited over each icon's name; the view changed commits it */
+        gui_vlist_view(w, GUI_VIEW_ICONS);
+        redraw_all(win);
+        CHECK(gui_grid_edit(w, 8, 1) == -1, "an icon view: only the names");
+        CHECK(gui_grid_edit(w, 8, 0) == 0 && (ed = win->focus) != w && !strcmp(gui_get_text(ed), "t8"),
+              "an icon view: the name's edit");
+        redraw_all(win);
+        CHECK(gui_vl_label(w, 8, &lr) && ed->r.x >= lr.x && ed->r.y >= lr.y && ed->r.x + ed->r.w <= lr.x + lr.w
+              && ed->r.y + ed->r.h <= lr.y + lr.h && ed->r.w >= lr.w - 2 && ed->r.h >= lr.h - 2,   /* (its frame
+                                                   round it: S2's line) */
+              "over its name: %d,%d %dx%d (%d,%d %dx%d)", ed->r.x, ed->r.y, ed->r.w, ed->r.h, lr.x, lr.y, lr.w, lr.h);
+        typing(win, "icon");
+        gui_vlist_view(w, GUI_VIEW_DETAIL);
+        CHECK(!strcmp(er[8].text, "icon") && win->focus == w, "the view changed: committed (%s)", er[8].text);
+        gui_close(win);
+    }
+
     if (fails) {
         printf("grid_test: %d failed\n", fails);
         return 1;

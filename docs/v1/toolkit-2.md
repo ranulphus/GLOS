@@ -983,18 +983,24 @@ A window the user can size shows it at rest: the toolkit draws a size grip in th
   their frame, as before.
 - `struct gui_window` grew at its end (`grip`, `grip_ptr`). There is no new function, and apps have nothing to do.
 
-## Styles (2026-12-14: the parity plan's item 6, steps S1-S3; GLOS's review's conditions)
+## Styles (2026-12-14: the parity plan's item 6, steps S1-S4; GLOS's review's conditions)
 
 A style is a partial theme for a widget (docs/v1/toolkit-parity-plan.md 6). S1 has its colours and its font, S2 its
-border, padding, margins and transparency, S3 its background picture; buttons' looks and shapes, and owner-drawn items
-come with S4 and S5.
+border, padding, margins and transparency, S3 its background picture, S4 its bevel and a button's look, shape and
+pictures; owner-drawn items come with S5. The plan's R1 (item 1) gives its font sizes in pixels and the TrueType faces
+("Scaled fonts" below).
 
 - **A style** (`struct gui_style`, opaque; sdk/gui/style.c) holds only what it overrides:
   - colours by role: `GUI_STYLE_ROLE(r)` (the theme's colour of another role, followed as the theme changes) or a
     colour of its own (00RRGGBBh; the palette's nearest at 8 bits); `GFX_NONE` gives the role back to the theme;
   - the font: a face (`GUI_FONT_SANS`, `_BOLD`, `_MONO`; `GUI_FONT_THEME` the theme's) and a size, a step from the
     theme's text size (`GUI_SIZE_STEP(-1)` to `(+2)`), kept within the three sizes there are (so +2 from the normal
-    size is the large one; scaled fonts, the plan's R1, give it pixels).
+    size is the large one). (The plan's R1) Or a size in pixels to the em (`GUI_FONT_PX_MIN` to `_MAX`, 4 to 180),
+    and a scaled font's face (`GUI_FAMILY_SANS`, `_SERIF` or `_MONO`, `GUI_FS_BOLD` and `GUI_FS_ITALIC` or'ed in):
+    the scope puts scaled fonts (below) in the three slots, the face in the UI's (`gui_font`), its bold in the bold
+    one, mono of the same style in mono's. `GUI_FONT_SANS`, `_BOLD` and `_MONO` in pixels are Sans, Sans bold and
+    Mono; a scaled face by a step is the step's size in pixels (9, 11 or 14). Without PDFFONTS.DAT, the nearest bitmap
+    face and size.
   - (S2) its edges and ground, the widget's own (nothing inherits them, and no scope writes them: they are read
     from its own style by the toolkit's layout and drawing), in pixels:
     - a **border** (`gui_style_border`) at the widget's edge, in place of its class's own frame:
@@ -1024,6 +1030,31 @@ come with S4 and S5.
     pixels. At 8 bits gfx dithers it. A picture sizes nothing: a change draws again only.
     `gui_picture_fit(px, pw, ph, layout, w, h, back)` makes a whole picture so (sdk/gui/picture.c): Files' wallpaper
     and the Control Panel's picture of it, whose code (apps/files/wallmake.h) it was.
+  - (S4) the **bevel** (`gui_style_bevel(s, bevel)`): the theme's own field (`GLOS_BEVEL_FLAT`, `_RAISED`,
+    `_SOFT`, `_DEEP`: how buttons, spin boxes, sliders' knobs, combo boxes' and calendars' buttons are edged), written
+    by the scope as a colour is and inherited as the font is (a panel's buttons all flat); `GUI_BEVEL_THEME` the
+    theme's again.
+  - (S4) a **button's look, shape and picture** (`gui_style_button(s, look, shape, place)`,
+    `gui_style_button_pictures(s, normal, hot, pressed, off, w, h)`), the button's own (nothing inherits them; the
+    button class reads them from its own style, and sdk/gui/btnlook.c draws them):
+    - looks: `GUI_BTN_THEME` (the theme's bevel), `_FLAT` (a line round its face), `_POPUP` (flat until the pointer
+      is over it or it is held down, then the theme's: the button class tracks the pointer by `GUI_EV_MOVE` and
+      `GUI_EV_LEAVE`), `_TOGGLE` (held in while checked: a click, Space or Enter turns it over before its
+      `GUI_ON_CLICK`, `gui_checked` says which way, `gui_set_checked` sets it), `_PICTURE` (its picture and text alone,
+      no face or edge);
+    - shapes: `GUI_SHAPE_RECT`, `_ROUNDED` (its corners a quarter circle, a quarter of its shorter side, at most 8
+      pixels), `_ROUND` (the ellipse in its rectangle; a round button is measured larger, its content inside the
+      ellipse), `_PICTURE` (its picture's pixels, drawn as the picture look). The shape is drawn in the theme's bevel
+      (rings of light and shade along it) and is what the mouse hits: `gui_style_inset` keeps a shaped widget's whole
+      (it is "edged"), and core.c's `hit` asks the style (`gui_style_in`), so a press in a round button's corner is
+      its parent's and `struct gui_class` is as it was. Any widget given a shape is hit by it; a button draws it. A
+      shape other than the rectangle is the widget's edge: a style's border gives way to it;
+    - pictures: 00RRGGBBh, the app's (kept), a pixel with its top bit set clear (not drawn; not hit by
+      `GUI_SHAPE_PICTURE`), beside the text (`GUI_PLACE_BESIDE`), above it (`_ABOVE`) or in its place (`_ALONE`: the
+      text still the button's letter and name). Pointed at, pressed and off each the app's or made from the normal
+      one: the same, moved a pixel right and down as the text is, its shape in the dim colour. A contrast theme keeps
+      them (they say what the button does).
+    A style with none of these leaves a button drawn and measured as without it.
 - **Edges laid out:** a widget with a border other than the theme's, or padding, is measured with them
   (`gui_measure`), and `gui_place` makes its `w->r` what is inside them (its class draws, lays out its children and
   is told of the mouse there, as ever), keeping its whole (the extension record's `outer`): the mouse hits the whole
@@ -1034,7 +1065,8 @@ come with S4 and S5.
   show their parent's there. A widget's size set by the app (`gui_size`) is its whole.
 - **Calls:** `gui_style_new` (counted once: the caller's), `gui_style_ref`, `gui_style_unref` (freed at none: each
   widget given it holds a count), `gui_style_colour`, `gui_style_font`, `gui_style_border`, `gui_style_padding`,
-  `gui_style_margin`, `gui_style_transparent` (S2), `gui_style_picture` (S3), `gui_set_style(w, s)` (NULL: none),
+  `gui_style_margin`, `gui_style_transparent` (S2), `gui_style_picture` (S3), `gui_style_bevel`,
+  `gui_style_button`, `gui_style_button_pictures` (S4), `gui_set_style(w, s)` (NULL: none),
   `gui_own_style(w)` (a style of w's alone, made at the first call: a copy of one it shares), `gui_theme_base()`;
   `gui_picture_fit` (S3).
 - **A scope puts it in force.** While the toolkit draws a styled widget (core.c's `draw_tree`), measures it
@@ -1051,9 +1083,10 @@ come with S4 and S5.
   With a face given, the UI's slot holds the face, the bold's the face's bold (mono's is mono) and mono's mono;
   `GUI_FONT_THEME` gives the theme's face at the style's size. The smoothing list has an entry for each slot's
   address (the 2D library matches a font by its address) with the coverage of the font it holds.
-- **Inherited:** the widgets inside a styled one have its font and its face's colours (`GLOS_ROLE_FACE`,
-  `FACE_TEXT`, `DIM`), as WinForms' ambient properties; its other roles (a field's ground, the accent) are its own. A
-  box whose style sets the face colour fills its ground with it.
+- **Inherited:** the widgets inside a styled one have its font, its face's colours (`GLOS_ROLE_FACE`,
+  `FACE_TEXT`, `DIM`) and (S4) its bevel, as WinForms' ambient properties; its other roles (a field's ground, the
+  accent), its edges, picture and a button's look are its own. A box whose style sets the face colour fills its ground
+  with it.
 - **Where the theme's own look holds (exactly):** the app's `on` functions (`gui_send`), `gui_step` (the app's idle
   functions, a dialog's loop) and `gui_modal`: each sets the scope aside (a base entry: the theme's values written
   over every field a scope wrote) and the scope is in force again when it returns, so a class opening a dialog from
@@ -1065,8 +1098,8 @@ come with S4 and S5.
   (`gui_libc_hook`, in a program with tasks), and the host's build stops a program whose other thread enters one.
   The apps' task functions (every `gui_task_start`, their callees four calls deep) read neither `gui_theme` nor a
   font nor a metric.
-- **The stack:** a scope saves only the fields it writes (and the fonts' slots when it writes a font), 16 entries,
-  256 colours and 8 fonts, restored in reverse; the last entry, 32 colours and a font are kept for a base entry. A
+- **The stack:** a scope saves only the fields it writes (and the fonts' slots when it writes a font; (S4) the bevel
+  in its entry when it writes one), 16 entries, 256 colours and 8 fonts, restored in reverse; the last entry, 32 colours and a font are kept for a base entry. A
   scope past them gets the theme's look, and the toolkit says so once on the app's output.
 - **A change to a style** (shared or not) bumps its generation; a window is swept before it is next laid out and
   drawn, each widget drawn with an older generation damaged (and the window laid out again if the font, the border,
@@ -1077,5 +1110,79 @@ come with S4 and S5.
 - **The cost:** a tree with no style pays one test a widget in `draw_tree` (`ext` NULL, or no style in it); with no
   styled widget and no scope, `gui_measure`, `gui_place` and an event's dispatch test one variable; (S2) hit-testing,
   `gui_damage`, a box's and a form's layout (each child's margins) and the classes that fill their ground test `ext`
-  once; (S3) nothing more (the picture is the styled branch's). Measured on the host (the parity plan's As built (S1),
-  (S2) and (S3)).
+  once; (S3) nothing more (the picture is the styled branch's); (S4) a button's measure and draw test `ext` once
+  more, and a shaped widget is hit through S2's edged path (no new test in `hit`). Measured on the host (the parity
+  plan's As built (S1), (S2), (S3) and (S4)).
+
+## Scaled fonts (2026-12-16: the parity plan's item 1, step R1)
+
+The twelve TrueType faces GLOS installs for the PDF Viewer (PDFFONTS.DAT beside the program: Sans, Serif and Mono,
+each regular, bold, italic and bold italic, cut from the Liberation fonts; changed fonts, so they carry none of the
+OFL's reserved names, and the toolkit calls them by GLOS's) at any size, rasterised by the toolkit
+(docs/v1/toolkit-parity-plan.md 1 and its As built (R1); sdk/gui/scaled.c, sdk/gui/ttf.c).
+
+- **`gui_font_scaled(family, style, px)`:** `GUI_FAMILY_SANS`, `_SERIF` or `_MONO`; `GUI_FS_BOLD`, `GUI_FS_ITALIC` or
+  0; 4 to 180 pixels to the em (`GUI_FONT_PX_MIN`, `_MAX`). A `struct gfx_font` like the bitmap ones: `gfx_text`,
+  `gfx_text_width`, `gui_label_style`, `gui_editor_font` take it; the same pointer for the same face and size for the
+  program's life. NULL for what it can't have, without PDFFONTS.DAT or without memory: the caller falls back to
+  `gui_font_get`. Its height is the face's ascender and descender rounded up, its advances whole pixels, its
+  characters the face's some 250 (ASCII, Latin-1, Windows' extras, a few signs; any other is the face's box).
+- **Drawn as they are first wanted:** `struct gfx_font` grew `need` at its end (gfx.h; 5.4's rule for it), which
+  `gfx_text` calls with the text before drawing it: each glyph the text uses and hasn't got is rasterised then, by the
+  PDF Viewer's filler (unhinted: the viewer's coverage, which `tests/host/rtext_test.c` compares pixel by pixel). In 1
+  bit the pixels at least half covered; with `[display] font_smoothing` on, their coverage too, blended at 16 and 32
+  bits as SMOOTH.DAT's is (every smoothing list ends with the scaled fonts' coverage, by each font's address).
+- **The cache:** the glyphs in one block, 256 KB unless `gui_font_budget(bytes)` (64 KB to 16 MB) said otherwise
+  before the first scaled font; the least recently used dropped when a glyph doesn't fit (never those of the text
+  being drawn), the rest packed down. A font's own tables (some 4.7 KB) and a face's bytes (30-45 KB, read once:
+  `gui_font_face`) are kept for the program's life.
+- **Styles:** `gui_style_font(s, face, px)` (above, "Styles").
+- **`gui_font_face(family, style, &len)`:** a face's TrueType bytes, which include/glos/ttf.h reads (the toolkit's
+  TrueType reader since R1, exported: `ttf_open`, `ttf_by_unicode`, `ttf_next_code`, `ttf_advance`, `ttf_outline`
+  ...). The PDF Viewer's stand-ins are these. Any thread (read under the C library's lock).
+- **The window's thread's,** as `gui_font` is: a task draws with `gui_font_get`'s fonts.
+- **The bitmap faces stay the UI's own fonts.** Scaled ones are for styles and documents (Write, R4-R6).
+
+## Rich text documents (2026-12-16: the parity plan's item 1, step R2)
+
+An editable rich-text document, `struct gui_rtext` (opaque; include/glos/gui.h's "rich-text document" part;
+sdk/gui/rtext.c, rtfile.c, rtint.h): Write's and the rich-text editor's (R4). The document alone: no widget, no layout
+(R3 lays it out). The parity plan's As built (R2) says what was decided on the way.
+
+- **The text:** UTF-8 in a piece table (piece.h, the code editor's); a paragraph ends with '\n', the last with the
+  document's end. Offsets are bytes on characters' boundaries: an offset inside a character, a text that isn't UTF-8
+  or holds a NUL, is refused (-1), and the document is as it was.
+- **Character formats** (`struct gui_rformat`, the app's, its size first): family (`GUI_FAMILY_`), size in pixels
+  (4 to 180), bold, italic, underline, strike, raised, lowered (`GUI_RF_`), colour and highlight (a theme role,
+  `GUI_STYLE_ROLE`, or 00RRGGBBh; highlight `GFX_NONE` for none), a link (R7, reserved). Given, only the fields `set`
+  names are applied; read, every field. Each byte has one, kept as runs; so has each paragraph's '\n' (what is typed
+  into the paragraph while it is empty) and the document's end (what is typed into an empty last paragraph).
+- **What is typed** at an offset takes the format of the character before it, at a paragraph's start the one after it
+  (a picture's left out); `gui_rtext_insert`'s format, if given, goes over that (R4's "what is typed next").
+- **Paragraph formats** (`struct gui_rpara`, the app's, its size first): kind (`GUI_RB_PARA`, `_HEAD1`-`3`, `_QUOTE`,
+  `_CODE`), list marks (`GUI_RL_`: bullet, 1. a. A. i. I.), depth, a numbered list's start, alignment (`GUI_RA_`),
+  indents (left, right, first line; pixels), space before and after, line spacing (per cent), up to 32 tab stops.
+  `gui_rtext_para` applies one to the paragraphs a range touches. Deleting across paragraphs joins them in the first
+  one's format, or in the last one's when the first went whole; text with '\n's put in makes paragraphs in the format
+  of the one it lands in; a pasted document's paragraphs keep theirs (its first only at a paragraph's start; its last
+  joins the paragraph it lands in).
+- **Pictures:** each a U+FFFC whose format names a picture (`struct gui_rpic`: its file's bytes and their type, its
+  pixels' size, its size shown, its pixels if the app decoded them). The document neither decodes nor encodes them.
+  `gui_rtext_picture` puts one in, `_get_picture` reads it, `_picture_size` shows it at another size.
+- **A toolbar's state:** `gui_rtext_get_format(d, from, to, &f, &mixed)` (what is typed at `from`, or the range's
+  first character's format and the `GUI_RF_` bits that differ in it, its '\n's not counted), `gui_rtext_get_para`.
+- **R3's layout:** `gui_rtext_run` (the run an offset is in, its format), `gui_rtext_para_start`, `_para_of`,
+  `_read`; `gui_rtext_watch` says after each change which paragraphs were remade (`para`, `gone`, `made`).
+- **Copy and paste:** `gui_rtext_copy(d, from, to)` is a document of a range (formats, paragraphs, pictures shared);
+  `gui_rtext_paste(d, at, src)` puts one in. The clipboard's GLOS rich text is a copy saved as GRT (R4).
+- **Undo:** every change is a step of the document's history, the toolkit's (`gui_rtext_undo`: `gui_undo`, `gui_redo`,
+  `gui_undo_commands`, `gui_undo_list`). A character typed is folded into the step before while it goes on from where
+  that stopped within gui_undo's second, until a word begins after a space (typing a word is one step); Backspace and
+  Delete alike. `gui_rtext_begin(d, name)` and `_end` make the changes between one step (typing over a choice: the
+  delete and the character, and the typing after it goes into it). `gui_rtext_changes` counts every change;
+  `gui_rtext_state` is a number for the document's content that undo and redo bring back (saved == now: not modified).
+- **Files:** `gui_rtext_save(d, GUI_RT_GRT, &n)` and `gui_rtext_load(d, bytes, n, GUI_RT_GRT, err, room)`: GLOS rich
+  text (docs/v1/grt.md), exactly back; `GUI_RT_TEXT`, UTF-8 text (in: CR LF and CR as '\n', what isn't UTF-8 as
+  U+FFFD); RTF is R5's. A load replaces the document and clears its undo; a wrong file is refused whole, saying why
+  and on which line, and leaves the document as it was.
+- **The window's thread's,** as the widgets are.

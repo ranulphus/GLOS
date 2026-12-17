@@ -201,9 +201,14 @@ struct gui_widget {
 #define GUI_W_BARE    16                /* GLOS_WIN_BARE */
 #define GUI_W_TOOL    32                /* a tool window (GLOS_WK_TOOL): framed, in front of its owner (set
                                            w->owner before it is shown), no button of its own: a floating pane */
+#define GUI_W_CHILD   64                /* (parity plan M2) an MDI child (gui_mdi_child's, never given to
+                                           gui_window): the toolkit's own window inside an MDI area, framed and drawn
+                                           into its parent's pixels; it has no GLOS window (id 0) */
 
 struct gui_menubar;
 struct gui_cmd;
+struct gui_mdi;                         /* (opaque, docs/v1/shared-toolkit-plan.md 5.4: gui_window's mdi, the
+                                           toolkit's own record of an MDI child or of an MDI parent's area) */
 
 struct gui_window {
     struct gui_window *next;
@@ -253,6 +258,13 @@ struct gui_window {
     int grip;                           /* (2026-12-14) its size grip is drawn: resizable, and as the user left it
                                            (not maximised, snapped to a half or full screen) */
     int grip_ptr;                       /* (the pointer's shape is the grip's) */
+    struct gui_mdi *mdi;                /* (parity plan M2; the toolkit's, at the end: 5.4's rule) an MDI child's
+                                           record (GUI_W_CHILD), or an MDI parent's, its area's; NULL: neither. Not
+                                           the app's to read or set */
+    void (*on_focus)(struct gui_window *w, struct gui_widget *to);     /* (parity plan B4; at the end: 5.4's rule)
+                                           the keyboard moved to `to` in w (Tab, a press, a letter, gui_focus,
+                                           gui_reveal): what says what the focused widget does follows it without
+                                           polling (the Control Panel's line under its pages); NULL: not told */
 };
 
 int gui_init(int argc, char **argv);    /* the app (glos_init): 0, or -1 without GLOS */
@@ -316,13 +328,18 @@ void gui_remove(struct gui_widget *w);  /* gone, with its children */
 void gui_clear(struct gui_widget *w);   /* its children gone */
 struct gui_widget *gui_new(struct gui_widget *parent, const struct gui_class *cls, size_t size);
 
-/* ---- styles (docs/v1/toolkit-parity-plan.md 6, steps S1-S3; docs/v1/toolkit-2.md, "Styles"): a partial theme
+/* ---- styles (docs/v1/toolkit-parity-plan.md 6, steps S1-S4; docs/v1/toolkit-2.md, "Styles"): a partial theme
    for a widget. A style (opaque, counted) holds only what it overrides, and everything else follows the theme:
      - colours by role: another role's (GUI_STYLE_ROLE(r): it follows the theme as it changes), or a colour of its
        own (00RRGGBBh; at 8 bits the palette's nearest). Under a contrast theme (GLOS_THEME_CONTRAST: Synthwave) its
        own colours give way to the theme's roles; the roles it names still apply;
      - the font: a face (GUI_FONT_SANS, _BOLD, _MONO; GUI_FONT_THEME the theme's) and a size, a step from the
-       theme's text size (GUI_SIZE_STEP(-1) to (+2), kept within GLOS's three sizes).
+       theme's text size (GUI_SIZE_STEP(-1) to (+2), kept within GLOS's three sizes). (R1) Or a size in pixels to the
+       em (GUI_FONT_PX_MIN to _MAX), and a scaled font's face (GUI_FAMILY_SANS, _SERIF or _MONO, with GUI_FS_BOLD and
+       GUI_FS_ITALIC or'ed in): the TrueType faces gui_font_scaled gives, the face in the UI's slot (gui_font), its
+       bold in the bold one and mono of the same style in mono's. A scaled face by a step is the step's size in
+       pixels (9, 11 or 14); GUI_FONT_SANS, _BOLD and _MONO in pixels are Sans, Sans bold and Mono. Without
+       PDFFONTS.DAT the nearest bitmap face and size.
    The toolkit puts the style in force (a scope) while it draws, measures, lays out or sends an event to the widget:
    every widget draws and measures with gui_theme and gui_font as ever, and so draws the styled look. The widgets
    inside it inherit its font and its face's colours (GLOS_ROLE_FACE, FACE_TEXT and DIM), as WinForms' ambient
@@ -341,9 +358,10 @@ void gui_style_unref(struct gui_style *s);     /* (new function) once less: free
                                            holds one) */
 int gui_style_colour(struct gui_style *s, int role, unsigned value);   /* (new function) role's colour: a colour, a
                                            GUI_STYLE_ROLE, or GFX_NONE (the theme's again). -1: no such role or value */
-int gui_style_font(struct gui_style *s, int face, int size);   /* (new function) face (GUI_FONT_THEME: the theme's)
-                                           and size (GUI_SIZE_STEP(n)); GUI_FONT_THEME, GUI_SIZE_STEP(0): the theme's
-                                           font again. -1: a face or size it can't have (pixels: not yet) */
+int gui_style_font(struct gui_style *s, int face, int size);   /* (new function) face (GUI_FONT_THEME: the theme's;
+                                           GUI_FAMILY_ | GUI_FS_) and size (GUI_SIZE_STEP(n), or pixels);
+                                           GUI_FONT_THEME, GUI_SIZE_STEP(0): the theme's font again. -1: a face or
+                                           size it can't have */
 void gui_set_style(struct gui_widget *w, struct gui_style *s); /* (new function) w drawn with s (counted while w
                                            has it); NULL: none */
 struct gui_style *gui_own_style(struct gui_widget *w);         /* (new function) a style of w's alone, made at the
@@ -402,6 +420,50 @@ int gui_style_picture(struct gui_style *s, const unsigned *px, int w, int h, int
    nothing of the theme's: a task may call it. */
 unsigned *gui_picture_fit(const unsigned *px, int pw, int ph, int layout, int w, int h, unsigned back);   /* (new
                                            function) */
+/* (parity plan S4) A style's bevel: the theme's own field (GLOS_BEVEL_FLAT, _RAISED, _SOFT, _DEEP: how buttons,
+   spin boxes, sliders' knobs and combo boxes' buttons are edged), inherited by the widgets inside as the font is (a
+   panel's buttons all flat); GUI_BEVEL_THEME the theme's again. 0, or -1 for a bevel it can't have. */
+#define GUI_BEVEL_THEME (-1)
+int gui_style_bevel(struct gui_style *s, int bevel);    /* (new function) */
+/* (parity plan S4) A button's look, shape and picture: its own (not inherited), as WinForms' FlatStyle, Region and
+   Image. The look:
+     - GUI_BTN_THEME the theme's bevel, as without a style;
+     - GUI_BTN_FLAT a line round its face, no bevel;
+     - GUI_BTN_POPUP flat until the pointer is over it (or it is held down), then the theme's;
+     - GUI_BTN_TOGGLE the theme's, held in while it is checked: a click, Space or Enter turns it over before it says
+       GUI_ON_CLICK (gui_checked says which way it is now); gui_set_checked sets it, saying nothing;
+     - GUI_BTN_PICTURE its picture (and its text, placed so) alone: no face, no edge.
+   The shape: GUI_SHAPE_RECT; GUI_SHAPE_ROUNDED its corners rounded; GUI_SHAPE_ROUND an ellipse in its rectangle (a
+   circle when it is square: a round button is measured larger, its text inside the ellipse); GUI_SHAPE_PICTURE its
+   picture's own pixels, drawn as GUI_BTN_PICTURE. The mouse hits the shape alone: a press outside it (a round
+   button's corner) is what is beneath's (its parent's), and a press held and moved out of it lets it go. A shape
+   other than the rectangle is its edge: a style's border isn't drawn round it (padding still is). Any widget given a
+   shape is hit-tested by it (a canvas drawing something round); a button draws it.
+   The picture's place (gui_style_button_pictures): GUI_PLACE_BESIDE before its text, GUI_PLACE_ABOVE over it,
+   GUI_PLACE_ALONE its text not shown (still its name, its letter's key and what a screen reader says).
+   A style with none of these (the theme's look, the rectangle, no picture) leaves a button as it is drawn without
+   one. 0, or -1 for a look, shape or place it can't have. */
+#define GUI_BTN_THEME     0
+#define GUI_BTN_FLAT      1
+#define GUI_BTN_POPUP     2
+#define GUI_BTN_TOGGLE    3
+#define GUI_BTN_PICTURE   4
+#define GUI_SHAPE_RECT    0
+#define GUI_SHAPE_ROUNDED 1
+#define GUI_SHAPE_ROUND   2
+#define GUI_SHAPE_PICTURE 3
+#define GUI_PLACE_BESIDE  0
+#define GUI_PLACE_ABOVE   1
+#define GUI_PLACE_ALONE   2
+int gui_style_button(struct gui_style *s, int look, int shape, int place);     /* (new function) */
+/* (parity plan S4) A button's pictures, each w by h pixels (00RRGGBBh, the app's: kept, not copied; a pixel whose top
+   bit is set, as GFX_NONE's, is clear: not drawn, and not hit by GUI_SHAPE_PICTURE): normal (NULL: none, the others
+   with it), hot (the pointer over it), pressed (held down, or a toggle checked) and off (disabled). Each of the last
+   three NULL is made from normal: hot as normal, pressed moved a pixel right and down (as its text is), off its shape
+   in the theme's dim colour (gui_draw_icon_dim's way). Pictures are kept under a contrast theme (they are what the
+   button says, not its ground). 0, or -1 for a size it can't have (1 to 16384). */
+int gui_style_button_pictures(struct gui_style *s, const unsigned *normal, const unsigned *hot, const unsigned *pressed,
+                              const unsigned *off, int w, int h);       /* (new function) */
 
 /* ---- containers */
 struct gui_widget *gui_vbox(struct gui_widget *parent, int gap, int pad);
@@ -471,6 +533,64 @@ void gui_tabs_style(struct gui_widget *tabs, int style);       /* titles that do
                                            (GUI_TABS_SCROLL), or a list down the left (GUI_TABS_LIST); each laid out
                                            for the width the tabs have, so a wider window takes fewer rows */
 
+/* ---- MDI (docs/v1/toolkit-parity-plan.md 5, step M2; WinForms' IsMdiContainer, MdiChildren and LayoutMdi): several
+   documents in one window. The area (gui_mdi) is a widget in the parent's layout; its children are windows of the
+   toolkit's own (GUI_W_CHILD, no GLOS window), each with its widgets, focus and back buffer as any window, framed by
+   the window manager's own frame code (kernel/wm/frame.c: the same pixels as a window's in every theme, without the
+   effects' corners and shadows) and drawn into the parent's pixels, clipped to the area. The toolkit moves and sizes
+   them inside the area (live; a title bar stays inside), keeps their order and which is active, and gives the active
+   one the keyboard while the area has it. A key the child's widgets don't take is the parent's (its menu bar and
+   commands, Alt and a letter, F1). Keys: Ctrl+F6 and Ctrl+Tab the next child, with Shift the one before (tabs inside
+   a child take Ctrl+Tab only while the keyboard is in them); Ctrl+F4 closes the active child (after a page of tabs
+   has had it); Alt+minus opens the active child's menu; Alt+F4 is the parent's. Maximised: the active child fills the
+   area with no frame, its title joined to the parent's ("Paint - [house.bmp]"), its icon at the left end of the
+   parent's menu bar (its menu: Restore, Minimise, Maximise, Close, Next) and its boxes at the right end; switching
+   children keeps them maximised (with no menu bar its title bar stays). Minimised: its title bar alone, along the
+   area's foot. The area's `on`: GUI_ON_SELECT when another child is active, GUI_ON_CLOSE when the last has gone. A
+   child's on_close: its close box, Ctrl+F4, its menu's Close (NULL: it closes). One area a window; none in a child. */
+#define GUI_MDI_CASCADE     0           /* each a title bar below and right of the one before, the active one last */
+#define GUI_MDI_TILE_ACROSS 1           /* side by side (WinForms' TileVertical, the Window menu's Tile Vertically);
+                                           past three, in rows */
+#define GUI_MDI_TILE_DOWN   2           /* one under another (TileHorizontal, Tile Horizontally); past three, in
+                                           columns */
+#define GUI_MDI_ICONS       3           /* the minimised ones packed along the area's foot, left to right */
+#define GUI_MDI_DOC_TITLE   1           /* (gui_mdi_style; parity plan M3) the parent's title with a child maximised is
+                                           the child's first, as GLOS's apps title a document ("house.bmp - Paint");
+                                           without it, Windows' order ("Paint - [house.bmp]") */
+struct gui_widget *gui_mdi(struct gui_widget *parent); /* (new function) the area (grow it: gui_grow); NULL in a child,
+                                           or in a window that has one */
+struct gui_window *gui_mdi_child(struct gui_widget *area, const char *title, int w, int h);     /* (new function) a
+                                           child with a client area w by h (0: what its widgets want), hidden until
+                                           gui_show, then placed below and right of the one made before it and made
+                                           the active one (maximised while the others are); NULL: not an area */
+struct gui_window *gui_mdi_active(struct gui_widget *area);    /* (new function) the active child, or NULL */
+void gui_mdi_activate(struct gui_window *child);       /* (new function) it in front, active, the keyboard its (a
+                                           minimised one stays so; GUI_ON_SELECT if it changed) */
+void gui_mdi_arrange(struct gui_widget *area, int how);        /* (new function) GUI_MDI_: the shown children (not
+                                           the minimised, but for GUI_MDI_ICONS), in the order they were made; a
+                                           maximised one restored first */
+int gui_mdi_state(struct gui_window *child, int state);        /* (new function) GLOS_WS_NORMAL, _MIN or _MAX: 0, or
+                                           -1 (not a child, another state) */
+int gui_mdi_get_state(struct gui_window *child);       /* (new function) GLOS_WS_NORMAL, _MIN or _MAX (-1: not a
+                                           child) */
+void gui_mdi_menu(struct gui_widget *area, struct gui_menu *menu);     /* (new function) menu (the app's Window
+                                           menu, empty) filled and kept by the toolkit: Cascade, Tile Horizontally,
+                                           Tile Vertically, Arrange Icons, then the children by title, 1 to 9 (the
+                                           active one ticked), More Windows... past nine (a list to choose from) */
+int gui_mdi_count(struct gui_widget *area);    /* (new function) its children, in the order they were made ... */
+struct gui_window *gui_mdi_at(struct gui_widget *area, int i); /* (new function) ... and one of them (NULL: none) */
+int gui_mdi_close_all(struct gui_widget *area);        /* (new function) each child asked in turn (its on_close: its
+                                           "save changes?"; with none it closes), the front one first: 0 when all have
+                                           gone, -1 at the first that stayed (the rest not asked) */
+int gui_mdi_save(struct gui_widget *area, char *buf, int room);        /* (new function) the children's places,
+                                           sizes, states and order, which is active, as one line for the app's
+                                           settings: its length, or -1 if room is short */
+int gui_mdi_load(struct gui_widget *area, const char *text);   /* (new function) and back, child by child in the
+                                           order they were made (one the line doesn't name stays as it is): 0, or -1
+                                           (not such a line) */
+void gui_mdi_style(struct gui_widget *area, int style);        /* (new function; parity plan M3) GUI_MDI_ flags (0:
+                                           none, as made) */
+
 /* ---- simple widgets */
 struct gui_widget *gui_label(struct gui_widget *parent, const char *text);
 void gui_label_style(struct gui_widget *w, const struct gfx_font *font, unsigned rgb, int align);   /* -1 left, 0
@@ -480,7 +600,8 @@ void gui_label_box(struct gui_widget *w, int on);      /* drawn in a white box, 
 struct gui_widget *gui_button(struct gui_widget *parent, const char *text, void (*on)(struct gui_widget *, int), int id);
 struct gui_widget *gui_check(struct gui_widget *parent, const char *text, int on);
 struct gui_widget *gui_radio(struct gui_widget *parent, const char *text, struct gui_widget *first_of_group);
-int gui_checked(struct gui_widget *w);
+int gui_checked(struct gui_widget *w);         /* a check box's or radio button's; (parity plan S4) a button's, a
+                                           toggle's (GUI_BTN_TOGGLE) */
 void gui_set_checked(struct gui_widget *w, int on);
 struct gui_widget *gui_progress(struct gui_widget *parent, int max);
 void gui_progress_set(struct gui_widget *w, int value, int max);
@@ -589,7 +710,8 @@ void gui_field_allow(struct gui_widget *w, const char *chars); /* (new function)
    window's status bar while it has the keyboard (the bar's text put back after, unless the app wrote it since). A
    field with a template is also wrong while it is partly filled. A check is given the widget's value as text: a
    field's or a combo box's (with a template, what is shown, or "" while every place is empty), a spin box's or a
-   slider's number, a choice's item, a date field's yyyymmdd, a time field's hhmmss; another widget's text. */
+   slider's number, a choice's item, a date field's yyyymmdd, a time field's hhmmss, an editor's lines (V4); another
+   widget's text. */
 typedef int (*gui_check_fn)(struct gui_widget *w, const char *text, char *why, int room, void *ctx);
                                         /* 0 right; -1 wrong, the reason (a line) in why, room bytes */
 void gui_set_check(struct gui_widget *w, gui_check_fn fn, void *ctx);  /* (new function) w's check, its ctx given
@@ -607,7 +729,8 @@ int gui_errors(struct gui_window *win);         /* (new function) how many marks
 int gui_check_setting(struct gui_widget *w, const char *section, const char *key);     /* (new function) w's check:
                                            as SET checks [section] key (GLOS.CFG's schema as the toolkit has it,
                                            which is the running GLOS's). 0; -1 for no such setting, w's check left
-                                           as it was. A setting of lines is checked as one line */
+                                           as it was. A setting of lines (an editor's) is checked line by line,
+                                           CRs and empty lines left out as SET is given them */
 int gui_check_host(struct gui_widget *w, const char *text, char *why, int room, void *ctx);     /* a host's name:
                                            letters, digits and hyphens (GLOS.CFG's host class) */
 int gui_check_hostport(struct gui_widget *w, const char *text, char *why, int room, void *ctx); /* a name or an
@@ -615,6 +738,9 @@ int gui_check_hostport(struct gui_widget *w, const char *text, char *why, int ro
 int gui_check_ipv4(struct gui_widget *w, const char *text, char *why, int room, void *ctx);     /* an IPv4 address,
                                            a.b.c.d (ipaddr) */
 int gui_check_port(struct gui_widget *w, const char *text, char *why, int room, void *ctx);     /* 1 to 65535 */
+int gui_check_server(struct gui_widget *w, const char *text, char *why, int room, void *ctx);   /* (V4) a server
+                                           to connect to: a computer's name (parts of letters, digits and hyphens
+                                           between dots: irc.libera.chat) or its IPv4 address; no port, no user */
 int gui_check_dosname(struct gui_widget *w, const char *text, char *why, int room, void *ctx);  /* a DOS name:
                                            NOTES.TXT */
 int gui_check_path(struct gui_widget *w, const char *text, char *why, int room, void *ctx);     /* a DOS path:
@@ -736,6 +862,11 @@ int gui_vlist_follow_end(struct gui_widget *w);        /* (2026-12-15) rows came
                                            filled: if End (or Ctrl+End) made the last row the current one and no
                                            key, press or wheel's turn has come to the list since, the last row is
                                            the current one again, chosen alone (GUI_ON_SELECT if it moved): 1 if so */
+int gui_vlist_is_chosen(struct gui_widget *w, unsigned long id);       /* (new function; parity plan G4) the row
+                                           with that id is chosen */
+void gui_vlist_sort_show(struct gui_widget *w, int col, int down);     /* (new function; G4) the header shows the
+                                           rows sorted by the model's column col (-1: by none), downward or not: an app
+                                           that sorts its rows itself says so from the start (Files: by name) */
 
 /* ---- the virtual tree (toolkit 2; docs/v1/toolkit-2.md 2): a tree that keeps no texts. The app's model says a
    node's children's ids when the node is opened, and a node's text, icon and badge when it is drawn. */
@@ -783,7 +914,14 @@ void gui_vtree_changed(struct gui_widget *w, unsigned long id);        /* a node
    added (Esc after it leaves that row, empty: the app's). With GUI_GRID_DELETE, Del asks the model's del for the rows
    chosen (or the current one). Ctrl+C copies the rows chosen (or the current one) as text: a line each, in their
    order, the cells of the columns shown as they are shown (a check's Yes or No), a tab between.
-   A list with icon views too (Files') gets the grid in its details: gui_vlist_grid. */
+   A list with icon views too (Files') gets the grid in its details: gui_vlist_grid.
+   (Step G4) A grid without GUI_GRID_CELLS edits as a list's names are edited (Explorer's, a ListView's labels): F2,
+   gui_grid_edit and (with GUI_GRID_SLOW) a slow second press on the row chosen alone begin it with the text chosen
+   whole, so that what is typed replaces it; Enter commits it and stays on the row; Tab commits it and goes on to the
+   row's next editable cell (Shift+Tab back): an editor there, or a check's cell framed while Space turns it, until
+   Tab goes past the last or Esc. In the icon views of a list made a grid by gui_vlist_grid, column 0 is the name under
+   or beside each icon, edited there. gui_grid_show shows and hides a column after the grid is made; a drag over the
+   detail view shows where its drop would go, as a list's. */
 #define GUI_CELL_TEXT   0               /* a column's kind */
 #define GUI_CELL_NUMBER 1
 #define GUI_CELL_CHECK  2
@@ -812,6 +950,8 @@ struct gui_column {
 };
 #define GUI_CELL_LOCKED 0x01            /* (a cell's flags) not to be edited, in an editable column */
 #define GUI_CELL_ERROR  0x02            /* it shows the mark of a value that is wrong, why its reason */
+#define GUI_CELL_EMPTY  0x04            /* (G4) nothing shown, whatever its kind (a folder's size, a check where there
+                                           is no value), and not to be edited */
 /* (filled by the app's callback: the toolkit clears it first, so new fields come at its end) A cell's content. */
 struct gui_cell {
     const char *text;                   /* a text's (the model's to keep until it is next asked); with a template,
@@ -857,7 +997,12 @@ int gui_vlist_grid(struct gui_widget *w, const struct gui_column *cols, int n, c
 #define GUI_GRID_LINES  0x02            /* lines between the cells */
 #define GUI_GRID_ADD    0x04            /* (a gui_grid's) a new row at the end: the model's add */
 #define GUI_GRID_DELETE 0x08            /* Del deletes the rows chosen: the model's del */
+#define GUI_GRID_SLOW   0x10            /* (G4) a slow second press on the row chosen alone (not a double click: begun
+                                           after the double click's time) edits the cell pressed, Explorer's rename */
 void gui_grid_flags(struct gui_widget *w, unsigned flags);     /* (new function) GUI_GRID_ */
+void gui_grid_show(struct gui_widget *w, int col, int on);     /* (new function; G4) the model's column col shown or
+                                           hidden (GUI_COL_HIDDEN) now: an edit in it committed first, the current
+                                           column moved off it */
 void gui_grid_frozen(struct gui_widget *w, int n);     /* (new function) the first n columns shown kept at the left
                                            while the rest scroll across */
 int gui_grid_cell(struct gui_widget *w, int *row, int *col);   /* (new function) the current cell: its row's place
@@ -926,12 +1071,19 @@ int gui_bind_format(struct gui_binder *b, struct gui_widget *w, int fmt, int dec
 void gui_bind_changed(struct gui_binder *b, const void *value); /* (new function) the app changed that value in
                                            code (the pointer it was bound with): every widget bound to it shows it
                                            again, a change of the user's not yet written given up */
-int gui_bind_apply(struct gui_binder *b);       /* (new function) every changed value checked, then written: 0; -1
-                                           with nothing written, each wrong widget marked and the first revealed
-                                           (gui_reveal); or -1 when a value's set refused it (its widget marked) */
+int gui_bind_apply(struct gui_binder *b);       /* (new function) every changed value checked, then written, in the
+                                           order the values were first bound (B4: one bound last is written last, the
+                                           Control Panel's screen mode): 0; -1 with nothing written, each wrong widget
+                                           marked and the first revealed (gui_reveal); or -1 when a value's set
+                                           refused it (its widget marked, the others written) */
 void gui_bind_revert(struct gui_binder *b);     /* (new function) what the user changed given up: each widget shows
                                            its value again, its mark gone */
 int gui_bind_dirty(struct gui_binder *b);       /* (new function) 1: something the user changed isn't written yet */
+void gui_bind_touch(struct gui_binder *b);      /* (new function; B4) the user changed something the app keeps for
+                                           b's window in no bound widget (a list edited through dialogs, a record
+                                           removed): b dirty, its Apply button (gui_bind_enable) enabled, until a
+                                           gui_bind_apply that writes everything, or gui_bind_revert. The app writes
+                                           its own after gui_bind_apply, and touches again what it couldn't */
 void gui_bind_refresh(struct gui_binder *b);    /* (new function) every value read again: the widgets the user hasn't
                                            changed show it */
 void gui_bind_enable(struct gui_binder *b, struct gui_widget *w);       /* (new function) w (an Apply button)
@@ -942,7 +1094,8 @@ void gui_bind_enable(struct gui_binder *b, struct gui_widget *w);       /* (new 
    other words kept while the box isn't changed). Read by glos_setting_get, checked by cfg_check (as SET checks it: its
    reason the mark), written by glos_setting_set (a refusal of GLOS's, its why, the mark too). Its tooltip, if it has
    none, says what the setting does and when a change takes effect. The binder watches the setting's section
-   (glos_setting_watch: GLOS_EV_SETTING, which the app's gui_on_event still gets): a change made elsewhere (glos config
+   (glos_setting_watch: GLOS_EV_SETTING, which the app's gui_on_event still gets; past GLOS_WATCH_MAX sections, B4,
+   every section, as GLOS allows): a change made elsewhere (glos config
    set, another app) shows at once in a widget the user hasn't changed; one the user has changed keeps the user's, and
    the window's status bar says the setting changed meanwhile. 0, or -1 (no such setting, a widget that can't show
    it). */
@@ -1021,12 +1174,21 @@ void gui_tree_expand(struct gui_widget *w, struct gui_node *n, int open);      /
 void gui_tree_clear(struct gui_widget *w, struct gui_node *n);  /* n's children (NULL: everything) */
 struct gui_node *gui_tree_get(struct gui_widget *w);
 void gui_tree_set(struct gui_widget *w, struct gui_node *n);
-struct gui_node *gui_tree_opening(struct gui_widget *w);        /* in GUI_ON_CHANGE: the node opening */
+struct gui_node *gui_tree_opening(struct gui_widget *w);        /* in GUI_ON_CHANGE: the node opening (or asked
+                                           again: gui_tree_refresh; NULL: the top's) */
 void *gui_node_user(struct gui_node *n);
 const char *gui_node_text(struct gui_node *n);
 struct gui_node *gui_node_parent(struct gui_node *n);
 struct gui_node *gui_tree_child(struct gui_widget *w, struct gui_node *n, const char *text);     /* n's child by its
                                            text (n NULL: the top's), or NULL */
+void gui_tree_refresh(struct gui_widget *w, struct gui_node *n);       /* (new function) n's children (NULL: the
+                                           top's) asked for again as when it opens (its `on` told GUI_ON_CHANGE,
+                                           gui_tree_opening n), if they have been (it opened, or was given some; else
+                                           nothing: asked for when it opens). While it is told, the old ones are still
+                                           there to gui_tree_child (one's user may be taken over). A new one with an
+                                           old one's text is that node still (its icon and user the new one's): open
+                                           or shut as it was, with what was under it. The others go, with all under
+                                           them; the chosen node with them: the nearest above it left is chosen */
 
 /* ---- tiles (2026-12-11; sdk/gui/tiles.c; the Start menu's): an app's things as tiles in groups, each group under
    its name; a small tile is a cell (its big icon: its name the tooltip), a medium one two cells by two (its big icon
@@ -1156,6 +1318,9 @@ void gui_undo_watch(struct gui_undo *u, void (*fn)(struct gui_undo *u, void *ctx
                                            every change to the history (a "changed" mark, the screen redrawn) */
 struct gui_widget *gui_undo_list(struct gui_widget *parent, struct gui_undo *u);       /* the history list: a row
                                            a step, the undone ones marked; choosing a row undoes or redoes to it */
+void gui_undo_list_set(struct gui_widget *list, struct gui_undo *u);   /* (new function; parity plan M3) the history
+                                           list shows another history (an MDI app's active document's); NULL: none.
+                                           A history a list shows is freed only once the list shows another */
 
 /* Drag and drop (toolkit 2; on API 2.0's DND and CLIP). A source: offer fills t (a writing clipboard
    transaction: gui_clip_put_text, _image, _files, gui_clip_put) with what is chosen in w and returns 0 (-1: no
@@ -1226,6 +1391,36 @@ int gui_file_dialog_ex(struct gui_window *owner, const char *title, int save, ch
 enum { GUI_FONT_SANS, GUI_FONT_BOLD, GUI_FONT_MONO };
 struct gui_fontspec { int face, size; };
 const struct gfx_font *gui_font_get(int face, int size);
+/* (Parity plan R1, docs/v1/toolkit-parity-plan.md 1) Scaled fonts: the twelve TrueType faces GLOS installs
+   (PDFFONTS.DAT beside the program, the PDF Viewer's stand-ins: Sans, Serif and Mono, each regular, bold, italic and
+   bold italic; made from the Liberation fonts, SIL OFL 1.1) at px pixels to the em, GUI_FONT_PX_MIN to _MAX:
+     - a struct gfx_font like any other (gfx_text, gfx_text_width, gui_label_style, gui_editor_font ...), the same
+       pointer for the same face and size for the program's life;
+     - its glyphs rasterised by the toolkit as they are first drawn (unhinted: the PDF Viewer's coverage, the pixels
+       at least half covered in 1 bit), with [display] font_smoothing on smoothed at 16 and 32 bits, and kept in a
+       cache of gui_font_budget's bytes (the least recently used dropped, made again when drawn);
+     - its height the face's ascender and descender, rounded up; its advances whole pixels;
+     - some 250 characters (ASCII, Latin-1, Windows' extras, a few signs): any other is drawn as the face's box.
+   NULL for a family, style or size it can't have, without PDFFONTS.DAT, or without memory: the caller falls back to
+   gui_font_get. The window's thread's, as gui_font. The bitmap faces stay the UI's own fonts; scaled ones are for
+   styles (gui_style_font with a size in pixels) and documents. */
+#define GUI_FAMILY_SANS   0x10
+#define GUI_FAMILY_SERIF  0x20
+#define GUI_FAMILY_MONO   0x30
+#define GUI_FS_BOLD       0x100
+#define GUI_FS_ITALIC     0x200
+#define GUI_FONT_PX_MIN   4
+#define GUI_FONT_PX_MAX   180                   /* (an advance is a byte: the faces' widest glyph is 1.39 ems) */
+const struct gfx_font *gui_font_scaled(int family, unsigned style, int px);    /* (new function) style: GUI_FS_
+                                           bits, or 0 */
+/* The scaled fonts' glyph cache, in bytes, 64 KB to 16 MB (256 KB unless said): given before the first scaled font is
+   made, its size; after, no more than that (one block, made with the first font: fonts point into it), and less
+   drops every glyph. 0 asks. The budget in force, or -1: refused. */
+int gui_font_budget(int bytes);         /* (new function) */
+/* A face's TrueType bytes (family and style as gui_font_scaled's: include/glos/ttf.h reads them), read from
+   PDFFONTS.DAT when first asked for and kept for the program's life, *len their count (len may be NULL); NULL when
+   it isn't there. Any thread (under the C library's lock): the PDF Viewer's stand-ins are these. */
+const unsigned char *gui_font_face(int family, unsigned style, unsigned long *len);    /* (new function) */
 int gui_font_dialog(struct gui_window *owner, const char *title, struct gui_fontspec *f);     /* the faces, the
                                            sizes there are, and a line shown in the one chosen. f in and out. 1:
                                            chosen */
@@ -1475,6 +1670,154 @@ struct gui_rdoc *gui_markdown(const char *text, int len,
 struct gui_widget *gui_chatview(struct gui_widget *parent, int limit);
 void gui_chat_line(struct gui_widget *w, const char *who, unsigned rgb, const char *text);
 void gui_chat_markdown(struct gui_widget *w, const char *md);
+/* ---- (The parity plan's item 1, step R2; docs/v1/toolkit-2.md, "Rich text documents"; docs/v1/grt.md) An editable
+   rich-text document, Write's and the rich-text editor's (R3 lays it out, R4 edits it; this is the document alone):
+     - UTF-8 text in paragraphs: each ends with '\n', the last with the document's end. Offsets are bytes, from 0, on
+       characters' boundaries (one inside a character, or a text that isn't UTF-8 or holds a NUL, is refused);
+     - character formats in runs: each byte has one, and so has the document's end (what is typed into an empty
+       last paragraph). A paragraph's '\n' has one too: what is typed into the paragraph while it is empty;
+     - paragraph formats, one a paragraph;
+     - pictures: each U+FFFC with a picture of its own (its file's bytes, its size, its pixels if given);
+     - every change a step of the document's undo (gui_rtext_undo: the toolkit's history), typing a word one step.
+   Text typed at an offset takes the format of the character before it, or at a paragraph's start the one after it
+   (an empty paragraph's: its '\n''s), a picture's left out. Deleting across paragraphs joins them in the first one's
+   format, or in the last one's when the first went whole. The window's thread's, as the widgets are. */
+struct gui_rtext;                       /* (opaque) */
+/* (The app's: frozen, its size first) A character format. Given: only what `set` names is applied (the other fields
+   are not read); read: every field, `set` naming them all. A smaller size is refused (-1). */
+struct gui_rformat {
+    unsigned size;                      /* sizeof (struct gui_rformat) */
+    unsigned set;                       /* GUI_RF_: the fields given */
+    int family;                         /* GUI_FAMILY_SANS, _SERIF or _MONO (gui_font_scaled's) */
+    int px;                             /* the size: pixels to the em, GUI_FONT_PX_MIN to _MAX */
+    unsigned flags;                     /* GUI_RF_BOLD ... _LOWERED: the ones `set` names, on or off */
+    unsigned rgb;                       /* the text's colour: GUI_STYLE_ROLE(r) (the theme's, as it changes) or
+                                           00RRGGBBh */
+    unsigned back;                      /* its highlight: GFX_NONE (none), GUI_STYLE_ROLE(r) or 00RRGGBBh */
+    const char *link;                   /* (reserved for step R7: where a link goes) NULL */
+};
+#define GUI_RF_FAMILY    0x01           /* (set and mixed bits: the fields) */
+#define GUI_RF_SIZE      0x02
+#define GUI_RF_RGB       0x04
+#define GUI_RF_BACK      0x08
+#define GUI_RF_LINK      0x10           /* (R7; refused until then) */
+#define GUI_RF_BOLD      GUI_FS_BOLD    /* (set, mixed and flags bits: each flag; bold and italic are gui_font_scaled's
+                                           style bits) */
+#define GUI_RF_ITALIC    GUI_FS_ITALIC
+#define GUI_RF_UNDERLINE 0x400
+#define GUI_RF_STRIKE    0x800
+#define GUI_RF_RAISED    0x1000         /* above the line, smaller (superscript) ... */
+#define GUI_RF_LOWERED   0x2000         /* ... and below it (subscript): one turned on turns the other off */
+/* (The app's: frozen, its size first) A paragraph format, as gui_rformat: `set` (GUI_RP_) names what is given. */
+#define GUI_RTABS 32
+struct gui_rpara {
+    unsigned size;                      /* sizeof (struct gui_rpara) */
+    unsigned set;                       /* GUI_RP_: the fields given */
+    int kind;                           /* GUI_RB_PARA, _HEAD1, _HEAD2, _HEAD3, _QUOTE or _CODE (gui_rdoc's) */
+    int list;                           /* GUI_RL_ */
+    int depth;                          /* a list's (or a quote's) level, 0 to 8 */
+    int start;                          /* a numbered list's first number, 1 to 32767; 0: on from the list before */
+    int align;                          /* GUI_RA_ */
+    int left, right;                    /* indents, pixels from the edges, 0 to GUI_RLEN_MAX ... */
+    int first;                          /* ... and the first line's from the left one, -GUI_RLEN_MAX to GUI_RLEN_MAX
+                                           (held to -left: never left of the edge) */
+    int before, after;                  /* space above and below it, pixels, 0 to GUI_RLEN_MAX */
+    int line;                           /* line spacing, per cent of a single line's (100, 150, 200), 50 to 500 */
+    int ntabs;                          /* its tab stops, 0 to GUI_RTABS ... */
+    int tabs[GUI_RTABS];                /* ... pixels from the left edge, rising, 1 to GUI_RLEN_MAX */
+};
+#define GUI_RP_KIND   0x001
+#define GUI_RP_LIST   0x002
+#define GUI_RP_DEPTH  0x004
+#define GUI_RP_START  0x008
+#define GUI_RP_ALIGN  0x010
+#define GUI_RP_LEFT   0x020
+#define GUI_RP_RIGHT  0x040
+#define GUI_RP_FIRST  0x080
+#define GUI_RP_BEFORE 0x100
+#define GUI_RP_AFTER  0x200
+#define GUI_RP_LINE   0x400
+#define GUI_RP_TABS   0x800             /* (ntabs and tabs) */
+enum { GUI_RL_NONE, GUI_RL_BULLET, GUI_RL_DECIMAL, GUI_RL_ALPHA, GUI_RL_UALPHA, GUI_RL_ROMAN, GUI_RL_UROMAN };
+                                        /* (a list's marks: none, a bullet, 1. a. A. i. I.) */
+enum { GUI_RA_LEFT, GUI_RA_CENTRE, GUI_RA_RIGHT, GUI_RA_JUSTIFY };
+#define GUI_RLEN_MAX 4000
+/* (The app's: frozen, its size first) A picture: given, copied; read, the document's own (good until it next
+   changes). */
+struct gui_rpic {
+    unsigned size;                      /* sizeof (struct gui_rpic) */
+    const char *type;                   /* what its bytes are: "png", "jpeg" ... (1 to 15 small letters and digits) */
+    const void *data;                   /* its file's bytes, as GRT keeps them (the document never decodes them) */
+    unsigned long len;
+    int w, h;                           /* its pixels, 1 to 16384 each */
+    int show_w, show_h;                 /* its size in the document, pixels (given 0: w and h), 1 to 16384 */
+    const unsigned *px;                 /* its pixels (w * h, 00RRGGBBh), or NULL: not decoded */
+};
+struct gui_rtext *gui_rtext_new(void);  /* (new function) empty: one paragraph, typed in Sans at 13 pixels in a
+                                           field's text colour (GUI_STYLE_ROLE(GLOS_ROLE_FIELD_TEXT)). NULL: no memory */
+void gui_rtext_free(struct gui_rtext *d);      /* (new function) with its undo (a history list shows another first) */
+long gui_rtext_length(struct gui_rtext *d);    /* (new function) bytes */
+long gui_rtext_read(struct gui_rtext *d, long at, char *out, long n);  /* (new function) the bytes copied */
+char *gui_rtext_text(struct gui_rtext *d, long from, long to);         /* (new function) malloc'd, NUL ended */
+long gui_rtext_paras(struct gui_rtext *d);     /* (new function) paragraphs: its '\n's and 1 */
+long gui_rtext_para_start(struct gui_rtext *d, long para);     /* (new function) where it starts (from 0; past the
+                                           last: the length) */
+long gui_rtext_para_of(struct gui_rtext *d, long at);  /* (new function) the paragraph `at` is in */
+/* Changes: 0, or -1 (refused: a range or a value it can't have, no memory; the document as it was). */
+int gui_rtext_insert(struct gui_rtext *d, long at, const char *text, long n, const struct gui_rformat *f);
+                                        /* (new function) n -1: to its NUL. In the format typed there, f (NULL: none)
+                                           applied over it (R4's format for what is typed next) */
+int gui_rtext_delete(struct gui_rtext *d, long from, long to); /* (new function) */
+int gui_rtext_picture(struct gui_rtext *d, long at, const struct gui_rpic *p); /* (new function) U+FFFC at `at`,
+                                           with p (copied), in the format typed there */
+int gui_rtext_get_picture(struct gui_rtext *d, long at, struct gui_rpic *out); /* (new function) the picture of
+                                           the U+FFFC at `at`: 1; 0 none there */
+int gui_rtext_picture_size(struct gui_rtext *d, long at, int show_w, int show_h);      /* (new function) shown so */
+int gui_rtext_format(struct gui_rtext *d, long from, long to, const struct gui_rformat *f);   /* (new function)
+                                           f's fields over [from, to), and the document's end's when `to` is it (so
+                                           an empty document's is what is typed into it) */
+int gui_rtext_get_format(struct gui_rtext *d, long from, long to, struct gui_rformat *out, unsigned *mixed);
+                                        /* (new function) a toolbar's: from == to, what is typed there; else the first
+                                           character's, `mixed` (or NULL) the GUI_RF_ bits of what differs in the
+                                           range (its '\n's not counted, but in a range of nothing else). 0, -1 */
+int gui_rtext_para(struct gui_rtext *d, long from, long to, const struct gui_rpara *p);       /* (new function)
+                                           p's fields over the paragraphs [from, to) touches (from == to: the one
+                                           `from` is in; `to` at a paragraph's start: not that one) */
+int gui_rtext_get_para(struct gui_rtext *d, long from, long to, struct gui_rpara *out, unsigned *mixed);
+                                        /* (new function) the first of them, and GUI_RP_ of what differs */
+long gui_rtext_run(struct gui_rtext *d, long at, long *end, struct gui_rformat *out);         /* (new function)
+                                           R3's layout: the run of one format `at` is in: its start, *end past its
+                                           last byte (out: its format; NULL: not wanted). At the length: the end's,
+                                           start and end the length. -1 past it */
+struct gui_rtext *gui_rtext_copy(struct gui_rtext *d, long from, long to);    /* (new function) a document of
+                                           [from, to): its formats, its paragraphs' and pictures (the clipboard's) */
+int gui_rtext_paste(struct gui_rtext *d, long at, struct gui_rtext *src);     /* (new function) src's text with
+                                           its formats at `at`: its paragraphs keep theirs (its first one only at a
+                                           paragraph's start; its last joins the one it lands in) */
+/* Undo: the document's history (the toolkit's: gui_undo, gui_undo_commands, gui_undo_list), 1 MB of steps. Typing
+   (one character inserted, '\n' too) is one step while it is a burst (gui_undo's second between keys) and goes on
+   where it stopped, until a word begins after a space; Backspace and Delete alike. Between gui_rtext_begin and
+   _end every change is one step, `name` (nested: the outer one's). */
+struct gui_undo *gui_rtext_undo(struct gui_rtext *d);  /* (new function) */
+void gui_rtext_begin(struct gui_rtext *d, const char *name);   /* (new function) */
+void gui_rtext_end(struct gui_rtext *d);       /* (new function) */
+unsigned gui_rtext_changes(struct gui_rtext *d);       /* (new function) counted up at every change (undone and
+                                           redone too, and a load) */
+unsigned gui_rtext_state(struct gui_rtext *d); /* (new function) the text and formats as a number: undo and redo
+                                           bring a state's back (saved == now: not modified) */
+void gui_rtext_watch(struct gui_rtext *d, void (*fn)(void *ctx, long para, long gone, long made), void *ctx);
+                                        /* (new function) after each change: paragraphs [para, para + gone) were
+                                           made [para, para + made) (R3's layout, again for those) */
+/* Files: GUI_RT_GRT, GLOS rich text (docs/v1/grt.md: everything the document holds, back the same); GUI_RT_TEXT,
+   UTF-8 text (in: CR LF and CR are '\n', what isn't UTF-8 or is NUL U+FFFD; out: '\n'). Load: the document
+   replaced, its undo cleared; 0, or -1 with err (room bytes; NULL: not wanted) saying why (the document as it was).
+   Save: malloc'd, *n its bytes (NULL: no memory) */
+#define GUI_RT_GRT  1
+#define GUI_RT_TEXT 2
+#define GUI_RT_RTF  3                   /* (step R5) */
+int gui_rtext_load(struct gui_rtext *d, const char *bytes, long n, int format, char *err, int room);  /* (new
+                                           function) */
+char *gui_rtext_save(struct gui_rtext *d, int format, long *n);        /* (new function) */
 /* (toolkit 2) A code editor: the text in a piece table (big files), a margin (numbers, marks with notes the pointer
    shows, fold boxes for what is indented under a line), colours from a lexer, brackets matched, columns chosen
    (Alt), zoom (Ctrl with the wheel, + and -), completion (Ctrl+Space asks the app; gui_code_complete shows its words)
@@ -1588,8 +1931,13 @@ struct gui_dirent {
     char text[128];                     /* name as text to show (gui_dos_text) */
     unsigned long size;
     unsigned short date, time;          /* DOS's: ((year - 1980) << 9 | month << 5 | day), (h << 11 | m << 5 | s / 2) */
-    unsigned char dir, attr;
+    unsigned char dir, attr;            /* attr: GUI_ATTR_ (G4: DOS's, as its find says them; on the host, the
+                                           archive's for a file until gui_set_attr says otherwise) */
 };
+#define GUI_ATTR_READONLY 0x01          /* a file's (or a folder's) attributes, DOS's bits */
+#define GUI_ATTR_HIDDEN   0x02
+#define GUI_ATTR_SYSTEM   0x04
+#define GUI_ATTR_ARCHIVE  0x20
 int gui_dir_read(const char *dir, struct gui_dirent **out);    /* its entries (malloc'd; no "." or ".."), sorted:
                                            folders first, then by name; -1 if it can't be read */
 struct gui_dir;                         /* a folder read a piece at a time (a big one's first screenful at once) */
@@ -1609,6 +1957,11 @@ int gui_unlink(const char *path);
 int gui_rename(const char *from, const char *to);
 int gui_stat(const char *path, struct gui_dirent *e);
 int gui_set_time(const char *path, unsigned short date, unsigned short time);
+int gui_set_attr(const char *path, unsigned attr);      /* (new function; parity plan G4) its attributes (GUI_ATTR_,
+                                           the rest ignored): DOS's INT 21h 4301h (7143h with long names) in the
+                                           app's own DOS; on the host a table the toolkit keeps for the run, by
+                                           which a read-only file's time isn't set nor is it deleted, as on DOS.
+                                           0, or -1 */
 void gui_path_join(char *out, int room, const char *dir, const char *name);
 void gui_path_up(char *path);           /* "C:\A\B" -> "C:\A"; "C:\A" -> "C:\" */
 const char *gui_path_name(const char *path);    /* the last part */
@@ -1708,6 +2061,13 @@ void gui_sb_clamp(struct gui_sb *b);
 /* ---- GLOS's events that are not a window's keys, mouse, focus, size or close (a job's, a watched folder's, the
    shell's, a setting's): as GLOS gives them (struct glos_ev and what follows it, glos/api.h) */
 void gui_on_event(void (*fn)(const struct glos_ev *ev));
+/* (parity plan M6; API 2.31: 5.6) The app takes documents while it runs: GLOS_PROP_WIN_OPENS set on its first window
+   (now, or once GLOS has made that window), so that SHELL's OPEN of a file with this program alone (the kind's
+   program, or `with`; no arguments, no verb) hands the file to this copy, its window brought to the front, rather
+   than starting another. fn is told the file's full path and the verb asked ("open"). A file handed over while a
+   dialog of the app's is up (gui_modal) is told when that has gone. NULL: none taken any more (the property
+   cleared). On a GLOS before 2.31, or for JOB's RUN, nothing is ever handed over: a copy is started as before. */
+void gui_on_open(void (*fn)(const char *path, const char *verb));       /* (new function) */
 
 /* ---- drawing, for widgets of an app's own */
 void gui_draw_text(struct gfx_surface *s, int x, int y, const struct gfx_font *f, const char *text, unsigned rgb);

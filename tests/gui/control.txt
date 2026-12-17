@@ -1,7 +1,8 @@
 # The Control Panel (apps/control; M9 step G): its pages, drawn from the settings' schema with GLOS.CFG's values
 # (tests/gui/drives/C/GLOS/GLOS.CFG; in C:\TEST, GLOS's folder, in Loop A); what the setting with the keyboard
 # does and when it takes effect; a program's profile; a wrong value refused with the schema's rule, before anything
-# is set; a new program; Cancel, which sets nothing. (Every setting changed by keys: the control suite.)
+# is set (marked, its reason on the status bar: parity plan V4; a message box before); a new program; Cancel, which
+# sets nothing. (Every setting changed by keys: the control suite.)
 # (The Display page's card, mode and monitor, the Network page's lines of how the network is now, the Devices page's tree and
 # lines and the Date and Time page's clock are the machine's: masked.)
 run CONTROL.EXE
@@ -44,10 +45,7 @@ shot cp-programs "Control Panel"
 key alt+m home shift+end
 type 99x
 key alt+p
-wait "Not Applied"
-shot cp-refused "Not Applied"
-key enter
-gone "Not Applied"
+shot cp-refused "Control Panel"
 key alt+n
 wait "New Program"
 type quake.exe\n

@@ -25,7 +25,7 @@ const struct gui_bind_ops *gui_bind_ops;        /* (B1: bind.c's, set by gui_bin
 
 /* w's value as text: a field's or a combo box's text (one with a template: what is shown when every place it needs
    has a character, "" when none has; -1 while it is partly filled, the reason in why), a spin box's or a slider's
-   number, a choice's item, a date field's yyyymmdd or a time field's hhmmss; else its text. */
+   number, a choice's item, a date field's yyyymmdd or a time field's hhmmss, an editor's lines; else its text. */
 static int value_of(struct gui_widget *w, char *out, int room, char *why, int wroom)
 {
     const char *m = w->ext ? w->ext->tmpl : NULL;
@@ -50,6 +50,9 @@ static int value_of(struct gui_widget *w, char *out, int room, char *why, int wr
         snprintf(out, (size_t)room, "%s", v >= 0 && v < n && v < 64 ? items[v] : "");
     } else if (!strcmp(w->cls->name, "datetime")) {
         snprintf(out, (size_t)room, "%d", gui_datetime_get(w));
+    } else if (!strcmp(w->cls->name, "editor")) {      /* (V4: its lines, as much as fits; its text isn't w->text) */
+        size_t n = gui_editor_get(w, out, (size_t)room - 1);
+        out[n < (size_t)room - 1 ? n : (size_t)room - 1] = 0;
     } else {
         snprintf(out, (size_t)room, "%s", gui_get_text(w));
     }
@@ -141,7 +144,7 @@ static int check_usable(struct gui_widget *w)
 static int run(struct gui_widget *w)
 {
     struct gui_ext *e = w->ext;
-    char text[512], why[160];
+    char text[1024], why[160];                 /* (an editor's lines: a setting of lines, 1 KB as the binding's) */
     if (!e || (!e->check && !e->tmpl && !e->bind))
         return 0;
     why[0] = 0;

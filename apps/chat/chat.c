@@ -54,7 +54,7 @@ static char net_name[32], exe_path[300];
 static int section_found;               /* (the network's section was in the file: its settings were set once) */
 static struct {
     char server[80], nick[32], alt[32], real[64], account[40], join[160];
-    unsigned port;
+    int port;                           /* (an int: the settings' spin box is bound to it, parity plan B4) */
     int tls, at_start;
     int again, logs, quiet, plain, tell;        /* (the second part's: made again; logs kept; comings and goings
                                                    hidden; colours left out; told when named) */
@@ -792,7 +792,7 @@ static void connect_now(void)
         return;
     }
     gui_path_join(certs, sizeof certs, glos_home(), TLS_CERTS);
-    if (!(net = ircnet_open(cfg.server, cfg.port, cfg.tls, certs, NULL))) {
+    if (!(net = ircnet_open(cfg.server, (unsigned)cfg.port, cfg.tls, certs, NULL))) {
         gui_message(win, GUI_T("Chat"), GUI_T("There is not enough memory to connect."), GUI_MB_OK);
         return;
     }
@@ -802,7 +802,7 @@ static void connect_now(void)
         snprintf(t, sizeof t, GUI_T("Connecting to %s..."), cfg.server);
         gui_set_text(status, t);
     }
-    say("connecting %s %u %s", cfg.server, cfg.port, cfg.tls ? "tls" : "plain");
+    say("connecting %s %d %s", cfg.server, cfg.port, cfg.tls ? "tls" : "plain");
 }
 
 static void tick(void *arg)             /* ten times a second: what came is read, the window brought up to it */
@@ -914,7 +914,7 @@ static void settings_read(void)
         if (!strcmp(line, "server"))
             snprintf(cfg.server, sizeof cfg.server, "%s", v);
         else if (!strcmp(line, "port"))
-            cfg.port = (unsigned)atoi(v) > 0 && atoi(v) < 65536 ? (unsigned)atoi(v) : cfg.port;
+            cfg.port = atoi(v) > 0 && atoi(v) < 65536 ? atoi(v) : cfg.port;
         else if (!strcmp(line, "tls"))
             cfg.tls = atoi(v) != 0;
         else if (!strcmp(line, "nick"))
@@ -959,7 +959,7 @@ static const char *secret_name(void)
 
 static void settings_put(FILE *f)
 {
-    fprintf(f, "server %s\r\nport %u\r\ntls %d\r\nnick %s\r\nalt %s\r\nreal %s\r\naccount %s\r\njoin %s\r\nstart %d\r\n", cfg.server,
+    fprintf(f, "server %s\r\nport %d\r\ntls %d\r\nnick %s\r\nalt %s\r\nreal %s\r\naccount %s\r\njoin %s\r\nstart %d\r\n", cfg.server,
             cfg.port, cfg.tls, cfg.nick, cfg.alt, cfg.real, cfg.account, cfg.join, cfg.at_start);
     fprintf(f, "again %d\r\nlogs %d\r\nquiet %d\r\nplain %d\r\ntell %d\r\n", cfg.again, cfg.logs, cfg.quiet, cfg.plain, cfg.tell);
 }
@@ -1060,8 +1060,8 @@ static void make_irc(void)              /* IRC's state made anew from the settin
     tree_stale = users_stale = topic_stale = status_stale = 1;
 }
 
-static struct gui_widget *s_server, *s_port, *s_tls, *s_nick, *s_alt, *s_real, *s_account, *s_password, *s_join, *s_start;
-static struct gui_widget *s_again, *s_logs, *s_quiet, *s_plain, *s_tell;
+static struct gui_widget *s_password;
+static struct gui_binder *s_bind;       /* (parity plan B4) the dialog's widgets bound to cfg: OK writes them */
 static char s_pw[128];
 static int s_ok;
 
@@ -1069,61 +1069,116 @@ static void settings_done(struct gui_widget *b, int what)
 {
     (void)what;                         /* (the button's own number is b->id) */
     if (b->id == 1) {                              /* (read while the dialog is there: gui_modal closes it) */
-        snprintf(cfg.server, sizeof cfg.server, "%s", gui_get_text(s_server));
-        cfg.port = (unsigned)gui_value(s_port);
-        cfg.tls = gui_checked(s_tls);
-        snprintf(cfg.nick, sizeof cfg.nick, "%s", gui_get_text(s_nick));
-        snprintf(cfg.alt, sizeof cfg.alt, "%s", gui_get_text(s_alt));
-        snprintf(cfg.real, sizeof cfg.real, "%s", gui_get_text(s_real));
-        snprintf(cfg.account, sizeof cfg.account, "%s", gui_get_text(s_account));
-        snprintf(s_pw, sizeof s_pw, "%s", gui_get_text(s_password));
-        snprintf(cfg.join, sizeof cfg.join, "%s", gui_get_text(s_join));
-        cfg.at_start = gui_checked(s_start);
-        cfg.again = gui_checked(s_again), cfg.logs = gui_checked(s_logs), cfg.quiet = gui_checked(s_quiet);
-        cfg.plain = gui_checked(s_plain), cfg.tell = gui_checked(s_tell);
+        if (gui_bind_apply(s_bind) != 0)        /* (checked: the dialog's checks ran before OK was told) */
+            return;
+        snprintf(s_pw, sizeof s_pw, "%s", gui_get_text(s_password));   /* (a secret: GLOS's, never cfg's) */
         s_ok = 1;
     }
     gui_end_modal(b->win, b->id == 1 ? GUI_OK : GUI_CANCEL_R);
 }
 
+/* (parity plan V4) The settings' checks: run as the keyboard leaves a field it changed, and for every field at OK (the
+   default button), which is held back while one is wrong: each wrong field marked, its reason on the dialog's status
+   bar while it has the keyboard (and its tooltip), the first given the keyboard. Nothing reaches the network
+   unchecked. The server's is the toolkit's (gui_check_server: a computer's name or its address). */
+
+/* A nick by IRC's rule (RFC 2812's, at a modern network's length, 30): a letter or one of [ ] \ ` _ ^ { | } first,
+   then those, digits and hyphens; empty is right (Chat's own then: glos, and no other). */
+static int nick_check(struct gui_widget *w, const char *text, char *why, int room, void *ctx)
+{
+    const char *p;
+    (void)w, (void)ctx;
+    for (p = text; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c && strchr("[]\\`_^{|}", c))
+              || (p > text && ((c >= '0' && c <= '9') || c == '-'))))
+            break;
+    }
+    if (*p || p - text > 30) {
+        snprintf(why, (size_t)room, "%s", GUI_T("A nick: letters, digits, - and [ ] \\ ` _ ^ { | }, not a digit or - "
+                                                "first"));
+        return -1;
+    }
+    return 0;
+}
+
+/* The channels joined as Chat connects: #names (or &names) between commas or spaces, each without a colon or a
+   control character, 50 at most; empty is right (none). */
+static int channels_check(struct gui_widget *w, const char *text, char *why, int room, void *ctx)
+{
+    const char *p = text, *e;
+    (void)w, (void)ctx;
+    for (; *p; p = e) {
+        while (*p == ',' || *p == ' ')
+            p++;
+        for (e = p; *e && *e != ',' && *e != ' '; e++)
+            if ((unsigned char)*e < 0x20 || *e == ':' || *e == 0x7F)
+                break;
+        if (e > p && ((*p != '#' && *p != '&') || e - p < 2 || e - p > 50 || (*e && *e != ',' && *e != ' ')))
+            break;
+    }
+    if (*p) {
+        snprintf(why, (size_t)room, "%s", GUI_T("Channels are #names between commas or spaces: #glos, #help"));
+        return -1;
+    }
+    return 0;
+}
+
+static int account_check(struct gui_widget *w, const char *text, char *why, int room, void *ctx)
+{
+    (void)w, (void)ctx;
+    if (!strpbrk(text, " \t"))
+        return 0;
+    snprintf(why, (size_t)room, "%s", GUI_T("An account's name is a word without spaces"));
+    return -1;
+}
+
+/* The settings: a form bound to cfg (parity plan B4: the toolkit's binder; read by hand at OK before). What is
+   changed is the binder's until OK writes it (checked first: each field's own check); Cancel writes nothing. */
 static void settings(void)
 {
     struct gui_window *d = gui_window(GUI_T("Chat Settings"), 400, 0, GUI_W_DIALOG);
-    struct gui_widget *box, *form, *row;
+    struct gui_widget *box, *form, *row, *s_server, *s_nick, *s_alt, *s_account, *s_join;
     d->owner = win;
+    s_bind = gui_binder(d, 0);
     box = gui_vbox(d->root, 6, 8);
     form = gui_form(box);
     s_server = gui_field(gui_row(form, GUI_T("&Server:"), NULL), 30);
-    gui_set_text(s_server, cfg.server);
+    gui_bind_text(s_bind, s_server, cfg.server, sizeof cfg.server);
     row = gui_row(form, GUI_T("&Port:"), NULL);
-    s_port = gui_spin(row, 1, 65535, (int)cfg.port);
-    s_tls = gui_check(row, GUI_T("&TLS (the connection is locked)"), cfg.tls);
+    gui_bind_int(s_bind, gui_spin(row, 1, 65535, cfg.port), &cfg.port);
+    gui_bind_int(s_bind, gui_check(row, GUI_T("&TLS (the connection is locked)"), 0), &cfg.tls);
     s_nick = gui_field(gui_row(form, GUI_T("&Nick:"), NULL), 20);
-    gui_set_text(s_nick, cfg.nick);
+    gui_bind_text(s_bind, s_nick, cfg.nick, sizeof cfg.nick);
     s_alt = gui_field(gui_row(form, GUI_T("&Other nick:"), NULL), 20);
-    gui_set_text(s_alt, cfg.alt);
-    s_real = gui_field(gui_row(form, GUI_T("&Real name:"), NULL), 30);
-    gui_set_text(s_real, cfg.real);
+    gui_bind_text(s_bind, s_alt, cfg.alt, sizeof cfg.alt);
+    gui_bind_text(s_bind, gui_field(gui_row(form, GUI_T("&Real name:"), NULL), 30), cfg.real, sizeof cfg.real);
     s_account = gui_field(gui_row(form, GUI_T("&Account:"), NULL), 20);
-    gui_set_text(s_account, cfg.account);
-    s_password = gui_field(gui_row(form, GUI_T("Pass&word:"), NULL), 20);
+    gui_bind_text(s_bind, s_account, cfg.account, sizeof cfg.account);
+    s_password = gui_field(gui_row(form, GUI_T("Pass&word:"), NULL), 20);  /* (not bound: kept in GLOS's secrets) */
     gui_field_mask(s_password, 1);
     s_join = gui_field(gui_row(form, GUI_T("&Channels:"), NULL), 30);
-    gui_set_text(s_join, cfg.join);
+    gui_bind_text(s_bind, s_join, cfg.join, sizeof cfg.join);
     {                                   /* (the checks in two columns: the dialog fits a 640 x 480 screen) */
         struct gui_widget *cols = gui_hbox(box, 12, 0), *a = gui_vbox(cols, 4, 0), *b = gui_vbox(cols, 4, 0);
-        s_start = gui_check(a, GUI_T("Connect as Chat &starts"), cfg.at_start);
-        s_again = gui_check(b, GUI_T("Connect a&gain by itself"), cfg.again);
-        s_quiet = gui_check(a, GUI_T("&Hide comings and goings"), cfg.quiet);
-        s_plain = gui_check(b, GUI_T("Leave co&lours out"), cfg.plain);
-        s_logs = gui_check(a, GUI_T("&Keep logs"), cfg.logs);
-        s_tell = gui_check(b, GUI_T("Tell &me when I am named"), cfg.tell);
+        gui_bind_int(s_bind, gui_check(a, GUI_T("Connect as Chat &starts"), 0), &cfg.at_start);
+        gui_bind_int(s_bind, gui_check(b, GUI_T("Connect a&gain by itself"), 0), &cfg.again);
+        gui_bind_int(s_bind, gui_check(a, GUI_T("&Hide comings and goings"), 0), &cfg.quiet);
+        gui_bind_int(s_bind, gui_check(b, GUI_T("Leave co&lours out"), 0), &cfg.plain);
+        gui_bind_int(s_bind, gui_check(a, GUI_T("&Keep logs"), 0), &cfg.logs);
+        gui_bind_int(s_bind, gui_check(b, GUI_T("Tell &me when I am named"), 0), &cfg.tell);
     }
     gui_label(box, GUI_T("A password typed here is kept in GLOS's secrets; left empty, the one kept stays."));
     row = gui_hbox(box, 6, 0);
     gui_space(row, 0, 0);
     gui_button(row, GUI_T("OK"), settings_done, 1)->flags |= GUI_DEFAULT;
     gui_button(row, GUI_T("Cancel"), settings_done, 2)->flags |= GUI_CANCEL;
+    gui_status(d);                              /* (V4: where a wrong field's reason is said) */
+    gui_set_check(s_server, gui_check_server, NULL);
+    gui_set_check(s_nick, nick_check, NULL);
+    gui_set_check(s_alt, nick_check, NULL);
+    gui_set_check(s_account, account_check, NULL);
+    gui_set_check(s_join, channels_check, NULL);
     gui_focus(s_server);
     s_ok = 0, s_pw[0] = 0;
     if (gui_modal(d) != GUI_OK || !s_ok) {
@@ -1134,7 +1189,7 @@ static void settings(void)
         glos_secret_put(secret_name(), s_pw, (unsigned)strlen(s_pw), 0);
     memset(s_pw, 0, sizeof s_pw);
     settings_keep();
-    say("settings %s %u %s nick=%s join=%s again=%d logs=%d quiet=%d plain=%d tell=%d", cfg.server, cfg.port,
+    say("settings %s %d %s nick=%s join=%s again=%d logs=%d quiet=%d plain=%d tell=%d", cfg.server, cfg.port,
         cfg.tls ? "tls" : "plain", cfg.nick, cfg.join, cfg.again, cfg.logs, cfg.quiet, cfg.plain, cfg.tell);
     make_irc();
     if (shown)                          /* (hidden lines and colours: the tab drawn again) */

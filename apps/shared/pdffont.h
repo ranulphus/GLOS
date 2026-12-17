@@ -1,11 +1,12 @@
 /* A PDF's fonts, for the PDF Viewer's text (phase F): what each code of a shown string is (its character), how
    wide it is, and its outline: from the TrueType font the PDF carries, or else from one of GLOS's stand-in fonts
-   (apps/pdf/fonts), chosen by what the font says of itself. On apps/shared/pdf.c and ttf.c. */
+   (apps/pdf/fonts), chosen by what the font says of itself. On apps/shared/pdf.c and the toolkit's TrueType reader
+   (sdk/gui/ttf.c, include/glos/ttf.h). */
 #ifndef PDFFONT_H
 #define PDFFONT_H
 
 #include "pdf.h"
-#include "ttf.h"
+#include <glos/ttf.h>
 
 struct pdf_font;
 
