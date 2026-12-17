@@ -423,7 +423,7 @@ void page_styles(void)
     page_add(gui_button(row, GUI_T("Dialog from a R&esource"), resource_on, 1), GUI_N("Dialog from a resource"));
     page_add(gui_button(row, GUI_T("Sa&ve as Resource"), resource_on, 2), GUI_N("Save as resource"));
     res_text = page_add(gui_code(live), GUI_N("Resource text"));
-    gui_size(res_text, 0, 150);
+    gui_size(res_text, 300, 150);              /* (the page stretches it across; its height kept) */
     gui_code_style(res_text, GUI_CODE_READONLY);
     gui_code_zoom(res_text, 0);
     {
