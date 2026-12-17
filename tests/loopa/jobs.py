@@ -10163,12 +10163,26 @@ def fmgame_case(profile, vcard, card, sound):
     wav = os.path.join(ROOT, "out", name + os.environ.get("LOOPA_SUFFIX", ""), "audio.wav")
     dur = wav_seconds(wav)
     music = wav_music(wav, [(a - (t_end - dur), b - (t_end - dur)) for w, a, b in spans]) if dur else []
-    for (what, a, b), r in zip(spans, music):  # (each run's stretch, by the wall's time from the recording's end)
-        checks[what + "-music"] = r[2] >= 100 and r[3] >= 6 and r[4] <= 0.5 and r[5] >= 0.5
+    whole = wav_music(wav) if dur else []
+
+    def tune(r):
+        return r[2] >= 100 and r[3] >= 6 and r[4] <= 0.5 and r[5] >= 0.5
+    # (2026-12-17: the wall's time counted back from the recording's end assumes 86Box at the wall's speed; with the
+    # game's 18 voices on the soft chip it runs well below it, and the earlier run's window drifts off its music: on
+    # Nulphlix the machine's run found none, 5 runs of 5 on K4 and on its base alike, its tune there in the recording
+    # each time. So: as many tunes in the whole recording as runs, in order, each run its own; else the windows.
+    # A run with no music leaves one tune fewer, and fails as before.)
+    tunes = [r for r in whole if tune(r)]
+    by_order = len(tunes) == len(spans)
+    for i, ((what, a, b), r) in enumerate(zip(spans, music)):  # (each run's stretch, by the wall's time from the
+        if not tune(r) and by_order:                              # recording's end; or by order)
+            r = tunes[i]
+            info += " %s-music-by-order" % what
+        checks[what + "-music"] = tune(r)
         info += " %s-music=%.0fs,%d notes,top %.2f,tonal %.2f" % (what, r[2] * 0.1, r[3], r[4], r[5])
     if len(music) != len(spans):
         checks["recorded"] = False
-    print("    %s recording: %.1f s, stretches %r" % (tag, dur, wav_music(wav) if dur else None))
+    print("    %s recording: %.1f s, stretches %r" % (tag, dur, whole if dur else None))
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info,
                                "" if not bad else " failed: " + " ".join(bad)), not bad
