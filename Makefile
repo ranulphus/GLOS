@@ -115,7 +115,7 @@ HOST_TESTS := pmm_test:kernel/mm/pmm.c heap_test:kernel/mm/heap.c v86dec_test:ke
               assoc_test:sdk/config/assoc.c sched_test:sdk/config/sched.c kdata_test:kernel/core/kdata.c \
               mixgain_test:kernel/drv/mixgain.c fm_test:kernel/drv/fm.c midiq_test:kernel/drv/midiq.c \
               regex_test:sdk/gui/regex.c piece_test:sdk/gui/piece.c popmenu_test:kernel/wm/popmenu.c drvwords_test:kernel/wm/drvwords.c \
-              crashwords_test:kernel/wm/crashwords.c \
+              crashwords_test:kernel/wm/crashwords.c updwords_test:kernel/wm/updwords.c \
               vdma_test:kernel/vm/vdma.c radeon_test:kernel/gfx/radeon.c \
               iso_test:kernel/fs/iso.c msc_test:kernel/drv/msc.c \
               ohci_test:kernel/drv/ohcitd.c ehci_test:kernel/drv/ehcitd.c ems_test:kernel/vm/ems.c vds_test:kernel/vm/vds.c usbser_test:kernel/drv/usbser.c line_test:kernel/drv/lineassign.c \
