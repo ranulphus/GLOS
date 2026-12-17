@@ -1158,7 +1158,7 @@ loopa-https: all build/apps/FETCH.EXE build/apps/WEB.EXE build/dj/IRCTEST.EXE bu
 # U5 (docs/v1/usb-plan.md): GLOS's USB storage in QEMU (tools/qemu/usbtest.py): UHCI, OHCI and EHCI, a stick on
 # each, read, written, pulled out and put back. QEMU and KVM are the build host's (devserver has neither): one of
 # merge-gate.sh's HERE_SUITES.
-loopa-qemu-usb: all
+loopa-qemu-usb: all build/dj/APITEST.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
 	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
