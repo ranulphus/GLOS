@@ -130,6 +130,30 @@ int main(void)
     SAME(f[0].name, "CRASH010.TXT");
     SAME(f[2].name, "CRASH001.TXT");
 
+    /* The start's look: an empty CRASH folder (the usual start) ends it with no REPORT run; never looks at nothing */
+    CHECK(crashw_look_next(CWL_START, CW_NEVER, 0, 0, 0) == CWL_DONE);
+    CHECK(crashw_look_next(CWL_START, CW_ASK, 0, 0, 0) == CWL_FOLDER);
+    CHECK(crashw_look_next(CWL_START, CW_ALWAYS, 0, 0, 0) == CWL_FOLDER);
+    CHECK(crashw_look_next(CWL_FOLDER, CW_ASK, 1, 0, 0) == CWL_DONE);         /* (none: no REPORT /?) */
+    CHECK(crashw_look_next(CWL_FOLDER, CW_ALWAYS, 1, 0, 1) == CWL_DONE);
+    CHECK(crashw_look_next(CWL_FOLDER, CW_ASK, 0, 3, 0) == CWL_DONE);         /* (the folder unread: the BIOS's disk) */
+    CHECK(crashw_look_next(CWL_FOLDER, CW_ASK, 1, 2, 0) == CWL_PROBE);        /* (some: REPORT /? then) */
+    CHECK(crashw_look_next(CWL_FOLDER, CW_NEVER, 1, 2, 0) == CWL_DONE);       /* (set to never meanwhile) */
+    CHECK(crashw_look_next(CWL_PROBE, CW_ASK, 1, 2, 1) == CWL_LIST);
+    CHECK(crashw_look_next(CWL_PROBE, CW_ASK, 1, 2, 0) == CWL_OFFER);         /* (main's REPORT: no /LIST) */
+    CHECK(crashw_look_next(CWL_LIST, CW_ALWAYS, 1, 2, 1) == CWL_OFFER);
+    CHECK(crashw_look_next(CWL_OFFER, CW_ASK, 1, 2, 1) == CWL_DONE);
+    {                                           /* /LIST's names alone kept (one waits in the outbox), in order */
+        static const char names[2][13] = { "crash002.txt", "CRASH004.TXT" };
+        f[0] = file("CRASH004.TXT", 2, 0);
+        f[1] = file("CRASH003.TXT", 1, 0);
+        f[2] = file("CRASH002.TXT", 0, 0);
+        CHECK(crashw_listed_only(f, 3, names, 2) == 2);
+        SAME(f[0].name, "CRASH004.TXT");
+        SAME(f[1].name, "CRASH002.TXT");
+        CHECK(crashw_listed_only(f, 2, names, 0) == 0);
+    }
+
     printf("crashwords_test: %s\n", fails ? "FAIL" : "ok");
     return fails != 0;
 }

@@ -160,3 +160,31 @@ u32 crashw_newest(struct crashw_file *f, u32 n, u32 max)
     }
     return n < max ? n : max;
 }
+
+int crashw_look_next(int step, int mode, int folder_read, u32 found, int has_list)
+{
+    if (mode == CW_NEVER)
+        return CWL_DONE;                        /* (nothing is looked for) */
+    switch (step) {
+    case CWL_START:
+        return CWL_FOLDER;
+    case CWL_FOLDER:                            /* (none, or the folder unread: no REPORT run) */
+        return folder_read && found ? CWL_PROBE : CWL_DONE;
+    case CWL_PROBE:
+        return has_list ? CWL_LIST : CWL_OFFER;
+    case CWL_LIST:
+        return CWL_OFFER;
+    }
+    return CWL_DONE;
+}
+
+u32 crashw_listed_only(struct crashw_file *f, u32 n, const char (*listed)[13], u32 nlisted)
+{
+    u32 i, k, kept = 0;
+    for (i = 0; i < n; i++) {
+        for (k = 0; k < nlisted && !crashw_same(listed[k], f[i].name); k++) ;
+        if (k < nlisted)
+            f[kept++] = f[i];
+    }
+    return kept;
+}

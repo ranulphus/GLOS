@@ -27,6 +27,14 @@ int crashw_result(const char *text, char *id, u32 idroom, char *why, u32 whyroom
 /* The notice after a crash report sent unasked ([report] send = always): sent (its id), or kept (why). */
 void crashw_notice(int sent, const char *id, const char *why, char *title, u32 troom, char *text, u32 room);
 
+/* The desktop's start-up look, a step at a time (the coordinator's order of 2026-12-17: no DOS program on a start
+   with nothing to offer, the usual case): CWL_START, then the folder's CRASH*.TXT listed by a thread of the kernel's;
+   none (or the folder unread), the end, REPORT never run; else REPORT /? and, if it names /LIST, /LIST (the outbox's
+   left out); then those offered. The step after `step`, given [report] send's mode (CW_NEVER: the end at once),
+   whether the folder was read, how many crash files it had, and whether REPORT /? named /LIST. */
+enum { CWL_START, CWL_FOLDER, CWL_PROBE, CWL_LIST, CWL_OFFER, CWL_DONE };
+int crashw_look_next(int step, int mode, int folder_read, u32 found, int has_list);
+
 /* Crash files found at the desktop's start: the newest `max` of n first (when: DOS's date << 16 | its time; the
    same: the higher name first, a later number). How many are kept. */
 struct crashw_file {
@@ -34,5 +42,7 @@ struct crashw_file {
     u32 when;
 };
 u32 crashw_newest(struct crashw_file *f, u32 n, u32 max);
+/* ... those of them REPORT /LIST named as not sent (listed: nlisted names) kept, in their order: how many */
+u32 crashw_listed_only(struct crashw_file *f, u32 n, const char (*listed)[13], u32 nlisted);
 
 #endif

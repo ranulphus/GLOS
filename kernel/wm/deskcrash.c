@@ -16,11 +16,14 @@
  * (interrupts off) and wakes the desktop; all the rest is the turn's.
  *
  * At the desktop's start (ten seconds after its first turn: its start list's programs first), the crash reports not
- * sent yet, from before a restart (a panic's among them): REPORT /? says whether this REPORT lists them (/LIST: the
- * outbox's, sent already when the network answers, left out), else every CRASH\CRASH*.TXT (not CRASH\SENT's); the
- * newest three of them (by the files' dates, read by a thread of its own: the desktop never waits on a disk) are
- * dealt with as above, so that a PC with many old ones isn't flooded. A path is dealt with once while the desktop
- * runs, told twice or told and found. With send = never nothing is looked for. */
+ * sent yet, from before a restart (a panic's among them), in crashwords.c's order (crashw_look_next): GLOS's
+ * CRASH\CRASH*.TXT listed with their dates by a thread of its own (the desktop never waits on a disk; not
+ * CRASH\SENT's). None, the usual start: the end, no program run (a DOS program at each start would cost a 486, and
+ * land in Loop A's timed cases). Some: REPORT /? says whether this REPORT lists them (/LIST: the outbox's, sent
+ * already when the network answers, left out; main's REPORT has no /LIST), then /LIST; the newest three left are
+ * dealt with as above, so that a PC with many old ones isn't flooded. GLOS's folder on the BIOS's disk (not the
+ * file system's own: unread): nothing. A path is dealt with once while the desktop runs, told twice or told and
+ * found. With send = never nothing is looked for. "GLOS-DESK crash look found=N [offered=K]" ends it. */
 #include <string.h>
 
 #include "agent.h"
@@ -67,8 +70,8 @@ static u32 nout;
 static char line[160];                  /* /LIST's line being read */
 static u32 nline;
 
-enum { L_WAIT, L_PROBE, L_LIST, L_DIR, L_DONE };
-static u8 look, has_list;
+enum { L_WAIT, L_DIR, L_PROBE, L_LIST, L_DONE };
+static u8 look, has_list, list_read;
 static char listed[FOUND][13];          /* /LIST's crash files not sent */
 static u32 nlisted;
 static struct crashw_file found[FOUND]; /* ... and the folder's, with their dates (the look's thread's until done) */
@@ -191,7 +194,7 @@ static void drain(void)
             took((const char *)b, (u32)r);
 }
 
-static void look_dir(void);
+static void look_step(int step);
 
 static void sent(void)                          /* a send's end: its words, a notice */
 {
@@ -228,14 +231,12 @@ static void job_turn(void)
     } else if (kind == J_PROBE) {
         has_list = (u8)crashw_usage_has(out, "/LIST");
         kprintf("GLOS-DESK crash look report=%s\n", has_list ? "list" : code == 2 ? "no-list" : "none");
-        if (has_list && post(J_LIST, "/LIST") == 0)
-            look = L_LIST;
-        else
-            look_dir();
+        look_step(CWL_PROBE);
     } else if (kind == J_LIST) {
         if (nline)
             list_line();
-        look_dir();
+        list_read = 1;
+        look_step(CWL_LIST);
     }
 }
 
@@ -258,9 +259,6 @@ static void dir_thread(void *arg)
             struct crashw_file f;
             if ((e->attr & 0x18) || !crashw_is_name(e->sname))
                 continue;                       /* (CRASH\SENT, a label, PANIC.DAT, another file) */
-            for (i = 0; has_list && i < nlisted && !crashw_same(listed[i], e->sname); i++) ;
-            if (has_list && i == nlisted)
-                continue;                       /* (REPORT /LIST's: waiting in the outbox) */
             ksnprintf(f.name, sizeof f.name, "%s", e->sname);
             f.when = (u32)e->wdate << 16 | e->wtime;
             if (nfound < FOUND) {
@@ -293,41 +291,60 @@ static void look_dir(void)
     }
 }
 
-static void look_turn(void)
+static void offer(void)                         /* the newest START_MAX not sent, dealt with as if told */
 {
-    char home[80], path[PATH], mode[16];
-    u32 i, n;
-    if (look == L_WAIT && timer_ticks() - first_turn >= LOOK_AFTER) {
-        kcfg_get("report", "send", mode, sizeof mode);
-        if (crashw_mode(mode) == CW_NEVER) {
-            kprintf("GLOS-DESK crash look none why=send-never\n");
-            look = L_DONE;
-        } else if (post(J_PROBE, "/?") == 0) {  /* (its usage: main's REPORT names no /LIST, and would take "/LIST"
-                                                   for a hand report's note and send it) */
-            look = L_PROBE;
-        } else {
-            has_list = 0;
-            look_dir();
-        }
-    }
-    if (look != L_DIR || !dir_done)
-        return;
+    char home[80], path[PATH];
+    u32 i, n, all = nfound;
     look = L_DONE;
-    __asm__ volatile("" ::: "memory");
-    if (!dir_native && has_list) {              /* (GLOS's folder on the BIOS's disk: no dates; /LIST's names, the
-                                                   later numbers first) */
-        for (i = 0; i < nlisted; i++) {
-            ksnprintf(found[i].name, sizeof found[i].name, "%s", listed[i]);
-            found[i].when = 0;
-        }
-        nfound = nlisted;
-    }
+    if (list_read)                              /* (/LIST's crashes not sent: one waiting in the outbox is left) */
+        nfound = crashw_listed_only(found, nfound, (const char (*)[13])listed, nlisted);
     n = crashw_newest(found, nfound, START_MAX);
-    kprintf("GLOS-DESK crash look found=%u offered=%u%s\n", nfound, n, dir_native ? "" : " (no folder read)");
+    kprintf("GLOS-DESK crash look found=%u offered=%u%s\n", all, n, list_read ? " list" : "");
     home_of(home, sizeof home);
     for (i = 0; i < n; i++) {
         ksnprintf(path, sizeof path, "%s%sCRASH\\%s", home, home[strlen(home) - 1] == '\\' ? "" : "\\", found[i].name);
         add(path);
+    }
+}
+
+/* The look's next step after `step` (crashwords.c's order: the folder first; REPORT only for crash files there) */
+static void look_step(int step)
+{
+    char mode[16];
+    kcfg_get("report", "send", mode, sizeof mode);
+    switch (crashw_look_next(step, crashw_mode(mode), dir_native, nfound, has_list)) {
+    case CWL_FOLDER:
+        look_dir();
+        return;
+    case CWL_PROBE:                             /* (its usage: main's REPORT names no /LIST, and would take "/LIST"
+                                                   for a hand report's note and send it) */
+        if (post(J_PROBE, "/?") == 0)
+            look = L_PROBE;
+        else
+            offer();
+        return;
+    case CWL_LIST:
+        if (post(J_LIST, "/LIST") == 0)
+            look = L_LIST;
+        else
+            offer();
+        return;
+    case CWL_OFFER:
+        offer();
+        return;
+    }
+    look = L_DONE;                              /* (the usual start: nothing there, no REPORT run) */
+    kprintf("GLOS-DESK crash look found=%u%s\n", nfound, crashw_mode(mode) == CW_NEVER ? " why=send-never"
+            : step == CWL_FOLDER && !dir_native ? " why=folder-unread" : "");
+}
+
+static void look_turn(void)
+{
+    if (look == L_WAIT && timer_ticks() - first_turn >= LOOK_AFTER)
+        look_step(CWL_START);
+    if (look == L_DIR && dir_done) {
+        __asm__ volatile("" ::: "memory");      /* (found[] as the thread left it) */
+        look_step(CWL_FOLDER);
     }
 }
 
