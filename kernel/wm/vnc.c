@@ -228,7 +228,12 @@ static u32 rgb_at(const struct gfx_surface *fb, s32 x, s32 y)
         }
         return (u32)c[0] << 16 | (u32)c[1] << 8 | c[2];
     }
-    px = f->bpp == 16 ? ((const u16 *)p)[x] : ((const u32 *)p)[x];
+    if (f->bpp == 16)
+        px = ((const u16 *)p)[x];
+    else if (f->bpp == 24)                      /* (packed, 3 bytes a pixel: the ViRGE's own 24-bit desktop) */
+        px = (u32)p[3 * x] | (u32)p[3 * x + 1] << 8 | (u32)p[3 * x + 2] << 16;
+    else
+        px = ((const u32 *)p)[x];
     r = (px >> f->rpos) & ((1u << f->rsize) - 1);
     g = (px >> f->gpos) & ((1u << f->gsize) - 1);
     b = (px >> f->bpos) & ((1u << f->bsize) - 1);
