@@ -1,0 +1,35 @@
+#loopa-run-only (IMAGES.CFG is kept beside the program, and Images is started again: the host plays one program a script)
+# Images' session (apps/images; toolkit-parity-plan.md 5, M5, as Paint's): View's Keep Session on with A.PNG and B.JPG
+# open, tiled side by side; Images closed. Images started with no file opens both again and puts them back in their
+# places (gui_mdi_load): side by side, so the window's title is Images' own. Keep Session off; Images closed and
+# started with no file again: none, as Images has always started.
+run IMAGES.EXE C:\GUI\IMG\A.PNG
+wait "A.PNG - Images"
+key ctrl+o
+wait "Open"
+type C:\\GUI\\IMG\\B.JPG\n
+wait "B.JPG - Images"
+key alt+w v
+wait "Images"
+key alt+v k
+said IMAGES session kept
+key alt+f4
+gone "Images"
+pause 1500
+run IMAGES.EXE
+wait "Images"
+said IMAGES session 2 of 2 placed
+key alt+v k
+said IMAGES session not kept
+key alt+f4
+gone "Images"
+pause 1500
+run IMAGES.EXE
+wait "Images"
+pause 1000
+key alt+f4
+gone "Images"
+expect IMAGES session kept
+expect IMAGES session 2 of 2 placed
+expect IMAGES session not kept
+expect IMAGES end

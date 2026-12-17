@@ -1,0 +1,50 @@
+#host-only (the shim's `open` and `dropfiles`: natively GLOS hands files over itself, and a drop comes from another app; #fixture many, tests/gui/mkmany.py)
+#fixture many
+# Pictures handed to a running Images (apps/images; toolkit-parity-plan.md 5, M5 with 5.6's hand-off: gui_on_open, API
+# 2.31): Images takes documents (GLOS_PROP_WIN_OPENS on its window). C.BMP handed over is a second picture, maximised as
+# the first is. D.GIF and A.PNG dropped on the window (another app's files, GLOS_CLIP_FILES): D.GIF a third picture,
+# A.PNG open already, so shown: "A.PNG - Images". The Window menu lists three. Thirteen more handed over (C:\MANY:
+# #fixture many): sixteen, the cap on the host's stand-in for GLOS (64 MB: one picture each 4 MB, at most 16); the
+# fourteenth is refused, with a message that says why. Alt+F4: all sixteen closed.
+run IMAGES.EXE C:\GUI\IMG\A.PNG
+wait "A.PNG - Images"
+open C:\GUI\IMG\C.BMP
+said IMAGES handed C:\GUI\IMG\C.BMP open
+wait "C.BMP - Images"
+shot handed "C.BMP - Images"
+dropfiles "C.BMP - Images" 200 150 C:\GUI\IMG\D.GIF C:\GUI\IMG\A.PNG
+said IMAGES dropped C:\GUI\IMG\A.PNG
+said IMAGES shown C:\GUI\IMG\A.PNG
+wait "A.PNG - Images"
+key alt+w
+shot window-menu ""
+key esc
+open C:\MANY\P01.PNG
+open C:\MANY\P02.PNG
+open C:\MANY\P03.PNG
+open C:\MANY\P04.PNG
+open C:\MANY\P05.PNG
+open C:\MANY\P06.PNG
+open C:\MANY\P07.PNG
+open C:\MANY\P08.PNG
+open C:\MANY\P09.PNG
+open C:\MANY\P10.PNG
+open C:\MANY\P11.PNG
+open C:\MANY\P12.PNG
+open C:\MANY\P13.PNG
+said IMAGES picture P13.PNG 16
+open C:\MANY\P14.PNG
+said IMAGES refused C:\MANY\P14.PNG full
+wait "Images"
+shot full "Images"
+key enter
+gone "Images"
+key alt+f4
+gone "P13.PNG - Images"
+expect IMAGES open C:\GUI\IMG\C.BMP 160x120 BMP
+expect IMAGES dropped C:\GUI\IMG\D.GIF
+expect IMAGES open C:\GUI\IMG\D.GIF 160x120 GIF
+expect IMAGES open C:\MANY\P13.PNG 160x120 PNG
+expect IMAGES closed C:\GUI\IMG\A.PNG
+expect IMAGES closed C:\MANY\P13.PNG
+expect IMAGES end

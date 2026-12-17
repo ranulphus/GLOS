@@ -3692,3 +3692,99 @@ their code's padding; GUI.SHL's code 623,520 to 623,536 bytes (`title_join`'s te
 - **Help:** PDF.MD doesn't say yet that the viewer holds several files (the owner's rule: no manual before UAT).
 - **No Loop A** was run (the task's rule). Owed to the gate: pdf-run.txt, pdf-weblink.txt and the native suite's
   pdf*.txt, pdf-handoff.txt and pdf-session.txt (new, not yet run anywhere), files*.txt for Files' Open by OPEN.
+
+## As built (M5, 2026-12-17)
+
+Step M5 on branch mdi-m45, after M4, one commit: Images as MDI, Files' Open of a picture by SHELL's OPEN, the tests.
+apps/images/images.c (its picture's statics into a structure), apps/files/files.c, tests/gui/images-mdi.txt,
+images-open.txt, images-handoff.txt, images-session.txt and tests/gui/mkmany.py (new). Nothing of the toolkit.
+
+**Images (M5):**
+- **A picture** (`struct idoc`, its child window's `user`): what was Images' one picture: its pixels, file and kind,
+  whether it was turned, its fit and zoom, its slideshow, and its place in the filmstrip. Images' own: the area, the
+  toolbar, the menus, the status bar, the filmstrip, full screen, Keep Session and IMAGES.CFG. `P` is the active
+  picture, NULL with none.
+- **The area** where the view was, the filmstrip under it as before; `GUI_MDI_DOC_TITLE`: a maximised picture's window
+  is "A.PNG - Images", as Images' title always was (every images*.txt waits for it). The first picture is maximised;
+  the Window menu between Image and Help; File gains Close (Ctrl+F4), View Keep Session.
+- **Opening:** Open, a file dropped on the window (a drop target on its root), a file handed over (`gui_on_open`),
+  `IMAGES FILE` and the session each make a child; a picture open already (its path, any case) is made the active one
+  ("IMAGES shown PATH"). A new one is shown as the active one is (fitted or at its zoom, and the strip where it was),
+  as one window's one picture kept its way of showing across Open before. PgDn and PgUp, a press in the filmstrip and
+  the slideshow change the picture of the child they act in, as they changed the one picture.
+- **The filmstrip** is the window's, one, showing the active picture's folder (listed again when another picture's
+  folder is another); each picture keeps its place in the row. Its thumbnails (160 at most, as before) are kept once
+  whatever is open.
+- **The slideshow** is each picture's; one clock (4 seconds, as before) steps every picture whose slideshow runs
+  (`gui_idle`'s slots are eight a program, not one a picture).
+- **Full screen** shows the active picture; its keys act on it as before.
+- **The status line** is the active picture's. A child new or of another size is laid out only as it is drawn, and a
+  fitted picture's scale is known only then: the status is said again after the drawing (an idle pass, 10 ms); without
+  it a new fitted picture said "0% (fitted)". (So showing or hiding the filmstrip now says the fitted scale it gives;
+  before M5 the status kept the old one.) The window resized: each picture from its corner again, as before.
+- **Closing:** File's Close (Ctrl+F4), a picture's close box, its menu's, the Window menu: nothing to ask (Images
+  writes no file; a picture turned was lost at Exit before too). Exit and Alt+F4 close every picture, the front one
+  first; the last closed leaves the window empty ("No picture", the area's ground).
+- **Keep Session** (View, as Paint's): in IMAGES.CFG after its "filmstrip=" line: "session 1", each picture's file and
+  "places" (`gui_mdi_save`); Images started with no file opens them again and places them.
+- **What it says** (every line before M5 the same): "IMAGES picture NAME N" (the active one, of how many), "IMAGES
+  shown PATH", "IMAGES closed PATH", "IMAGES handed PATH VERB", "IMAGES dropped PATH", "IMAGES refused PATH full",
+  "IMAGES session ...".
+- **Files' Open of a picture** (no [open] for its kind: GLOS's own app, API 2.24, Images) is SHELL's OPEN by its kind,
+  as M4 made it for a PDF, so an Images that runs is handed it ("FILES open PATH", among the recent documents); started
+  as before if GLOS refuses.
+
+**Memory (a 486 with 8 MB):** M4's cap, a picture for each 4 MB of the PC's memory, 2 to 16, the same message past it
+("N pictures are open, as many as this PC's memory allows. Close one to open NAME."). A picture costs its pixels (4
+bytes each: a 640 by 480 photograph 1.2 MB, BIG.PNG's 900 by 700 2.5 MB) and its child's back buffer (the area's size
+maximised: 480 by 296, 140 KB at 8 bits, 0.55 MB at 32). Not "free what isn't shown", for M4's reason (a child comes
+back into sight untold, its buffer as it was) and two of Images' own: a picture let go is decoded again when it comes
+back (a JPEG on a 486: seconds), and a turned one can't be made again from its file. The filmstrip's memory is the
+window's, once.
+
+**Tests:**
+- **images*.txt:** not one line changed; all pass on the host. images-edit.txt (Loop A's) is right as it is: Images'
+  one picture, its title after PgDn "B.JPG - Images".
+- **tests/gui/images-mdi.txt** (8 shots a depth; no host-only command: the native suite plays it too): A.PNG at the
+  start; BIG.PNG opened (maximised, "BIG.PNG - Images", "42% (fitted)"); at its actual size (1); Ctrl+F6 to A.PNG,
+  fitted still; Window > Tile Vertically (each as it was, the window's own title); PgDn in A's: B.JPG in its place;
+  Ctrl+Tab to BIG.PNG (the status its); the Window menu; Ctrl+F4 twice: "No picture", the window empty; Alt+F4.
+- **tests/gui/images-open.txt** (#host-only: the shim's `open` and `dropfiles`; #fixture many; 3 shots a depth): C.BMP
+  handed over (a second picture); D.GIF and A.PNG dropped (D.GIF a third, A.PNG shown); the Window menu; thirteen of
+  C:\MANY handed over (sixteen open: the cap on the host's stand-in, 64 MB); the fourteenth refused, its message shot;
+  Alt+F4 closes the sixteen. tests/gui/mkmany.py makes C:\MANY (sixteen copies of A.PNG) on the drives' copy.
+- **tests/gui/images-handoff.txt** (#loopa-run-only, new, not run): Files' Open of C.BMP starts Images; it is minimised;
+  D.GIF opened: `logged GLOS-SHELL handoff prog=`, "D.GIF - Images" and no "C.BMP - Images" (no second Images).
+- **tests/gui/images-session.txt** (#loopa-run-only, new, not run): Keep Session with two pictures tiled; started bare:
+  "IMAGES session 2 of 2 placed"; off again. On the host by hand (`run C:\GLOS\IMAGES.EXE`, as M4's): both back side by
+  side, IMAGES.CFG "filmstrip=0" and "session 0" after.
+
+**Pictures** (against gate10's goldens, as M4's): every Images picture of images.txt, images-strip.txt and
+images-view.txt's main window differs (54); the Open dialog's (images.txt's open-big, open-gif), Details and full
+screen are the same; 33 new (images-mdi.txt 24, images-open.txt 9). Why, M4's two reasons:
+- **The menu bar's row** (x 4 to 474, y 1 to 16), in all 54: the Window menu's title, the maximised picture's icon
+  (file-image) at the left and its boxes at the right, the titles 22 pixels further right. The 16 and 32 bit pictures
+  (36) differ only there.
+- **At 8 bits, inside the picture** (18): the dither's phase, the child's corner 45 rows down the window (the box of
+  the differences is the picture's, its mean colour the same). The filmstrip's thumbnails are the window's own widget:
+  the same.
+
+Nothing else differs but grip.txt's 6 (their files' times, as ever): FILES.EXE's change (a picture by OPEN) is in no
+host script's path (no host script opens a picture from Files).
+
+**The cost:** IMAGES.EXE 805,849 to 845,047 bytes, its code 571,928 to 607,256: the toolkit's mdi.o, wm_frame.o and
+wm_theme.o (26,524) it links now, and images.c's own, about 8.8 KB; its bss the same. FILES.EXE the same
+size (1,188,580: a picture by OPEN within its code's padding).
+
+**What the plan got wrong or left open:**
+- **"images*.txt unchanged":** not a line; the pictures as M4's (above).
+- **"Per child: ... the strip's folder and place":** the filmstrip is the window's, one, the active picture's folder;
+  each picture keeps its place in it. A strip in each child would keep 160 thumbnails a picture (and a row of them under
+  each tile).
+- **"Per child: the slideshow":** each picture's, on one clock.
+- **The status's scale** had to wait for the child's first drawing (above).
+- **Files' Open of a picture** went by JOB's RUN (no [open] for pictures: Images), never handed over: SHELL's OPEN now.
+- **Help:** IMAGES.MD doesn't say yet that Images holds several pictures (no manual before UAT).
+- **No Loop A** was run (the task's rule). Owed to the gate: the native suite's images*.txt (images-mdi.txt among them;
+  images-open.txt is host-only), images-edit.txt, and images-handoff.txt and images-session.txt (new, not yet run
+  anywhere); files*.txt for Files' Open by OPEN.

@@ -1,0 +1,31 @@
+#loopa-run-only (Files' Open starts programs, which only GLOS runs)
+# Files' Open of a picture into the running Images (apps/files, apps/images; toolkit-parity-plan.md 5, M5 with 5.6's
+# hand-off): with no [open] setting for its kind, Files' Open of a picture is SHELL's OPEN by its kind, GLOS's own app
+# for pictures (API 2.24: Images): C.BMP starts Images with it. Images minimised (Alt+Space and Minimise, the window
+# menu's), Files has the keyboard again; D.GIF opened: the Images that runs takes documents (gui_on_open), so GLOS
+# hands it the file (its log says so) and brings it back to the front, a second picture in it: its window "D.GIF -
+# Images", and no "C.BMP - Images" left (no second Images). Images closed, then Files.
+run FILES.EXE -browse C:\GUI\IMG
+wait "C:\GUI\IMG - Files"
+type c.bmp
+key enter
+said FILES open C:\GUI\IMG\C.BMP
+wait "C.BMP - Images"
+key alt+space
+pause 500
+key n
+pause 1000
+type d.gif
+key enter
+said FILES open C:\GUI\IMG\D.GIF
+logged GLOS-SHELL handoff prog=
+wait "D.GIF - Images"
+gone "C.BMP - Images"
+key alt+f4
+gone "D.GIF - Images"
+pause 1000
+key alt+f4
+gone "C:\GUI\IMG - Files"
+expect FILES open C:\GUI\IMG\C.BMP
+expect FILES open C:\GUI\IMG\D.GIF
+expect FILES end

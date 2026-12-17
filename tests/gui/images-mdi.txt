@@ -1,0 +1,45 @@
+# Images' pictures (apps/images; toolkit-parity-plan.md 5, M5: the toolkit's MDI): A.PNG opened at the start
+# (maximised: Images' window as before, "A.PNG - Images"), BIG.PNG opened by Open: a second picture, maximised as the
+# first is, the window's title its; BIG.PNG at its actual size (1). Ctrl+F6 to A.PNG: fitted still, its own zoom.
+# Window > Tile Vertically: side by side, the window's own title, each picture as it was (A fitted, BIG at its size);
+# PgDn in A's: B.JPG in its place (the next in its folder, in the child that has the keyboard). Ctrl+Tab to BIG.PNG
+# (the status bar its). The Window menu's list. Ctrl+F4 twice: the pictures closed, and the window left empty ("No
+# picture"). Alt+F4.
+run IMAGES.EXE C:\GUI\IMG\A.PNG
+wait "A.PNG - Images"
+key ctrl+o
+wait "Open"
+type C:\\GUI\\IMG\\BIG.PNG\n
+gone "Open"
+wait "BIG.PNG - Images"
+shot two "BIG.PNG - Images"
+key 1
+shot big-actual "BIG.PNG - Images"
+key ctrl+f6
+wait "A.PNG - Images"
+shot a-again "A.PNG - Images"
+key alt+w v
+wait "Images"
+shot tiled "Images"
+key pgdn
+shot stepped "Images"
+key ctrl+tab
+shot big-active "Images"
+key alt+w
+shot window-menu ""
+key esc
+key ctrl+f4
+key ctrl+f4
+shot empty "Images"
+key alt+f4
+gone "Images"
+expect IMAGES open C:\GUI\IMG\A.PNG 160x120 PNG
+expect IMAGES open C:\GUI\IMG\BIG.PNG 900x700 PNG
+expect IMAGES picture BIG.PNG 2
+expect IMAGES picture A.PNG 2
+expect IMAGES open C:\GUI\IMG\B.JPG 160x120 JPG
+expect IMAGES picture BIG.PNG 2
+expect IMAGES closed C:\GUI\IMG\BIG.PNG
+expect IMAGES closed C:\GUI\IMG\B.JPG
+expect IMAGES picture none 0
+expect IMAGES end

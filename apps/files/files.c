@@ -218,19 +218,15 @@ int files_open(const char *path)
         run_app("TERM.EXE", path);
         return 0;
     }
-    if (ext_in(path, "PNG JPG JPEG BMP GIF TGA PCX PPM PGM PNM")) {
-        run_app("IMAGES.EXE", path);
-        return 0;
-    }
-    if (ext_in(path, "PDF")) {                  /* (phase F; parity plan M4) SHELL's OPEN by its kind too, GLOS's own
-                                                   app for it (API 2.24: the PDF Viewer), so that one running is handed
-                                                   the file as a child of its own (API 2.31); started as before if GLOS
-                                                   refuses */
+    if (ext_in(path, "PNG JPG JPEG BMP GIF TGA PCX PPM PGM PNM PDF")) {      /* a picture, a PDF (phase F; parity plan
+                                                   M4, M5): SHELL's OPEN by its kind too, GLOS's own app for it (API
+                                                   2.24: Images, the PDF Viewer), so that one running is handed the file
+                                                   as a child of its own (API 2.31); started as before if GLOS refuses */
         if (glos_open(path, NULL, NULL) >= 0) {
             say("open", path);
             return 0;
         }
-        run_app("PDF.EXE", path);
+        run_app(ext_in(path, "PDF") ? "PDF.EXE" : "IMAGES.EXE", path);
         return 0;
     }
     if (ext_in(path, "WAV MOD S3M XM MID RMI MP3 MP2 OGG M3U")) {      /* what the Player plays (phase F), and its playlists */
