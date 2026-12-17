@@ -3788,3 +3788,186 @@ size (1,188,580: a picture by OPEN within its code's padding).
 - **No Loop A** was run (the task's rule). Owed to the gate: the native suite's images*.txt (images-mdi.txt among them;
   images-open.txt is host-only), images-edit.txt, and images-handoff.txt and images-session.txt (new, not yet run
   anywhere); files*.txt for Files' Open by OPEN.
+
+## As built (S5 styles, 2026-12-17)
+
+Step S5 on branch owner-s5 (from gate10 at 32fa777e: main with B4, R1, R2 and the desktop's updates). Owner-drawn
+items: an app draws a widget's items itself, WinForms' DrawMode.OwnerDrawFixed and OwnerDrawVariable with DrawItem and
+MeasureItem. sdk/gui/owner.c (new: the API, the one order every class's items are drawn in, the measure's bounds, and
+each class's owner-drawn paths), vlistint.h and menuint.h (new: vlist.c's and menu.c's records, which owner.c draws
+by), vlist.c, grid.c, field.c, menu.c, basic.c (where each class asks for its items), core.c (the pointer; the hooks
+freed with the widget's record); include/glos/gui.h's "owner-drawn items"; docs/v1/toolkit-2.md, "Owner-drawn items".
+
+**The API** (exports.list 1.0 by `mkshlib.py --append-exports`, three slots, 616; abi.txt by `--write-abi`;
+`mkshlib.py --check` PASS: 615 functions, 57 structures):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `struct gui_item`: s, r, w, menu, ctx, part, index, col, id, state, text, icon, shortcut, row, cell, fg, bg, font, width, height (92 bytes) | (callback's) abi.txt's `filled-by-callback`: the toolkit's, cleared and filled before each call (draw and measure), so new fields come at its end and an older app's hook leaves them as the toolkit put them |
+| `gui_owner_draw(w, flags, draw, measure, ctx)`: a list (`gui_list`, `gui_vlist`), a grid, a combo box, a choice or tabs; -1 for any other widget; both hooks NULL: the toolkit's drawing again | (new function) |
+| `gui_menu_owner_draw(m, flags, draw, measure, ctx)`: a menu (opaque, not a widget: a menu bar's, `gui_menu_new`'s, a submenu) | (new function) |
+| `gui_item_default(it, parts)`: `GUI_DRAW_GROUND`, `_CONTENT`, `_FOCUS` drawn as the toolkit draws them, from a hook | (new function) |
+| `GUI_PART_ROW`, `_CELL`, `_LIST`, `_BOX`, `_TAB`, `_MENU`; `GUI_IS_CHOSEN`, `_FOCUS`, `_HOT`, `_DISABLED`, `_CHECKED`; `GUI_OWN_ALL`, `_VARIABLE`; `GUI_DRAW_` | macros |
+| `GUI_COL_OWN` (0x20): a grid column's cells drawn by the grid's hook | a flag of `struct gui_column`'s (app's, frozen: a value of a field it has, no new field) |
+| `struct gui_ext`: `own` (the hooks: `struct gui_owner`, guiint.h) | the toolkit's own (opaque) |
+| `struct gui_own_ops`, `gui_own_ops` (guiint.h, core.c's pointer); vlist.c's `owned`, `rowh`; field.c's combo's `hs`; menu.c's `struct gui_menu` `own`, `sized` and its items' `oh`, `ow`; `gui_vl_col` | the toolkit's own |
+
+**One shape for every widget** (owner.c's `paint`, which each class's path calls for each item it draws):
+- **The item:** what it is (the widget or the menu, its part, place, column and id), its state, its text, icon and
+  shortcut as the toolkit shows them, the model's row (`gui_vrow`) or cell (`gui_cell`) as asked, the colours and
+  font the toolkit would use, and for `draw` the surface clipped to the item (and to the piece being drawn again) and
+  its rectangle. A call record of the toolkit's has the item first and the class's own drawing of its parts after
+  it, so `gui_item_default` reaches a class's drawing without naming it.
+- **The order:** without `GUI_OWN_ALL` the class's ground (a chosen row's colour, a hot item's, the current cell's
+  frame and the field's ground), then the hook, then the class's content if the hook said 0, then the focus's dots;
+  with it the hook alone, or the class's whole drawing if it said 0. The clip is put back after each part and after
+  the hook, and what the hook changed in the item is put back before the class draws. **What isn't the item's** stays
+  the toolkit's either way: a tab's shape (face, line) and close box, a choice's box, its line and drop arrow, a
+  submenu's arrow, a grid's lines and its chosen row's colour (drawn under the row's cells), a check's mark (V3's,
+  over the cell after the hook), menus' separators.
+- **States:** CHOSEN (a list's row, a cell's row but for the current cell, the item a choice or a combo box has, the
+  tab whose page shows, a choice's box), FOCUS (the current row, cell, tab or choice with the keyboard; a dropped
+  list's or a menu's item the arrows are on), HOT (a dropped list's or a menu's item under the pointer or the arrows:
+  its ground the chosen colour), DISABLED (the widget disabled, a row dimmed, a menu's item off), CHECKED (a menu's
+  item ticked, a check cell on).
+- **Sizes** (owner.c's `size`, 1 to 4,096 pixels): `measure` is told the toolkit's height and the item's text's width
+  (what the toolkit adds round the text is added after: a tick and shortcut, an icon and close box, an arrow), for each
+  item with `GUI_OWN_VARIABLE`, else once (index -1) for all.
+- **Unchanged:** keys, typing's search (a row's text is still the model's), what is chosen, the events, what the
+  scripts see said; the hooks run in the widget's styled look (S1's condition 2: owner-draw callbacks see the styled
+  look) on the window's thread.
+
+**Each class:**
+- **Lists** (vlist.c, so `gui_list` too): the detail view's rows, a row whole (its columns the app's to draw, or the
+  toolkit's by `gui_item_default`); the icon views stay the toolkit's. Each row its own height: the list's geometry
+  (the rows that fit, the last screen's first row, a row scrolled whole into view, the row at a point, a drop's edge,
+  GUI_TRACE's row) walks the heights from the first row shown, so only the rows on the screen and those of the last
+  screen are measured, never all of them; the scroll bar's page is the last screen's rows, so its end is the list's.
+  Scrolling stays by rows (PgDn by the rows that fit from the first shown). One height for all (no
+  `GUI_OWN_VARIABLE`) is asked as the list is measured (laid out) and kept.
+- **The grid** (grid.c): the cells of columns with `GUI_COL_OWN`, each still edited by its kind's editor, sorted and
+  copied (Ctrl+C) as its kind; its rows keep the toolkit's height (not measured). An empty cell (G4) isn't told; the
+  current one is framed still.
+- **A combo box's dropped list** (field.c): each item its own height, asked as the list drops (64 items at most, eight
+  showing, as before), the pop-up as tall as the eight; the pointer finds its item by them. The field typed in stays
+  the toolkit's.
+- **A choice** (menu.c): its dropped list is a menu, so its items are a menu's (part LIST, the choice `it->w`),
+  measured as it drops and as the choice is measured (the widest sizes the choice); its closed box (part BOX: the item
+  chosen, inside the box; not measured).
+- **Menus** (menu.c): each item's height and text's width measured as the menu opens (kept in its items: given back
+  to the toolkit's when the hooks go); the menu as wide as its widest. A submenu has hooks of its own or none.
+- **Tabs** (basic.c): the titles in a strip and in `GUI_TABS_LIST`'s list, each title's width asked wherever the
+  toolkit wants it (laid out, drawn, pressed); the strip's height the toolkit's.
+
+**Linked only when used:** every owner-drawn path is owner.c's (the item's filling, the geometry of rows of their own
+heights, the classes' default drawing), reached through `gui_own_ops`, which `gui_owner_draw` and
+`gui_menu_owner_draw` set; a class goes there only for a widget or menu with hooks, so the pointer is set by then. A
+program that draws no item of its own links none of owner.c (10,048 bytes of code): FILES.EXE 1,188,580 to 1,191,869
+bytes (+3,289: the classes' tests and calls; code: vlist.o 912 bytes more, menu.o 704, basic.o 608, grid.o 496,
+field.o 400). The first build had the paths in each class's own file, and every static program with a list, a menu,
+tabs or a combo box carried them: FILES.EXE +14,562. vlist.c's and menu.c's records went into vlistint.h and
+menuint.h for owner.c to draw by; grid.c, field.c and basic.c hand owner.c what it needs.
+
+**The cost for unaffected code** (condition 5, and As built (S3)'s rule): a list pays one test of `owned` where its
+rows are counted, placed and scrolled into view (shown, place, see), one in vl_draw, one in each of two event paths;
+a grid one test of a column's flag a cell; tabs one test a title's width and one a drawing; a menu's opening one test
+an item (`ow`) and its drawing one; a choice's measure and drawing one each; a combo box's drop one. **Measured** as
+S1-S4 were (the host, the dev container, Files at 16 bits on C:\BIG, 3,040 files in the details view, its window 540
+by 330; the user and system CPU of the whole run, the least of seven, the two builds taken in turn; build/cost's
+scripts, not committed: 1,000 `theme classic` events, and 1,000 End and Home):
+
+| 1,000 times | gate10 (32fa777e) | S5 |
+|---|---|---|
+| drawn whole (a theme event: laid out and drawn again) | 0.677 s | 0.679 s |
+| scrolled to the end and back (End, then Home) | 1.320 s | 1.321 s |
+
+Starting and listing alone: 0.045 s, each. The same within the runs' spread: nothing S5 added runs in Files' window
+but the tests. GUI.SHL's code 623,520 to 636,720 bytes (+13,200), its data and bss unchanged; 613 to 616 slots. CONTROLS.EXE 1,128,236 to 1,167,689 (the page, and owner.c), MONITOR.EXE 717,396 to
+732,137 (owner.c and its hooks). Loop A's measure (`glos desk bench`'s way) wasn't taken: this step ran no Loop A.
+
+**Where it is used for real: the Task Manager's Performance page** (apps/monitor/monperf.c;
+docs/v1/apps/task-manager.md). Its parts list (Processor, Memory, Disk cache, each network interface) was "as Windows
+10's Task Manager has them" in its order only: two columns of a name and a figure. Now each part is drawn as Windows
+10 draws it, in two lines, its name and its figure under it (dim but when chosen), beside a level meter of its share
+(the processor's use, the memory used, the share of the cache's reads found in it; an interface has none): one height
+for every row, measured once (two lines of the theme's text), so it follows the text size. It pays where the list is
+read at a glance, which the page is for; the rows' texts are still the list's, so typing's search, the chosen part
+and MONITOR's `part` lines are as before.
+**Not used, after a try: the font dialog** (sdk/gui/fontdlg.c), each face's name drawn in that face and each size's
+at that size (rows of their own heights). It worked, but the font dialog is linked by every static program that has
+the property grid (res.c's properties: eleven apps, FILES.EXE among them), so it put owner.c's 10 KB into each. It
+waits for those apps to move onto GUI.SHL (the shared toolkit's migration), where the code is there once; then it is
+a few lines (the try is in the step's history only).
+
+**Controls' Owner-drawn items page** (apps/controls/owner.c, `/* CONTROLS: owner */`; the 21st page, 9 widgets in its
+list: Controls has 21 pages and 153 widgets, the start lines of controls-buttons, -styles, -masks, -binding and -mdi
+changed to say so):
+- a list of colours (`gui_list`), each row a swatch, its name and its value, one height for every row (measured once:
+  `colours_measure`); Draw It All ticks `GUI_OWN_ALL` (the app draws the chosen row's ground, a frame in the accent,
+  and its own focus's dots); Enabled greys the list (DISABLED: the app dims its text and its swatches' frames);
+- a virtual list of GLOS's scaled faces (R1's), each row in its face and as tall as it (`GUI_OWN_VARIABLE`): Sans 9
+  to Serif 40, typing's search by the rows' texts;
+- a grid (Levels) whose Level cells are bars in the row's colour and whose Colour cells are swatches (`GUI_COL_OWN`):
+  the level still edited as a number in its range, the colour by its choice's list;
+- a choice of line widths, each item drawn as its line and name, the dropped list's items as tall as their line
+  needs (`GUI_OWN_VARIABLE`), the closed box drawing the one chosen;
+- a combo box of colours with swatches in its dropped list;
+- tabs whose titles carry a count: the toolkit's title (`gui_item_default(it, GUI_DRAW_CONTENT)`) and a badge after
+  it, each measured wider by its badge;
+- a pop-up menu (Pop-up Menu): swatches before three items, a tall item of two lines (`gui_menu_owner_draw` with
+  `GUI_OWN_VARIABLE`), and the toolkit's own ticked and disabled items (the hook says 0 for them).
+
+**Tests:**
+- **tests/host/owner_test.c** (make host-test): refusals (a button, NULL); a virtual list of forty rows each its own
+  height (12 to 36): the rows drawn each at the sum of the heights before it, the rows off the screen between it and
+  the last screen not measured, the chosen row's ground the toolkit's (CHOSEN | FOCUS on the current one), the hook's
+  drawing; Down six times (the current row whole on the screen, the first row shown the least that keeps it so), End
+  (the last row whole at the foot, the rows before it as many as fit), Home, PgDn (by the rows that fit), a press on
+  row 3 by its height; a hook that says 0 for odd rows (the toolkit's content there), `GUI_OWN_ALL` (no ground drawn);
+  one height for all (measured once, index -1; rows of 20); the hooks taken away (not told again); `gui_list` taken; a
+  grid's `GUI_COL_OWN` column alone told (part CELL, the current cell's FOCUS) and still edited (`gui_grid_edit`); a
+  choice measured 40 wider by its measure, its box told its item; tabs measured wider, each title told; a menu's items
+  measured (the pop-up 4 + 20 + 40 + 7 + 20 high), its separator not told; a combo box's dropped list's three items
+  told. (Checked that it can fail: with the lists' owned paths off, `OWNED` always 0, the list's checks fail.)
+- **tests/gui/controls-owner.txt** (8, 16 and 32 bits; 18 shots a depth), by keys, the page's grid and code folded
+  away: the colour list's Sun chosen by Down (`colours`), Draw It All (`all`), Enabled off (`disabled`); the faces by
+  Down to Mono 13 (`faces`: scrolled by their heights), End (`faces-end`: Serif 40 whole at the foot), Home, typed m
+  (`faces-typed`); the grid's Level cell current (`levels`), 90 typed and Enter (`levels-edited`: the bar longer, the
+  next row's current); the choice stepped to Thin, dropped (`lines-dropped`: four items of their own heights), Thick
+  taken (`lines-box`); the combo box dropped (`combo-dropped`), Sun taken; the tabs to Sent (`tabs`); the pop-up menu
+  (`menu`), Down to the tall item (`menu-large`), chosen; Synthwave (`synthwave`, `synthwave-colours`: the items in its
+  roles where the app draws by `it->fg` and `it->bg`, the swatches their own colours) and Classic again.
+
+**Pictures** (against gate10's at 32fa777e, built from that commit's tree on /srv/bulk the same day: 3,213 there,
+3,267 here): 2,799 byte for byte the same, font.txt's and every other script's but those below among them.
+- 384 are Controls' main-window shots in the 21 other Controls scripts, each different only in the page
+  list's scroll bar (x 151 to 230: its thumb, a 21st page in the list); their shots of other windows are the same.
+- 24 are the Task Manager's by design: monitor-perf.txt's 15 and monitor-network.txt's 9, each different only in the
+  parts list (x 14 to 165): two lines a part with its meter.
+- 6 are grip.txt's (its Files list's times, as ever).
+- New: 54 (controls-owner.txt).
+
+**What the plan got wrong or left open:**
+- **"`gui_owner_draw(w, draw, measure)`"** has flags and a ctx: `GUI_OWN_ALL` (WinForms' "draw everything", where
+  the app calls DrawBackground and DrawFocusRectangle itself) and `GUI_OWN_VARIABLE` (OwnerDrawFixed or Variable),
+  and the app's context, as gui_model's. `gui_item_default(it)` is `gui_item_default(it, parts)`: a hook adds to the
+  ground, the content or the focus, as WinForms' DrawBackground, DrawFocusRectangle.
+- **"`struct gui_item` (toolkit's)":** it is the toolkit's and filled by the app's measure too, so abi.txt's
+  filled-by-callback (cleared before each call), the stricter.
+- **"Grid cells of kind GUI_CELL_OWN":** a flag, `GUI_COL_OWN`, on a column of any kind, so that a cell drawn by the
+  app is still edited, sorted and copied as its kind (a level a number, a colour a choice); a kind of its own would
+  have had no editor and no value.
+- **"Lists and grids measure one height for every row":** lists measure each row (`GUI_OWN_VARIABLE`) and still
+  scroll by rows, measuring only what shows and the last screen; a grid's rows keep the toolkit's height (its editors
+  are a row high).
+- **"Menus, combos' lists and tabs may measure each item":** they do; tabs their width only (the strip one height),
+  a choice's closed box not at all (the toolkit's height), and a combo box's closed box isn't the app's: it is the
+  field the user types in (WinForms' ComboBox draws its edit part itself only in DropDownList style, which is GLOS's
+  choice).
+- **"Owner-draw hooks in five classes 400 lines":** owner.c is 718 lines (10 KB of code), the classes 182 lines in and
+  87 out (vlist.c's and menu.c's records into the two headers among them); kept out of the classes so that unaffected programs don't carry it (above).
+- **"Write's font combo needs S5":** a combo box's items, which S5 gives; its closed box is the field.
+- **A tab's close box, the GUI_TABS_MENU list of titles, a list's icon views and a tree's nodes** aren't owner-drawn
+  (the plan named none of them).
+- **No Loop A** was run (the task's rule): controls-owner.txt, the Task Manager's scripts and every Controls script are
+  owed to the gate.
