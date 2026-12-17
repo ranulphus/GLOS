@@ -78,7 +78,7 @@ static struct {
 } md;
 
 static struct softfm *soft;                     /* (SF2) port FM is soft FM: its chip, queue and ring (kmalloc'd) */
-static struct waitq soft_wq;                    /* ... its renderer's: woken by the mixer and by a write */
+static struct waitq soft_wq = WAITQ("sound");                    /* ... its renderer's: woken by the mixer and by a write */
 
 static u32 now_ms(void) { return (u32)(((unsigned long long)timer_ticks() * 125) >> 7); }
 

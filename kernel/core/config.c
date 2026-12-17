@@ -70,7 +70,7 @@ static void lock(void)
 {
     u32 f = irq_save();
     while (c.owner && c.owner != current)
-        thread_block(&c.lockq);
+        thread_block(waitq_named(&c.lockq, "settings"));
     c.owner = current;
     irq_restore(f);
 }
@@ -1042,7 +1042,7 @@ static void writer(void *arg)
         u32 f = irq_save();
         int cfg;
         while (!c.dirty && !kdata_dirty() && !secrets_dirty() && !sshauth_due())
-            thread_block(&c.q);
+            thread_block(waitq_named(&c.q, "settings"));
         if (sshauth_due()) {                    /* (no KEYS\HOSTKEY, and a network now: one made, kernel/ssh/sshauth.c) */
             irq_restore(f);
             sshauth_hostkey_first();

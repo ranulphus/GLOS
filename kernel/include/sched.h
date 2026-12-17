@@ -57,6 +57,8 @@ struct thread {
     u8 stack_warned;                    /* (2026-12-09) its stack ran low once: said (cpu.c's trap path) */
     u8 painted;                         /* (2.38) its stack painted when made (STACK_PAINT): THREAD_LIST's high-water */
     u32 id, switches;                   /* (2.38) its own number (the idle thread's 0); times switched to */
+    const char *wait_why;               /* (2.38) the function that last waited or slept (THREAD_LIST's wait, where
+                                           its queue has no name): thread_wait's and the others' __func__ */
 };
 void sched_prof_reset(void);
 struct glos_sys_thread;
@@ -67,7 +69,11 @@ enum { TU_NONE, TU_VM, TU_APP, TU_NDOS };     /* TU_NDOS: a native machine's V86
 
 struct waitq {
     struct thread *head;
+    const char *name;                   /* (2.38) why a thread waits here, a word (THREAD_LIST's wait): "keys",
+                                           "network", "lock"; 0: the waiting function's name is given instead */
 };
+#define WAITQ(n) { 0, (n) }             /* a named queue's initializer: static struct waitq q = WAITQ("disk"); */
+static inline struct waitq *waitq_named(struct waitq *q, const char *n) { q->name = n; return q; }
 
 extern struct thread *current;
 
@@ -89,7 +95,8 @@ void thread_exit(void) __attribute__((noreturn));
 
 /* With interrupts off. */
 void schedule(void);
-void thread_block(struct waitq *q);     /* until thread_wake(q) */
+void thread_block_at(struct waitq *q, const char *why);     /* until thread_wake(q) */
+#define thread_block(q) thread_block_at((q), __func__)
 int thread_wake(struct waitq *q);       /* every waiter; 1 if any */
 void sched_resched(void);               /* switch at the next safe point */
 void sched_front(struct thread *t);     /* a ready thread goes first in its class, and gets the CPU soon */
@@ -99,8 +106,12 @@ int in_irq(void);                       /* (kernel/arch/cpu.c) an IRQ's handler 
 void sched_nudge(struct thread *t);     /* something came for it: the CPU now, if it has run less than the running one */
 
 /* With interrupts on or off; they come back as they were. */
-void thread_sleep_until(u32 tick);
-int thread_wait(struct waitq *q, u32 tick);     /* thread_wake(q) (1) or tick reached (0); tick 0: none */
+/* (2.38: each a macro passing its caller's name, THREAD_LIST's wait where the queue has none) */
+void thread_sleep_until_at(u32 tick, const char *why);
+#define thread_sleep_until(tick) thread_sleep_until_at((tick), __func__)
+int thread_wait_at(struct waitq *q, u32 tick, const char *why); /* thread_wake(q) (1) or tick reached (0); tick 0:
+                                                                   none */
+#define thread_wait(q, tick) thread_wait_at((q), (tick), __func__)
 void thread_yield(void);
 void preempt_disable(void);
 void preempt_enable(void);

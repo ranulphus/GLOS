@@ -661,7 +661,9 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   glos_sys_thread` for each of GLOS's own threads: its id (its own number while it lives; the idle thread's 0), name,
   kind (kernel, the system VM's, an app's, a machine's), scheduling class, state (running, ready, sleeping, waiting),
   CPU in ms, times switched to, its kernel stack and the deepest it has gone in it (stacks are painted as they are
-  made), its app's or machine's id, and why it waits in a word ("" for now: GLOS's wait queues carry no names yet).
+  made), its app's or machine's id, and why it waits in a word: its wait queue's ("keys", "network", "disk",
+  "usb", "lock", "app", "machine", "desktop" ...), else the name of the kernel function that waits or sleeps
+  ("" for a thread never yet waited, and for a running or ready one).
   `GLOS_STAT_STREAM_LIST` (11): a `struct glos_sys_stream` for each sound stream open: id, app, the machine it is in,
   rate, channels, periods, underruns, volume, its peak in the period played last (0 to 255, a level meter's), the
   mixer's period in the mixer's frames, its sample size, and its frames written but not played yet. `GLOS_STAT_GPU` (12): one `struct glos_sys_gpu`: the card lock's holder (an app, the

@@ -396,6 +396,7 @@ void sched_init(void)
     idle_thread.prio = PRIO_IDLE;
     idle_thread.state = T_RUNNING;
     idle_thread.name = "idle";
+    idle_thread.wait_why = "idle";              /* (2.38: THREAD_LIST's wait while another thread runs) */
     idle_thread.all = NULL;
     all_threads = &idle_thread;
     current = &idle_thread;
@@ -431,13 +432,14 @@ void sched_idle(void)
 
 /* ---- waiting */
 
-void thread_block(struct waitq *q)
+void thread_block_at(struct waitq *q, const char *why)
 {
     u32 f;
     __asm__ volatile("pushfl; popl %0" : "=r"(f));
     if (f & EFLAGS_IF)
         panic("thread_block-with-interrupts-on", NULL);
     current->state = T_BLOCKED;
+    current->wait_why = why;
     current->next = q->head;
     current->waiting_on = q;
     q->head = current;
@@ -463,18 +465,19 @@ int thread_wake(struct waitq *q)
     return 1;
 }
 
-void thread_sleep_until(u32 tick)
+void thread_sleep_until_at(u32 tick, const char *why)
 {
     u32 f = irq_save();
     if ((s32)(tick - timer_ticks()) > 0) {
         current->state = T_BLOCKED;
+        current->wait_why = why;
         sleeper_add(current, tick);
         schedule();
     }
     irq_restore(f);
 }
 
-int thread_wait(struct waitq *q, u32 tick)
+int thread_wait_at(struct waitq *q, u32 tick, const char *why)
 {
     u32 f = irq_save();
     int woken = 1;
@@ -482,7 +485,7 @@ int thread_wait(struct waitq *q, u32 tick)
         current->timed_out = 0;
         if (tick)
             sleeper_add(current, tick);
-        thread_block(q);
+        thread_block_at(q, why);
         woken = !current->timed_out;
     } else {
         woken = 0;
@@ -680,6 +683,11 @@ u32 sched_thread_records(struct glos_sys_thread *r, u32 max)
             e->stack_used_kb = (t->stack_top - (u32)w + 1023u) / 1024u;
         }
         e->app = thread_owner_id(t);
+        if (e->state == GLOS_THRS_WAITING || e->state == GLOS_THRS_SLEEPING) {     /* (its queue's word, else the
+                                                                                      function that waits) */
+            const char *w = t->waiting_on && t->waiting_on->name ? t->waiting_on->name : t->wait_why;
+            ksnprintf(e->wait, sizeof e->wait, "%s", w ? w : "");
+        }
     }
     irq_restore(f);
     return n;

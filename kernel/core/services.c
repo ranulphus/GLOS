@@ -47,7 +47,7 @@ struct svc {
 };
 
 static struct svc svcs[SVC_MAX];
-static struct waitq wq;
+static struct waitq wq = WAITQ("timer");
 static int owner;                       /* (its address: whose the jobs are) */
 static volatile u8 changed = 1;         /* the setting is to be read (again) */
 

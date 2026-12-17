@@ -47,7 +47,7 @@ static int ask(int kind)
     s.kind = (u8)kind;
     vm_kick();
     while (!s.done)
-        if (!thread_wait(&s.q, s.busy ? 0 : until) && !s.busy)
+        if (!thread_wait(waitq_named(&s.q, "screen"), s.busy ? 0 : until) && !s.busy)
             break;
     r = s.done ? s.result : -1;
     if (!s.done)

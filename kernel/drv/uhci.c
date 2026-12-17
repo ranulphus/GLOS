@@ -188,7 +188,7 @@ static void take_lock(volatile u8 *busy, struct waitq *q)
             return;
         }
         irq_restore(f);
-        thread_wait(q, timer_ticks() + 2);
+        thread_wait(waitq_named(q, "usb"), timer_ticks() + 2);
     }
 }
 
@@ -1285,7 +1285,7 @@ void usb_nap(void)
    still ends after USB_DOZE ticks at most: a cause that doesn't interrupt (an EHCI transfer that came in short
    before its last qTD) is found then. A controller whose interrupt never comes is polled again (irq_check). */
 #define USB_DOZE 4                      /* ticks */
-static struct waitq usb_q;
+static struct waitq usb_q = WAITQ("usb");
 static volatile u32 usb_gen_n;          /* the controllers' interrupts taken, and pokes */
 static volatile u8 vm_naps;             /* the VM's thread in a transfer's wait: its own wait queue woken too */
 

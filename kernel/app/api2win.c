@@ -366,7 +366,7 @@ static int enumerate(struct app *a, struct trapframe *tf)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     f = irq_save();
     while (owner && owner != current)
-        thread_block(&q);
+        thread_block(waitq_named(&q, "window"));
     owner = current;
     irq_restore(f);
     n = desk_win_list(list, ENUM_MAX);

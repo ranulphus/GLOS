@@ -508,7 +508,7 @@ int display_edid_set(const u8 *bytes, u32 len, u32 *changed)
             return -1;
     }
     f = irq_save();
-    while (d.edid_ask && thread_wait(&d.asked, until))
+    while (d.edid_ask && thread_wait(waitq_named(&d.asked, "display"), until))
         ;
     if (d.edid_ask) {
         irq_restore(f);
@@ -518,7 +518,7 @@ int display_edid_set(const u8 *bytes, u32 len, u32 *changed)
     d.edid_new_len = len;
     d.edid_ask = len ? 1 : 2;
     vm_kick();
-    while (d.edid_ask && thread_wait(&d.asked, until))
+    while (d.edid_ask && thread_wait(waitq_named(&d.asked, "display"), until))
         ;
     r = d.edid_ask ? -3 : d.edid_result;
     *changed = d.edid_changed;
@@ -2484,7 +2484,7 @@ int display_modes(struct display_mode *out, u32 max)
     if (!d.listed) {
         d.list_ask = 1;
         vm_kick();
-        while (!d.listed && thread_wait(&d.asked, until))
+        while (!d.listed && thread_wait(waitq_named(&d.asked, "display"), until))
             ;
     }
     if (d.listed) {
@@ -2504,7 +2504,7 @@ int display_power(int state, u32 *can)
     if (!d.power_known || (state >= 0 && state != d.power && (d.power_can >> state & 1))) {
         d.power_ask = (u8)(2 + state);
         vm_kick();
-        while (d.power_ask && thread_wait(&d.asked, until))
+        while (d.power_ask && thread_wait(waitq_named(&d.asked, "display"), until))
             ;
     }
     if (can)
@@ -2841,7 +2841,7 @@ int display_text(u32 cols, u32 rows)
     f = irq_save();
     d.text_ask = cols << 16 | rows;
     vm_kick();
-    while (d.text_ask && thread_wait(&d.asked, until))
+    while (d.text_ask && thread_wait(waitq_named(&d.asked, "display"), until))
         ;
     r = d.text_ask ? -1 : d.text_result;
     d.text_ask = 0;

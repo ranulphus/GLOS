@@ -2912,7 +2912,9 @@ struct glos_sys_thread {
     unsigned stack_kb;          /* its kernel stack */
     unsigned stack_used_kb;     /* the deepest it has gone in it (its stack is painted when made), 0 unknown */
     unsigned app;               /* kind APP: its app's id; kind MACHINE: its machine's id; else 0 */
-    char wait[12];              /* a waiting thread's reason in a word ("disk", "event" ...), "" unknown */
+    char wait[12];              /* a waiting or sleeping thread's reason in a word: its queue's ("keys", "network",
+                                   "disk", "lock" ...), else the kernel function that waits (cut to fit); "" not
+                                   known, and for a running or ready thread */
 };
 #define GLOS_THR_KERNEL  0
 #define GLOS_THR_VM      1      /* the system VM's DOS */

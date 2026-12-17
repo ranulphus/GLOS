@@ -95,7 +95,7 @@ static u32 flags_image(const struct trapframe *tf, u32 vif)
    whole call, which kept the first thread's timer from it for as long (THRTEST's interrupts natively on the 486:
    10 signals of 27). Not if the owner waits for this very call (app.c's dos_lock), nor past two seconds: then
    no entry (0), said. */
-static struct waitq hsq;
+static struct waitq hsq = WAITQ("dpmi");
 
 static int hs_turn(void)
 {

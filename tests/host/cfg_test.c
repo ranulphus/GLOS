@@ -22,9 +22,9 @@ static int fails;
 
 /* ---- the kernel's, for config.c */
 struct thread *current;
-void thread_block(struct waitq *q) { (void)q; }
+void thread_block_at(struct waitq *q, const char *why) { (void)q, (void)why; }
 int thread_wake(struct waitq *q) { (void)q; return 0; }
-int thread_wait(struct waitq *q, u32 tick) { (void)q, (void)tick; return 0; }
+int thread_wait_at(struct waitq *q, u32 tick, const char *why) { (void)q, (void)tick, (void)why; return 0; }
 struct thread *thread_create(const char *n, int p, void (*fn)(void *), void *a) { (void)n, (void)p, (void)fn, (void)a; return 0; }
 u32 timer_ticks(void) { return 0; }
 void *kmalloc(size_t n) { return malloc(n); }

@@ -318,7 +318,7 @@ struct offvm {
     unsigned count;
     int r;
 };
-static struct waitq offvm_q;
+static struct waitq offvm_q = WAITQ("system vm");
 
 static int offvm_fn(struct vm_work *w, struct trapframe *tf)
 {

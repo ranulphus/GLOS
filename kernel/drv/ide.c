@@ -68,7 +68,7 @@ static unsigned long k_ms(void *ctx)
            own choice. (Until 2026-11-24 each look at the clock here gave the rest of the turn away, thread_yield:
            a wait looks hundreds of times, and beside one busy thread a DOS call took as many of that thread's
            turns.) The VM's own interrupts that wait are taken here too (the hook). */
-        static struct waitq nap;
+        static struct waitq nap = WAITQ("disk");
         static u32 at, looks;
         u32 now;
 
@@ -107,7 +107,7 @@ static unsigned long k_ms(void *ctx)
    one of them may want a disk too (a native machine's volume beside the system VM's DOS). The same thread again
    passes (a call made within a call's wait would be its own fault). */
 static struct thread *holder;
-static struct waitq holdq;
+static struct waitq holdq = WAITQ("disk");
 static u32 held;
 
 static void k_hold(void *ctx, int on)

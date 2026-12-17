@@ -48,7 +48,7 @@
 #include "timer.h"
 #include "vm.h"
 
-static struct waitq netq;
+static struct waitq netq = WAITQ("network");
 static volatile u8 pending;
 static int selftest;
 static struct netif nif;
@@ -75,7 +75,7 @@ struct net_work {
     struct net_work *next;
 };
 static struct net_work *work_head, *work_tail;
-static struct waitq work_doneq;
+static struct waitq work_doneq = WAITQ("network");
 
 /* Another thread has work for this one (the ssh thread's output, an app's connection); from any context. */
 void net_kick(void)
@@ -286,7 +286,7 @@ int net_resolve(const char *name, u8 ip[4], u32 ms)
         return -1;
     f = irq_save();
     while ((r = net_lookup_poll(i, ip)) == 0 && (s32)(timer_ticks() - until) < 0)
-        thread_wait(&looks[i].q, until);
+        thread_wait(waitq_named(&looks[i].q, "network"), until);
     irq_restore(f);
     if (r == 0)
         net_lookup_drop(i);

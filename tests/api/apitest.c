@@ -1977,7 +1977,8 @@ static void statk2_case(void)
     static struct glos_sys_thread t[128];
     static struct glos_sys_stream s[16];
     struct glos_sys_gpu g;
-    unsigned len = 0, n = 0, k, j, bad = 0, idle = 0, running = 0, sn = 0, gn = 0;
+    unsigned len = 0, n = 0, k, j, bad = 0, idle = 0, running = 0, sn = 0, gn = 0, waiting = 0, worded = 0;
+    char some[240] = "", info[260];
     int r, rs, rg;
     r = glos_sys_stat(GLOS_STAT_THREAD_LIST, t, sizeof t, &len, &n);
     for (k = 0; r == 0 && k < n; k++) {
@@ -1987,6 +1988,17 @@ static void statk2_case(void)
             bad++;
         idle += t[k].id == 0 && t[k].klass == GLOS_THRC_IDLE;
         running += t[k].state == GLOS_THRS_RUNNING;
+        if (t[k].state == GLOS_THRS_WAITING || t[k].state == GLOS_THRS_SLEEPING) {     /* (2.38: why, in a word) */
+            waiting++;
+            if (t[k].wait[0]) {
+                worded++;
+                if (strlen(some) + strlen(t[k].name) + strlen(t[k].wait) + 3 < sizeof some)
+                    snprintf(some + strlen(some), sizeof some - strlen(some), "%s%s:%s", some[0] ? "," : "",
+                             t[k].name, t[k].wait);
+            }
+        }
+        if ((t[k].state == GLOS_THRS_RUNNING || t[k].state == GLOS_THRS_READY) && t[k].wait[0])
+            bad++;                              /* (only a thread that waits has a reason) */
         for (j = 0; j < k; j++)
             bad += t[j].id == t[k].id;
     }
@@ -1997,8 +2009,11 @@ static void statk2_case(void)
     memset(&g, 0, sizeof g);
     rg = glos_sys_stat(GLOS_STAT_GPU, &g, sizeof g, &len, &gn);
     check("sys-stat-k2", r == 0 && n >= 4 && idle == 1 && running == 1 && rs == 0 && rg == 0 && gn == 1
-          && g.size == sizeof g && !bad, "threads=%u idle=%u running=%u streams=%u gpu=%u/%x turns=%u bad=%u r=%d/%d/%d",
-          n, idle, running, sn, gn, g.holder, g.turns, bad, r, rs, rg);
+          && g.size == sizeof g && !bad && worded >= 3 && worded + 1 >= waiting,
+          "threads=%u idle=%u running=%u waiting=%u worded=%u streams=%u gpu=%u/%x turns=%u bad=%u r=%d/%d/%d",
+          n, idle, running, waiting, worded, sn, gn, g.holder, g.turns, bad, r, rs, rg);
+    snprintf(info, sizeof info, "HX-THREAD-WAITS %s\r\n", some);       /* (the words, for the log) */
+    com1(info);
 }
 
 static void drives_case(void)

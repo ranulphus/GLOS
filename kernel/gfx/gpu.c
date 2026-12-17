@@ -148,7 +148,7 @@ static void wait_turn(int force, struct app *me)
         if (g.app)
             g.app->gpu.share->want = 1;
         g.waiting++;
-        thread_wait(&g.q, g.app ? timer_ticks() + 8 : 0);  /* (an app's turn: looked at again every 8 ms, for its
+        thread_wait(waitq_named(&g.q, "gpu"), g.app ? timer_ticks() + 8 : 0);  /* (an app's turn: looked at again every 8 ms, for its
                                                    `quiet`, which it sets without telling anyone) */
         g.waiting--;
     }
@@ -275,7 +275,7 @@ int gpu_app_lock(struct app *a)
     }
     for (;;) {
         while (!mga_card() && !a->kill)          /* no desktop on the card now: until there is (gpu_give wakes) */
-            thread_wait(&g.q, 0);
+            thread_wait(waitq_named(&g.q, "gpu"), 0);
         wait_turn(0, a);
         if ((!g.kt && !g.app && mga_card()) || a->kill)
             break;
@@ -448,7 +448,7 @@ int gpu_fault(struct app *a, u32 lin)
     while (!mga_card() && !a->kill) {           /* the card is a session's now: until the next desktop */
         u32 f = irq_save();
         if (!mga_card())
-            thread_wait(&g.q, 0);
+            thread_wait(waitq_named(&g.q, "gpu"), 0);
         irq_restore(f);
     }
     if (!a->kill && mga_app_block(a->id, lin - a->gpu.view, 1, &start, &bytes))
