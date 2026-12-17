@@ -7,8 +7,8 @@
 /* An ISA card one of GLOS's drivers found, by glos devices' word for it ("sb16", "crystal", "ne2000"): NULL for
    another. */
 const char *devname_isa(const char *id);
-/* A USB device by the driver that serves it ("hub", "hid-keyboard", "xbox360"): "USB hub", "USB keyboard" ...,
-   "USB device" for another. */
+/* A USB device by the driver that serves it ("hub", "hid-keyboard", "xbox360"; USB_LIST's `is`, 2.36: "hid-pad",
+   "serial-pl2303" ...): "USB hub", "USB keyboard", "USB serial adapter" ..., "USB device" for another. */
 const char *devname_usb(const char *driver);
 /* GLOS's driver by its word ("rtl8139", "mga", "8042"), in a few words ("Realtek RTL8139", "Matrox engine",
    "keyboard and mouse"); the word itself for another. */

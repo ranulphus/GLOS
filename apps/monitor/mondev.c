@@ -13,6 +13,12 @@
  * (U7, API 2.35) Each drive GLOS's DOS has (STAT DRIVES) hangs under the device it is on (DRIVES' `device` is the
  * list's id): its letter, kind and size; chosen, what it is (apps/shared/drives.c's words).
  *
+ * (Stat kinds stage two, API 2.36) USB is a tree from STAT USB_LIST (apps/shared/usbtree.c, the Control Panel's too):
+ * each controller GLOS drives, the hubs and devices under it by their parents and ports, each named by USBIDS.DAT
+ * beside the program, else by its own words (2.37's maker and name), else by what GLOS made of it and its numbers;
+ * chosen, where it is, what serves it, its counts, drive or COM port, its numbers and class. On a GLOS without
+ * USB_LIST the USB devices are DEVICE_LIST's, by the words for their drivers, as before.
+ *
  * "MONITOR devices ..." and "MONITOR has kind ..." lines on stdout (the suite's). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +28,7 @@
 #include "../shared/devname.h"
 #include "../shared/drives.h"
 #include "../shared/pciids.h"
+#include "../shared/usbtree.h"
 
 #define DEV_MAX 128
 #define PCI_MAX 64
@@ -29,19 +36,21 @@
 #define KEY_DEV 1                       /* (a node's key: this + n for device n, ... */
 #define KEY_PORT 0x10000                /* ... this + n for LPTn that DEVICE_LIST hasn't, ... */
 #define KEY_KIND 0x20000                /* ... this + k for kind k's node, ... */
-#define KEY_DRIVE 0x30000               /* ... this + k for drive k (U7)) */
+#define KEY_DRIVE 0x30000               /* ... this + k for drive k (U7), ... */
+#define KEY_USB 0x40000                 /* ... this + k for USB_LIST's record k that DEVICE_LIST hasn't (2.36)) */
 
 static struct glos_sys_device dev[DEV_MAX];
 static struct glos_sys_pci pci[PCI_MAX];
 static struct glos_sys_printer lpt[3];
 static int ndev, npci, nlpt;
 static struct drv_list drives;          /* (U7) the drives, each under its device */
+static struct usbt usb;                 /* (2.36) USB_LIST's controllers and devices, named */
 static char label[DEV_MAX][96];         /* each device's name as shown */
 static int lpt_of[DEV_MAX];             /* a parallel port's printer (its place in lpt), or -1 */
 static struct pci_name names[NAMES];    /* PCIIDS.DAT's names, looked up for the PCI functions seen */
 static int nnames;
 static struct gui_widget *tree, *info[3];
-static char sig[DEV_MAX * 64 + PCI_MAX * 24 + 3 * 40 + DRV_MAX * 64];
+static char sig[DEV_MAX * 64 + PCI_MAX * 24 + 3 * 40 + DRV_MAX * 64 + USBT_MAX * 160];
 static unsigned polled;
 static unsigned said;                   /* the kinds it has said it saw (stdout, for the suite): a bit each */
 
@@ -54,6 +63,7 @@ static const struct { unsigned kind; const char *title, *icon; } kinds[] = {
     { GLOS_DEV_PARALLEL, GUI_N("Parallel ports"), "printer" }, { GLOS_DEV_BRIDGE, GUI_N("Bridges"), "settings" },
     { GLOS_DEV_OTHER, GUI_N("System and other"), "settings" } };
 #define NKINDS (int)(sizeof kinds / sizeof kinds[0])
+#define K_USB 5
 #define K_PARALLEL 8
 
 static int kind_of(unsigned kind)
@@ -293,38 +303,140 @@ static int drive_nodes(int i, struct gui_node *n, size_t chosen, struct gui_node
     return any;
 }
 
+/* Device i's node: its name, who serves it, its interrupt and first port ("Matrox G400: GLOS's mga, IRQ 9"); a
+   parallel port's, its printer's state. */
+static void dev_text(int i, char *t, size_t room)
+{
+    const struct glos_sys_device *d = &dev[i];
+    char w[48], r[32];
+    if (lpt_of[i] >= 0) {
+        port_text(&lpt[lpt_of[i]], t, room);
+        return;
+    }
+    who(d, w, sizeof w);
+    r[0] = 0;
+    if (d->irq != 0xFF && d->io)
+        snprintf(r, sizeof r, GUI_T(", IRQ %u, %Xh"), d->irq, d->io);
+    else if (d->irq != 0xFF)
+        snprintf(r, sizeof r, GUI_T(", IRQ %u"), d->irq);
+    else if (d->io)
+        snprintf(r, sizeof r, ", %Xh", d->io);
+    snprintf(t, room, "%s: %s%s", label[i], w, r);
+}
+
+/* (2.36) DEVICE_LIST's record with that id (USB_LIST's ids are its), or -1. */
+static int dev_with(const char *id)
+{
+    int i;
+    for (i = 0; i < ndev; i++)
+        if (!strcmp(dev[i].id, id))
+            return i;
+    return -1;
+}
+
+#define OPEN_MAX (16 + USBT_MAX)
+static struct gui_node *open[OPEN_MAX];         /* nodes to open once those above them are, in that order */
+static int nopen;
+static unsigned char placed[USBT_MAX];          /* (2.36) USB_LIST's records in the tree */
+
+/* (2.36) Under node n, the hubs and devices on `parent` (a controller's id or a hub's), in their ports' order, each
+   named with who serves it, and those on a hub under it (USB's tiers, seven at most); the one chosen kept (by its
+   key, or its device's id). A device's drives under it (U7). */
+static void usb_nodes(struct gui_node *n, const char *parent, size_t chosen, const char *chosen_id,
+                      struct gui_node **keep, int depth)
+{
+    int kids[USBT_MAX], w_kids[1], nk = usbt_children(&usb, parent, kids, USBT_MAX), j;
+    for (j = 0; j < nk; j++) {
+        const struct glos_sys_usb *u = &usb.r[kids[j]];
+        int i = dev_with(u->id), opened = 0;
+        size_t key = i >= 0 ? KEY_DEV + (size_t)i : KEY_USB + (size_t)kids[j];
+        struct gui_node *c;
+        char t[160], w[48];
+        if (placed[kids[j]])
+            continue;
+        placed[kids[j]] = 1;
+        usbt_who(u, w, sizeof w);
+        snprintf(t, sizeof t, "%s: %s", usb.label[kids[j]], w);
+        c = gui_tree_add(tree, n, t, icon_of(K_USB, mark_of(u->state)), (void *)key, 0);
+        if (chosen_id[0] && !strcmp(u->id, chosen_id))     /* (by its id: the places may have changed) */
+            *keep = c;
+        if (depth < 7 && nopen < OPEN_MAX && usbt_children(&usb, u->id, w_kids, 1))
+            open[nopen++] = c, opened = 1;      /* (a hub with devices on it: open, as its controller is) */
+        if (depth < 7)
+            usb_nodes(c, u->id, chosen, chosen_id, keep, depth + 1);
+        if (i >= 0 && drive_nodes(i, c, chosen, keep) && !opened && nopen < OPEN_MAX)
+            open[nopen++] = c;
+    }
+}
+
+/* (2.36) The USB kind's top: each controller USB_LIST has (DEVICE_LIST's record for it, named as any PCI function),
+   the devices under it; a controller DEVICE_LIST hasn't by its kind and place; any device no controller has, at the
+   top; DEVICE_LIST's USB records USB_LIST hasn't (a controller GLOS doesn't drive) as before. */
+static int usb_tree(struct gui_node **g, size_t chosen, const char *chosen_id, struct gui_node **keep)
+{
+    int i, k, any = 0;
+    char t[200];
+    memset(placed, 0, sizeof placed);
+    for (k = 0; k < usb.n; k++) {
+        const struct glos_sys_usb *u = &usb.r[k];
+        struct gui_node *n;
+        size_t key;
+        if (u->kind != GLOS_USBR_CONTROLLER)
+            continue;
+        if (!*g)
+            *g = kind_node(K_USB, chosen, keep);
+        placed[k] = 1;
+        if ((i = dev_with(u->id)) >= 0) {
+            dev_text(i, t, sizeof t);
+            key = KEY_DEV + (size_t)i;
+        } else {
+            snprintf(t, sizeof t, GUI_T("USB controller (%s) %s: GLOS's %s"), usbt_hc_word(u->hc), u->id, u->is);
+            key = KEY_USB + (size_t)k;
+        }
+        n = gui_tree_add(tree, *g, t, icon_of(K_USB, i >= 0 ? mark_of(dev[i].state) : M_NONE), (void *)key, 0);
+        if (chosen_id[0] && !strcmp(u->id, chosen_id))
+            *keep = n;
+        if (nopen < OPEN_MAX)
+            open[nopen++] = n;
+        usb_nodes(n, u->id, chosen, chosen_id, keep, 1);
+        any = 1;
+    }
+    for (k = 0; k < usb.n; k++)                 /* (a device whose parent isn't in the list: at the top) */
+        if (!placed[k] && usb.r[k].kind == GLOS_USBR_DEVICE) {
+            if (!*g)
+                *g = kind_node(K_USB, chosen, keep);
+            usb_nodes(*g, usb.r[k].parent, chosen, chosen_id, keep, 1);
+            any = 1;
+        }
+    return any;
+}
+
 static void build(size_t chosen, const char *chosen_id)
 {
-    struct gui_node *g, *n, *keep = NULL, *open[16];
-    char t[200], w[48], r[32];
-    int k, i, j, used[3] = { 0, 0, 0 }, nopen;
+    struct gui_node *g, *n, *keep = NULL;
+    char t[200];
+    int k, i, j, used[3] = { 0, 0, 0 };
     gui_tree_clear(tree, NULL);
     for (k = 0; k < NKINDS; k++) {
         nopen = 0;
-        for (g = NULL, i = 0; i < ndev; i++) {
+        g = NULL;
+        if (k == K_USB && usb.known)            /* (2.36: USB_LIST's tree first) */
+            usb_tree(&g, chosen, chosen_id, &keep);
+        for (i = 0; i < ndev; i++) {
             const struct glos_sys_device *d = &dev[i];
             if (kind_of(d->kind) != k)
                 continue;
+            if (k == K_USB && usb.known && usbt_find(&usb, d->id) >= 0)
+                continue;                       /* (in USB_LIST's tree, above) */
             if (!g)
                 g = kind_node(k, chosen, &keep);
-            if (lpt_of[i] >= 0) {               /* (a parallel port: its printer's state) */
-                port_text(&lpt[lpt_of[i]], t, sizeof t);
+            if (lpt_of[i] >= 0)                 /* (a parallel port: its printer's state) */
                 used[lpt_of[i]] = 1;
-            } else {
-                who(d, w, sizeof w);
-                r[0] = 0;
-                if (d->irq != 0xFF && d->io)
-                    snprintf(r, sizeof r, GUI_T(", IRQ %u, %Xh"), d->irq, d->io);
-                else if (d->irq != 0xFF)
-                    snprintf(r, sizeof r, GUI_T(", IRQ %u"), d->irq);
-                else if (d->io)
-                    snprintf(r, sizeof r, ", %Xh", d->io);
-                snprintf(t, sizeof t, "%s: %s%s", label[i], w, r);
-            }
+            dev_text(i, t, sizeof t);
             n = gui_tree_add(tree, g, t, icon_of(k, mark_of(d->state)), (void *)(size_t)(KEY_DEV + i), 0);
             if (chosen_id[0] && !strcmp(d->id, chosen_id))
                 keep = n;
-            if (drive_nodes(i, n, chosen, &keep) && nopen < 16)       /* (U7: its drives under it, open) */
+            if (drive_nodes(i, n, chosen, &keep) && nopen < OPEN_MAX)       /* (U7: its drives under it, open) */
                 open[nopen++] = n;
         }
         if (k == K_PARALLEL)                    /* (the ports PRINTERS has and DEVICE_LIST hasn't) */
@@ -403,19 +515,61 @@ static void device_info(int i, char t[3][200])
                  p->vendor, p->device, p->class_code, p->subclass, p->progif);
 }
 
+/* (2.36) USB_LIST's device k in words: its name and where it is; what serves it, its counts, its drive or COM port;
+   its numbers and class. A controller: as any device, its kind and ports said too. */
+static void usb_info(int k, char t[3][200])
+{
+    const struct glos_sys_usb *u = &usb.r[k];
+    char a[160], b[100];
+    size_t m;
+    if (u->kind == GLOS_USBR_CONTROLLER) {
+        snprintf(t[0], sizeof t[0], GUI_T("USB controller (%s), %u ports, at %s"), usbt_hc_word(u->hc), u->ports, u->id);
+        snprintf(t[1], sizeof t[1], GUI_T("Working: GLOS's %s driver (%s) has it."), devname_driver(u->is), u->is);
+        snprintf(t[2], sizeof t[2], GUI_T("Vendor %04x, device %04x"), u->vendor, u->product);
+        return;
+    }
+    usbt_where(&usb, k, a, sizeof a);
+    if (usbt_iface(u) >= 0) {                   /* ("Interface 1 of ...": its name is its place) */
+        a[0] = (char)(a[0] >= 'a' && a[0] <= 'z' ? a[0] - 'a' + 'A' : a[0]);
+        snprintf(t[0], sizeof t[0], "%s", a);
+    } else {
+        snprintf(t[0], sizeof t[0], "%s: %s", usb.label[k], a);
+    }
+    usbt_what(u, t[1], sizeof t[1]);
+    usbt_counts(u, b, sizeof b);
+    m = strlen(t[1]);
+    if (b[0] && m < sizeof t[1])
+        snprintf(t[1] + m, sizeof t[1] - m, " %s.", b);
+    usbt_ids(u, t[2], sizeof t[2]);
+    usbt_class(u, a, sizeof a);
+    m = strlen(t[2]);
+    if (m < sizeof t[2])
+        snprintf(t[2] + m, sizeof t[2] - m, "; %s", a);
+}
+
 static void show_info(void)
 {
     size_t key = (size_t)gui_node_user(gui_tree_get(tree));
     char t[3][200];
-    int i;
+    int i, k;
     for (i = 0; i < 3; i++)
         t[i][0] = 0;
     if (key >= KEY_DEV && key < KEY_DEV + (size_t)ndev) {
         i = (int)(key - KEY_DEV);
+        k = usb.known && dev[i].kind == GLOS_DEV_USB ? usbt_find(&usb, dev[i].id) : -1;
         if (lpt_of[i] >= 0)
             port_info(&lpt[lpt_of[i]], t);
+        else if (k >= 0 && usb.r[k].kind == GLOS_USBR_DEVICE)
+            usb_info(k, t);                     /* (2.36: USB_LIST's words for it) */
         else
             device_info(i, t);
+        if (k >= 0 && usb.r[k].kind == GLOS_USBR_CONTROLLER) {      /* (its kind and ports, too) */
+            size_t m = strlen(t[0]);
+            if (m < sizeof t[0])
+                snprintf(t[0] + m, sizeof t[0] - m, GUI_T(" (%s, %u ports)"), usbt_hc_word(usb.r[k].hc), usb.r[k].ports);
+        }
+    } else if (key >= KEY_USB && key < KEY_USB + (size_t)usb.n) {
+        usb_info((int)(key - KEY_USB), t);
     } else if (key > KEY_PORT && key <= KEY_PORT + 3) {
         for (i = 0; i < nlpt && KEY_PORT + lpt[i].port != key; i++)
             ;
@@ -490,6 +644,8 @@ void devices_poll(int now)
     key = (size_t)gui_node_user(gui_tree_get(tree));    /* (the one chosen, by the devices as they were) */
     if (key >= KEY_DEV && key < KEY_DEV + (size_t)ndev)
         snprintf(id, sizeof id, "%s", dev[key - KEY_DEV].id);
+    else if (key >= KEY_USB && key < KEY_USB + (size_t)usb.n)
+        snprintf(id, sizeof id, "%s", usb.r[key - KEY_USB].id), key = 0;
     ndev = mon_records(GLOS_STAT_DEVICE_LIST, dev, sizeof dev[0], DEV_MAX);
     npci = mon_records(GLOS_STAT_PCI, pci, sizeof pci[0], PCI_MAX);
     nlpt = mon_records(GLOS_STAT_PRINTERS, lpt, sizeof lpt[0], 3);
@@ -514,6 +670,16 @@ void devices_poll(int now)
         drive_label(&drives.d[i], t, sizeof t);
         n += (size_t)snprintf(s + n, sizeof s - n, "%.15s:%s;", drives.d[i].device, t);
     }
+    if (usbt_read(&usb) >= 0 && usb.looked) {   /* (2.36: USB's tree; its new devices' names looked up) */
+        printf("MONITOR devices usb-names=%d of %d\n", usb.found, usb.looked);
+        fflush(stdout);
+    }
+    for (i = 0; i < usb.n && n + 160 < sizeof s; i++) {
+        const struct glos_sys_usb *u = &usb.r[i];
+        n += (size_t)snprintf(s + n, sizeof s - n, "%s<%s:%u:%u:%s:%s:%u:%u;", u->id, u->parent, u->port, u->state,
+                              u->is, u->drive, u->com, u->ports);
+        n += (size_t)snprintf(s + n, sizeof s - n, "%.95s;", usb.label[i]);
+    }
     if (strcmp(s, sig)) {                       /* (what is there changed: the tree again) */
         strcpy(sig, s);
         find_names();
@@ -523,6 +689,8 @@ void devices_poll(int now)
         }
         build(key, id);
         printf("MONITOR devices %d pci=%d ports=%d\n", ndev, npci, nlpt);
+        if (usb.known)
+            printf("MONITOR devices usb=%d\n", usb.n);
         fflush(stdout);
     }
     show_info();

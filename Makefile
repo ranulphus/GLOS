@@ -606,8 +606,8 @@ APP_AFTER_pdf := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/PDF
 # from the PCI ID Project's list; THIRD_PARTY.md), beside the program, and the words for the rest (devname.c).
 # (Custom Resolutions, display modes M5: RetroGPU's HAL's EDID editing and timing formulas, as the kernel links them)
 # (The Startup lists, the Control Panel's and the Task Manager's: [desktop] start and start_off as one list.)
-DEVNAME_SRCS := apps/shared/pciids.c apps/shared/devname.c loader/inflate.c apps/shared/drives.c   # (drives.c: U7's
-                                        # drives under their devices)
+DEVNAME_SRCS := apps/shared/pciids.c apps/shared/devname.c loader/inflate.c apps/shared/drives.c \
+                apps/shared/usbtree.c   # (drives.c: U7's drives under their devices; usbtree.c: USB_LIST's tree, 2.36)
 APP_LIBS_control := $(DEVNAME_SRCS) $(RETROGPU)/hal/src/mode/edid.c $(RETROGPU)/hal/src/mode/timing.c \
                     apps/shared/startup.c
 APP_HOST_LIBS_control := $(DEVNAME_SRCS) $(RETROGPU)/hal/src/mode/edid.c \
@@ -616,7 +616,7 @@ APP_LIBS_monitor := apps/shared/startup.c $(DEVNAME_SRCS)
 APP_HOST_LIBS_monitor := apps/shared/startup.c $(DEVNAME_SRCS)
 APP_CFLAGS_control := -I$(RETROGPU)/hal/include
 APP_DEPS_control := build/apps/PCIIDS.DAT build/apps/USBIDS.DAT
-APP_DEPS_monitor := build/apps/PCIIDS.DAT
+APP_DEPS_monitor := build/apps/PCIIDS.DAT build/apps/USBIDS.DAT
 build/apps/PCIIDS.DAT: apps/control/pciids/PCIIDS.DAT
 	@mkdir -p build/apps
 	$(Q)cp $< $@
@@ -655,6 +655,7 @@ build/host/control build/apps/CONTROL.EXE: apps/files/wallmake.h
 # (U7's removable drives, apps/shared/drives.c: its header's users)
 build/host/files build/apps/FILES.EXE build/host/disks build/apps/DISKS.EXE build/host/control build/apps/CONTROL.EXE \
 build/host/monitor build/apps/MONITOR.EXE: apps/shared/drives.h
+build/host/control build/apps/CONTROL.EXE build/host/monitor build/apps/MONITOR.EXE: apps/shared/usbtree.h
 GUI_SCRIPTS := $(wildcard tests/gui/*.txt)
 # (A:, C:\HX, C:\OUT and C:\TEST are the Loop A machine's own, which the file manager's tree shows. A script's
 # `#fixture NAME` lines: tests/gui/mkNAME.py makes more on the drives' copy for its runs alone, mkbig.py's C:\BIG.)

@@ -18,7 +18,13 @@
  *
  * (U7, API 2.35) Each drive GLOS's DOS has (SYS STAT's DRIVES) hangs under the device it is on (its `device`, the
  * list's id: a USB stick's under its USB device): its letter, its kind and size; chosen, its lines, and Eject (or
- * Unmount) for a removable one (apps/shared/drives.c, a busy drive's dialog). "CONTROL drives=N" when they change. */
+ * Unmount) for a removable one (apps/shared/drives.c, a busy drive's dialog). "CONTROL drives=N" when they change.
+ *
+ * (Stat kinds stage two, API 2.36) USB's devices are a tree from SYS STAT's USB_LIST (apps/shared/usbtree.c, the Task
+ * Manager's too): under each controller its hubs and devices by their parents and ports, each named by USBIDS.DAT,
+ * else by its own words (2.37's maker and name), else by what GLOS made of it and its numbers; chosen, where it is,
+ * what serves it, its counts, drive or COM port, its kind, numbers and own words. On a GLOS without USB_LIST, as
+ * before: the list's usbdev lines under their controllers. */
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,6 +34,7 @@
 #include "../shared/devname.h"
 #include "../shared/drives.h"
 #include "../shared/pciids.h"
+#include "../shared/usbtree.h"
 
 #define DEVS 64
 #define DETAILS 4
@@ -48,10 +55,13 @@ static struct dev dv[DEVS];
 static int ndv;
 static struct drv_list d_drives;        /* (U7) the drives, each under its device (node user: KEY_DRIVE + its place) */
 #define KEY_DRIVE 1000
+static struct usbt d_ul;                /* (2.36) USB_LIST's controllers and devices, named (a record DEVICES hasn't:
+                                           node user KEY_USB + its place) */
+#define KEY_USB 2000
 static struct gui_widget *d_eject;
 static struct gui_window *d_win;
 static struct gui_widget *d_tree, *d_info, *d_button, *d_field, *d_set;
-static char d_sig[2048], d_shown[INFO * 120];
+static char d_sig[4096], d_shown[INFO * 120];
 static struct pci_name names[40], unames[24];   /* (PCI's from PCIIDS.DAT; USB's from USBIDS.DAT, in the same form) */
 static int nnames, names_read, nunames, d_usb = -1, d_btn = -1;      /* d_btn: the button as last set */
 
@@ -325,6 +335,46 @@ static struct dev *chosen(void)
     return k > 0 && k <= ndv ? &dv[k - 1] : NULL;
 }
 
+static int chosen_usb(void)             /* (2.36) the USB_LIST device chosen: its place there, or -1 */
+{
+    struct gui_node *n = d_tree ? gui_tree_get(d_tree) : NULL;
+    long k = n ? (long)gui_node_user(n) : 0;
+    int u;
+    if (!d_ul.known)
+        return -1;
+    if (k >= KEY_USB && k < KEY_USB + d_ul.n)
+        return (int)(k - KEY_USB);
+    u = k > 0 && k <= ndv && dv[k - 1].usb ? usbt_find(&d_ul, dv[k - 1].id) : -1;
+    return u >= 0 && d_ul.r[u].kind == GLOS_USBR_DEVICE ? u : -1;
+}
+
+/* (2.36) A USB_LIST device's lines: its name; where it is; what serves it; its counts, drive or COM port; its kind;
+   its numbers; its own words where its name isn't them. */
+static int usb_lines(int u, char t[][120], int room)
+{
+    const struct glos_sys_usb *r = &d_ul.r[u];
+    char a[160];
+    int k = 0;
+    snprintf(t[k++], sizeof t[0], "%s", d_ul.label[u]);
+    usbt_where(&d_ul, u, a, sizeof a);
+    snprintf(t[k++], sizeof t[0], GUI_T("USB %s"), a);
+    usbt_what(r, t[k++], sizeof t[0]);
+    usbt_counts(r, a, sizeof a);
+    if (a[0] && k < room)
+        snprintf(t[k++], sizeof t[0], "%s", a);
+    usbt_class(r, a, sizeof a);
+    if (k < room)
+        snprintf(t[k++], sizeof t[0], GUI_T("Its kind: %s"), a);
+    if (k < room)
+        usbt_ids(r, t[k++], sizeof t[0]);
+    usbt_own(&d_ul, u, a, sizeof a);
+    if (a[0] && k < room) {
+        a[0] = (char)(a[0] >= 'a' && a[0] <= 'z' ? a[0] - 'a' + 'A' : a[0]);
+        snprintf(t[k++], sizeof t[0], "%s", a);
+    }
+    return k;
+}
+
 static const struct glos_sys_drive *chosen_drive(void)        /* (U7) a drive's node chosen: its record */
 {
     struct gui_node *n = d_tree ? gui_tree_get(d_tree) : NULL;
@@ -414,7 +464,10 @@ static void info(void)
         gui_set_text(d_eject, on && !drv_ejectable(r) ? GUI_T("&Unmount") : GUI_T("E&ject"));
         gui_enable(d_eject, on);
     }
-    if (r) {                                    /* (U7) a drive: what it is, and on what */
+    if (!r && chosen_usb() >= 0) {              /* (2.36) a USB device: USB_LIST's words for it */
+        usb_lines(chosen_usb(), t, INFO);
+        button(d ? in_field(d->id) : 0, d ? d->can : 0);
+    } else if (r) {                             /* (U7) a drive: what it is, and on what */
         drv_name(r, t[k++], sizeof t[0]);
         drv_about(r, a, sizeof a);
         if (a[0])
@@ -482,13 +535,52 @@ static const struct { const char *kind, *title, *icon; } groups[] = {
     { "input", "Keyboard and mouse", "keyboard" }, { "virtual", "GLOS's own, for DOS programs", "computer" },
     { "bridge", "Bridges", "settings" }, { "system", "System", "settings" }, { "other", "Other", "question" }, { 0, 0, 0 } };
 
+static struct gui_node *hubs[USBT_MAX];        /* (2.36) the hubs with devices on them, to be opened */
+static int nhubs;
+static char usb_keep[16];                       /* (2.36) the USB_LIST device chosen DEVICES hasn't, by its id, */
+static struct gui_node *usb_kept;               /* ... and its node made again */
+
+static int dv_with(const char *id)              /* (2.36) DEVICES' device with that id, or -1 */
+{
+    int i;
+    for (i = 0; i < ndv; i++)
+        if (!strcmp(dv[i].id, id))
+            return i;
+    return -1;
+}
+
+/* (2.36) Under node n, the hubs and devices on `parent` (a controller's id or a hub's), in their ports' order, and
+   those on a hub under it (seven tiers at most). A device's node is its DEVICES line's (dv), so that what is said
+   of it, Turn off and Its settings go as before; its drives under it (U7). */
+static void usb_nodes(struct gui_node *n, const char *parent, int depth)
+{
+    int kids[USBT_MAX], nk = usbt_children(&d_ul, parent, kids, USBT_MAX), j, one[1];
+    for (j = 0; j < nk; j++) {
+        const struct glos_sys_usb *u = &d_ul.r[kids[j]];
+        int i = dv_with(u->id);
+        struct gui_node *c = gui_tree_add(d_tree, n, d_ul.label[kids[j]], NULL,
+                                          (void *)(long)(i >= 0 ? i + 1 : KEY_USB + kids[j]), 0);
+        if (i >= 0)
+            dv[i].node = c, drive_nodes(i);
+        else if (usb_keep[0] && !strcmp(usb_keep, u->id))
+            usb_kept = c;
+        if (depth < 7 && usbt_children(&d_ul, u->id, one, 1)) {
+            if (nhubs < USBT_MAX)
+                hubs[nhubs++] = c;
+            usb_nodes(c, u->id, depth + 1);
+        }
+    }
+}
+
 static void build_tree(void)
 {
     struct gui_node *g;
     char keep[16];
     struct dev *was = chosen();
-    int i, k, j;
+    int i, k, j, u = chosen_usb();
     snprintf(keep, sizeof keep, "%s", was ? was->id : "");      /* (a drive chosen: its device's chosen after) */
+    snprintf(usb_keep, sizeof usb_keep, "%s", !was && u >= 0 ? d_ul.r[u].id : "");
+    nhubs = 0, usb_kept = NULL;
     gui_tree_clear(d_tree, NULL);
     for (i = 0; i < ndv; i++)
         dv[i].node = NULL;
@@ -504,9 +596,11 @@ static void build_tree(void)
                 continue;
             dv[i].node = gui_tree_add(d_tree, g, dv[i].label, NULL, (void *)(long)(i + 1), 0);
             drive_nodes(i);                     /* (U7: its drives under it) */
-            if (!strcmp(dv[i].kind, "usb"))     /* (a controller's USB devices hang under it) */
+            if (!strcmp(dv[i].kind, "usb") && d_ul.known)      /* (2.36: USB_LIST's tree under it) */
+                usb_nodes(dv[i].node, dv[i].id, 1);
+            if (!strcmp(dv[i].kind, "usb"))     /* (a controller's USB devices hang under it: those USB_LIST hasn't) */
                 for (j = 0; j < ndv; j++)
-                    if (dv[j].usb && !strcmp(dv[j].parent, dv[i].id)) {
+                    if (dv[j].usb && !strcmp(dv[j].parent, dv[i].id) && !dv[j].node) {
                         dv[j].node = gui_tree_add(d_tree, dv[i].node, dv[j].label, NULL, (void *)(long)(j + 1), 0);
                         drive_nodes(j);
                     }
@@ -517,12 +611,16 @@ static void build_tree(void)
         if (!strcmp(dv[i].kind, "usb") && dv[i].node)
             gui_tree_expand(d_tree, dv[i].node, 1);
     }
+    for (i = 0; i < nhubs; i++)                 /* (2.36: a hub open too, once its controller is) */
+        gui_tree_expand(d_tree, hubs[i], 1);
     for (i = 0; i < ndv; i++) {                 /* (U7: a device with drives open too, once those above it are) */
         if (dv[i].node && has_drives(i))
             gui_tree_expand(d_tree, dv[i].node, 1);
         if (keep[0] && !strcmp(dv[i].id, keep) && dv[i].node)
             gui_tree_set(d_tree, dv[i].node);
     }
+    if (usb_kept)
+        gui_tree_set(d_tree, usb_kept);
 }
 
 static unsigned last;                   /* (when the list was last read) */
@@ -543,13 +641,21 @@ void devices_poll(void)
         text[length < sizeof text - 1 ? length : sizeof text - 1] = 0;
         parse(text);
         find_names();
-        find_usb_names();
+        if (usbt_read(&d_ul) < 0)              /* (2.36: USB_LIST names the USB devices; before it, DEVICES' lines) */
+            find_usb_names();
+        else if (d_ul.looked) {
+            printf("CONTROL devices usb-names=%d of %d\n", d_ul.found, d_ul.looked);
+            fflush(stdout);
+        }
         sig[0] = 0;
         for (i = 0; i < ndv && n + 48 < sizeof sig; i++) {
             label_of(&dv[i]);
             n += (size_t)snprintf(sig + n, sizeof sig - n, "%s:%s:%s:%d;", dv[i].id, dv[i].kind, dv[i].label, dv[i].pci);
             usb += dv[i].usb;
         }
+        for (i = 0; i < d_ul.n && n + 160 < sizeof sig; i++)   /* (2.36: USB's tree as USB_LIST has it) */
+            n += (size_t)snprintf(sig + n, sizeof sig - n, "%s<%s:%u:%.95s;", d_ul.r[i].id, d_ul.r[i].parent,
+                                  d_ul.r[i].port, d_ul.label[i]);
         if (drv_read(&d_drives) && d_drives.known) {    /* (U7: the drives as well; their lines change the tree) */
             printf("CONTROL drives=%d\n", d_drives.n);
             fflush(stdout);

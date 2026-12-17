@@ -5,7 +5,13 @@
 # port; a problem marked on its icon (no driver, failed, turned off). The parallel ports with their printers' state
 # (STAT PRINTERS: the shim's LPT1 ready, LPT2 out of paper). The one chosen in words under the tree: a kind, a device
 # GLOS drives, one turned off, the quiet sound card nobody drives, the Sound Blaster whose driver refused it, a kind
-# this Monitor doesn't know ("System and other"), a port.
+# this Monitor doesn't know ("System and other"), a port. Then USB as a tree (stat kinds stage two: SYS STAT's
+# USB_LIST, API 2.36 and 2.37), each controller with its hubs and devices under it by their ports, named by
+# USBIDS.DAT or else by their own words: the PIIX4's UHCI (its kind and ports); the Xbox 360 pad on the hub's port 3
+# (USBIDS.DAT's name); the receiver's mouse, an interface of its own under it; the 8BitDo pad on the NEC card's OHCI,
+# which USBIDS.DAT doesn't know (its own maker and name);
+# the webcam with no driver (marked); the serial adapter at COM3. Then a GLOS before 2.36 (`nostat usb_list`): USB's
+# devices as DEVICE_LIST's, by their drivers' words, under the kind as before, the one chosen kept.
 run MONITOR.EXE
 wait "Monitor"
 printers 2
@@ -27,11 +33,30 @@ key end
 shot device-other "Monitor" 0 342 560 18
 key up up up up up up up up up up up
 shot device-port "Monitor" 0 342 560 18
+key home
+key down down down down down down down down down down down down down down down down down
+shot usb-controller "Monitor" 0 342 560 18
+key down down down down down
+shot usb-pad "Monitor" 0 342 560 18
+key down down down down down down
+shot usb-interface "Monitor" 0 342 560 18
+key down down down
+shot usb-own "Monitor" 0 342 560 18
+key down
+shot usb-no-driver "Monitor" 0 342 560 18
+key down
+shot usb-serial "Monitor" 0 342 560 18
+nostat usb_list
+pause 2000
+shot usb-before "Monitor" 0 342 560 18
 key alt+f4
 gone "Monitor"
 expect MONITOR has kind Display
 expect MONITOR has kind Bridges
 expect MONITOR has kind System and other
-expect MONITOR devices names=10 of 10
-expect MONITOR devices 34 pci=10 ports=2
+expect MONITOR has kind USB
+expect MONITOR devices names=11 of 11
+expect MONITOR devices usb-names=11 of 11
+expect MONITOR devices 40 pci=11 ports=2
+expect MONITOR devices usb=14
 expect MONITOR end

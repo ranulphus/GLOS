@@ -2,24 +2,25 @@
 # The Control Panel's Devices page and the drives (U7, API 2.35's DRIVES; apps/control/devices.c): each drive under the
 # device it is on, the USB storage devices' (E:, a stick; F:, a card reader's card; a stick unmounted, no letter);
 # E: chosen, its lines and Eject; ejected: under its device with no letter now. F:'s Unmount (no eject of its own):
-# busy, Notepad holds a file there: the dialog, Cancel.
+# busy, Notepad holds a file there: the dialog, Cancel. (USB's devices are a tree of their hubs and ports, USB_LIST's,
+# 2.36: the stick and the card reader under the hub.)
 # (The parity plan's S7: the presses 20 pixels lower than before, under the Help menu's bar. 2026-12-18: the press on
 # USB's heading now, a row under the second network card: a Down more.)
 run CONTROL.EXE devices
 wait "Control Panel"
 pause 2500
 click "Control Panel" 260 207
-key down down down down down down down
+key down down down down down
 pause 1500
 shot cp-drive "Control Panel"
 key alt+j
 said CONTROL drive ejected E:
 pause 2500
 click "Control Panel" 260 207
-key down down down down down down down
+key down down down down down
 pause 1500
 shot cp-drive-ejected "Control Panel"
-key down down
+key down down down
 pause 1500
 key alt+u
 wait "The Drive Is in Use"

@@ -2056,6 +2056,8 @@ static int notepad_ended;
 static int shim_printers;                       /* (2.25) the made-up parallel ports: `printers N` */
 static int shim_services;                       /* (2.33) the made-up background apps: `services N` */
 static unsigned shim_hung;                      /* (2.33) the made-up app not answering: `hung ID` (0: none) */
+static unsigned shim_nostat;                    /* (stat kinds stage two) the kinds `nostat KIND` took away: a bit
+                                                   each, as a GLOS before them (GLOS_E_ARGUMENT) */
 
 /* A count that grows by per[k % 7] in the script's k'th second (and in proportion within the second it is in):
    the same each run. */
@@ -2293,6 +2295,58 @@ static void shim_drive_cmd(char *what, char *arg, char *more)
     }
 }
 
+/* ---- (stat kinds stage two) USB_LIST, made up, the same each run.
+   USB_LIST (2.36, 2.37's maker and name): the PIIX4's UHCI (00:02.2) with the hub and its keyboard, pad, sticks and
+   card reader and the mouse that DEVICES and DEVICE_LIST have, each with its own words, and a wireless keyboard and
+   mouse's receiver on the hub (its mouse an interface of its own, "usb0:1.7:1"); and an NEC card's OHCI
+   (00:05.0) with an 8BitDo pad USBIDS.DAT doesn't know (its own maker and name), a webcam with no driver and a PL2303
+   serial adapter at COM3. A storage device's drive is DRIVES' (above) as it is now. */
+static int shim_usb_list(void *out, unsigned room, unsigned *length, unsigned *count)
+{
+#define U(kind, id, parent, hc, port, ports, speed, ven, prod, rel, dc, ds, dp, ic, is_, ip, word, st, rep, maker, name) \
+    { sizeof(struct glos_sys_usb), GLOS_USBR_##kind, id, parent, GLOS_USBHC_##hc, port, ports, GLOS_USBSPEED_##speed, \
+      ven, prod, rel, dc, ds, dp, ic, is_, ip, word, GLOS_DEVS_##st, rep, 0, "", 0, maker, name }
+    static const struct glos_sys_usb u[] = {
+        U(CONTROLLER, "00:02.2", "", UHCI, 0, 2, FULL, 0x8086, 0x7112, 0, 0, 0, 0, 0, 0, 0, "uhci", OK, 0, "", ""),
+        U(CONTROLLER, "00:05.0", "", OHCI, 0, 3, FULL, 0x1033, 0x0035, 0, 0, 0, 0, 0, 0, 0, "ohci", OK, 0, "", ""),
+        U(DEVICE, "usb0:1", "00:02.2", UHCI, 1, 7, FULL, 0x0409, 0x0058, 0x0100, 9, 0, 0, 9, 0, 0, "hub", OK, 2, "", ""),
+        U(DEVICE, "usb0:1.1", "usb0:1", UHCI, 1, 0, LOW, 0x046D, 0xC31C, 0x6400, 0, 0, 0, 3, 1, 1, "hid-keyboard", OK,
+          12, "Logitech", "USB Keyboard"),
+        U(DEVICE, "usb0:1.3", "usb0:1", UHCI, 3, 0, FULL, 0x045E, 0x028E, 0x0114, 0xFF, 0xFF, 0xFF, 0xFF, 0x5D, 1,
+          "xbox360", OK, 340, "\xC2\xA9Microsoft Corporation", "Controller"),
+        U(DEVICE, "usb0:2", "00:02.2", UHCI, 2, 0, LOW, 0x046D, 0xC077, 0x7200, 0, 0, 0, 3, 1, 2, "hid-mouse", OK, 81,
+          "Logitech", "USB Optical Mouse"),
+        U(DEVICE, "usb0:1.2", "usb0:1", UHCI, 2, 0, FULL, 0x0781, 0x5567, 0x0100, 0, 0, 0, 8, 6, 0x50, "storage", OK, 0,
+          "SanDisk", "Cruzer Blade"),
+        U(DEVICE, "usb0:1.4", "usb0:1", UHCI, 4, 0, FULL, 0x05E3, 0x0723, 0x9451, 0, 0, 0, 8, 6, 0x50, "storage", OK, 0,
+          "Generic", "STORAGE DEVICE"),
+        U(DEVICE, "usb0:1.5", "usb0:1", UHCI, 5, 0, FULL, 0x090C, 0x1000, 0x1100, 0, 0, 0, 8, 6, 0x50, "storage", OK, 0,
+          "SMI Corporation", "USB DISK"),
+        U(DEVICE, "usb0:1.7", "usb0:1", UHCI, 7, 0, FULL, 0x046D, 0xC52B, 0x1201, 0, 0, 0, 3, 1, 1, "hid-keyboard", OK,
+          30, "Logitech", "USB Receiver"),
+        U(DEVICE, "usb0:1.7:1", "usb0:1", UHCI, 7, 0, FULL, 0x046D, 0xC52B, 0x1201, 0, 0, 0, 3, 1, 2, "hid-mouse", OK,
+          210, "Logitech", "USB Receiver"),
+        U(DEVICE, "usb1:1", "00:05.0", OHCI, 1, 0, FULL, 0x2DC8, 0x3106, 0x0114, 0, 0, 0, 3, 0, 0, "hid-pad", OK, 1200,
+          "8BitDo", "8BitDo Pro 2 Wired Controller"),
+        U(DEVICE, "usb1:2", "00:05.0", OHCI, 2, 0, FULL, 0x0C45, 0x6366, 0x0100, 0xEF, 2, 1, 0x0E, 1, 0, "other",
+          NO_DRIVER, 0, "", "USB 2.0 Camera"),
+        U(DEVICE, "usb1:3", "00:05.0", OHCI, 3, 0, FULL, 0x067B, 0x2303, 0x0300, 0, 0, 0, 0xFF, 0, 0, "serial-pl2303",
+          OK, 0, "Prolific Technology Inc.", "USB-Serial Controller") };
+#undef U
+    struct glos_sys_usb r[sizeof u / sizeof u[0]];
+    unsigned i, n = (unsigned)(sizeof u / sizeof u[0]);
+    int k;
+    memcpy(r, u, sizeof r);
+    for (i = 0; i < n; i++) {
+        if (!strcmp(r[i].id, "usb1:3"))
+            r[i].com = 3;
+        for (k = 0; k < nsd; k++)               /* (a stick's drive as DRIVES has it now: E: ejected, none) */
+            if (sd[k].letter && !strcmp(sd[k].device, r[i].id) && !r[i].drive[0])
+                snprintf(r[i].drive, sizeof r[i].drive, "%c:", (char)sd[k].letter);
+    }
+    return shim_records(r, sizeof r[0], n, out, room, length, count);
+}
+
 int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, unsigned *count)
 {
     unsigned s = H.clock / 1000;
@@ -2327,8 +2381,9 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         return sizeof usb - 1 > room ? GLOS_E_ROOM : 0;
     }
     if (kind == GLOS_STAT_DEVICES) {            /* (made up: a PC like bench-g400, its USB devices as above; and
-                                                   three USB disks, the drives' (2.35: E:, F: and slot 2); a second
-                                                   network card, DOS's (2026-12-18: the Control Panel's cards)) */
+                                                   three USB disks, the drives' (2.35: E:, F: and slot 2); USB_LIST's
+                                                   receiver on the hub, an NEC card's OHCI and its three (2.36); and a
+                                                   second network card, DOS's (2026-12-18: the Control Panel's cards)) */
         static const char devs[] =
             "00:00.0 kind=bridge state=dos vendor=8086 device=7190 class=060000 rev=03 mem=f0000000-f3ffffff\n"
             "00:01.0 kind=bridge state=dos vendor=8086 device=7191 class=060400 rev=03\n"
@@ -2342,6 +2397,9 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             "  card=i8255x io=7c60 irq=11 mac=00:06:29:26:d0:1b\n"
             "  ip=192.168.1.41 mask=255.255.255.0 gw=192.168.1.1 dns=192.168.1.1\n"
             "  rx=4867 tx=318 rx_errors=0 overruns=0\n"
+            "00:05.0 kind=usb state=on driver=ohci can=1 vendor=1033 device=0035 class=0c0310 rev=43 irq=10 "
+            "mem=efffe000-efffefff\n"
+            "  3 ports, its registers at efffe000\n"
             "00:0b.0 kind=net state=dos vendor=1282 device=9102 class=020000 rev=31 irq=10 io=e400-e4ff "
             "mem=f7900000-f79000ff\n"
             "01:00.0 kind=display state=on driver=mga vendor=102b device=0525 class=030000 rev=05 irq=9 "
@@ -2362,6 +2420,19 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             "usb0:1.2 kind=usbdev state=on driver=storage parent=00:02.2 vendor=0781 device=5567 class=080650 speed=full\n"
             "usb0:1.4 kind=usbdev state=on driver=storage parent=00:02.2 vendor=05e3 device=0723 class=080650 speed=full\n"
             "usb0:1.5 kind=usbdev state=on driver=storage parent=00:02.2 vendor=090c device=1000 class=080650 speed=full\n"
+            "usb0:1.7 kind=usbdev state=on driver=hid-keyboard parent=00:02.2 vendor=046d device=c52b class=030101 "
+            "speed=full\n"
+            "  30 reports, 0 errors\n"
+            "usb0:1.7:1 kind=usbdev state=on driver=hid-mouse parent=00:02.2 vendor=046d device=c52b class=030102 "
+            "speed=full\n"
+            "  210 reports, 0 errors\n"
+            "usb1:1 kind=usbdev state=on driver=hid-pad parent=00:05.0 vendor=2dc8 device=3106 class=030000 speed=full\n"
+            "  1200 reports, 0 errors\n"
+            "usb1:2 kind=usbdev state=none driver=other parent=00:05.0 vendor=0c45 device=6366 class=0e0100 speed=full\n"
+            "  0 reports, 0 errors\n"
+            "usb1:3 kind=usbdev state=on driver=serial-pl2303 parent=00:05.0 vendor=067b device=2303 class=ff0000 "
+            "speed=full\n"
+            "  0 reports, 0 errors\n"
             "com1 kind=port state=dos name=COM1 io=03f8-03ff irq=4\n"
             "com2 kind=port state=dos name=COM2 io=02f8-02ff irq=3\n"
             "lpt1 kind=port state=dos name=LPT1 io=0378-037a\n"
@@ -2401,9 +2472,10 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         return sizeof disp - 1 > room ? GLOS_E_ROOM : 0;
     }
     if (kind == GLOS_STAT_PCI) {                /* (made up: the PC DEVICES has above, bench-g400's, a sound card
-                                                   nobody drives, and (2026-12-18) a second network card, p4cuda's
-                                                   Davicom, that DOS keeps: the Control Panel's cards) */
-        static const struct glos_sys_pci pci[10] = {
+                                                   nobody drives, an NEC card's USB controller (OHCI), and (2026-12-18)
+                                                   a second network card, p4cuda's Davicom, that DOS keeps: the Control
+                                                   Panel's cards) */
+        static const struct glos_sys_pci pci[11] = {
             { sizeof(struct glos_sys_pci), 0, 0, 0, 0xFF, 0x8086, 0x7190, 0x06, 0x00, 0x00, GLOS_KEEPER_DOS },
             { sizeof(struct glos_sys_pci), 0, 1, 0, 0xFF, 0x8086, 0x7191, 0x06, 0x04, 0x00, GLOS_KEEPER_DOS },
             { sizeof(struct glos_sys_pci), 0, 2, 0, 0xFF, 0x8086, 0x7110, 0x06, 0x01, 0x00, GLOS_KEEPER_DOS },
@@ -2412,10 +2484,11 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             { sizeof(struct glos_sys_pci), 0, 2, 3, 0xFF, 0x8086, 0x7113, 0x06, 0x80, 0x00, GLOS_KEEPER_DOS },
             { sizeof(struct glos_sys_pci), 0, 3, 0, 11, 0x8086, 0x1229, 0x02, 0x00, 0x00, GLOS_KEEPER_GLOS },
             { sizeof(struct glos_sys_pci), 0, 4, 0, 10, 0x1274, 0x5880, 0x04, 0x01, 0x00, GLOS_KEEPER_QUIET },
+            { sizeof(struct glos_sys_pci), 0, 5, 0, 10, 0x1033, 0x0035, 0x0C, 0x03, 0x10, GLOS_KEEPER_GLOS },
             { sizeof(struct glos_sys_pci), 0, 11, 0, 10, 0x1282, 0x9102, 0x02, 0x00, 0x00, GLOS_KEEPER_DOS },
             { sizeof(struct glos_sys_pci), 1, 0, 0, 9, 0x102B, 0x0525, 0x03, 0x00, 0x00, GLOS_KEEPER_GLOS },
         };
-        unsigned have = 10, give = room / sizeof pci[0] < have ? room / sizeof pci[0] : have;
+        unsigned have = 11, give = room / sizeof pci[0] < have ? room / sizeof pci[0] : have;
         memcpy(out, pci, give * sizeof pci[0]);
         if (length)
             *length = have * sizeof pci[0];
@@ -2488,6 +2561,7 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             D(GLOS_DEV_BRIDGE, "00:02.3", "", "", DOS, 0xFF, 0, 0x0013, OK),
             D(GLOS_DEV_NET, "00:03.0", "", "i8255x", GLOS, 11, 0x7C60, 0x0018, OK),
             D(GLOS_DEV_SOUND, "00:04.0", "", "", QUIET, 10, 0xE800, 0x0020, NO_DRIVER),
+            D(GLOS_DEV_USB, "00:05.0", "", "ohci", GLOS, 10, 0, 0x0028, OK),
             D(GLOS_DEV_NET, "00:0b.0", "", "", DOS, 10, 0xE400, 0x0058, OK),
             D(GLOS_DEV_DISPLAY, "01:00.0", "", "mga", GLOS, 9, 0, 0x0100, OK),
             D(GLOS_DEV_SOUND, "crystal", "", "crystal", GLOS, 5, 0x534, 0xFFFF, OK),
@@ -2500,6 +2574,11 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             D(GLOS_DEV_USB, "usb0:1.2", "", "storage", GLOS, 0xFF, 0, 0xFFFF, OK),     /* (2.35's drives: E:, */
             D(GLOS_DEV_USB, "usb0:1.4", "", "storage", GLOS, 0xFF, 0, 0xFFFF, OK),     /* F:, slot 2's: after the */
             D(GLOS_DEV_USB, "usb0:1.5", "", "storage", GLOS, 0xFF, 0, 0xFFFF, OK),     /* others, as they came) */
+            D(GLOS_DEV_USB, "usb0:1.7", "", "hid-keyboard", GLOS, 0xFF, 0, 0xFFFF, OK),        /* (USB_LIST's sample: */
+            D(GLOS_DEV_USB, "usb0:1.7:1", "", "hid-mouse", GLOS, 0xFF, 0, 0xFFFF, OK),         /* a receiver; */
+            D(GLOS_DEV_USB, "usb1:1", "", "hid-pad", GLOS, 0xFF, 0, 0xFFFF, OK),       /* the second controller's: */
+            D(GLOS_DEV_USB, "usb1:2", "", "other", QUIET, 0xFF, 0, 0xFFFF, NO_DRIVER), /* a pad, a webcam, a PL2303) */
+            D(GLOS_DEV_USB, "usb1:3", "", "serial-pl2303", GLOS, 0xFF, 0, 0xFFFF, OK),
             D(GLOS_DEV_SERIAL, "com1", "COM1", "", DOS, 4, 0x3F8, 0xFFFF, OK),
             D(GLOS_DEV_SERIAL, "com2", "COM2", "", DOS, 3, 0x2F8, 0xFFFF, OK),
             D(GLOS_DEV_GAMEPORT, "game", "Game port", "", DOS, 0xFF, 0x201, 0xFFFF, OK),
@@ -2518,6 +2597,10 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         unsigned have = sizeof dv / sizeof dv[0] - 2 + (unsigned)shim_printers;
         return shim_records(dv, sizeof dv[0], have, out, room, length, count);
     }
+    if (kind < 32 && shim_nostat & 1u << kind)
+        return GLOS_E_ARGUMENT;                 /* (`nostat`: as a GLOS before the kind) */
+    if (kind == GLOS_STAT_USB_LIST)             /* (2.36, 2.37: the USB devices above, and a second controller's) */
+        return shim_usb_list(out, room, length, count);
     if (kind == GLOS_STAT_SERVICES) {           /* (no background apps on the host: what glos services says then) */
         static const char none[] = "no services ([services] run)\n";
         unsigned n = sizeof none - 1 < room ? sizeof none - 1 : room;
@@ -3585,6 +3668,16 @@ static int step(void)
             if (!word(&p, b, sizeof b) || (strcmp(b, "ok") && strcmp(b, "busy")))
                 fail("reboot: ok or busy");
             shim_reboot_busy = !strcmp(b, "busy");
+        } else if (!strcmp(cmd, "nostat")) {    /* nostat KIND: SYS STAT doesn't answer the kind from here on, as a
+                                                   GLOS before it (usb_list; and 2.38's thread_list, stream_list,
+                                                   gpu) */
+            if (!word(&p, b, sizeof b))
+                fail("nostat: which kind?");
+            shim_nostat |= !strcmp(b, "usb_list") ? 1u << GLOS_STAT_USB_LIST
+                         : !strcmp(b, "thread_list") ? 1u << GLOS_STAT_THREAD_LIST
+                         : !strcmp(b, "stream_list") ? 1u << GLOS_STAT_STREAM_LIST
+                         : !strcmp(b, "gpu") ? 1u << GLOS_STAT_GPU : (fail("nostat: usb_list, thread_list, "
+                                                                           "stream_list or gpu"), 0u);
         } else if (!strcmp(cmd, "hung")) {      /* hung ID: the made-up app with that id not answering (PROGRAMS'
                                                    answering 0, 2.33) from here on; hung 0: every one answers */
             if (!word(&p, b, sizeof b))
