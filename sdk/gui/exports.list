@@ -630,3 +630,8 @@ gui_rtext_load                  function    1.0
 gui_rtext_save                  function    1.0
 gui_bind_touch                  function    1.0
 gfx_fmt24                       variable ro 1.0
+gui_window_modified             function    1.0
+gui_window_on_save              function    1.0
+gui_on_query_end                function    1.0
+gui_end_reply                   function    1.0
+gui_end_ask                     function    1.0

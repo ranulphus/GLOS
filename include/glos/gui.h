@@ -265,6 +265,10 @@ struct gui_window {
                                            the keyboard moved to `to` in w (Tab, a press, a letter, gui_focus,
                                            gui_reveal): what says what the focused widget does follows it without
                                            polling (the Control Panel's line under its pages); NULL: not told */
+    int modified;                       /* (API 2.39; at the end: 5.4's rule) 1 while its document has changes not
+                                           saved: gui_window_modified's to set (it tells GLOS), the app's to read */
+    int (*on_save)(struct gui_window *w);       /* (2.39; at the end) gui_window_on_save's: its document saved when
+                                           the user says Save as GLOS ends (NULL: no Save offered) */
 };
 
 int gui_init(int argc, char **argv);    /* the app (glos_init): 0, or -1 without GLOS */
@@ -2068,6 +2072,37 @@ void gui_on_event(void (*fn)(const struct glos_ev *ev));
    dialog of the app's is up (gui_modal) is told when that has gone. NULL: none taken any more (the property
    cleared). On a GLOS before 2.31, or for JOB's RUN, nothing is ever handed over: a copy is started as before. */
 void gui_on_open(void (*fn)(const char *path, const char *verb));       /* (new function) */
+/* (API 2.39, proposed: docs/v1/end-session.md; docs/v1/toolkit-2.md, "Before GLOS ends") GLOS asks every app before
+   it ends (a restart, shutting down, glos exit, an update's restart) whether it may: GLOS_EV_QUERY_END, answered
+   within 5 seconds with GLOS_END_YES, GLOS_END_NO, or GLOS_END_ASKING (its user: then YES or NO within 5 minutes).
+   The toolkit answers for an app: YES at once with no window modified; else ASKING at once, then each modified
+   window brought to the front (an MDI child made the active one) and asked about in turn, "Save changes to NAME
+   before GLOS restarts?" (shuts down, leaves for DOS, restarts to install an update) with Save (if the window has
+   on_save), Don't Save and Cancel: Save saves it (a save that fails or is cancelled is Cancel), Cancel answers NO,
+   all asked answers YES. NAME is the window's title up to its last " - " (an MDI child's whole title), less a "*"
+   marking changes. GLOS_EV_END_CANCELLED (someone said NO) closes the question. A GLOS before 2.39 never asks: the
+   app ends as before. */
+void gui_window_modified(struct gui_window *w, int on);        /* (new function) w's document has changes not saved
+                                           (1), or not (0: saved, or given up): w->modified, and GLOS told
+                                           (GLOS_PROP_WIN_MODIFIED on its GLOS window, which an MDI parent has while
+                                           it or a child of it is modified), so that GLOS takes the app's silence as
+                                           ASKING, and the task bar may mark it */
+void gui_window_on_save(struct gui_window *w, int (*save)(struct gui_window *w));      /* (new function) how w's
+                                           document is saved when the user says Save: 0 saved, else not (failed, or
+                                           Save As cancelled); NULL: no Save offered */
+/* (new function) The app answers for itself: fn(why) (GLOS_END_RESTART ...) when GLOS asks, inside the event: it
+   returns GLOS_END_YES or GLOS_END_NO, or GLOS_END_ASKING and asks its user once the event is done
+   (gui_post_command), with gui_end_ask for each document, then answers with gui_end_reply. fn(0): the asking was
+   called off (GLOS_EV_END_CANCELLED; a question of gui_end_ask's has closed already). NULL: the toolkit's own
+   answer, above. */
+void gui_on_query_end(int (*fn)(int why));
+int gui_end_reply(int answer);          /* (new function) the app's YES or NO to the asking on: 0; -1: none is on (none
+                                           came, it was called off, or it was answered already) */
+/* (new function) The toolkit's question for a document named name, owner's (owner brought to the front first; an MDI
+   child made the active one), in the asking's words: GUI_YES (Save: the app's to do), GUI_NO (Don't Save),
+   GUI_CANCEL_R (Cancel, or the question closed by its box); 0: the asking is over (called off, or GLOS ended the
+   app): nothing to answer. 0 at once with no asking on. */
+int gui_end_ask(struct gui_window *owner, const char *name);
 
 /* ---- drawing, for widgets of an app's own */
 void gui_draw_text(struct gfx_surface *s, int x, int y, const struct gfx_font *f, const char *text, unsigned rgb);

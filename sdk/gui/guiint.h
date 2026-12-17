@@ -373,6 +373,16 @@ unsigned gui_win_handle(const struct gui_window *w);    /* the GLOS window it sh
 void gui_win_cursor(struct gui_window *w, int shape);   /* the pointer's shape over it (GLOS_CURSOR_) */
 int gui_menu_open_now(const struct gui_menu *m);        /* (menu.c) m is showing (a level of the open menu) */
 
+/* ---- endask.c (API 2.39: before GLOS ends) and what it asks of core.c and dialog.c */
+int gui_end_event(const struct glos_ev *e);     /* (gui_step) GLOS_EV_QUERY_END or _END_CANCELLED taken: 1 */
+void gui_end_turn(void);                        /* (gui_step, at its turn's end) the toolkit's asking of the user */
+void gui_end_made(struct gui_window *w);        /* (gui_win_realize) w's GLOS window made: its modified mark told */
+void gui_end_gone(struct gui_window *w);        /* (gui_close) w going: a modified MDI child's parent told anew */
+int gui_end_dialog(struct gui_window *owner, const char *title, const char *text, int with_save,
+                   struct gui_window **up);     /* (dialog.c) the question: GUI_YES, GUI_NO, GUI_CANCEL_R, or 0 */
+struct gui_window *gui_win_list(void);          /* (core.c) the app's windows, the newest first (next) */
+int gui_quitting(void);                         /* (core.c) the loop is to end (gui_quit, GLOS_EV_END) */
+
 /* ---- menu.c */
 void gui_menu_to(struct gui_menu *m, struct gui_widget *w, void (*fn)(struct gui_widget *w, int id));
                                                 /* the menu's choice to w's fn, not the window's on_command */

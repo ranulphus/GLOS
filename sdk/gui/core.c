@@ -1167,6 +1167,7 @@ void gui_win_realize(struct gui_window *w, int x, int y, int anywhere)
         gui_dnd_register(w);
     if (open_fn && !opens_win)                  /* (M6: the app's first window takes documents) */
         opens_put();
+    gui_end_made(w);                            /* (2.39: its modified mark, set before GLOS's window was there) */
 }
 
 /* Where a dialog goes: the middle of its owner, on the screen. */
@@ -1393,6 +1394,7 @@ void gui_close(struct gui_window *w)
         gui_close(o);
     }
     w->closing = 1;
+    gui_end_gone(w);                            /* (2.39: a modified MDI child's parent's mark told anew) */
     if (w == opens_win)                         /* (GLOS takes the property away with the window) */
         opens_win = NULL;
     if (w->id)
@@ -2202,6 +2204,9 @@ int gui_step(unsigned wait_ms)
             dispatch(&ev);
         else if (how == 0 && u.ev.kind == GLOS_EV_END)
             G.quit = 1;                         /* GLOS asks the app to end: its loop ends, as by gui_quit() */
+        else if (how == 0 && gui_end_event(&u.ev)) {
+            /* (2.39: GLOS asks whether it may end, or has called that off: endask.c; the user asked below) */
+        }
         else if (how == 0 && u.ev.kind == GLOS_EV_THEME) {       /* the theme changed: every window laid out and
                                                                    drawn again in it; then the app's own turn */
             theme_read();
@@ -2236,6 +2241,9 @@ int gui_step(unsigned wait_ms)
     if (!G.quit && G.wins)
         fire();
     after_event();
+    if (!G.quit)                                /* (2.39: GLOS's asking: the user asked about each modified window,
+                                                   now that the event is done; its questions turn the loop) */
+        gui_end_turn();
     gui_scope_leave(&sc);
     return got;
 }
@@ -2258,6 +2266,9 @@ void gui_quit(int code)
 }
 
 int gui_exit_code(void) { return G.code; }
+
+struct gui_window *gui_win_list(void) { return G.wins; }
+int gui_quitting(void) { return G.quit; }
 
 int gui_modal(struct gui_window *w)
 {

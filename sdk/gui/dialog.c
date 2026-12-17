@@ -143,6 +143,34 @@ int gui_message_check(struct gui_window *owner, const char *title, const char *t
     }
 }
 
+static void end_closed(struct gui_window *w) { gui_end_modal(w, GUI_CANCEL_R); }      /* (its box, Alt+F4: Cancel) */
+
+/* (API 2.39; endask.c's) GLOS's asking's question about a document: text, then Save (with_save; the default),
+   Don't Save and Cancel (the default without Save: Enter gives nothing up). *up is the question while it is up
+   (endask.c closes it, 0, when the asking is called off). GUI_YES, GUI_NO, GUI_CANCEL_R (its box too); 0: closed by
+   endask.c, or the app ending (GLOS_EV_END). */
+int gui_end_dialog(struct gui_window *owner, const char *title, const char *text, int with_save,
+                   struct gui_window **up)
+{
+    struct gui_window *w = gui_window(title, 0, 0, GUI_W_DIALOG);
+    struct gui_widget *box = gui_vbox(w->root, GUI_GAP, 12), *msg = gui_vbox(box, 2, 0), *row, *b = NULL, *c;
+    int r;
+    w->owner = owner;
+    w->on_close = end_closed;
+    wrapped(msg, text, 360);
+    gui_space(box, 0, 4);
+    row = buttons_row(box);
+    if (with_save)
+        (b = gui_button(row, GUI_T("&Save"), answer, GUI_YES))->flags |= GUI_DEFAULT;
+    gui_button(row, GUI_T("Do&n't Save"), answer, GUI_NO);
+    (c = gui_button(row, GUI_T("Cancel"), answer, GUI_CANCEL_R))->flags |= GUI_CANCEL | (b ? 0 : GUI_DEFAULT);
+    w->focus = b ? b : c;
+    *up = w;
+    r = gui_modal(w);
+    *up = NULL;
+    return r;
+}
+
 static struct {
     struct gui_widget *field;
     char *buf;
