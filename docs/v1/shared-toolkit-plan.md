@@ -1021,3 +1021,83 @@ static app holds 293-377 KB of the toolkit, not "about 330" for the reasons 8.2 
 own part is 32-40 KB (an estimate of "at most 36" that held only by luck: its bss is 40 KB now, not 101); so the
 break-even is two apps, not 1.3. 8.1's stub (1.5 KB) holds for NOTEPAD, not for CALC (19 KB). And moving an app into
 SHARED_APPS needed a relink rule the plan's section 7 didn't foresee (item 2).
+
+## As built (S5, 2026-12-17)
+
+Step S5 on branch shlib-s5 (from gate10). A test library one minor past the toolkit's, the stub's refusal checked on
+the host, and the three Loop A cases. What was done, and what the plan had wrong:
+
+1. **The test library 1.(n+1)** (`make shlib-next`, never installed): `build/sdk/next/GUI.SHL` (with GUI.COF and
+   GUI.map) linked from the same objects as GUI.SHL's (`$(SHLIB_OBJS)`) plus `tests/dos/shlib/next.c`, one export
+   (`gui_next_probe`), and `tests/dos/shlib/fb_glos_version.c`, the fallback of one import (`glos_version`, a libglos
+   one: the library's own `__gui_fb_glos_version`, VERSION over `glos_call`, the reserved 1.0 import, as libglos's own
+   `glos_version` does it).
+   - **Its lists** are the tree's with `tests/dos/shlib/next.list`'s two lines appended at the minor after the lists'
+     latest (`tests/dos/shlib/mknext.py`, into `build/sdk/next/lists`), so it is 1.(n+1) whatever n is; mknext refuses a
+     name the toolkit has taken meanwhile. `tools/mkshlib.py --lists DIR` links a library from lists other than
+     `sdk/gui`'s (`--generate` and `--link` only; `--check` holds the tree's own).
+   - **Its stub,** `build/sdk/next/libguis.a`, is SHLNEXT's: `tests/dos/shltest.c` built with `-DSHLTEST_NEXT` against
+     it, so it needs 1.(n+1). SHLTEST and SHLNEXT are in `dos-tests` now.
+   - **The probe:** `gui_next_probe` calls the new import through its slot and says whose function the slot holds (the
+     slot is the import table's last: next.list's one import) and the minor the app's stub gave `__gui_lib_start`.
+     SHLNEXT calls it by its symbol; SHLTEST, built for 1.n, by the first slot past its own (`__gui_slot_lib_start` + 8
+     \* `GUI_SHL_SLOTS`, from the stub's guishl.h, once INFO says the library has more slots): so an app older than an
+     import is shown running the library's fallback for it, not only linking it.
+2. **Host checks** (`make host-test-run`, which builds shlib-next):
+   - `tests/host/shlib_stub_test.c`: `sdk/gui/stub.c` compiled in on the host, twice (the tree's guishl.h and the test
+     library's), its DJGPP and libglos calls stand-ins that record what they are asked, GLOS's MAP one with the kernel's
+     rule (`map_call` and `file_open`: the header as `glos_shl_check` takes it, the name, then GLOS_E_VERSION with
+     `have_*` for another major or an older minor) over the real files. The 1.n stub binds on both libraries (MAP asked
+     for GUI 1.n; the library's start handed the stub's table, its count and minor); the 1.(n+1) stub is refused on 1.n
+     with 5.3's line, word for word, on the output, `glos_init` under the program's name and the same line as its
+     notification, and binds on 1.(n+1). Also each of the stub's other refusals (no GLOS: -1 alone; UNIX_SBRK; no MAP;
+     the limits; no file; no memory; MAP refused; the library's start refusing the imports) with its line, DJGPP's
+     `argv[0]` named as the stub names it, and the import table in imports.list's order.
+   - `tests/host/shlib/shlib_test.py`'s next cases: the file (one minor, one slot and one import more, the same window,
+     another stamp); every slot and variable of the tree's abs.s at the same address in the test library's (what an app
+     of 1.n links), the one new symbol at the first slot past them, a jump to the export; the fallbacks' table (0 for
+     each of 1.n's imports, `__gui_fb_glos_version` for the new one; its one call `glos_call`'s import stub, `jmp *` the
+     app's slot) and the probe's one call `glos_version`'s stub; SHLTEST linked with each stub (the minor it needs;
+     `gui_next_probe` in SHLNEXT alone, at the new slot).
+3. **Loop A** (the shlib suite; each on shlib-two's desktops, the bf6's G200 at 16 bits and the 486's VBE at 8; the
+   test library on the disk as `C:\TEST\GUINEXT.SHL`, copied over GUI.SHL by the case when it wants it there;
+   `SHLIB_ONLY=old,refuse,update` or `s5`):
+   - **shlib-old:** the test library copied in before anything maps GUI.SHL; SHLTEST (1.n) `map` (its code the file's,
+     ver 1.(n+1)) and `next` (the new export by its slot: its import the library's fallback, answering as the app's own
+     `glos_version`); SHLNEXT `next` (its own `glos_version` in the slot); then CALC as built through its four scripts
+     (`tests/gui/calc*.txt`) against their goldens, as the native suite plays them (`gui_case`, which gained `before`
+     and `after` hooks); every load and map of GLOS's log the test library's, none refused.
+   - **shlib-refuse:** SHLNEXT `refuse` on 1.n, from SSH (in a machine of its own): the stub's line on its output; its
+     notification on the screen (glos desk: the desktop's small window at the right edge; a picture kept,
+     `out/shlib-refuse-*/note-BITS.png`) and its time run out (GLOS_EV_NOTIFY 4 to SHLNEXT, which waits for it); exit
+     code 3; `GLOS-SHLIB refuse ... why=version need=GUI-1.(n+1) have=1.n`; nothing loaded or mapped.
+   - **shlib-update** (`glos shlib linger 0`): CALC on 1.n; `COPY /Y` of the test library over GUI.SHL while CALC runs
+     (md5sum says the file is the test library's; nothing loaded or freed by it); NOTEPAD then: a second copy loaded
+     (1.(n+1), its stamp) and mapped; glos stat two copies, one user each, CALC's lib the old version and NOTEPAD's the
+     new, each with its own copy's code pages; Find and Replace in NOTEPAD, a sum in CALC; CALC closed frees the old
+     copy alone, NOTEPAD closed the new; two loads, two maps, two frees, no refuse.
+4. **The kernel needed nothing for the replaced file.** A copy is read whole into its own frames at its load, the file
+   open only inside MAP; copies are found by name and stamp, so a replaced file is another stamp and a second copy, and
+   the old one is the running programs' until their end (3.3 as written).
+
+**What the plan had wrong, and what is GLOS's (kernel) to change:**
+
+- **5.3's notification is never seen.** The stub makes a refused program an app and posts its line as a notification
+  "so it is seen when the desktop started it", then returns -1, and the app ends at once (CALC: `return 1`). GLOS takes
+  an app's notifications away when it ends (`api2_shell_gone()` in kernel/app/api2shell.c: `desk_notify_remove(a, 0)`;
+  closing its handle does too), so the line is on the screen for no time at all. shlib-refuse sees it only because
+  SHLNEXT goes on as an app until its notification's end. Wanted from GLOS: a notification with no actions (nothing to
+  tell its app) outlives the app and runs its time (at the app's end, its owner set to 0 rather than the note removed;
+  those with actions still go). The toolkit's other way, the stub waiting for its notification's end before it returns
+  -1, would keep a program refused at a terminal there 6 s (NOTE_LIFE) after its line: not done.
+- **A superseded copy lingers.** With `glos shlib linger` at its default (30 s, S2's side, after this plan), the old
+  copy goes idle at its last user's end and is kept until a MAP or unmap 30 s later, though no MAP can take it again
+  (the file's stamp is another's): `expire(0, name, stamp)` frees older stamps only when the new one is loaded, while
+  the old was still in use. Wanted from GLOS: `shlib_drop()` frees at once a copy that has a newer copy of its name
+  (another stamp, published after it), lingering only the newest. shlib-update runs with linger 0, so it holds either
+  way; with that change it could run at the default.
+- 3.3 and 5.3 otherwise held as written: an app of 1.n binds on 1.(n+1) with every slot and variable where it was and
+  the new import's fallback in its slot; an app of 1.(n+1) is refused on 1.n before anything is loaded (the header
+  alone read).
+
+**Tests (S5):** not yet built or run (the PC held for other runs): to be filled in.
