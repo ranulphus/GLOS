@@ -798,16 +798,28 @@ static void widget_style(struct wr *x, struct gui_widget *w, int depth, struct s
     }
 }
 
+static int word_ok(const char *s)               /* a name the reader takes back (word()'s: 63 at most) */
+{
+    int n;
+    for (n = 0; s && s[n]; n++)
+        if (n == 63 || !(s[n] == '_' || s[n] == '.' || s[n] == '-' || (s[n] >= '0' && s[n] <= '9')
+                         || (s[n] >= 'a' && s[n] <= 'z') || (s[n] >= 'A' && s[n] <= 'Z')))
+            return 0;
+    return n > 0;
+}
+
 static void object(struct wr *x, struct gui_widget *w, int depth, int *anon, struct sects *ss)
 {
     const struct gui_wclass *c = gui_wclass_of(w);
     struct gui_widget *k, *in = w;
     char name[32];
+    int named = word_ok(w->name);               /* (S6: a name with a space in it, the app's or Name = "a b", isn't
+                                                   one the reader takes back: one of the writer's in its place) */
     if (!c)
         return;
-    if (!w->name)
+    if (!named)
         snprintf(name, sizeof name, "%s%d", c->name, ++*anon);
-    out(x, "object %s: %s\n", w->name ? w->name : name, c->name, depth);
+    out(x, "object %s: %s\n", named ? w->name : name, c->name, depth);
     props(x, w, c, depth + 1);
     widget_style(x, w, depth + 1, ss);
     if (!strcmp(c->name, "Group"))              /* (its widgets are its inner box's) */
@@ -829,7 +841,8 @@ int gui_save(struct gui_window *win, char *o, int room)
     x.o = o, x.n = 0, x.room = room;
     if (room > 0)
         o[0] = 0;
-    out(&x, "object %s: %s\n", win->root->name ? win->root->name : "Window1", win->flags & GUI_W_DIALOG ? "Dialog" : "Window", 0);
+    out(&x, "object %s: %s\n", word_ok(win->root->name) ? win->root->name : "Window1",
+        win->flags & GUI_W_DIALOG ? "Dialog" : "Window", 0);
     quoted(q, sizeof q, win->gw.title, GUI_PK_TEXT);
     out(&x, "Title = %s\n%s", q, "", 1);
     if (!(win->flags & GUI_W_DIALOG)) {
