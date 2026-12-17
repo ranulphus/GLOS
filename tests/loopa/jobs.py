@@ -18349,8 +18349,17 @@ class GuiDriver:
         if self.before is None:
             return
         now = self.settings()
+        listed = lambda sec: sec == "open" or sec.startswith("program:")   # (sections whose keys' order is the
+        for sec in sorted({k[0] for k in set(now) | set(self.before) if listed(k[0])}):   # file's: a list's order)
+            was = [k for k in self.before if k[0] == sec]
+            if [(k, self.before[k]) for k in was] == [(k, now[k]) for k in now if k[0] == sec]:
+                continue
+            for k in [k for k in now if k[0] == sec]:   # (taken out and put back in the order they had)
+                self.agent.ssh("glos config unset %s %s" % k)
+            for k in was:
+                self.agent.ssh("glos config set %s %s %s" % (k[0], k[1], self.before[k]))
         for k in sorted(set(now) | set(self.before)):
-            if now.get(k) == self.before.get(k):
+            if listed(k[0]) or now.get(k) == self.before.get(k):
                 continue
             if k in self.before:
                 self.agent.ssh("glos config set %s %s %s" % (k[0], k[1], self.before[k]))
