@@ -32,10 +32,11 @@
 #include <glos/cp.h>
 #include <glos/gui.h>
 
+#include "../shared/glosabout.h"
 #include "lexers.h"
 
 enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_CUT, C_COPY, C_PASTE, C_DELETE, C_FIND, C_NEXT,
-       C_REPLACE, C_GOTO, C_ALL, C_WRAP, C_ABOUT, C_CLOSE, C_NUMBERS, C_COLOURS, C_SESSION, C_BOOK, C_BOOKNEXT,
+       C_REPLACE, C_GOTO, C_ALL, C_WRAP, C_CLOSE, C_NUMBERS, C_COLOURS, C_SESSION, C_BOOK, C_BOOKNEXT,
        C_BOOKPREV, C_INFILES, C_RESULTS, C_PRINT, C_ENDASK,
        C_ENC = 300,                     /* Format's Encoding: C_ENC UTF-8, C_ENC + i: the i-th code page (enc_pages) */
        C_KIND_AUTO = 200, C_KIND };     /* Highlight As: by the file's name; C_KIND + i: the i-th kind (lexers.c) */
@@ -1341,9 +1342,6 @@ static void command(struct gui_window *w, int id)
         session_save();
         note("view %s", session ? "session kept" : "session not kept");
         break;
-    case C_ABOUT:
-        gui_message(win, GUI_T("About Notepad"), GUI_T("Notepad: GLOS's text editor."), GUI_MB_OK);
-        break;
     }
     gui_focus(cur()->ed);
 }
@@ -1374,6 +1372,7 @@ static void strip_on(struct gui_widget *w, int what_on)
 
 int main(int argc, char **argv)
 {
+    static struct gui_about2 about;
     struct gui_menubar *bar;
     struct gui_menu *m;
     int i;
@@ -1455,8 +1454,13 @@ int main(int argc, char **argv)
     }
     gui_menu_item(m, GUI_T("&Keep Session"), C_SESSION, NULL);
     gui_menu_item(m, GUI_T("Find in Files' &Results"), C_RESULTS, NULL);
-    m = gui_menu(bar, GUI_T("&Help"));
-    gui_menu_item(m, GUI_T("&About Notepad"), C_ABOUT, NULL);
+    about.size = sizeof about;                  /* (Help: the toolkit's menu and About box; parity plan S7) */
+    about.name = GUI_T("Notepad");
+    about.description = GUI_T("Text files in tabs, as their bytes are: any code page or UTF-8, highlighted by their "
+                              "kind, found in and replaced, found across files, printed.");
+    about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    gui_help_menu(bar, &about);
     strip = gui_tabs(gui_vbox(win->root, 0, 0));
     gui_tabs_style(strip, GUI_TABS_SCROLL);
     gui_tabs_flags(strip, GUI_TABS_CLOSE | GUI_TABS_NEW);

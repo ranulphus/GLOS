@@ -55,6 +55,7 @@
 #include <sys/movedata.h>
 #endif
 
+#include "../shared/glosabout.h"
 #include "../shared/sessions.h"
 #include "../shared/termsig.h"
 #include "../shared/rpane.h"
@@ -1576,7 +1577,7 @@ static void closing(struct gui_window *w)       /* (the window's close box, Alt+
     gui_quit(0);
 }
 
-enum { C_COPY = 1, C_PASTE, C_CLEAR, C_EXIT, C_ABOUT, C_NEW, C_CLOSE, C_CONNS, C_FIND, C_FIND_NEXT, C_FIND_PREV, C_PANE };
+enum { C_COPY = 1, C_PASTE, C_CLEAR, C_EXIT, C_NEW, C_CLOSE, C_CONNS, C_FIND, C_FIND_NEXT, C_FIND_PREV, C_PANE };
 
 /* ---- Find (phase E): text looked for in what the tab shown has kept and shows, with the toolkit's own dialog
    (which stays up beside the terminal: Find next and previous, Match case, Whole words, Regular expressions) and
@@ -1641,9 +1642,6 @@ static void command(struct gui_window *w, int id)
         }
         break;
     case C_EXIT: gui_quit(0); break;
-    case C_ABOUT:
-        gui_message(win, GUI_T("About Terminal"), GUI_T("Terminal: GLOS's shell. HELP lists its commands."), GUI_MB_OK);
-        break;
     }
     if ((t = tab_shown()) != NULL)
         gui_focus(t->grid);
@@ -1671,6 +1669,12 @@ static void events(const struct glos_ev *ev)
 
 int main(int argc, char **argv)
 {
+    static const char *const credits[] = {
+        GUI_N("TinySSH 20260906 by Jan Moj\xC5\xBEi\xC5\xA1, its cryptography (X25519, Ed25519, SHA-2, "
+              "ChaCha20-Poly1305): the Files pane's SFTP; CC0, 0BSD, MIT-0 or MIT"),
+        GUI_N("ML-KEM-768 from CRYSTALS-Kyber's reference code: SSH's post-quantum key exchange; CC0 or Apache 2.0"),
+        NULL };
+    static struct gui_about2 about;
     struct gui_menubar *bar;
     struct gui_menu *m;
     struct tab *t;
@@ -1772,8 +1776,14 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("Find Pre&vious"), C_FIND_PREV, GUI_T("Ctrl+Shift+H"));
     m = gui_menu(bar, GUI_T("&View"));
     gui_menu_item(m, GUI_T("&Files pane"), C_PANE, GUI_T("Ctrl+Shift+E"));     /* (2026-12-14: SFTP, on the left) */
-    m = gui_menu(bar, GUI_T("&Help"));
-    gui_menu_item(m, GUI_T("&About Terminal"), C_ABOUT, NULL);
+    about.size = sizeof about;                  /* (Help: the toolkit's menu and About box; parity plan S7) */
+    about.name = GUI_T("Terminal");
+    about.description = GUI_T("GLOS's shell in tabs, the sessions saved for SSH, Telnet and serial lines, and a pane "
+                              "of files on another computer. HELP lists the shell's commands.");
+    about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    about.credits = credits;
+    gui_help_menu(bar, &about);
     if (rom16) {                                /* the ROM font the tabs' own where the screen has room for 80 by 25
                                                    of it and the window round it (not 640x480: the theme's, as before) */
         int sw = 0, sh = 0;

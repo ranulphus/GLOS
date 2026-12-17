@@ -4,6 +4,7 @@
 # colour, each left by Esc; Find, modeless (Enter finds "fox" in the page's sentence, Esc closes it); Print, left
 # by Esc; About (Enter); a tour of two steps (Enter, Enter); background work with its dialog, left to finish. (Open's
 # and Print's dialogs aren't shot: their folders and printers are the machine's.)
+# (The parity plan's S7: About is gui_about2's, a banner in a style across its top: shot.)
 run CONTROLS.EXE dialogs -today 20261214
 wait "Controls"
 shot start "Controls"
@@ -75,6 +76,7 @@ gone "Print"
 said CONTROLS Print clicked cancelled
 key alt+b
 wait "About An App"
+shot about "About An App"
 key enter
 gone "About An App"
 said CONTROLS About clicked about closed

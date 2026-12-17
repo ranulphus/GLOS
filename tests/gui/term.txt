@@ -4,6 +4,7 @@
 # (The first prompt's drive letter is masked in the shots that show it, 11 81 7 10: hosted Loop A's shell starts on
 # A:, a native GLOS's on C:. 2026-11-29) (The names it makes are typed in capitals: a native GLOS's shell has long
 # names and keeps a name's case as typed, as Windows 98's DOS does; the host's goldens have none. 2026-12-02)
+# (The parity plan's S7: About Terminal from the toolkit's Help menu, GLOS's build line masked.)
 run TERM.EXE -theme
 wait "Terminal"
 shot start "Terminal" 11 81 7 10
@@ -35,6 +36,11 @@ shot history "Terminal" 11 81 7 10
 key esc
 type cls\n
 shot cls "Terminal"
+key alt+h a
+wait "About Terminal"
+shot about "About Terminal" 54 28 286 14
+key enter
+gone "About Terminal"
 type exit\n
 gone "Terminal"
 expect TERM end

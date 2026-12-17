@@ -41,7 +41,9 @@
 #include <glos/glos.h>
 #include <glos/gui.h>
 
-enum { C_BACK = 1, C_FORWARD, C_HOME, C_FIND, C_CONTENTS, C_ABOUT, C_TOUR, C_EXIT };
+#include "../shared/glosabout.h"
+
+enum { C_BACK = 1, C_FORWARD, C_HOME, C_FIND, C_CONTENTS, C_TOUR, C_EXIT };
 
 #define PAGES 96
 #define TRAIL 64
@@ -568,7 +570,7 @@ static void command(struct gui_window *w, int id)
         gui_tabs_set(tabs, 0);
         gui_focus(tree);
         break;
-    case C_ABOUT: {
+    case GUI_ID_HELP_TOPICS: {                  /* (the standard Help menu's Help Topics, F1: Help's own, its page) */
         int k = page_named("HELP", 4);
         if (k >= 0)
             show(k, 0);
@@ -589,6 +591,7 @@ static void build(void)
 {
     static const char *const heads[] = { GUI_N("Page"), GUI_N("Line") };
     static const int widths[] = { 90, 260 };
+    static struct gui_about2 about;
     struct gui_menubar *bar;
     struct gui_menu *m;
     struct gui_widget *tb, *split, *page;
@@ -601,14 +604,19 @@ static void build(void)
     gui_command(win, C_HOME, GUI_T("&First Page"), "Alt+Home", gui_glyph("home"), GUI_T("The guide's first page"));
     gui_command(win, C_FIND, GUI_T("&Search..."), "Ctrl+F", gui_glyph("find"), GUI_T("Look for words in every page"));
     gui_command(win, C_CONTENTS, GUI_T("&Contents"), "Ctrl+T", gui_glyph("list"), GUI_T("The guide's contents"));
-    gui_command(win, C_ABOUT, GUI_T("&Using Help"), "F1", gui_glyph("help"), NULL);
+    gui_command(win, GUI_ID_HELP_TOPICS, GUI_T("&Help Topics"), "F1", gui_glyph("help"), NULL);  /* (its own: below) */
     gui_command(win, C_TOUR, GUI_T("&Tour"), NULL, NULL, GUI_T("A short tour of the desktop"));
     gui_command(win, C_EXIT, GUI_T("E&xit"), "Alt+F4", NULL, NULL);
     bar = gui_menubar(win);
-    m = gui_menu(bar, GUI_T("&Help"));
-    gui_menu_command(m, C_CONTENTS), gui_menu_command(m, C_FIND);
-    gui_menu_sep(m);
-    gui_menu_command(m, C_ABOUT), gui_menu_command(m, C_TOUR);
+    about.size = sizeof about;                  /* (the toolkit's Help menu, parity plan S7: its Help Topics Help's own
+                                                   command, the guide's page on using Help; Help's items after it) */
+    about.name = GUI_T("Help");
+    about.description = GUI_T("GLOS's guide: its pages, their contents, words looked for in every page, and a tour of "
+                              "the desktop. F1 in any program opens it at the program's page.");
+    about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    m = gui_help_menu(bar, &about);
+    gui_menu_command(m, C_CONTENTS), gui_menu_command(m, C_FIND), gui_menu_command(m, C_TOUR);
     gui_menu_sep(m);
     gui_menu_command(m, C_EXIT);
     m = gui_menu(bar, GUI_T("&Go"));

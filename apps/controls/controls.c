@@ -19,6 +19,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "../shared/glosabout.h"
 #include "controls.h"
 
 struct controls_snip {
@@ -52,7 +53,7 @@ static struct page pages[PAGES];
 static int npages;
 static struct gui_widget *tabs, *find, *status;
 
-enum { CMD_COPY = 1, CMD_FIND, CMD_EXIT, CMD_ABOUT };
+enum { CMD_COPY = 1, CMD_FIND, CMD_EXIT };
 
 void controls_say(const char *fmt, ...)
 {
@@ -373,21 +374,6 @@ static void tabs_on(struct gui_widget *w, int what)
     controls_say("page %s", pages[at].key);
 }
 
-static void about(void)
-{
-    static const char *const credits[] = { NULL };
-    struct gui_about a;
-    memset(&a, 0, sizeof a);
-    a.name = GUI_T("Controls");
-    a.version = GUI_T("1.0 (toolkit reference)");
-    a.copyright = GUI_T("GLOS's own");
-    a.licence = GUI_T("Every widget of GLOS's toolkit, live, with its properties and the code that made it.");
-    a.credits = credits;
-    a.icon = gui_icon("file-code", 1);
-    gui_about(controls_win, &a);
-    controls_say("about done");
-}
-
 static void on_command(struct gui_window *w, int id)
 {
     int at = gui_tabs_get(tabs);
@@ -402,9 +388,6 @@ static void on_command(struct gui_window *w, int id)
     case CMD_EXIT:
         gui_close(w);
         break;
-    case CMD_ABOUT:
-        about();
-        break;
     default:
         if (id >= 100 && controls_command)      /* (a pop-up's or a context menu's: the Menus page's) */
             controls_command(id);
@@ -413,6 +396,7 @@ static void on_command(struct gui_window *w, int id)
 
 int main(int argc, char **argv)
 {
+    static struct gui_about2 about;
     struct gui_widget *box, *row;
     struct gui_menubar *bar;
     struct gui_menu *m;
@@ -438,8 +422,13 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("&Find a Widget"), CMD_FIND, "Ctrl+F");
     gui_menu_sep(m);
     gui_menu_item(m, GUI_T("E&xit"), CMD_EXIT, NULL);
-    m = gui_menu(bar, GUI_T("&Help"));
-    gui_menu_item(m, GUI_T("&About Controls"), CMD_ABOUT, "F1");
+    about.size = sizeof about;                  /* (Help: the toolkit's menu and About box; parity plan S7) */
+    about.name = GUI_T("Controls");
+    about.version = GUI_T("1.0 (the toolkit's reference)");
+    about.description = GUI_T("Every widget of GLOS's toolkit, live, with its properties and the code that made it.");
+    about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    gui_help_menu(bar, &about);
     box = gui_vbox(controls_win->root, 6, 6);
     gui_grow(box, 1);
     row = gui_hbox(box, 6, 0);

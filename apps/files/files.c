@@ -46,7 +46,8 @@ static int nitems, chosen = -1, dragging = -1, drag_dx, drag_dy, moved;
 
 /* GLOS's own programs: all in the Start menu; `desk`: on the desktop too, when it is first laid out (phase F's
    come to the menu alone: the desktop is for what is used every day). Send a Report (REPORTS.EXE, 2026-12-17: a
-   report sent by hand, docs/v1/update-plan.md 5) is here as no app's Help menu is the toolkit's to add it to. */
+   report sent by hand, docs/v1/update-plan.md 5) is here, and in the toolkit's Help menu (gui_help_menu, the parity
+   plan's S7) in the apps that have one. */
 static const struct { const char *title, *exe; int kind, desk; } apps[] = {
     { "Files", "FILES.EXE -browse", IC_FILES, 1 }, { "Terminal", "TERM.EXE", IC_TERMINAL, 1 },
     { "Notepad", "NOTEPAD.EXE", IC_NOTEPAD, 1 }, { "Calculator", "CALC.EXE", IC_CALC, 1 },

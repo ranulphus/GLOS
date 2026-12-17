@@ -1,6 +1,7 @@
 # Help (apps/help; phase F, docs/v1/apps/help.md) on the guide itself (help/*.MD): its first page and the
 # contents; a page chosen in the contents; a link in a page reached by Tab and followed; Back, Forward and the
 # first page; words looked for in every page, and the page of a line found; Help's own page by F1.
+# (The parity plan's S7: Help's menu the toolkit's, its Help Topics Help's own page, its items before the line.)
 run HELP.EXE
 wait "Welcome to GLOS - Help"
 said HELP guide asked=-
@@ -38,6 +39,9 @@ shot trouble "When something goes wrong - Help"
 key f1
 said HELP page HELP.MD
 wait "Using Help - Help"
+key alt+h
+shot help-menu ""
+key esc
 key alt+f4
 gone "Using Help - Help"
 expect HELP end

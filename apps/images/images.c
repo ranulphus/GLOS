@@ -29,10 +29,11 @@
 
 #include <glos/gui.h>
 
+#include "../shared/glosabout.h"
 #include "../shared/picfile.h"
 #include "../shared/thumbs.h"
 
-enum { C_OPEN = 1, C_NEXT, C_PREV, C_EXIT, C_FIT, C_ACTUAL, C_IN, C_OUT, C_ABOUT, C_LEFT, C_RIGHT, C_ACROSS, C_OVER,
+enum { C_OPEN = 1, C_NEXT, C_PREV, C_EXIT, C_FIT, C_ACTUAL, C_IN, C_OUT, C_LEFT, C_RIGHT, C_ACROSS, C_OVER,
        C_DETAILS, C_SLIDES, C_FULL, C_EDIT, C_STRIP, C_CLOSE, C_SESSION };
 
 static const int zooms[] = { 125, 250, 500, 1000, 2000, 4000, 8000 };   /* tenths of a per cent */
@@ -1006,11 +1007,6 @@ static void command(struct gui_window *w, int id)
         closing(win);
         return;
     case C_FULL: fullscreen(!full); return;
-    case C_ABOUT:
-        gui_message(win, GUI_T("About Images"),
-                    GUI_T("Images: GLOS's picture viewer. PNG, JPEG, BMP, GIF, TGA, PNM and PCX."),
-                    GUI_MB_OK);
-        return;
     }
     if (!d)                                     /* (the rest are the active picture's) */
         return;
@@ -1108,6 +1104,9 @@ static void resized(struct gui_window *w)       /* (the window's size: each pict
 
 int main(int argc, char **argv)
 {
+    static const char *const credits[] = {
+        GUI_N("stb_image 2.30 by Sean Barrett: PNG, JPEG, BMP, GIF, TGA and PNM read; MIT or public domain"), NULL };
+    static struct gui_about2 about;
     static const unsigned files[1] = { GLOS_CLIP_FILES };
     struct gui_menubar *bar;
     struct gui_menu *m;
@@ -1160,11 +1159,17 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("Turn &Right"), C_RIGHT, "R");
     gui_menu_item(m, GUI_T("Flip &Across"), C_ACROSS, NULL);
     gui_menu_item(m, GUI_T("Flip &Over"), C_OVER, NULL);
+    about.size = sizeof about;                  /* (Help: the toolkit's menu and About box; parity plan S7) */
+    about.name = GUI_T("Images");
+    about.description = GUI_T("Pictures shown: PNG, JPEG, BMP, GIF, TGA, PNM and PCX, fitted or zoomed, a folder's "
+                              "one after another, in a strip, as a slide show or full screen.");
+    about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    about.credits = credits;
     {
         struct gui_menu *wm = gui_menu(bar, GUI_T("&Window"));  /* (M5: the toolkit's: arranging the pictures, and
                                                    their list) */
-        m = gui_menu(bar, GUI_T("&Help"));
-        gui_menu_item(m, GUI_T("&About Images"), C_ABOUT, NULL);
+        gui_help_menu(bar, &about);
         m = wm;
     }
     {                                           /* the toolbar (phase E) */

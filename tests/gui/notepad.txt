@@ -1,4 +1,5 @@
 # Notepad (apps/notepad; M9 step D): a file opened, typed in, found in, saved, wrapped; Save As; Go To.
+# (The parity plan's S7: About Notepad from the toolkit's Help menu, GLOS's build line masked.)
 run NOTEPAD.EXE C:\GUI\EDIT.TXT
 wait "EDIT.TXT - Notepad"
 shot open "EDIT.TXT - Notepad"
@@ -31,6 +32,11 @@ wait "Save As"
 type C:\\GUI\\COPY.TXT\n
 wait "COPY.TXT - Notepad"
 file C:\GUI\COPY.TXT GLOS Notepad test file.\r\nThe second line has the word second in it.\r\n\tA line that starts with a tab.\r\nThe last line.\r\nA new line typed at the end.\r\n\tA line that starts with a tab.
+key alt+h a
+wait "About Notepad"
+shot about "About Notepad" 54 28 285 14
+key enter
+gone "About Notepad"
 key ctrl+n
 type unsaved
 key alt+f4

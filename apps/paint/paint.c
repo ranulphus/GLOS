@@ -32,11 +32,12 @@
 #include <glos/gui.h>
 
 #include "../shared/arc.h"
+#include "../shared/glosabout.h"
 #include "../shared/picfile.h"
 #include "paintdoc.h"
 #include "paintora.h"
 
-enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_REDO, C_IN, C_OUT, C_ACTUAL, C_FIT, C_ABOUT, C_FILLED,
+enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_REDO, C_IN, C_OUT, C_ACTUAL, C_FIT, C_FILLED,
        C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LPROPS, C_FLATTEN, C_REDUCE, C_RADIAL, C_GLOBAL, C_HISTORY, C_CURVES,
        C_CLOSE, C_PASTE_NEW, C_SESSION,         /* (M3: File's Close, Paste as New Picture, Keep Session) */
        C_TURN = 50,                     /* + PD_RIGHT, PD_LEFT, PD_ACROSS, PD_OVER */
@@ -1715,7 +1716,7 @@ static void closing(struct gui_window *w)
 
 static int needs_pic(int id)                    /* a command on the active picture (with none open: nothing done) */
 {
-    return id != C_NEW && id != C_OPEN && id != C_EXIT && id != C_ABOUT && id != C_FILLED && id != C_HISTORY
+    return id != C_NEW && id != C_OPEN && id != C_EXIT && id != C_FILLED && id != C_HISTORY
            && id != C_RADIAL && id != C_GLOBAL && id != C_PASTE_NEW && id != C_SESSION
            && !(id >= C_TOOL && id < C_TOOL + T_COUNT);
 }
@@ -1814,11 +1815,6 @@ static void command(struct gui_window *w, int id)
         printf("PAINT global %d\n", global);
         fflush(stdout);
         break;
-    case C_ABOUT:
-        gui_message(win, GUI_T("About Paint"),
-                    GUI_T("Paint: GLOS's picture editor. Pictures read by stb_image, written by stb_image_write."),
-                    GUI_MB_OK);
-        break;
     }
     status_parts();
     if (P)
@@ -1883,6 +1879,10 @@ static void zoomed(struct gui_widget *w, int what)
 
 int main(int argc, char **argv)
 {
+    static const char *const credits[] = {
+        GUI_N("stb_image 2.30 and stb_image_write 1.18 by Sean Barrett: pictures read, and written as PNG, BMP and "
+              "JPEG; MIT or public domain"), NULL };
+    static struct gui_about2 about;
     struct gui_menubar *bar;
     struct gui_menu *m;
     struct gui_widget *tb, *row;
@@ -1998,8 +1998,14 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("Global Flood &Mode"), C_GLOBAL, NULL);
     m = gui_menu(bar, GUI_T("&Window"));        /* (the toolkit's: arranging the pictures, and their list) */
     window_menu = m;
-    m = gui_menu(bar, GUI_T("&Help"));
-    gui_menu_item(m, GUI_T("&About Paint"), C_ABOUT, NULL);
+    about.size = sizeof about;                  /* (Help: the toolkit's menu and About box; parity plan S7) */
+    about.name = GUI_T("Paint");
+    about.description = GUI_T("Pictures drawn and changed: tools and layers, adjustments and effects, every step "
+                              "undone, several pictures at once.");
+    about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    about.credits = credits;
+    gui_help_menu(bar, &about);
 
     tb = gui_toolbar(win);
     gui_command(win, C_NEW, GUI_T("&New..."), NULL, gui_glyph("new"), GUI_T("New (Ctrl+N)"));

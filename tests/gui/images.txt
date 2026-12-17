@@ -1,6 +1,7 @@
 # The image viewer (apps/images; M9 step D): each format, fitted; next and previous; zoom and moving about; Open
 # (C10): the list typed to BIG.PNG (too big for a thumbnail: described), then down to D.GIF (its
 # thumbnail), opened. (The list's Modified column is blanked in the shots: the dates are the copy's.)
+# (The parity plan's S7: About Images from the toolkit's Help menu, GLOS's build line masked.)
 run IMAGES.EXE C:\GUI\IMG\A.PNG
 wait "A.PNG - Images"
 shot png "A.PNG - Images"
@@ -48,6 +49,11 @@ shot open-gif "Open" 355 56 110 121
 key enter
 gone "Open"
 wait "D.GIF - Images"
+key alt+h a
+wait "About Images"
+shot about "About Images" 54 28 285 14
+key enter
+gone "About Images"
 key alt+f4
 gone "D.GIF - Images"
 expect IMAGES open C:\GUI\IMG\B.JPG 160x120 JPG

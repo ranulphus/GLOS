@@ -10,6 +10,7 @@
 # a layer of its own, the picture cut down to the selection, and both undone. Adjustments: all of it inverted;
 # a selected part made black and white, then brighter and flatter; all three undone. And Paint asks about
 # changes not saved.
+# (The parity plan's S7: the toolkit's Help menu, and About Paint from it, GLOS's build line masked.)
 run PAINT.EXE
 wait "Untitled - Paint"
 shot start "Untitled - Paint"
@@ -142,6 +143,13 @@ key ctrl+z
 key p
 shot unadjusted "P1.PNG - Paint" 0 20 560 26
 same opened unadjusted
+key alt+h
+shot help-menu ""
+key a
+wait "About Paint"
+shot about "About Paint" 54 28 285 14
+key enter
+gone "About Paint"
 key alt+f4
 wait "Paint"
 key alt+n

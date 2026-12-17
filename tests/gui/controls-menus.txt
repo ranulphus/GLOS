@@ -3,6 +3,7 @@
 # on the Toolbar chosen (the toolbar's buttons get their texts); a toolbar command by its shortcut (Ctrl+S: the
 # status bar's section says it); closed. Then the pop-up menu (Alt+M: Down twice, Enter takes the second item)
 # and the field's own context menu (Alt+T, Shift+F10, Down, Enter: the app's, not the field's).
+# (The parity plan's S7: the window's Help menu the toolkit's, with an item of its own, Tips, before its line.)
 run CONTROLS.EXE menus -today 20261214
 wait "Controls"
 shot start "Controls"
@@ -16,6 +17,10 @@ said CONTROLS menus command 107
 key ctrl+s
 said CONTROLS menus command 102
 shot texts "Menus and Bars"
+key alt+h
+shot help-menu ""
+key t
+said CONTROLS menus command 112
 key alt+f4
 gone "Menus and Bars"
 key alt+m
@@ -31,6 +36,7 @@ key alt+f4
 gone "Controls"
 expect CONTROLS menus command 107
 expect CONTROLS menus command 102
+expect CONTROLS menus command 112
 expect CONTROLS menus chose 202
 expect CONTROLS menus chose 301
 expect CONTROLS end

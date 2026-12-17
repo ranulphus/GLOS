@@ -61,6 +61,9 @@ static void work_done(struct gui_window *owner, void *arg, int cancelled)  /* on
     said((struct gui_widget *)arg, cancelled ? "work cancelled" : "work done");
 }
 
+static unsigned glow[48];                       /* (About's banner: a band of colour, its style's picture) */
+static struct gui_style *banner;
+
 static void dialog_on(struct gui_widget *w, int what)
 {
     static const char *const filters[] = { GUI_N("Text|*.TXT;*.CFG"), GUI_N("All files|*.*"), NULL };
@@ -76,7 +79,7 @@ static void dialog_on(struct gui_widget *w, int what)
     static struct gui_tour_step tour[2];        /* (kept while the tour shows: the toolkit reads it then) */
     struct gui_file_opts o;
     struct gui_print pr;
-    struct gui_about a;
+    struct gui_about2 a;
     char path[160] = "C:\\", t[200];
     int r;
     if (what != GUI_ON_CLICK)
@@ -139,12 +142,23 @@ static void dialog_on(struct gui_widget *w, int what)
         gui_print_defaults(&pr);
         said(w, gui_print_dialog(w->win, &pr) ? pr.to : "cancelled");
         break;
-    case D_ABOUT:
+    case D_ABOUT:                               /* About's second form (its size first), a banner across its top */
+        if (!banner) {                          /* (a style: a band from blue to teal stretched, the text white on it) */
+            for (r = 0; r < 48; r++)
+                glow[r] = (unsigned)(0x10 + r) << 16 | (unsigned)(0x40 + r * 3) << 8 | (unsigned)(0xA0 - r);
+            banner = gui_style_new();
+            gui_style_picture(banner, glow, 48, 1, GUI_PIC_STRETCH);
+            gui_style_colour(banner, GLOS_ROLE_FACE_TEXT, 0xFFFFFF);
+        }
         memset(&a, 0, sizeof a);
-        a.name = GUI_T("An App"), a.version = GUI_T("1.0"), a.copyright = GUI_T("Its authors'");
-        a.licence = GUI_T("Its licence's text, or a line naming it."), a.credits = credits;
+        a.size = sizeof a;
+        a.name = GUI_T("An App"), a.version = GUI_T("1.0");
+        a.description = GUI_T("What it is and does, in a line or two.");
+        a.copyright = GUI_T("Its authors'"), a.licence = GUI_T("Its licence's text, or a line naming it.");
+        a.credits = credits;
         a.icon = gui_icon("app-files", 1);
-        gui_about(w->win, &a);
+        a.banner = banner, a.banner_h = 52;
+        gui_about2(w->win, &a);
         said(w, "about closed");
         break;
     case D_TOUR:                                /* steps pointing at a widget (at), a part of the shell, or none */
@@ -186,7 +200,7 @@ void page_dialogs(void)
 
 /* CONTROLS: menus */
 enum { M_NEW = 100, M_OPEN, M_SAVE, M_CLOSE, M_CUT, M_COPY, M_PASTE, M_TEXT, M_SMALL, M_LARGE, M_ONE, M_TWO,
-       M_ABOUT };
+       M_TIPS };
 static struct gui_widget *bar_status;
 static int small_icons = 1, with_text;
 
@@ -234,7 +248,6 @@ static void own_window(void)                    /* a window of its own: a menu b
     gui_command(w, M_TEXT, GUI_T("&Text on the Toolbar"), NULL, NULL, NULL);
     gui_command(w, M_SMALL, GUI_T("&Small"), NULL, NULL, NULL);
     gui_command(w, M_LARGE, GUI_T("&Large"), NULL, NULL, NULL);
-    gui_command(w, M_ABOUT, GUI_T("&About"), "F1", gui_glyph("help"), NULL);
     m = gui_menu(bar, GUI_T("&File"));          /* menus show the commands, and follow when one changes */
     gui_menu_command(m, M_NEW);
     gui_menu_command(m, M_OPEN);
@@ -253,8 +266,8 @@ static void own_window(void)                    /* a window of its own: a menu b
     sub = gui_menu_sub(m, GUI_T("&More"));      /* a menu beside it */
     gui_menu_item(sub, GUI_T("&One"), M_ONE, NULL);
     gui_menu_item(sub, GUI_T("T&wo"), M_TWO, NULL);
-    m = gui_menu(bar, GUI_T("&Help"));
-    gui_menu_command(m, M_ABOUT);
+    m = gui_help_menu(bar, NULL);               /* the standard Help menu (About named by the window's title) ... */
+    gui_menu_item(m, GUI_T("&Tips"), M_TIPS, NULL);    /* ... and an item of its own, before its line */
     tb = gui_toolbar(w);                        /* what doesn't fit goes into a menu at its end */
     gui_toolbar_command(tb, M_NEW);
     gui_toolbar_command(tb, M_OPEN);
