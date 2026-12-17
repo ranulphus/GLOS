@@ -29,6 +29,9 @@
  *   gone "TITLE"               (Loop A: until it is gone)
  *   expect TEXT                (Loop A: a line the app wrote, checked when it has ended)
  *   file PATH TEXT             the file's bytes are TEXT (C escapes: \r \n \t \\ \xNN)
+ *   queryend WHY, endcancel    (2.39, host-only) GLOS asks whether it may end (restart, poweroff, exit, update),
+ *                              or calls that off: "SHIM END ask=N answer=A" for each CORE END (shim_end_cmd)
+ *   nowindow "TITLE"           (host-only) no window so titled is shown now (a question closed)
  * When the script is done and the app waits for an event for ever, the run
  * ends (status 0). Its lines on stdout: "SHOT name WxH", "SCRIPT-ERROR ...". */
 #include <ctype.h>
@@ -66,7 +69,7 @@ static const struct theme *shim_theme;  /* set by a script's `theme NAME`; else 
 static const struct theme *theme_now(void);  /* (the theme in force: glos_theme's, below) */
 
 enum { HEV_KEY = 1, HEV_MOUSE, HEV_FOCUS, HEV_RESIZE, HEV_CLOSE, HEV_LAUNCH, HEV_SYSKEY, HEV_THEME, HEV_POST, HEV_DND,
-       HEV_LOG, HEV_SETTING, HEV_OPEN, HEV_DRIVE, HEV_LEAVE };
+       HEV_LOG, HEV_SETTING, HEV_OPEN, HEV_DRIVE, HEV_LEAVE, HEV_QUERY_END, HEV_END_CANCELLED };
 struct hev {
     unsigned type, window, time;
     int x, y;
@@ -74,6 +77,7 @@ struct hev {
     char sec[32], skey[32];             /* (HEV_SETTING) the setting changed, lower case as GLOS gives it */
     char path[200], verb[16];           /* (HEV_OPEN, 2.31) the file handed to the app, and the verb */
     unsigned dwhat, dletter, dslot, dlost, dletters;    /* (HEV_DRIVE, 2.35) GLOS_EV_DRIVE's */
+    unsigned ask, why;                  /* (HEV_QUERY_END, HEV_END_CANCELLED; 2.39) the asking's */
 };
 
 struct hwin {
@@ -90,6 +94,7 @@ struct hwin {
                                            next asks for its pixels (it draws into them until it has the event) */
     int opens;                          /* (2.31) GLOS_PROP_WIN_OPENS: the app takes documents here (the script's
                                            `open`) */
+    int modified;                       /* (2.39) GLOS_PROP_WIN_MODIFIED: its document has changes not saved */
 };
 
 static struct {
@@ -786,6 +791,8 @@ int glos_get(glos_handle id, unsigned prop, int *value)
         *value = !w->shown ? GLOS_WS_HIDDEN : w->full ? GLOS_WS_FULL : GLOS_WS_NORMAL;
     else if (prop == GLOS_PROP_WIN_OPENS)       /* (2.31) */
         *value = w->opens;
+    else if (prop == GLOS_PROP_WIN_MODIFIED)    /* (2.39) */
+        *value = w->modified;
     else
         return GLOS_E_PROPERTY;
     return 0;
@@ -1099,6 +1106,17 @@ int glos_set(glos_handle h, unsigned prop, int value)  /* (the clipboard's commi
         for (i = 0; value && i < MAXWIN; i++)
             H.win[i].opens = 0;
         w->opens = value != 0;
+        return 0;
+    }
+    if (prop == GLOS_PROP_WIN_MODIFIED) {      /* (2.39) said as it changes, for scripts: "SHIM modified 1" */
+        struct hwin *w = find(h);
+        if (!w)
+            return GLOS_E_HANDLE;
+        if (w->modified != (value != 0)) {
+            w->modified = value != 0;
+            printf("SHIM modified %d\n", w->modified);
+            fflush(stdout);
+        }
         return 0;
     }
     if (prop == GLOS_PROP_CLIP_COMMIT && i >= 0 && i < 4 && CT[i].used && CT[i].write) {
@@ -1646,6 +1664,52 @@ static glos_handle fake_reboot_run(void)
     fake_report[k].done_at = H.clock + 300;
     last_error = 0;
     return FAKE_REPORT_H + k;
+}
+
+/* (2.39, proposed: docs/v1/end-session.md) GLOS's asking before it ends, made up: a script's `queryend WHY` (restart,
+   poweroff, exit, update) gives the app GLOS_EV_QUERY_END, the asking's number one more each time (1 first), and
+   `endcancel` GLOS_EV_END_CANCELLED for the last (as GLOS gives it every app asked, whatever it answered). Each CORE
+   END the app makes is said, "SHIM END ask=N answer=YES" (NO, ASKING), for `said`; one with no asking on (called off,
+   or none yet) or another asking's number is refused (GLOS_E_HANDLE), its line ending " refused". Nothing ends
+   here: the script goes on. */
+static unsigned shim_end_ask;                   /* the last asking's number (0: none yet) */
+static int shim_end_on;                         /* ... and it is on (not called off) */
+
+int glos_end_reply(unsigned ask, unsigned answer)
+{
+    static const char *const words[] = { "NO", "YES", "ASKING" };
+    int ok = shim_end_on && ask == shim_end_ask && answer <= GLOS_END_ASKING;
+    if (answer <= GLOS_END_ASKING)
+        printf("SHIM END ask=%u answer=%s%s\n", ask, words[answer], ok ? "" : " refused");
+    else
+        printf("SHIM END ask=%u answer=%u refused\n", ask, answer);
+    fflush(stdout);
+    return ok ? 0 : answer <= GLOS_END_ASKING ? GLOS_E_HANDLE : GLOS_E_ARGUMENT;
+}
+
+static void shim_end_cmd(int cancel, const char *why)
+{
+    static const char *const whys[] = { "restart", "poweroff", "exit", "update" };
+    struct hev e;
+    unsigned k;
+    memset(&e, 0, sizeof e);
+    if (cancel) {
+        e.type = HEV_END_CANCELLED;
+        shim_end_on = 0;
+    } else {
+        for (k = 0; k < 4 && strcmp(why, whys[k]); k++)
+            ;
+        if (k == 4)
+            fail("queryend: restart, poweroff, exit or update");
+        e.type = HEV_QUERY_END;
+        e.why = GLOS_END_RESTART + k;
+        shim_end_ask++;
+        shim_end_on = 1;
+    }
+    e.ask = shim_end_ask;
+    e.time = H.clock;
+    push(&e);
+    H.clock += 50;
 }
 
 /* A script's `update staged V | none | failed V [W] | installed V` (host-only, before its run too): GLOS's UPDATE
@@ -3405,6 +3469,18 @@ static int step(void)
         } else if (!strcmp(cmd, "update")) {    /* update staged V|none|failed V [W]|installed V (host-only):
                                                    GLOS's UPDATE folder from here on (shim_update_cmd) */
             shim_update_cmd(&p);
+        } else if (!strcmp(cmd, "queryend") || !strcmp(cmd, "endcancel")) {   /* (2.39, host-only) GLOS's asking
+                                                   before it ends, or its calling off: shim_end_cmd */
+            if (cmd[0] == 'q' && !word(&p, b, sizeof b))
+                fail("queryend: restart, poweroff, exit or update");
+            shim_end_cmd(cmd[0] == 'e', cmd[0] == 'q' ? b : "");
+            return 1;
+        } else if (!strcmp(cmd, "nowindow")) {  /* nowindow "TITLE" (host-only): none so titled is shown (`gone` fails
+                                                   nothing here for an app with no threads) */
+            if (!word(&p, a, sizeof a))
+                fail("nowindow \"TITLE\"");
+            if (by_title(a))
+                fail("nowindow: \"%s\" is there", a);
         } else if (!strcmp(cmd, "reboot")) {    /* reboot ok|busy (host-only): glos reboot accepted, or refused */
             if (!word(&p, b, sizeof b) || (strcmp(b, "ok") && strcmp(b, "busy")))
                 fail("reboot: ok or busy");
@@ -3505,6 +3581,8 @@ static int give(const struct hev *e, void *buf, unsigned room)
         struct glos_ev_setting setting;
         struct glos_ev_open open;
         struct glos_ev_drive drive;
+        struct glos_ev_query_end qend;
+        struct glos_ev_end_cancelled qcancel;
     } u;
     unsigned n = sizeof u.ev;
     memset(&u, 0, sizeof u);
@@ -3562,6 +3640,14 @@ static int give(const struct hev *e, void *buf, unsigned room)
         u.ev.kind = GLOS_EV_DRIVE, n = sizeof u.drive;
         u.drive.what = e->dwhat, u.drive.letter = e->dletter, u.drive.slot = e->dslot, u.drive.lost = e->dlost;
         u.drive.letters = e->dletters;
+        break;
+    case HEV_QUERY_END:                 /* (2.39) */
+        u.ev.kind = GLOS_EV_QUERY_END, n = sizeof u.qend;
+        u.qend.ask = e->ask, u.qend.why = e->why;
+        break;
+    case HEV_END_CANCELLED:
+        u.ev.kind = GLOS_EV_END_CANCELLED, n = sizeof u.qcancel;
+        u.qcancel.ask = e->ask;
         break;
     case HEV_POST:
         u.ev.kind = GLOS_EV_POST, n = sizeof u.post;
