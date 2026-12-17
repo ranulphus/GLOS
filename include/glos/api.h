@@ -56,7 +56,10 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 34           /* (2.34: INPUT's GLOS_EV_LEAVE, the pointer gone from the window that had it;
+#define GLOS_MINOR 35           /* (2.35: the removable drives, U7's desktop half: SYS STAT's DRIVES and OPEN_FILES
+                                   (each drive's bus, device, state and open files; every open file and its holder),
+                                   FS DRIVE (EJECT, UNMOUNT, MOUNT; GLOS_E_BUSY), GLOS_EV_DRIVE by FS WATCH "*:".
+                                   2.34: INPUT's GLOS_EV_LEAVE, the pointer gone from the window that had it;
                                    SHELL's OPEN starts a new copy in the file's folder.
                                    2.33: SYS STAT's structure kinds for the Task Manager: SERVICE_LIST, NETIFS (bytes
                                    counted each way), DEVICE_LIST (glos devices' lines as records); MEMORY's dos_kb,
@@ -159,6 +162,7 @@
 #define GLOS_E_AGAIN       20   /* a wait cut short for an interrupt of the program's own: the call again, with ECX
                                    and EDX as they came back */
 #define GLOS_E_NOT_FOUND   21   /* no such file, program or page; or nothing is set to open that kind of file */
+#define GLOS_E_BUSY        22   /* (2.35) in use: a drive with a file open (SYS STAT's OPEN_FILES says whose) */
 /* (8-15 are the areas' own, numbered as 1.x numbered them: 8 no GPU, 9 no audio, 10 a setting refused,
     11-15 the network's) */
 
@@ -1127,6 +1131,8 @@ struct glos_ev_job {
 #define GLOS_FS_FORMAT  GLOS_FN(GLOS_AREA_FS, 5)        /* (2.14) struct glos_fs_format: a floppy's track formatted */
 #define GLOS_FS_SECTORS GLOS_FN(GLOS_AREA_FS, 4)        /* struct glos_fs_sectors: a disk's sectors read or written */
 #define GLOS_FS_DEFRAG  GLOS_FN(GLOS_AREA_FS, 6)        /* (2.16) struct glos_fs_defrag: a drive defragmented */
+#define GLOS_FS_DRIVE   GLOS_FN(GLOS_AREA_FS, 7)        /* (2.35) struct glos_fs_drive_op: a removable drive
+                                                           ejected, unmounted or mounted again */
 
 /* An entry: a file or a folder. They lie one after another in the buffer, each `size` bytes (a multiple of 4). */
 struct glos_fs_entry {
@@ -1189,6 +1195,24 @@ struct glos_fs_drive {
 #define GLOS_DRIVE_LONG      2  /* DOS's long-name calls answer for it */
 #define GLOS_DRIVE_DETAILS   4  /* serial, sizes, label and system were asked for and are there */
 
+/* (2.35) DRIVE: a removable drive put away or brought back (the shell's EJECT, UNMOUNT and MOUNT, the Files and
+   Disks apps' buttons). EJECT and UNMOUNT write out what GLOS holds of the drive's FAT and folders first (the call
+   waits for it: a second at most on a slow stick), then give its letters up; EJECT also tells the device it may go
+   (GLOS_DRVS_EJECTABLE: a stick's START STOP UNIT; a CD drive's tray opens). A file open on it refuses both
+   (GLOS_E_BUSY: OPEN_FILES says whose); nothing is closed for the caller. MOUNT n mounts a disk UNMOUNT gave up
+   (its `slot`): the letters it got in `letters`. GLOS_E_REFUSED: not a removable drive of GLOS's DOS (a hosted
+   start, a fixed disk); GLOS_E_ARGUMENT: no such drive or slot. */
+struct glos_fs_drive_op {
+    unsigned size;
+    unsigned op;                /* GLOS_DRIVE_EJECT, _UNMOUNT, _MOUNT */
+    unsigned letter;            /* EJECT, UNMOUNT: 'A' to 'Z' */
+    unsigned slot;              /* MOUNT: DRIVES' `slot` */
+    unsigned letters;           /* -> MOUNT: its drives (bit 0 A:, bit 25 Z:) */
+};
+#define GLOS_DRIVE_EJECT   1
+#define GLOS_DRIVE_UNMOUNT 2
+#define GLOS_DRIVE_MOUNT   3
+
 struct glos_fs_drives {
     unsigned size;
     unsigned drive;             /* 0: every drive (the details of hard disks and RAM disks only: a floppy or a CD
@@ -1202,7 +1226,8 @@ struct glos_fs_drives {
 struct glos_fs_watch {
     unsigned size;
     unsigned path;              /* a folder ("C:\\DOCS": anything made, removed, renamed or written in it), or a
-                                   file ("C:\\DOCS\\A.TXT": that file written, removed or renamed) */
+                                   file ("C:\\DOCS\\A.TXT": that file written, removed or renamed); (2.35) "*:":
+                                   the removable drives coming and going (GLOS_EV_DRIVE) */
     glos_handle handle;         /* -> the watch (GLOS_HK_WATCH), until CLOSE */
 };
 
@@ -1298,6 +1323,21 @@ struct glos_fs_defrag {
 /* FS's events. */
 #define GLOS_EV_FS GLOS_EV(GLOS_AREA_FS, 1)     /* (the header alone; handle: the watch) what is watched changed.
                                                    Changes close together are told once */
+#define GLOS_EV_DRIVE GLOS_EV(GLOS_AREA_FS, 2)  /* (2.35) struct glos_ev_drive (handle: a "*:" watch): a removable
+                                                   drive came, went or was put away */
+struct glos_ev_drive {
+    struct glos_ev ev;
+    unsigned what;              /* GLOS_DRV_ */
+    unsigned letter;            /* its first letter ('A' to 'Z'), 0 none (an unmounted disk that went) */
+    unsigned slot;              /* its DRIVES `slot`, 0 none */
+    unsigned lost;              /* PULLED: 1 if it went with writes held back or files open (they are lost) */
+    unsigned letters;           /* all its drives (bit 0 A:, bit 25 Z:): a disk with two volumes has two */
+};
+#define GLOS_DRV_CAME    1      /* a disk came: a stick plugged in (and mounted, `letter`), a CD put in */
+#define GLOS_DRV_WENT    2      /* it went after it was put away (EJECT, UNMOUNT): nothing lost */
+#define GLOS_DRV_SAFE    3      /* EJECT or UNMOUNT finished: it can be taken out */
+#define GLOS_DRV_UNCLEAN 4      /* it was mounted with its FAT's clean bit cleared (GLOS_DRVS_UNCLEAN) */
+#define GLOS_DRV_PULLED  5      /* it went without being put away (`lost`: whether anything was) */
 
 /* ================================================================== AUDIO (0Ah): sound
  *
@@ -2611,6 +2651,9 @@ struct glos_sys_stat {
 #define GLOS_STAT_SERVICE_LIST 4        /* (2.33) a struct glos_sys_service for each background app GLOS keeps */
 #define GLOS_STAT_NETIFS  5     /* (2.33) a struct glos_sys_netif for each network interface: the card, the cable */
 #define GLOS_STAT_DEVICE_LIST 6 /* (2.33) a struct glos_sys_device for each device glos devices lists */
+#define GLOS_STAT_DRIVES  7     /* (2.35) a struct glos_sys_drive for each drive, and each removable disk known but
+                                   unmounted (the Task Manager's planned DISKS: its counters grow these at the end) */
+#define GLOS_STAT_OPEN_FILES 8  /* (2.35) a struct glos_sys_open for each file open on any drive, and who holds it */
 /* (2.33) The structure kinds' rules: records one after another, each GLOS's own size and beginning with it
    (`size`): a caller steps from one to the next by that size, and reads only the fields it knows (a record only grows
    at its end); as many whole records as fit (GLOS_E_ROOM, `length` the bytes there were, when they don't); strings
@@ -2763,6 +2806,50 @@ struct glos_sys_device {
 #define GLOS_DEV_SERIAL   8
 #define GLOS_DEV_PARALLEL 9
 #define GLOS_DEV_BRIDGE   10    /* a PCI or host bridge */
+
+/* (2.35) A drive of GLOS's DOS (U7: docs/v1/usb-plan.md): what Files, Disks and the task bar's "safely remove" show.
+   Nothing is read from a disk for it: a floppy or a CD is not made to spin, and a size not known already is
+   FFFFFFFFh (a USB 1.1 stick's FAT is never walked to count what is free). */
+struct glos_sys_drive {
+    unsigned size;
+    unsigned letter;            /* 'A' to 'Z'; 0: a removable disk known but unmounted (UNMOUNT: DRIVE's MOUNT with
+                                   `slot` mounts it again) */
+    unsigned kind;              /* GLOS_DRIVE_ (FS DRIVES': FLOPPY, HARD, CD, NET, RAM) */
+    unsigned bus;               /* GLOS_BUS_ */
+    unsigned flags;             /* GLOS_DRVS_ */
+    unsigned slot;              /* a USB disk's number for DRIVE's MOUNT and the shell's MOUNT n (1 up); 0 none */
+    unsigned open_files;        /* files open on it now, anybody's (OPEN_FILES says whose) */
+    unsigned total_kb, free_kb; /* FFFFFFFFh: not known without reading the disk */
+    char label[12];             /* its volume's label, "" none or not known */
+    char device[16];            /* the device it is on, as DEVICE_LIST names it ("usb1:2", "00:1f.1"); "" not known */
+};
+#define GLOS_BUS_BIOS   0       /* the BIOS's disk calls (a floppy, a disk GLOS has no driver for) */
+#define GLOS_BUS_IDE    1       /* GLOS's IDE/ATA driver (ATAPI CD drives too) */
+#define GLOS_BUS_USB    2       /* GLOS's USB mass storage */
+#define GLOS_BUS_MEMORY 3       /* a RAM disk or an image GLOS holds */
+#define GLOS_BUS_NET    4
+#define GLOS_DRVS_REMOVABLE 0x01 /* its disk can be taken out (a stick, a floppy, a CD) */
+#define GLOS_DRVS_MOUNTED   0x02 /* its volume is GLOS's DOS's now (clear: letter 0, or a CD drive with no disc) */
+#define GLOS_DRVS_DIRTY     0x04 /* writes held back that are not on the disk yet (a removable drive's go out within a
+                                    second of its last write, a fixed one's within two) */
+#define GLOS_DRVS_UNCLEAN   0x08 /* mounted with its FAT's clean bit cleared: taken out while written, or never put
+                                    away; CHKDSK /F checks it and marks it clean */
+#define GLOS_DRVS_LONG      0x10 /* DOS's long-name calls answer for it */
+#define GLOS_DRVS_EJECTABLE 0x20 /* DRIVE's EJECT tells the device too (a stick's START STOP UNIT, a CD's tray) */
+
+/* (2.35) A file open, and who holds it: one record for each holder of each file (EJECT refused for a busy drive:
+   these say why). */
+struct glos_sys_open {
+    unsigned size;
+    unsigned drive;             /* 'A' to 'Z' */
+    unsigned app;               /* the app holding it (its id), 0: GLOS's own or a DOS program (`holder`) */
+    unsigned machine;           /* the machine it was opened in, 0: the system VM or the kernel */
+    unsigned mode;              /* GLOS_OPEN_READ, GLOS_OPEN_WRITE, or both */
+    char holder[16];            /* app 0: a DOS program's name ("WP.EXE"), or GLOS's own ("SFTP", "DEFRAG", "GLOS") */
+    char path[128];             /* as it was opened ("E:\\DOCS\\LETTER.TXT"); longer: cut, "..." at its end */
+};
+#define GLOS_OPEN_READ  1
+#define GLOS_OPEN_WRITE 2
 
 struct glos_program {
     unsigned size;

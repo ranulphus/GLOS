@@ -673,6 +673,44 @@ static int drives(struct app *a, struct trapframe *tf)
     return q.room < j.n ? a2_fail(tf, GLOS_E_ROOM) : a2_ok(tf, 0);
 }
 
+/* ---- (2.35, U7) DRIVE: a removable drive ejected, unmounted, or mounted again (kernel/vm/vdos.c's, as the shell's
+   EJECT, UNMOUNT and MOUNT n). On the app's own thread: the write-out and a stick's START STOP UNIT wait there. */
+static int drive_op(struct app *a, struct trapframe *tf)
+{
+    struct glos_fs_drive_op q;
+    char msg[160];
+    u32 size, letters = 0;
+    int r;
+    (void)a;
+    if (a2_rd(tf, &q, sizeof q, &size) != 0)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (q.letter >= 'a' && q.letter <= 'z')
+        q.letter -= 32;
+    switch (q.op) {
+    case GLOS_DRIVE_EJECT:
+    case GLOS_DRIVE_UNMOUNT:
+        if (q.letter < 'A' || q.letter > 'Z')
+            return a2_fail(tf, GLOS_E_ARGUMENT);
+        r = vdos_disk_unmount((int)(q.letter - 'A'), q.op == GLOS_DRIVE_EJECT, msg, sizeof msg);
+        break;
+    case GLOS_DRIVE_MOUNT:
+        r = vdos_disk_mount_slot((int)q.slot, &letters);
+        break;
+    default:
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    }
+    q.letters = letters;
+    if (a2_wr(tf, &q, sizeof q, size) != 0)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (r == VDOS_DISK_BUSY)
+        return a2_fail(tf, GLOS_E_BUSY);
+    if (r == VDOS_DISK_REFUSED)
+        return a2_fail(tf, GLOS_E_REFUSED);
+    if (r != 0)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    return a2_ok(tf, 0);
+}
+
 /* ---- WATCH */
 
 struct watch_job {
@@ -740,8 +778,14 @@ static int watch(struct app *a, struct trapframe *tf)
     u32 size, id = 0, i;
     int n, r;
     memset(&j, 0, sizeof j);
-    if (a2_rd(tf, &q, sizeof q, &size) != 0 || (n = path_in(tf, q.path, j.path, sizeof j.path)) < 3 || j.path[1] != ':'
-        || j.path[2] != '\\')
+    if (a2_rd(tf, &q, sizeof q, &size) != 0 || (n = path_in(tf, q.path, j.path, sizeof j.path)) < 2)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (n == 2 && j.path[0] == '*' && j.path[1] == ':') {     /* (2.35, U7) the removable drives: GLOS_EV_DRIVE */
+        if ((r = watch_add_drives(a, &id)) != 0)
+            return a2_fail(tf, (u32)r);
+        goto handle;
+    }
+    if (n < 3 || j.path[1] != ':' || j.path[2] != '\\')
         return a2_fail(tf, GLOS_E_ARGUMENT);
     while (n > 3 && j.path[n - 1] == '\\')
         j.path[--n] = 0;
@@ -766,6 +810,7 @@ static int watch(struct app *a, struct trapframe *tf)
     }
     if (r)
         return a2_fail(tf, (u32)r);
+handle:
     if (!(q.handle = handle_new(&a->v2->h, GLOS_HK_WATCH, (void *)id)) || a2_wr(tf, &q, sizeof q, size) != 0) {
         int full = !q.handle;
         if (q.handle)
@@ -1230,6 +1275,7 @@ int api2_fs(struct app *a, struct trapframe *tf, u32 n)
     case GLOS_FS_SECTORS & 0xFF: return sectors(a, tf);
     case GLOS_FS_FORMAT & 0xFF: return format(a, tf);
     case GLOS_FS_DEFRAG & 0xFF: return defrag(a, tf);
+    case GLOS_FS_DRIVE & 0xFF: return drive_op(a, tf);
     }
     return a2_fail(tf, GLOS_E_FUNCTION);
 }

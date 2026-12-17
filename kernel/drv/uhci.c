@@ -1453,6 +1453,28 @@ static int uhci_bulk(struct hc *h, struct usb_dev *d, int in, u32 n, u32 *got)
     return r;
 }
 
+static u32 usb_dev_id(const struct usb_dev *d, char *out, u32 room);
+
+/* (U7) EJECT of a stick's drive, its volumes already given up and written out (vdos_disk_unmount): SCSI START STOP
+   UNIT with LoEj set and Start clear, so that a stick that cares (its light, its write cache) knows it may go. A
+   stick that refuses it is no harm: it was put away all the same. load: MOUNT n after an EJECT, the medium loaded
+   again (LoEj and Start set): a stick or card reader that honoured the eject answers NOT READY until then, as
+   QEMU's removable usb-storage does (GLOS's review, 2026-12-16). */
+static void st_eject(void *ctx, int load)
+{
+    u8 cdb[6] = { 0x1B, 0, 0, 0, 0x02, 0 };
+    struct store *s = ((struct dhandle *)ctx)->s;
+    char b[16];
+    u32 got = 0;
+    int r;
+    if (!s || !s->used)
+        return;
+    if (load)
+        cdb[4] = 0x03;
+    r = msc_command(&s->m, cdb, sizeof cdb, 0, 0, 0, &got);
+    kprintf("GLOS-MSC port=%s %s r=%d\n", loc(&dev[s->dev_i], b), load ? "load" : "eject", r);
+}
+
 static int st_bulk(void *ctx, int in, void *buf, u32 len, u32 *got)
 {
     struct store *s = ctx;
@@ -1595,8 +1617,12 @@ static void storage_start(struct hc *h, int i)
         s->handle->s = s;
         n = vdos_disk_attach(st_read, st_write, s->handle, s->m.blocks, msg, sizeof msg);
         if (n > 0) {
+            char id[24];
             s->letters = 1;
             ksnprintf(s->where, sizeof s->where, "%s", msg);
+            usb_dev_id(d, id, sizeof id);       /* (U7, API 2.35: DRIVES' device; EJECT's START STOP UNIT) */
+            vdos_disk_set_device(s->handle, id);
+            vdos_disk_set_eject(s->handle, st_eject);
         }
         kprintf("GLOS-MSC port=%s %s %s\n", loc(d, b), n > 0 ? "drives" : n == 0 ? "no-volume" : "no-drives",
                 msg[0] ? msg : "-");
@@ -2230,16 +2256,25 @@ u32 usb_hc_detail(const struct pci_dev *pd, char *b, u32 room)
 
 /* ... and every device plugged into GLOS's controllers, a line each (devlist.h's form), under its controller.
    A device GLOS has no driver for is there, and says so (state=none). */
+/* (U7, API 2.35) A device's id as glos devices and SYS STAT's DEVICE_LIST and DRIVES name it ("usb1:2"): the one
+   place it is made. */
+static u32 usb_dev_id(const struct usb_dev *d, char *out, u32 room)
+{
+    char w[16];
+    return (u32)ksnprintf(out, room, "usb%u:%s", d->hc_i, loc(d, w));
+}
+
 u32 usb_dev_lines(char *b, u32 room)
 {
     u32 n = 0;
     int i;
     for (i = 0; i < MAX_DEV && n + 200 < room; i++)
         if (dev[i].used) {
-            char w[16], p[8];
+            char p[8];
             const char *is = dev[i].is ? dev[i].is : "other";
-            n += (u32)ksnprintf(b + n, room - n, "usb%u:%s kind=usbdev state=%s driver=%s parent=%s vendor=%04x device=%04x "
-                                "class=%02x%02x%02x speed=%s\n  %u reports, %u errors\n", dev[i].hc_i, loc(&dev[i], w),
+            n += usb_dev_id(&dev[i], b + n, room - n);
+            n += (u32)ksnprintf(b + n, room - n, " kind=usbdev state=%s driver=%s parent=%s vendor=%04x device=%04x "
+                                "class=%02x%02x%02x speed=%s\n  %u reports, %u errors\n",
                                 !strcmp(is, "other") ? "none" : "on", is, pci_where(hc[dev[i].hc_i].pci, p),
                                 dev[i].vendor, dev[i].product, dev[i].dclass ? dev[i].dclass : dev[i].iclass,
                                 dev[i].dclass ? dev[i].dsub : dev[i].isub, dev[i].dclass ? dev[i].dproto : dev[i].iproto,

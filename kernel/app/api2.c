@@ -476,8 +476,8 @@ static int version(const struct app *a, int in_machine, struct trapframe *tf)
     v.functions[GLOS_AREA_DND][0] = 0x07;               /* DRAG, TARGET, ANSWER */
     v.functions[GLOS_AREA_THREAD][0] = 0x3FF;           /* CREATE to SELF */
     v.functions[GLOS_AREA_JOB][0] = 0x7F;               /* RUN, READ, WRITE, SIGNAL, STATUS, SIZE, FRAME (2.15) */
-    v.functions[GLOS_AREA_FS][0] = 0x7F;                /* LIST, INFO, DRIVES, WATCH, SECTORS, FORMAT (2.14),
-                                                           DEFRAG (2.16) */
+    v.functions[GLOS_AREA_FS][0] = 0xFF;                /* LIST, INFO, DRIVES, WATCH, SECTORS, FORMAT (2.14),
+                                                           DEFRAG (2.16), DRIVE (2.35) */
     v.functions[GLOS_AREA_AUDIO][0] = 0x7F;             /* OUT, IN, MIXER, LEVELS, MIDI_OUT, MIDI_IN, DEVICES */
     v.functions[GLOS_AREA_CAPTURE][0] = 0x07;           /* PIXELS, KEYS, MOUSE */
     v.functions[GLOS_AREA_DEBUG][0] = 0x07;             /* ATTACH, READ, WRITE */

@@ -638,6 +638,15 @@ int glos_fs_drives(unsigned drive, struct glos_fs_drive *out, unsigned room, uns
     return r;
 }
 
+int glos_fs_drive(unsigned op, unsigned letter, unsigned slot, unsigned *letters)
+{
+    struct glos_fs_drive_op q = { sizeof q, op, letter, slot, 0 };
+    int r = raw(GLOS_FS_DRIVE, &q, 0);
+    if (letters)
+        *letters = q.letters;
+    return r;
+}
+
 glos_handle glos_fs_watch(const char *path)
 {
     struct glos_fs_watch q = { sizeof q, (unsigned)path, 0 };
