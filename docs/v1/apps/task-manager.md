@@ -99,7 +99,9 @@ program's or a job's).
   it began as, its state, the processor's time it has had and its share now, its memory, its windows (and their
   titles), its threads, where it runs.
 - **Performance:** its parts in a list down the left, as Windows 10's Task Manager has them, each with its figure
-  now; the one chosen beside it with its graph over the last minute (a point a second) or the last hour (360 points,
+  now: each part in two lines, its name and its figure under it, beside a level meter of its share (the processor's
+  use, the memory used, the share of the cache's reads found in it; an interface has none), drawn by Monitor
+  (`gui_owner_draw`, the parity plan's S5; the rows' texts are still the list's, for typing's search); the one chosen beside it with its graph over the last minute (a point a second) or the last hour (360 points,
   each the average of ten seconds: Show chooses) and its figures. Every graph is fed each second whichever part
   shows.
   - Processor: its use (a series, 0 to 100%); its use now, its name and clock (SYSTEM's cpu_name, cpu_mhz).

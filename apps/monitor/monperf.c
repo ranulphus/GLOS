@@ -16,6 +16,7 @@
  *
  * "MONITOR span ..." and "MONITOR part ..." lines on stdout (the suite's). */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "monitor.h"
@@ -350,12 +351,39 @@ static void show_part(int p)
     figures();
 }
 
+/* The parts drawn as Windows 10's Task Manager has them (gui_owner_draw, the parity plan's S5): each in two lines, its
+   name and its figure under it, beside a level meter of its share (the processor's use, the memory used, the cache's
+   reads found in it; an interface has none). Every row as tall, measured once. levels[]: each row's, 0 to 100 (-1:
+   none), as fill_parts last filled the list. */
+static int levels[3 + NETS];
+
+static int part_draw(struct gui_item *it)
+{
+    const struct gui_vrow *r = it->row;
+    int level = it->index >= 0 && it->index < 3 + NETS ? levels[it->index] : -1, x = it->r.x + 4, y = it->r.y + 3;
+    int h = it->r.h - 6, tx = x + 16, line = (it->r.h - 2 * it->font->height) / 3;
+    struct gfx_rect m = { x, y, 10, h };
+    if (level >= 0) {                           /* (the meter: its share filled from the foot, in the accent) */
+        int f = (h - 2) * level / 100;
+        gui_draw_field(it->s, &m, !(it->state & GUI_IS_DISABLED));
+        gfx_fill(it->s, x + 1, y + 1 + (h - 2 - f), 8, f, GUI_MARK);
+    }
+    if (r->cell[0])
+        gui_text_fit(it->s, tx, it->r.y + line, it->r.x + it->r.w - tx - 2, it->font, r->cell[0], it->fg);
+    if (r->cell[1])
+        gui_text_fit(it->s, tx, it->r.y + 2 * line + it->font->height, it->r.x + it->r.w - tx - 2, it->font, r->cell[1],
+                     it->state & GUI_IS_CHOSEN ? it->fg : GUI_DIM);
+    return 1;
+}
+
+static void part_measure(struct gui_item *it) { it->height = 2 * it->font->height + 8; }
+
 /* The list of parts, each with its figure now; filled again only when a figure changed, the one chosen kept. */
 static void fill_parts(void)
 {
     char t[3 + NETS][2][24], sig[sizeof parts_sig];
     const char *cells[2];
-    int ids[3 + NETS], n = 0, i, k, keep = -1;
+    int ids[3 + NETS], lv[3 + NETS] = { 0 }, n = 0, i, k, keep = -1;
     unsigned found, all;
     size_t m = 0;
     snprintf(t[0][0], 24, "%s", GUI_T("Processor")), snprintf(t[0][1], 24, "%d%%", pct_now);
@@ -365,6 +393,9 @@ static void fill_parts(void)
     snprintf(t[2][0], 24, "%s", GUI_T("Disk cache"));
     minute_reads(&found, &all);
     share_text(t[2][1], 24, found, all);
+    lv[0] = pct_now < 0 ? 0 : pct_now > 100 ? 100 : pct_now;
+    lv[1] = atoi(t[1][1]);
+    lv[2] = all ? (int)((unsigned long long)found * 100 / all) : -1;
     ids[0] = P_CPU, ids[1] = P_MEM, ids[2] = P_DISK, n = 3;
     for (i = 0; i < nlisted && n < 3 + NETS; i++, n++) {
         k = net_order[i];
@@ -374,6 +405,7 @@ static void fill_parts(void)
         else
             snprintf(t[n][1], 24, "%s", GUI_T("down"));
         ids[n] = P_NET + k;
+        lv[n] = -1;
     }
     for (i = 0; i < n; i++)
         m += (size_t)snprintf(sig + m, sizeof sig - m, "%d:%s:%s;", ids[i], t[i][0], t[i][1]);
@@ -381,6 +413,7 @@ static void fill_parts(void)
         return;
     strcpy(parts_sig, sig);
     filling = 1;
+    memcpy(levels, lv, sizeof levels);
     gui_list_clear(parts);
     for (i = 0; i < n; i++) {
         cells[0] = t[i][0], cells[1] = t[i][1];
@@ -563,6 +596,7 @@ void perf_page(struct gui_widget *page)
     gui_grow(row, 1);
     parts = gui_list(row, 2, NULL, widths);
     gui_grow(parts, 0);
+    gui_owner_draw(parts, 0, part_draw, part_measure, NULL);   /* (each part in two lines by its level: above) */
     gui_on(parts, part_chosen, 0);
     right = gui_vbox(row, 0, 0);
     gui_grow(right, 1);
