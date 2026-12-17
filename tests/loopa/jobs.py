@@ -18362,6 +18362,8 @@ class GuiDriver:
         self.bad, self.notes, self.procs, self.expects, self.unset = [], [], [], [], []
         self.heard = {}                         # said: how many of each line have been waited for already
         self.before = None                      # the settings at the script's start (put_back)
+        self.restore = False                    # put_back after each script: gui_case's series of scripts alone (a case
+                                                # that reads the settings after its script, control_case, must not)
 
     @staticmethod
     def _listen(p):
@@ -18504,7 +18506,8 @@ class GuiDriver:
         self.script = os.path.splitext(os.path.basename(script))[0]     # (its goldens: build/host/gui/SCRIPT/)
         self.log0, self.logged = len(self.agent.log()), {}     # (logged: GLOS's log from this script's start on)
         text = open(os.path.join(ROOT, script)).read()          # (a script that may change settings: what they were)
-        self.before = self.settings() if re.search(r"^(run CONTROL|set |config |theme |text )", text, re.M) else None
+        self.before = self.settings() if self.restore and re.search(r"^(run CONTROL|set |config |theme |text )", text,
+                                                                    re.M) else None
         for n, line in enumerate(open(os.path.join(ROOT, script)), 1):
             if line.lstrip().startswith("#"):   # (a comment: not split into words, whatever quotes it has)
                 continue
@@ -23158,6 +23161,7 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
                              % (open(st).read().strip() if os.path.exists(st) else "?", name))
                 break
             g = GuiDriver(agent, out, bits, " dac=6" in line, appdir)
+            g.restore = True                    # (each script leaves the settings as it found them, for the next)
             g.play(os.path.join("tests", "gui", os.path.basename(script)))
             with open(os.path.join(out, name + ".out"), "w") as f:
                 f.write(g.finish())
