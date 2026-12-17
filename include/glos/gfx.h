@@ -82,6 +82,12 @@ struct gfx_font {
     unsigned short missing;             /* the glyph for the rest (an index) */
     const struct gfx_range *more;       /* ... and these (M10: Greek, Cyrillic, box drawing ...), in order */
     unsigned short nmore;
+    /* (Parity plan R1: grown at its end, docs/v1/shared-toolkit-plan.md 5.4) A font whose glyphs are made as they are
+       first wanted (the toolkit's scaled fonts, gui_font_scaled): gfx_text calls it with the text before drawing it,
+       and after it every glyph the text uses has its bitmap (and its coverage, smoothed); until then a glyph has its
+       advance and nothing to draw (width 0). It may move glyphs it made before (their `at`): only gfx_text, which
+       asks first, reads it. Measuring (gfx_text_width) needs no call. NULL for a font whose glyphs are all there. */
+    void (*need)(const struct gfx_font *f, const char *text, int n);
 };
 
 /* ---- gfx.c */

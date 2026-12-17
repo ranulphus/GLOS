@@ -31,7 +31,7 @@ struct gui_widget grow-at-end 136
     ext                    104     4
     spare                  108    28
 
-struct gui_window grow-at-end 1156
+struct gui_window grow-at-end 1164
     next                     0     4
     owner                    4     4
     modal_prev               8     4
@@ -78,6 +78,8 @@ struct gui_window grow-at-end 1156
     steps                 1132    16
     grip                  1148     4
     grip_ptr              1152     4
+    mdi                   1156     4
+    on_focus              1160     4
 
 struct gui_ev grow-at-end 44
     type                     0     4
@@ -185,7 +187,7 @@ struct glos_theme grow-at-end 248
     colour2                212    32
     box                    244     4
 
-struct gfx_font grow-at-end 32
+struct gfx_font grow-at-end 36
     name                     0     4
     height                   4     1
     ascent                   5     1
@@ -196,6 +198,7 @@ struct gfx_font grow-at-end 32
     missing                 20     2
     more                    24     4
     nmore                   28     2
+    need                    32     4
 
 struct gui_vrow filled-by-callback 60
     cell                     0    32
@@ -418,6 +421,74 @@ struct gui_table frozen 44
     del                     36     4
     ctx                     40     4
 
+struct ttf frozen 84
+    d                        0     4
+    n                        4     4
+    glyf                     8     4
+    glyf_len                12     4
+    loca                    16     4
+    loca_len                20     4
+    hmtx                    24     4
+    hmtx_len                28     4
+    map_unicode             32     4
+    map_symbol              36     4
+    map_mac                 40     4
+    len_unicode             44     4
+    len_symbol              48     4
+    len_mac                 52     4
+    glyphs                  56     4
+    long_loca               60     4
+    advances                64     4
+    em                      68     4
+    ascent                  72     4
+    descent                 76     4
+    gap                     80     4
+
+struct ttf_sink frozen 20
+    move                     0     4
+    line                     4     4
+    curve                    8     4
+    ctx                     12     4
+    cubic                   16     4
+
+struct gui_rformat frozen 32
+    size                     0     4
+    set                      4     4
+    family                   8     4
+    px                      12     4
+    flags                   16     4
+    rgb                     20     4
+    back                    24     4
+    link                    28     4
+
+struct gui_rpara frozen 184
+    size                     0     4
+    set                      4     4
+    kind                     8     4
+    list                    12     4
+    depth                   16     4
+    start                   20     4
+    align                   24     4
+    left                    28     4
+    right                   32     4
+    first                   36     4
+    before                  40     4
+    after                   44     4
+    line                    48     4
+    ntabs                   52     4
+    tabs                    56   128
+
+struct gui_rpic frozen 36
+    size                     0     4
+    type                     4     4
+    data                     8     4
+    len                     12     4
+    w                       16     4
+    h                       20     4
+    show_w                  24     4
+    show_h                  28     4
+    px                      32     4
+
 struct gui_node opaque
 
 struct gui_dir opaque
@@ -439,3 +510,7 @@ struct gui_ext opaque
 struct gui_style opaque
 
 struct gui_binder opaque
+
+struct gui_rtext opaque
+
+struct gui_mdi opaque

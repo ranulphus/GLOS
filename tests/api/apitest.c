@@ -20,6 +20,8 @@
  *   APITEST present  (2.28) DRAW_PRESENT_BEGIN and END on a Matrox desktop
  *                  (GLOS_MACHINE_GPUWIN), and GLOS_GPU_RELEASE: its cases,
  *                  then done, exit code the failures. */
+#include <fcntl.h>
+#include <time.h>
 #include <io.h>
 #include <pc.h>
 #include <unistd.h>
@@ -217,7 +219,7 @@ static void before(void)
           && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_WIN, 7))
           && GLOS_HAS(&v, GLOS_SHELL_SCHEDULE) && GLOS_HAS(&v, GLOS_SHELL_SHOW) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_SHELL, 11))
           && GLOS_HAS(&v, GLOS_FS_SECTORS) && GLOS_HAS(&v, GLOS_FS_FORMAT) && GLOS_HAS(&v, GLOS_FS_DEFRAG)
-          && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_FS, 7))
+          && GLOS_HAS(&v, GLOS_FS_DRIVE) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_FS, 8))
           && GLOS_HAS(&v, GLOS_JOB_STATUS) && GLOS_HAS(&v, GLOS_JOB_SIZE) && GLOS_HAS(&v, GLOS_JOB_FRAME) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_JOB, 7))
           && GLOS_HAS(&v, GLOS_SYS_PROGRAMS) && GLOS_HAS(&v, GLOS_SYS_TERMINAL) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_SYS, 5))
           && GLOS_HAS(&v, GLOS_AUDIO_IN) && GLOS_HAS(&v, GLOS_AUDIO_MIDI_OUT) && GLOS_HAS(&v, GLOS_AUDIO_DEVICES)
@@ -1905,6 +1907,124 @@ static void services_case(void)
           r, ns0, set, app, ns, w < 8 ? sv[w].state : 0, w < 8 ? sv[w].seq : 0);
 }
 
+/* (2.35, U7) SYS STAT's DRIVES: records walked by their size; C: a mounted hard disk of GLOS's DOS's with its sizes
+   known; every record's letter (or 0 with a slot) and flags such as they can be; too little room: GLOS_E_ROOM with
+   the count. OPEN_FILES: a file this program holds open listed with its path and access, gone after its close. FS
+   DRIVE: C: is no removable drive (REFUSED), slot 99 none (ARGUMENT); the removable drives' watch ("*:") taken and
+   closed. */
+/* (2.36) SYS STAT's USB_LIST: every record well formed (size, kind, NULs ended), the controllers first, each device's
+   parent one of the list's ids, a controller's id a PCI address and its hc and speed in range; a room for one
+   record says GLOS_E_ROOM with the whole count. (Loop A's PCs have a UHCI and nothing plugged in, mostly: the case
+   holds for any tree.) */
+static void usblist_case(void)
+{
+    static struct glos_sys_usb u[24];
+    unsigned len = 0, n = 0, k, j, bad = 0, ctl = 0, devs = 0, n2 = 0;
+    int r, r2;
+    r = glos_sys_stat(GLOS_STAT_USB_LIST, u, sizeof u, &len, &n);
+    for (k = 0; r == 0 && k < n; k++) {
+        const struct glos_sys_usb *e = &u[k];
+        int found = 0;
+        if (e->size != sizeof *e || e->id[sizeof e->id - 1] || e->parent[sizeof e->parent - 1]
+            || e->is[sizeof e->is - 1] || e->drive[sizeof e->drive - 1] || e->hc < GLOS_USBHC_UHCI
+            || e->hc > GLOS_USBHC_EHCI || e->speed < GLOS_USBSPEED_LOW || e->speed > GLOS_USBSPEED_HIGH)
+            bad++;
+        if (e->kind == GLOS_USBR_CONTROLLER) {
+            ctl++;
+            if (devs || e->parent[0] || strlen(e->id) != 7 || e->id[2] != ':' || e->id[5] != '.' || !e->vendor)
+                bad++;
+        } else if (e->kind == GLOS_USBR_DEVICE) {
+            devs++;
+            for (j = 0; j < n; j++)
+                found |= j != k && !strcmp(u[j].id, e->parent);
+            if (!found || !e->port)
+                bad++;
+        } else {
+            bad++;
+        }
+    }
+    r2 = glos_sys_stat(GLOS_STAT_USB_LIST, u, sizeof u[0], &len, &n2);
+    check("sys-usb-list", r == 0 && len == n * sizeof u[0] && !bad && (n == 0 || (r2 == GLOS_E_ROOM) == (n > 1)),
+          "r=%d count=%u controllers=%u devices=%u bad=%u small=%d/%u", r, n, ctl, devs, bad, r2, n2);
+}
+
+static void drives_case(void)
+{
+    static struct glos_sys_drive dr[40];
+    static struct glos_sys_open op[96];
+    unsigned len = 0, n = 0, k, c_ok = 0, bad = 0, seen = 0, n2 = 0, letters = 0, seen_after = 0;
+    int r, r2, f;
+    glos_handle w;
+    r = glos_sys_stat(GLOS_STAT_DRIVES, dr, sizeof dr, &len, &n);
+    for (k = 0; r == 0 && k < n; k++) {
+        const struct glos_sys_drive *d = &dr[k];
+        if (d->size != sizeof *d || (d->letter && (d->letter < 'A' || d->letter > 'Z')) || (!d->letter && !d->slot)
+            || d->kind < GLOS_DRIVE_FLOPPY || d->kind > GLOS_DRIVE_RAM || d->label[sizeof d->label - 1]
+            || d->device[sizeof d->device - 1] || ((d->flags & GLOS_DRVS_EJECTABLE) && !(d->flags & GLOS_DRVS_REMOVABLE)))
+            bad++;
+        if (d->letter == 'C')
+            c_ok = d->kind == GLOS_DRIVE_HARD && (d->flags & GLOS_DRVS_MOUNTED) && !(d->flags & GLOS_DRVS_REMOVABLE)
+                   && d->total_kb && d->total_kb != 0xFFFFFFFFu && (d->bus == GLOS_BUS_IDE || d->bus == GLOS_BUS_BIOS);
+    }
+    r2 = glos_sys_stat(GLOS_STAT_DRIVES, dr, sizeof dr[0], &len, &n2);
+    check("sys-drive-list", r == 0 && n >= 1 && len == n * sizeof dr[0] && c_ok && !bad && r2 == GLOS_E_ROOM && n2 == 1,
+          "r=%d count=%u c=%u bad=%u small=%d/%u", r, n, c_ok, bad, r2, n2);
+    f = open("C:\\OUT\\HELD.TXT", O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0666);
+    r = glos_sys_stat(GLOS_STAT_OPEN_FILES, op, sizeof op, &len, &n);
+    for (k = 0; r == 0 && k < n; k++)
+        if (op[k].size == sizeof op[k] && op[k].drive == 'C' && strstr(op[k].path, "HELD.TXT")
+            && (op[k].mode & GLOS_OPEN_WRITE) && op[k].holder[sizeof op[k].holder - 1] == 0)
+            seen++;
+    if (f >= 0)
+        close(f);
+    r2 = glos_sys_stat(GLOS_STAT_OPEN_FILES, op, sizeof op, &len, &n2);
+    for (k = 0; r2 == 0 && k < n2; k++)
+        if (strstr(op[k].path, "HELD.TXT"))
+            seen_after++;
+    check("sys-open-files", f >= 0 && r == 0 && seen == 1 && r2 == 0 && seen_after == 0,
+          "open=%d r=%d count=%u seen=%u after=%d/%u", f, r, n, seen, r2, seen_after);
+    r = glos_fs_drive(GLOS_DRIVE_EJECT, 'C', 0, &letters);
+    r2 = glos_fs_drive(GLOS_DRIVE_MOUNT, 0, 99, &letters);
+    w = glos_fs_watch("*:");
+    check("fs-drive", r == GLOS_E_REFUSED && r2 == GLOS_E_ARGUMENT && glos_fs_drive(7, 'C', 0, 0) == GLOS_E_ARGUMENT
+          && w != 0 && glos_close(w) == 0, "eject-c=%d mount-99=%d watch=%x", r, r2, (unsigned)w);
+}
+
+/* (2.35, U7) APITEST drivewatch [seconds]: the removable drives' watch ("*:") taken, then a line on COM1 for each
+   GLOS_EV_DRIVE until a WENT or the seconds (600) are up: tools/qemu/usbtest.py plugs, ejects and pulls a stick
+   meanwhile and reads them back (HX-DRIVE what= letter= slot= lost= letters=). */
+static int drivewatch_mode(unsigned seconds)
+{
+    static unsigned char ev[GLOS_EV_MAX];
+    char line[120];
+    glos_handle w;
+    uclock_t until;
+    int r = glos_init("API test", "apitest", "Tests"), n;
+    if (r != 0 || !(w = glos_fs_watch("*:"))) {
+        snprintf(line, sizeof line, "HX-DRIVEWATCH failed init=%d\r\n", r);
+        com1(line);
+        return 1;
+    }
+    snprintf(line, sizeof line, "HX-DRIVEWATCH ready watch=%x\r\n", (unsigned)w);
+    com1(line);
+    until = uclock() + (uclock_t)(seconds ? seconds : 600) * UCLOCKS_PER_SEC;
+    while (uclock() < until) {
+        const struct glos_ev_drive *d = (const struct glos_ev_drive *)ev;
+        if ((n = glos_event(ev, sizeof ev, 500, 1u << GLOS_AREA_FS)) <= 0)
+            continue;
+        if (d->ev.kind != GLOS_EV_DRIVE)
+            continue;
+        snprintf(line, sizeof line, "HX-DRIVE what=%u letter=%c slot=%u lost=%u letters=%08x watch=%d\r\n", d->what,
+                 d->letter ? (char)d->letter : '-', d->slot, d->lost, d->letters, d->ev.handle == w);
+        com1(line);
+        if (d->what == GLOS_DRV_WENT)
+            break;
+    }
+    glos_close(w);
+    com1("HX-DRIVEWATCH done\r\n");
+    return 0;
+}
+
 /* (2.33) SYS STAT's DEVICE_LIST against the list's text (STAT DEVICES): a record for each of its devices, in its
    order, by its id; each id once; a PCI function's place in pci, the others none; the keyboard's controller
    GLOS's, at 60h on IRQ 1; a PCI display; with net (the net mode's card), a network card that GLOS's driver
@@ -2016,7 +2136,7 @@ static void sys(void)
         r = glos_sys_stat(i, text, sizeof text - 1, &len, &count);
         ok = ok && (r == 0 || r == GLOS_E_ROOM) && count == 0 && len < 8192;
     }
-    ok = ok && len > 10 && glos_sys_stat(9, text, sizeof text, &len, &count) == GLOS_E_ARGUMENT
+    ok = ok && len > 10 && glos_sys_stat(100, text, sizeof text, &len, &count) == GLOS_E_ARGUMENT
          && glos_sys_stat(GLOS_STAT_SYSTEM, (void *)0xFFFFFF00u, 4096, &len, &count) == GLOS_E_ARGUMENT;
     check("sys-text", ok, "r=%d threads=%u bytes", r, len);
     {
@@ -2044,6 +2164,8 @@ static void sys(void)
               && strstr(devs, "\nrtc kind=system state=on ") != 0 && pcis >= 3 && lines > 6 && n == GLOS_E_ROOM && i == len,
               "r=%d len=%u lines=%u pci=%u n=%d whole=%u", r, len, lines, pcis, n, i);
         devlist_case(0);
+        drives_case();                          /* (2.35, U7) */
+        usblist_case();
     }
 
     /* The programs: this one among them. */
@@ -4550,6 +4672,8 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcmp(argv[1], "machine"))
         return machine_mode(argc > 2 && !strcmp(argv[2], "hold"));
+    if (argc > 1 && !strcmp(argv[1], "drivewatch"))      /* (2.35, U7: usbtest.py's watcher) */
+        return drivewatch_mode(argc > 2 ? (unsigned)atoi(argv[2]) : 0);
     if (argc > 1 && !strcmp(argv[1], "mods")) {     /* (2.32, the shlib suite) MODULES' cases alone, before INIT:
                                                        INFO and MAP with GUI.SHL in GLOS's folder, as before() has
                                                        them */

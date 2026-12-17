@@ -244,6 +244,8 @@ struct sh {
         void *ck;                       /* (CK3) CHKDSK /F's run, waiting for Y or N (the host's memory) */
     } tool;
     char macros[SH_MACROS];             /* (C1d) DOSKEY's: what a typed line's first word becomes */
+    int ctrlc;                          /* a built-in asked the host's stop() and had a Ctrl+C (sha256sum's, between
+                                           a file's blocks): a batch file's or FOR's next turn has it too */
 };
 
 void sh_start(struct sh *s, const struct sh_host *h, const char *const *env);  /* env: NAME=VALUE ..., 0 at the end */

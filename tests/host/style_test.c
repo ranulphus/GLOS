@@ -27,7 +27,15 @@
  * tile through a block, a large one direct, a centred one's surround in the box's face or, transparent, the parent's
  * ground), a button's face and a padded label's padding left to it, its border kept; the copies made once, kept when
  * drawn again, made again for a new size or the picture given again; a contrast theme giving it way and taking the
- * copy, and back; none given: the face again. */
+ * copy, and back; none given: the face again.
+ * (S4) Buttons: a look, shape or place it can't have refused; a style with a button look alone enters no scope; a
+ * round button hit inside its circle alone (a press in its rectangle's corner its parent's), drawn so (its corner the
+ * parent's ground), a press moved out of the circle and let go not a click; a toggle held in while checked
+ * (gui_set_checked, a key turning it over before its `on`, which reads it), a plain button not turned over; the
+ * pop-up look flat until the pointer is over it, the theme's then and flat again when it leaves (a plain button not
+ * drawn again for the pointer); a bevel inherited from a panel; pictures: one alone sized by it, its clear pixel the
+ * parent's, moved a pixel when pressed (or the pressed picture), its shape dimmed when off, a picture beside the
+ * text sizing the button; a picture's shape hit by its pixels; the theme's bevel as it was after. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -128,6 +136,14 @@ static void key_to(struct gui_widget *w, unsigned key)
     struct gui_ev e;
     memset(&e, 0, sizeof e);
     e.type = GUI_EV_KEY, e.key = key, e.ch = key == GUI_K_SPACE ? ' ' : 0;
+    gui_event_to(w, &e);
+}
+
+static void mouse_to(struct gui_widget *w, int type, int x, int y)       /* (S4) */
+{
+    struct gui_ev e;
+    memset(&e, 0, sizeof e);
+    e.type = type, e.x = x, e.y = y, e.button = 1, e.buttons = type == GUI_EV_RELEASE ? 0 : 1, e.clicks = 1;
     gui_event_to(w, &e);
 }
 
@@ -247,7 +263,9 @@ int main(void)
     gui_style_colour(sp, GLOS_ROLE_MARK, 0xABCDEF);
     CHECK(gui_style_font(sp, GUI_FONT_BOLD, GUI_SIZE_STEP(1)) == 0, "font refused");
     CHECK(gui_style_colour(sp, GLOS_ROLES, 0) == -1 && gui_style_colour(sp, 0, 0x01000000u) == -1
-          && gui_style_font(sp, GUI_FONT_MONO, 12) == -1, "a bad role, colour or size taken");
+          && gui_style_font(sp, GUI_FONT_MONO, GUI_FONT_PX_MIN - 1) == -1         /* (R1: pixels 4 to 180) */
+          && gui_style_font(sp, GUI_FONT_MONO, GUI_FONT_PX_MAX + 1) == -1 && gui_style_font(sp, 3, GUI_SIZE_STEP(0)) == -1
+          && gui_style_font(sp, GUI_FAMILY_SERIF | 0x400, 20) == -1, "a bad role, colour, face or size taken");
     gui_set_style(p, sp);
     gui_style_unref(sp);                        /* (p's now) */
     c1 = gui_canvas(p, 40, 20, probe, probe_event);
@@ -778,6 +796,151 @@ int main(void)
               px_at(pw, pb->r.x + 4, y));
         CHECK(theme_is_base(), "after the pictures: not the theme's");
         gui_close(pw);
+    }
+
+    {   /* (S4) buttons: looks, toggles, pictures, shapes */
+        static unsigned four[16], red[16];
+        struct gui_window *bw = gui_window("buttons", 420, 200, 0);
+        struct gui_widget *gnd, *gnd2, *round, *tog, *plainb, *pop, *deep, *inner, *outer, *pic, *shp, *beside;
+        struct gui_style *st;
+        const struct gfx_rect *o;
+        int bevel0 = gui_theme.bevel, x, y, cx, cy, pw, ph;
+        unsigned face = gui_theme_base()->colour[GLOS_ROLE_FACE], line = gui_theme_base()->colour[GLOS_ROLE_LINE];
+        unsigned dim = gui_theme_base()->colour[GLOS_ROLE_DIM], lt = gui_theme_base()->colour2[GLOS_ROLE2_LIGHT];
+        for (x = 0; x < 16; x++)
+            four[x] = 0x00FF00, red[x] = 0xFF0000;
+        four[0] = GFX_NONE;                     /* (its top left pixel clear) */
+        gui_theme.bevel = GLOS_BEVEL_SOFT;      /* (as Classic draws: the pop-up's and the bevel's pixels known) */
+        gui_style_rebase();
+
+        st = gui_style_new();
+        CHECK(gui_style_button(st, GUI_BTN_PICTURE + 1, 0, 0) == -1 && gui_style_button(st, -1, 0, 0) == -1
+              && gui_style_button(st, 0, GUI_SHAPE_PICTURE + 1, 0) == -1
+              && gui_style_button(st, 0, 0, GUI_PLACE_ALONE + 1) == -1
+              && gui_style_button_pictures(st, four, NULL, NULL, NULL, 0, 4) == -1
+              && gui_style_button_pictures(st, four, NULL, NULL, NULL, 4, 16385) == -1
+              && gui_style_bevel(st, GLOS_BEVEL_DEEP + 1) == -1 && gui_style_bevel(st, GUI_BEVEL_THEME - 1) == -1,
+              "buttons: a bad look, shape, place, picture or bevel taken");
+        gui_style_unref(st);
+
+        gnd = gui_new(bw->root, &ground_class, sizeof *gnd);   /* (fills its ground 123456h, its children in a row) */
+        round = gui_button(gnd, "R", on_button, 0);
+        CHECK(gui_style_button(gui_own_style(round), GUI_BTN_THEME, GUI_SHAPE_ROUND, GUI_PLACE_BESIDE) == 0,
+              "round refused");
+        gui_size(round, 30, 30);
+        tog = gui_button(gnd, "Toggle", on_button, 0);
+        gui_style_button(gui_own_style(tog), GUI_BTN_TOGGLE, GUI_SHAPE_RECT, GUI_PLACE_BESIDE);
+        plainb = gui_button(gnd, "Plain", on_button, 0);
+        pop = gui_button(gnd, "Pop", on_button, 0);
+        gui_style_button(gui_own_style(pop), GUI_BTN_POPUP, GUI_SHAPE_RECT, GUI_PLACE_BESIDE);
+        gnd2 = gui_new(bw->root, &ground_class, sizeof *gnd2);
+        pic = gui_button(gnd2, "Pic", on_button, 0);   /* (a picture alone: its own size) */
+        st = gui_own_style(pic);
+        gui_style_button(st, GUI_BTN_PICTURE, GUI_SHAPE_RECT, GUI_PLACE_ALONE);
+        gui_style_button_pictures(st, four, NULL, NULL, NULL, 4, 4);
+        shp = gui_button(gnd2, "Shape", on_button, 0); /* (its picture's shape) */
+        st = gui_own_style(shp);
+        gui_style_button(st, GUI_BTN_THEME, GUI_SHAPE_PICTURE, GUI_PLACE_ALONE);
+        gui_style_button_pictures(st, four, NULL, NULL, NULL, 4, 4);
+        beside = gui_button(gnd2, "Beside", on_button, 0);
+        gui_style_button_pictures(gui_own_style(beside), four, NULL, NULL, NULL, 4, 4);
+        deep = gui_hbox(gnd2, 0, 0);            /* (a bevel, inherited by a plain button inside) */
+        CHECK(gui_style_bevel(gui_own_style(deep), GLOS_BEVEL_DEEP) == 0, "bevel refused");
+        inner = gui_button(deep, "Deep", on_button, 0);
+        outer = gui_button(gnd2, "Soft", on_button, 0);
+        gui_show(bw, 1);
+        memset(&gui_style_stats, 0, sizeof gui_style_stats);
+        redraw_all(bw);
+        CHECK(gui_style_stats.entered == 1, "buttons: %u scopes entered, want 1 (the bevel's panel: looks write none)",
+              gui_style_stats.entered);
+
+        o = &round->ext->outer;                 /* a round button: its circle alone */
+        cx = o->x + 15, cy = o->y + 15;
+        CHECK(o->w == 30 && o->h == 30 && round->ext->edged && round->ext->shape == GUI_SHAPE_ROUND, "round: %dx%d",
+              o->w, o->h);
+        CHECK(gui_hit(bw->root, cx, cy) == round && gui_hit(bw->root, cx, o->y + 1) == round
+              && gui_hit(bw->root, o->x + 1, o->y + 1) == gnd && gui_hit(bw->root, o->x + 3, o->y + 3) == gnd
+              && gui_hit(bw->root, o->x + 28, o->y + 28) == gnd && gui_hit(bw->root, o->x, cy) == round,
+              "round: hit %p in its middle, %p in its corner (want the parent %p)",
+              (void *)gui_hit(bw->root, cx, cy), (void *)gui_hit(bw->root, o->x + 1, o->y + 1), (void *)gnd);
+        CHECK(px_at(bw, o->x + 1, o->y + 1) == 0x123456 && px_at(bw, cx, o->y) == line
+              && px_at(bw, cx - 8, cy + 6) == face, "round: corner %06X, top %06X, inside %06X",
+              px_at(bw, o->x + 1, o->y + 1), px_at(bw, cx, o->y), px_at(bw, cx - 8, cy + 6));
+        on_told = 0;
+        mouse_to(round, GUI_EV_PRESS, cx, cy);  /* (held, moved to its corner, let go: not a click) */
+        mouse_to(round, GUI_EV_MOVE, o->x + 1, o->y + 1);
+        mouse_to(round, GUI_EV_RELEASE, o->x + 1, o->y + 1);
+        CHECK(on_told == 0, "round: let go outside its circle, told %d", on_told);
+        mouse_to(round, GUI_EV_PRESS, cx, cy);
+        mouse_to(round, GUI_EV_RELEASE, cx + 3, cy - 3);
+        CHECK(on_told == 1, "round: clicked inside, told %d", on_told);
+
+        x = tog->r.x + 4, y = tog->r.y + 4;     /* a toggle: held in while checked */
+        CHECK(!gui_checked(tog) && px_at(bw, x, y) == face, "toggle: checked %d, %06X", gui_checked(tog),
+              px_at(bw, x, y));
+        gui_set_checked(tog, 1);
+        gui_step(0);
+        CHECK(gui_checked(tog) && px_at(bw, x, y) == dim, "toggle set: checked %d, %06X (want %06X)", gui_checked(tog),
+              px_at(bw, x, y), dim);
+        on_told = 0;
+        key_to(tog, GUI_K_SPACE);
+        gui_step(0);
+        CHECK(!gui_checked(tog) && on_told == 1 && px_at(bw, x, y) == face, "toggle pressed: checked %d, told %d, %06X",
+              gui_checked(tog), on_told, px_at(bw, x, y));
+        gui_set_checked(plainb, 1);             /* (a plain button keeps it, and a click doesn't turn it over) */
+        key_to(plainb, GUI_K_SPACE);
+        CHECK(gui_checked(plainb) == 1 && on_told == 2, "plain: checked %d, told %d", gui_checked(plainb), on_told);
+
+        x = pop->r.x + 1, y = pop->r.y + 1;     /* the pop-up look: flat, the theme's under the pointer */
+        CHECK(px_at(bw, x, y) == face, "pop-up: %06X, want flat (%06X)", px_at(bw, x, y), face);
+        mouse_to(pop, GUI_EV_MOVE, x + 5, y + 5);
+        gui_step(0);
+        CHECK(px_at(bw, x, y) == lt, "pop-up pointed at: %06X, want the light edge %06X", px_at(bw, x, y), lt);
+        mouse_to(pop, GUI_EV_LEAVE, 0, 0);
+        gui_step(0);
+        CHECK(px_at(bw, x, y) == face, "pop-up left: %06X", px_at(bw, x, y));
+        mouse_to(plainb, GUI_EV_MOVE, plainb->r.x + 5, plainb->r.y + 5);
+        CHECK(bw->dirty.n == 0, "a plain button pointed at: %u pieces to draw, want none", bw->dirty.n);
+        mouse_to(plainb, GUI_EV_LEAVE, 0, 0);
+
+        CHECK(px_at(bw, inner->r.x + 2, inner->r.y) == lt && px_at(bw, outer->r.x + 2, outer->r.y) == line,
+              "bevel: inside the deep panel %06X (want light %06X), outside %06X (want the line %06X)",
+              px_at(bw, inner->r.x + 2, inner->r.y), lt, px_at(bw, outer->r.x + 2, outer->r.y), line);
+
+        o = &pic->ext->shown;                   /* a picture alone: sized by it; its clear pixel the parent's */
+        gui_measure(pic, &pw, &ph);
+        CHECK(pw == 8 && ph == 8 && o->w == 4 && px_at(bw, o->x, o->y) == 0x123456
+              && px_at(bw, o->x + 1, o->y) == 0x00FF00 && px_at(bw, o->x + 3, o->y + 3) == 0x00FF00,
+              "picture: %dx%d, clear %06X, picture %06X", pw, ph, px_at(bw, o->x, o->y), px_at(bw, o->x + 1, o->y));
+        mouse_to(pic, GUI_EV_PRESS, o->x + 1, o->y + 1);       /* (pressed: moved a pixel) */
+        gui_step(0);
+        CHECK(px_at(bw, o->x + 1, o->y + 1) == 0x123456 && px_at(bw, o->x + 4, o->y + 4) == 0x00FF00,
+              "picture pressed: %06X %06X", px_at(bw, o->x + 1, o->y + 1), px_at(bw, o->x + 4, o->y + 4));
+        mouse_to(pic, GUI_EV_RELEASE, o->x + 1, o->y + 1);
+        gui_style_button_pictures(gui_own_style(pic), four, NULL, red, NULL, 4, 4);
+        mouse_to(pic, GUI_EV_PRESS, o->x + 1, o->y + 1);       /* (a pressed picture of its own: not moved) */
+        gui_step(0);
+        CHECK(px_at(bw, o->x, o->y) == 0xFF0000 && px_at(bw, o->x + 4, o->y + 4) == 0x123456,
+              "pressed picture: %06X %06X", px_at(bw, o->x, o->y), px_at(bw, o->x + 4, o->y + 4));
+        mouse_to(pic, GUI_EV_RELEASE, o->x + 1, o->y + 1);
+        gui_enable(pic, 0);                     /* (off: its shape in the dim colour) */
+        gui_step(0);
+        CHECK(px_at(bw, o->x, o->y) == 0x123456 && px_at(bw, o->x + 1, o->y) == dim, "picture off: %06X %06X",
+              px_at(bw, o->x, o->y), px_at(bw, o->x + 1, o->y));
+        o = &shp->ext->shown;                   /* its picture's shape: its clear pixel not its */
+        CHECK(gui_hit(bw->root, o->x + 1, o->y) == shp && gui_hit(bw->root, o->x, o->y) == gnd2
+              && gui_hit(bw->root, o->x + 3, o->y + 3) == shp && gui_hit(bw->root, o->x - 1, o->y + 1) == gnd2,
+              "picture's shape: hit %p, clear %p (want %p)", (void *)gui_hit(bw->root, o->x + 1, o->y),
+              (void *)gui_hit(bw->root, o->x, o->y), (void *)gnd2);
+        gui_measure(beside, &pw, &ph);          /* (beside its text: the picture, a gap, the text, the margins) */
+        CHECK(pw == (4 + 4 + gui_text_w(gui_font, "Beside") + 20 > 72 ? 4 + 4 + gui_text_w(gui_font, "Beside") + 20 : 72)
+              && ph == 22, "beside: %dx%d", pw, ph);
+
+        gui_close(bw);
+        gui_theme.bevel = bevel0;
+        gui_style_rebase();
+        CHECK(gui_theme.bevel == bevel0 && theme_is_base(), "after the buttons: bevel %d, not the theme's",
+              gui_theme.bevel);
     }
 
     gui_close(win);

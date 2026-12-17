@@ -20,7 +20,8 @@ A folder is read whole before anything is shown. No toolbar, no archives, 8.3 na
   part of the path goes there.
 - **Views:**
   - large icons, small icons, a list, details;
-  - details: name, size, type, date, attributes, with columns sorted by a click and resized by dragging;
+  - details: name, size, type, date, attributes, with columns sorted by a click and resized by dragging (as built:
+    the toolkit's grid, below);
   - thumbnails for pictures, made in the background (Paint's decoders), kept in a cache folder.
 - **Folders that load as they go:** a folder of thousands of files shows its first screen at once. The rest arrive
   in the background, the scroll bar growing. Sizes and icons are filled in last.
@@ -50,6 +51,37 @@ A folder is read whole before anything is shown. No toolbar, no archives, 8.3 na
   - a floppy's disk changed is noticed.
 - **The shell's part** (`shell.md`): the desktop's icons and wallpaper, the Start menu (Files gives the Start menu
   its list of apps), "open with", the Recycle folder's icon on the desktop.
+
+## The details and editing in place (parity plan G4, 2026-12-16)
+
+The list (a window's and the browser's) is the toolkit's virtual list over Files' own rows (`folder.c`: the entries,
+an id each that follows its name from one listing to the next, the order the header sorts them in); its details are
+the toolkit's grid (`gui_vlist_grid`, docs/v1/toolkit-parity-plan.md 2); the icon, small and thumbnail views are as
+they were.
+- **The columns:** Name (with its icon; a hidden file's dimmed), Size (a number, right-aligned; nothing for a
+  folder), Type (Files' own kinds, as Properties' Kind: Folder, Text, Picture, Program, Batch file, Archive, Sound, or
+  "XYZ file"), Modified and Time (the date as the region writes it, and the time), and the attributes R, H, S and A as
+  checks. **View > Columns** shows and hides Size, Type, Modified (both columns) and the attributes (hidden until
+  shown); the choice, the widths and the order are the next window's (FOLDERS.CFG's `browser2` line; an older
+  `browser` line gives its view alone). A head sorts by its column (folders first), the Name head from the start.
+  A folder's own window has the same details.
+- **Rename in place:** F2 (any view, whatever cell was pressed), the menus' Rename, or a slow second press on the
+  chosen row (a press, then another after a double click's time) edits the name where it is shown, all of it chosen:
+  what is typed takes its place; Enter keeps it (the row stays chosen), Esc gives it up. In the icon views the editor
+  is over the icon's name. Refused, the editor stays, marked, the reason on the status bar: a name DOS can't have (a
+  letter the code page hasn't got; `" * / : < > ? \ |`; a device's name, CON, PRN, AUX, NUL, COM1-9, LPT1-9, CLOCK$;
+  without long names, more than 8.3 or a space or `+ , ; = [ ]`), a name another thing there has. The Rename dialog
+  is gone, for this PC's folders, ZIPs, disk images and other computers' folders alike (in a ZIP its own names, any
+  but `\ / :`; on another computer, any without `/`, by the site's rename). An archive Files only reads (TAR, 7z, LZH,
+  ARJ) has its names locked.
+- **New Folder** makes one at once (NEWDIR, NEWDIR~1 ...; newfolder, newfolder2 ... on another computer, made when its
+  listing shows it) and edits its name in place; Esc keeps the name it was made with.
+- **Dates and attributes** (this PC's files alone): Tab from the name's edit goes on along the row to Modified (the
+  date field), Time, then each attribute's check (its cell framed: Space turns it); a press on a check's box turns it.
+  The date is set by DOS (`gui_set_time`), the attributes too (`gui_set_attr`, INT 21h 4301h). Refused: a read-only
+  file's date (DOS won't open it to write its time), a date outside 1980-2107, what DOS refuses. A folder's date, and
+  any date or attribute in an archive or on another computer, can't be changed there: the dates are locked and the
+  attributes empty. Properties says the attributes DOS has (it said None before: they were never read).
 
 ## How it looks
 

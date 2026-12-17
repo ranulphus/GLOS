@@ -5,8 +5,9 @@
  *
  * The picture is made as FILES makes the real one (apps/files/wallmake.h: the toolkit's gui_picture_fit), for the
  * screen's own work area, then made small (80 by 60, stretched by the same); the task bar and a window are drawn on it
- * in the theme's colours. It follows the field and the list:
- * looked at a few times a second (look_poll), made again when either has changed and the user has stopped typing. */
+ * in the theme's colours. It follows the fields and the list as they change (parity plan B4: told by the Control
+ * Panel as the user changes one and as one changes elsewhere, not polled): made again at once for the list, a picture
+ * chosen or a colour picked, and for what is typed once the typing stops a moment. */
 #include "../files/wallmake.h"
 
 #include <strings.h>
@@ -25,12 +26,15 @@ static const char *const *styles;       /* the choice's values, as the schema ha
 static unsigned small[PW * PH];
 static int have;                        /* small[] is a wallpaper's (else the desktop's colour) */
 static char seen_path[200], seen_style[16], seen_colour[8];
-static int still;                       /* polls since the field last changed */
+
+#define STILL_MS 200                    /* (what is typed: the picture made again once the keys stop this long) */
 
 static const char *style_now(void)
 {
-    int v = gui_value(choice);
-    return v >= 0 && styles[v] ? styles[v] : "fill";
+    int v = gui_value(choice), i;
+    for (i = 0; i < v && styles && styles[i]; i++)     /* (the words NULL-ended: past them, the default) */
+        ;
+    return v >= 0 && i == v && styles && styles[v] ? styles[v] : "fill";
 }
 
 /* The desktop's colour as the page says it now: its field's, or (theme, or not a colour yet) the theme's. */
@@ -99,8 +103,8 @@ static void choose(struct gui_widget *b, int what)
         snprintf(path, sizeof path, "%s", walls);
     if (gui_file_dialog_ex(owner, GUI_T("Wallpaper"), 0, path, sizeof path, &o) == 1) {
         gui_set_text(field, path);
-        still = 99;                             /* (chosen, not typed: shown at once) */
-        look_poll();
+        gui_send(field, GUI_ON_CHANGE);         /* (as the user's typing: the binder's, Apply's to write; B4) */
+        look_sync(1);                           /* (chosen, not typed: shown at once) */
     }
 }
 
@@ -114,13 +118,20 @@ static void pick(struct gui_widget *b, int what)
     if (gui_colour_dialog(owner, GUI_T("Desktop Colour"), &rgb) == 1) {
         snprintf(hex, sizeof hex, "%06X", rgb & 0xFFFFFF);
         gui_set_text(colour, hex);
-        still = 99;                             /* (chosen, not typed: shown at once) */
-        look_poll();
+        gui_send(colour, GUI_ON_CHANGE);        /* (the binder's, as typed) */
+        look_sync(1);                           /* (chosen, not typed: shown at once) */
     }
 }
 
-/* The picture follows the page: made again once the fields have been the same for two looks. */
-void look_poll(void)
+static void still_tick(void *arg)       /* the typing stopped: the picture as the fields say */
+{
+    (void)arg;
+    gui_idle(still_tick, NULL, 0);
+    look_sync(1);
+}
+
+/* The picture follows the page: made again at once for another style (or now), else once the typing stops. */
+void look_sync(int now)
 {
     const char *p, *st, *co;
     if (!field)
@@ -128,13 +139,15 @@ void look_poll(void)
     p = gui_get_text(field), st = style_now(), co = colour ? gui_get_text(colour) : "";
     if (!strcmp(p, seen_path) && !strcmp(st, seen_style) && !strncmp(co, seen_colour, sizeof seen_colour - 1))
         return;
-    if (strcmp(st, seen_style) || ++still >= 2) {
-        snprintf(seen_path, sizeof seen_path, "%s", p);
-        snprintf(seen_style, sizeof seen_style, "%s", st);
-        snprintf(seen_colour, sizeof seen_colour, "%s", co);
-        still = 0;
-        make();
+    if (!now && !strcmp(st, seen_style)) {
+        gui_idle(still_tick, NULL, STILL_MS);   /* (again from now at each key) */
+        return;
     }
+    gui_idle(still_tick, NULL, 0);
+    snprintf(seen_path, sizeof seen_path, "%s", p);
+    snprintf(seen_style, sizeof seen_style, "%s", st);
+    snprintf(seen_colour, sizeof seen_colour, "%s", co);
+    make();
 }
 
 /* ---- the programs started with the desktop ([desktop] start) and those kept switched off ([desktop] start_off),
@@ -230,8 +243,11 @@ static void su_button(struct gui_widget *b, int what)
             return;
         }
         gui_set_text(su_field, start);
-        if (su_off)
+        gui_send(su_field, GUI_ON_CHANGE);      /* (the binder's, Apply's to write: B4) */
+        if (su_off) {
             gui_set_text(su_off, off);
+            gui_send(su_off, GUI_ON_CHANGE);
+        }
         gui_end_modal(su_win, GUI_OK);
     } else if (b->id == GUI_CANCEL_R) {
         gui_end_modal(su_win, GUI_CANCEL_R);
@@ -274,7 +290,8 @@ void look_loaded(void)
         return;
     n = startup_read(gui_get_text(su_field), gui_get_text(su_off), p, STARTUP_MAX, &both);
     if (both && startup_write(p, n, start, sizeof start, off, sizeof off) == 0) {
-        gui_set_text(su_off, off);              /* (written by Apply, as any change of the page's) */
+        gui_set_text(su_off, off);              /* (written by Apply, as any change of the page's: the binder told) */
+        gui_send(su_off, GUI_ON_CHANGE);
         printf("CONTROL start_off without start's: %s\n", off);
         fflush(stdout);
     }
@@ -310,5 +327,4 @@ void look_add(struct gui_widget *side, struct gui_window *win, struct gui_widget
     if (start)
         gui_button(side, GUI_T("Start&up..."), startup, 0);
     seen_path[0] = 1, seen_path[1] = 0;         /* (nothing seen: the first look makes it) */
-    still = 99;
 }

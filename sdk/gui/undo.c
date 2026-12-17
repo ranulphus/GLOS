@@ -56,7 +56,8 @@ static void drop_step(struct step *s)
 
 static void told(struct gui_undo *u);
 
-void gui_undo_free(struct gui_undo *u)
+void gui_undo_free(struct gui_undo *u)        /* (a history list showing it is pointed elsewhere first:
+                                                   gui_undo_list_set; the list may have gone before it) */
 {
     int i;
     if (!u)
@@ -201,10 +202,11 @@ void gui_undo_commands(struct gui_undo *u, struct gui_window *w, int undo_id, in
     told(u);
 }
 
-/* ---- the history list: "(the start)" and a row a step, the undone greyed; a row chosen: the history to it */
+/* ---- the history list: "(the start)" and a row a step, the undone greyed; a row chosen: the history to it.
+   gui_undo_list_set points it at another history (an MDI app's active document's), or at none (no rows). */
 static char row_text[64];                      /* (a step's name, 40 bytes, and " (undone)") */
 
-static int h_count(void *ctx) { return ((struct gui_undo *)ctx)->n + 1; }
+static int h_count(void *ctx) { return ctx ? ((struct gui_undo *)ctx)->n + 1 : 0; }
 
 static void h_row(void *ctx, int row, struct gui_vrow *out)
 {
@@ -220,7 +222,7 @@ static void h_row(void *ctx, int row, struct gui_vrow *out)
 
 static int h_find(void *ctx, unsigned long id)
 {
-    return (int)id - 1 <= ((struct gui_undo *)ctx)->n ? (int)id - 1 : -1;
+    return ctx && (int)id - 1 <= ((struct gui_undo *)ctx)->n ? (int)id - 1 : -1;
 }
 
 static void h_on(struct gui_widget *w, int what)
@@ -233,13 +235,40 @@ static void h_on(struct gui_widget *w, int what)
 
 struct gui_widget *gui_undo_list(struct gui_widget *parent, struct gui_undo *u)
 {
-    static struct gui_model model;
+    struct gui_model model;
     struct gui_widget *l;
+    memset(&model, 0, sizeof model);
     model.count = h_count, model.row = h_row, model.find = h_find, model.match = NULL, model.ctx = u;
-    l = gui_vlist(parent, 1, NULL, NULL, &model);
+    l = gui_vlist(parent, 1, NULL, NULL, &model);      /* (the list keeps a copy of the model) */
     l->user = u;
     gui_on(l, h_on, 0);
     u->list = l;
     told(u);
     return l;
+}
+
+static void list_none(struct gui_widget *l)
+{
+    l->user = NULL;
+    gui_vlist_set_ctx(l, NULL);
+}
+
+void gui_undo_list_set(struct gui_widget *list, struct gui_undo *u)
+{
+    struct gui_undo *was;
+    if (!list || list->user == u)
+        return;
+    was = list->user;
+    if (was && was->list == list)               /* (the history it showed no longer tells it) */
+        was->list = NULL;
+    if (!u) {
+        list_none(list);
+        return;
+    }
+    if (u->list && u->list != list)             /* (one list a history: another that showed it, none) */
+        list_none(u->list);
+    list->user = u;
+    gui_vlist_set_ctx(list, u);
+    u->list = list;
+    gui_vlist_set(list, u->done);
 }

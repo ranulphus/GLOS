@@ -3,6 +3,9 @@
 
 #include "fsv.h"
 
+void (*fsv_opened)(struct fsv_file *f, const char *path);
+void (*fsv_closed)(struct fsv_file *f);
+
 static void lock(struct fsv_vol *v)
 {
     if (v->lk.lock)
@@ -127,21 +130,44 @@ int fsv_mount(struct fsv_vol *v, fat_read_fn read, fat_write_fn write, fat_time_
 static int node_out(struct fsv_vol *v, struct fsv_node *n)
 {
     struct fat_file ff;
-    int r;
+    int r = FAT_OK;
 
-    if (!n->changed)
+    if (!n->changed && !n->time_due)
         return FAT_OK;
-    memset(&ff, 0, sizeof ff);
-    ff.v = &v->fat;
-    ff.first = n->first;
-    ff.size = n->size;
-    ff.dir = n->dir;
-    ff.index = n->index;
-    ff.changed = 1;
-    r = fat_commit(&ff);
-    if (!r)
-        n->changed = 0;
+    if (n->changed) {
+        memset(&ff, 0, sizeof ff);
+        ff.v = &v->fat;
+        ff.first = n->first;
+        ff.size = n->size;
+        ff.dir = n->dir;
+        ff.index = n->index;
+        ff.changed = 1;
+        r = fat_commit(&ff);                    /* (its written time the clock's ...) */
+        if (!r)
+            n->changed = 0;
+    }
+    if (!r && n->time_fixed && n->dir != FAT_NO_ENTRY) {    /* (... or the one set: 5701h) */
+        r = fat_entry_settime(&v->fat, n->dir, n->index, n->fixed_date, n->fixed_time);
+        if (!r)
+            n->time_due = 0;
+    }
     return r;
+}
+
+/* A write after 5701h: the date set no longer stands, the clock's is the entry's again (MS-DOS 7.1's DOSDIFF
+   answer, 2026-12-17: set, then written, then closed, the date changed; a write before the set doesn't). */
+static void settime_ends(struct fsv_node *n)
+{
+    n->time_fixed = n->time_due = 0;
+}
+
+int fsv_file_settime(struct fsv_file *f, unsigned short date, unsigned short time)
+{
+    if (!f->n)
+        return FAT_EINVAL;
+    f->n->fixed_date = date, f->n->fixed_time = time;
+    f->n->time_fixed = f->n->time_due = 1;
+    return FAT_OK;
 }
 
 int fsv_dirty(const struct fsv_vol *v)
@@ -151,7 +177,7 @@ int fsv_dirty(const struct fsv_vol *v)
     if (v->fat.dirty)
         return 1;
     for (i = 0; i < FSV_NODES; i++)
-        if (v->node[i].refs && v->node[i].changed)
+        if (v->node[i].refs && (v->node[i].changed || v->node[i].time_due))
             return 1;
     return 0;
 }
@@ -258,6 +284,8 @@ int fsv_open(struct fsv_vol *v, const char *path, int access, int share, struct 
     if (!r)
         r = attach(v, &e, access, share, f);
     unlock(v);
+    if (!r && fsv_opened)
+        fsv_opened(f, path);
     return r;
 }
 
@@ -301,6 +329,8 @@ int fsv_create(struct fsv_vol *v, const char *path, unsigned char attr, int repl
         }
     }
     unlock(v);
+    if (!r && fsv_opened)
+        fsv_opened(f, path);
     return r;
 }
 
@@ -334,6 +364,8 @@ long fsv_write(struct fsv_file *f, const void *buf, unsigned long n)
     to_fat(f, &ff);
     r = fat_write_later(&ff, buf, n);           /* (its entry and the FATs: at a close, a commit, a flush) */
     from_fat(f, &ff);
+    if (r >= 0)
+        settime_ends(f->n);
     unlock(f->v);
     return r;
 }
@@ -359,6 +391,8 @@ int fsv_truncate(struct fsv_file *f)
     to_fat(f, &ff);
     r = fat_truncate(&ff, f->pos);
     from_fat(f, &ff);
+    if (!r)
+        settime_ends(f->n);
     unlock(f->v);
     return r;
 }
@@ -382,6 +416,8 @@ int fsv_close(struct fsv_file *f)
 
     if (!n)
         return FSV_EBADF;
+    if (fsv_closed)
+        fsv_closed(f);
     lock(f->v);
     r = node_out(f->v, n);                      /* (what its writes left for now: DOS's close) */
     n->readers -= (unsigned)reads(f->access);

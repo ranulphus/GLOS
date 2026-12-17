@@ -18,7 +18,9 @@
 #ifndef K_VM_VDS_H
 #define K_VM_VDS_H
 
-#define VDS_LOCKS   32                  /* regions locked at once */
+#define VDS_LOCKS   128                 /* regions locked at once (2026-12-16, 32 before: DOS-GL's Radeons lock their
+                                           ring and T&L area a 4 KB page a lock for the GART, 82 for 328 KB; a
+                                           machine's struct ndm is kmalloc'd, 16 bytes a slot) */
 #define VDS_BUFS    4                   /* buffers held at once (IDs 1 to 4) */
 #define VDS_BUF_MAX 65536ul             /* a buffer's size at most: 8102h's SI:DI */
 #define VDS_NONE    0xFFFFFFFFul        /* (phys: no memory of the machine's own there) */

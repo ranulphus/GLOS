@@ -466,7 +466,8 @@ bss (backed by the stub's clear): about 330 KB.
 | 3 | 990 KB | 517 KB | 473 KB less |
 | 5 | 1,650 KB | 597 KB | 1,053 KB less |
 
-The break-even is about 1.3 apps. The "at most 36 KB" is an estimate: step S4 counts the frames.
+The break-even is about 1.3 apps. The "at most 36 KB" is an estimate: step S4 counts the frames. (Counted: As built
+(S4) has the measured figures; the break-even is two apps.)
 
 Also, each app after the first reads 225-289 KB less from the disk when it starts.
 
@@ -881,3 +882,142 @@ alone shared each CALC start reads the 527 KB file again (one `GLOS-SHLIB load` 
 gui case's 52 maps; 12 ms on the bf6 from the disk cache, 211-419 ms on the 486) and frees it at its end. Not wrong,
 but 8.2's "each app after the first reads 225-289 KB less" needs a program that stays: S4 (two apps) shows it, and an
 earlier FILES, or a copy kept a while after its last user, would give it sooner.
+
+## As built (S4, 2026-12-16)
+
+Step S4 on branch shlib-s4 (from gate7: S3 and the linger of GLOS's S2 side, `glos shlib linger N`, on main's apps and
+the parity plan's M2). NOTEPAD joins CALC on GUI.SHL; `shlib-two` runs both at once and counts their frames, shared
+and static. What was done, and what the plan had wrong:
+
+1. **NOTEPAD shared, nothing of it changed.** `SHARED_APPS := calc notepad`. NOTEPAD has threads of its own: the
+   toolkit's tasks (Find in Files' search, a big file's read, the print job's writes) run the library's code on the
+   app's threads, over the app's C library lock. It was linked with `@build/sdk/gloswrap.opt` and its map checked
+   already, so its link only swaps libgui.a for the stub. wrapcheck: 75 of 75 listed functions in the program, all
+   through the lock; the map's cross references have `libguis.a(stub.o)` among the callers of `__wrap_malloc`,
+   `__wrap_fopen`, `__wrap_findfirst` and the rest: the import table, and so every call the library makes into the C
+   library, goes through the lock as libgui.a's calls did. Of the library's 51 imports of the C library, 25 are
+   wrapped; the others take no lock statically either (the str*, mem* and number functions, qsort; time, int86,
+   dosmemget, getenv; localtime and mktime). The app-allocated structures NOTEPAD hands the toolkit (`gui_find`,
+   `gui_found`, `gui_print`) are among abi.txt's frozen ones. Find and Replace (the toolkit's dialog and its regular
+   expressions), Find in Files and Print ran unchanged in the native suite's scripts (below).
+2. **An app moved into SHARED_APPS wasn't linked again.** S3's rule makes an app's EXE depend on libguis.a in place of
+   libgui.a, and an existing build's NOTEPAD.EXE was newer than both: `make apps` kept the static NOTEPAD.EXE (seen
+   here). A stamp per app, `build/apps/NAME.link` ("shared" or "static", written by the Makefile only when it
+   changes), is among each app's prerequisites now: moving one in or out links it again (the first build with the
+   stamps links every app once).
+3. **Static builds on the side.** `make shared-statics`: `build/apps/static/NAME.EXE` for each of SHARED_APPS, linked
+   as it was before it joined (libgui.a and the app's own link options: CALC without the lock, NOTEPAD with it, a map
+   of its own beside it). Never installed; `make loopa-shlib` builds them, with CALC and NOTEPAD, for shlib-two. The
+   default build is unchanged.
+4. **`shlib-two`** (the shlib suite, `tests/loopa/jobs.py`'s `shlib_two_case`; bf6 with the G200 at 16 bits and the
+   486 with the VBE card at 8, as the native suite's desktops): CALC and NOTEPAD started from SSH as the gui scripts
+   start apps (each in a machine of its own: `[dos] apps_in_machines`, the default), twice in one GLOS: shared (C:\TEST)
+   then static (C:\TEST\STATIC, the static builds, the toolkit's fonts and icons beside them as beside the shared
+   ones). Each time: started, then put to work (Notepad's Find and Replace, Open and Print dialogs; a sum in the
+   calculator, after Alt+Tab), then closed; `glos stat` after the start and after the work. Checked: shared, one copy
+   of GUI.SHL (the file's version, stamp and pages) with users=2, each app's lib its code's pages shared (the copy's,
+   in neither app's held_kb) and its own frames within the library's data part (its initialised data and bss: 11
+   pages, 44 KB), one load, two maps, no refuse, the copy freed at the last one's end (`glos shlib linger 0` for the
+   case); static, no copy, no lib, no GLOS-SHLIB line at all. Printed: each app's held_kb both ways and its own
+   toolkit frames, the copy's KB, GLOS's free memory before and with both running, the kernel heap.
+   `SHLIB_ONLY=two` (or `s2`) with `jobs.py shlib` run directly: those cases alone.
+5. **The native suite** fails a case whose GLOS log has a `GLOS-SHLIB refuse`, and counts the maps on its line: the
+   gui suite's GUITESTS check, for the shared apps natively.
+
+**Sizes (S4).** GUI.SHL grew again since S3 (the parity plan's MDI, M2, and the rest): 569,664 bytes, code 567,024
+(139 pages), data 2,576, bss 40,000 (42,576: 11 pages, 44 KB at most each app's); 571 slots, 107 imports;
+libguis.a 38,610 bytes.
+
+| NOTEPAD.EXE | Static | Shared |
+|---|---|---|
+| File (as built, with symbols) | 764,212 | 390,396 (**-373,816, 49%**) |
+| File stripped (as installed) | 568,832 | 221,184 (-347,648, 61%) |
+| text / data / bss | 538,136 / 28,160 / 73,216 | 191,000 / 27,648 / 36,352 |
+| The toolkit's code in it (libgui.a's 287,104, gfx and cp 62,256) | 349,360 | 0 |
+| The toolkit's data and bss | 37,052 | 0 (the window's part, the app's own as touched) |
+| The stub (stub.o; abs.o has no bytes) | 0 | 1,696 (and 16 of bss) |
+| The C library | 122,800 | 122,848 (+48) |
+| libglos's lock (glosthr.o, gloswrap.o) | 6,656 | 6,656 (NOTEPAD had it) |
+
+| CALC.EXE (grown since S3) | Static | Shared |
+|---|---|---|
+| File (as built) / stripped | 677,818 / 495,616 | 413,098 / 234,496 |
+| text / data / bss | 466,456 / 26,624 / 49,152 | 201,240 / 30,720 / 34,816 |
+| The toolkit's code (libgui.a's 222,288, gfx and cp 62,256) / data and bss | 284,544 / 15,820 | 0 / 0 |
+| The stub; the C library; the lock | 0; 135,376; 0 | 1,696; 146,112 (+10,736); 6,656 (+420 of bss) |
+
+So 8.1's "the stub, about 1.5 KB each" is right for NOTEPAD (1.7 KB: a threaded app that calls nearly every C
+function the import table names) and 19 KB for CALC (S3). Shared, NOTEPAD is now the smaller file of the two: its
+own code is CALC's and a half, but CALC links 23 KB more of the C library (its numbers' formatting and maths).
+
+**The frames (shlib-two), and 8.2 corrected.** `glos stat`, KB; held_kb is a context's own frames (`dctx->frames`),
+so the shared code is in no app's figure; "own" is the app's own pages in the library's window (its data part as
+touched). Both runs of the suite gave the same held and own figures; the 486's own parts are the bf6's, its apps
+smaller at 8 bits.
+
+| bf6 (486) | Static | Shared | Less, shared |
+|---|---|---|---|
+| CALC, started | 700 (640) | 468 (412), own 32 (32) | 232 (228) |
+| NOTEPAD, started | 1,036 (864) | 692 (516), own 32 (32) | 344 (348) |
+| GUI.SHL's copy | | 560 (140 pages), once: users=2 | |
+| **Both, started** | **1,736 (1,504)** | **1,720 (1,488)** | **16 (16)** |
+| CALC, after its sum | 700 (640) | 480 (412), own 32 (32) | 220 (228) |
+| NOTEPAD, after Find and Replace, Open, Print | 1,316 (1,016) | 972 (676), own 40 (40) | 344 (340) |
+| **Both, after the work** | **2,016 (1,656)** | **2,012 (1,648)** | **4 (8)** |
+
+- **"Today", per app:** what a static app holds of the toolkit is what it links of it: CALC 293 KB (284,544 bytes of
+  code, 15,820 of data and bss), NOTEPAD 377 KB (349,360 and 37,052). Measured as static held_kb less shared held_kb
+  plus its own part and the stub's share: CALC 232 + 32 + 19 = 283, NOTEPAD 344 + 32 + 2 = 378. 8.2's "about 330
+  KB" was right on average for another reason: the code grew (225-289 KB then, 285-349 now) and the bss shrank
+  (78-99 KB then, 15-37 KB now: colour.c's square on demand).
+- **Each app's own part:** 32 KB started (8 of the window's 11 data pages), 40 KB after NOTEPAD's three dialogs; CALC
+  stays at 32. 8.2's "at most 36 KB" is "32-40 KB, at most 44" (S3's at most 44 stands; S2's SHLTEST touched 24, a
+  program that opens no window). Plus its page table for the window, 4 KB, not in held_kb (it shows in GLOS's free
+  memory: below).
+- **The copy is 560 KB, not 397:** 140 pages (139 of code, one of initial data), the whole toolkit with cfg and tz
+  (S3) and what came since, where a static app holds only what it links (CALC half of it).
+- **Counted once, by GLOS's free memory too:** both apps running took 3,612 KB of free memory static and 3,696 shared
+  on the bf6 (machines, windows, the kernel's own); less the apps' own frames, the copy once and the kernel heap's
+  growth (86-88 KB in the shared phase, the desktop's first; the 486 166-293), the rest differs by 12-14 KB (the 486:
+  -6 to +11) in the two runs, about the two window page tables: the copy counted for each user would be 560 KB more.
+  shlib-two checks it (within a quarter of the copy).
+
+| Apps running (measured: bf6, started) | Static | Shared | Difference |
+|---|---|---|---|
+| 1: CALC | 700 KB | 1,028 KB | 328 KB more |
+| 1: NOTEPAD | 1,036 KB | 1,252 KB | 216 KB more |
+| 2: CALC and NOTEPAD | 1,736 KB | 1,720 KB | 16 KB less |
+| each app more | | | its saving: 220-232 KB less for one of CALC's size, 340-348 for one of NOTEPAD's |
+| 5 (estimated: three more between the two) | | | 0.7 to 1.05 MB less |
+
+**The break-even is two apps** (CALC and NOTEPAD together just under it, by 4-16 KB), not 1.3 (8.2) nor 2.4 apps of
+CALC's size (S3, with the own part "at most"): an app saves what it links of the toolkit less its own part (220-348
+KB), and the copy (560 KB) is the whole toolkit. Not counted here: the desktop's shell, FILES, static until S8; once it
+is shared the copy is paid by it, and every app started from the desktop saves from the first.
+
+**Loads.** One load for the two (the bf6 100 ms, the 486 454 ms: the file's first read in each run) and a map for
+each; the second app reads 64 bytes, not 560 KB (3.3's "programs after the first map an existing copy"). S3's lone-app
+reload is answered by GLOS's `glos shlib linger N` (a copy kept 30 s after its last user, S2's side, on gate7): the
+native suite's 13 NOTEPADs, one after another, mapped one load's copy; shlib-two sets it to 0 to see the free.
+
+**Tests (S4).** Host: `make host-test-run` (mkshlib `--check` PASS; shlib_test 0 failures) and `make gui-goldens-run`
+(the host builds are unchanged: the host shim compiles the toolkit directly); `make -s all apps dos-tests` with
+-Werror. Loop A, on this PC, at most two emulators:
+
+- **`make loopa-shlib`**, twice (the second with the free-memory check): shlib-bf6-ne2kpci, shlib-486dx2-ne2k (S2's
+  cases on S4's library), shlib-two-bf6-g200-16 and shlib-two-486dx2-vbe-8 PASS, the figures above both times.
+- **The native suite's NOTEPAD scripts** (`NATIVE_ONLY=` every `tests/gui/notepad*.txt`: notepad, -big, -book, -enc,
+  -find, -infiles, -kind, -print, -session, -tabs, -view; -printers is the host's alone), NOTEPAD.EXE as built,
+  shared, against the goldens unchanged: native-bf6-g200-16 PASS, every script ok, GUI.SHL mapped 13 times (one per
+  NOTEPAD) after one load (99 ms), never refused, 13 idle and no free between them (the 30 s linger: the next script's
+  NOTEPAD maps the kept copy). Find and Replace replaced 2; Find in Files found 3 on its worker's thread; the big
+  file's read on its thread; Print wrote C:\OUT\PRINTED.TXT from the job's thread, byte for byte. native-486dx2-vbe-8:
+  PASS likewise, every script ok, 13 maps after one load (458 ms), no refuse, no free.
+- Not run here (owed to the gate): the other scripts that start NOTEPAD (help-f1, help-page, monitor, monitor-*,
+  control-startup, control-grants), the rest of the native suite, the gui suite's GUI_SHARED, the smoke tier.
+
+**What the plan had wrong, in short:** the copy is 560 KB, not 397 (the toolkit grew and the copy is all of it); a
+static app holds 293-377 KB of the toolkit, not "about 330" for the reasons 8.2 gave (more code, much less bss); the
+own part is 32-40 KB (an estimate of "at most 36" that held only by luck: its bss is 40 KB now, not 101); so the
+break-even is two apps, not 1.3. 8.1's stub (1.5 KB) holds for NOTEPAD, not for CALC (19 KB). And moving an app into
+SHARED_APPS needed a relink rule the plan's section 7 didn't foresee (item 2).

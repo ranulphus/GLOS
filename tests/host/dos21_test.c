@@ -241,9 +241,40 @@ int main(void)
     r.bx = h;
     call(&r, 0x5700);
     CHECK(r.dx == ((2026 - 1980) << 9 | 11 << 5 | 22) || r.dx == 0, "57h date %x (the volume's clock)", r.dx);
+    r.bx = h, r.cx = (12u << 11) | (34u << 5) | 28u, r.dx = (20u << 9) | (6u << 5) | 15u;  /* 5701h: 2000-06-15 12:34:56 */
+    call(&r, 0x5701);
+    CHECK(!(r.flags & 1), "5701h cf=%u ax=%x", r.flags & 1, r.ax);
+    r.bx = h, r.cx = r.dx = 0;
+    call(&r, 0x5700);
+    CHECK(r.cx == ((12u << 11) | (34u << 5) | 28u) && r.dx == ((20u << 9) | (6u << 5) | 15u), "5700h after 5701h: %x %x",
+          r.cx, r.dx);
+    r.bx = h;
+    call(&r, 0x3E00);                           /* (closed with the date set: the entry has it) */
+    CHECK(!(r.flags & 1), "3Eh");
+    {
+        struct fat_ent fe;
+        CHECK(fsv_lookup(&vol, "\\OUT.TXT", &fe) == 0 && fe.wtime == ((12u << 11) | (34u << 5) | 28u)
+              && fe.wdate == ((20u << 9) | (6u << 5) | 15u), "OUT.TXT's entry after 5701h: %x %x", fe.wtime, fe.wdate);
+    }
+    r.dx = 0x300;                               /* (OUT.TXT again, still at 300h: set, then a write, the same byte
+                                                   back at 16, "...pro[g]ram"; the close the clock's, as MS-DOS 7.1's:
+                                                   DOSDIFF 7) */
+    call(&r, 0x3D02);
+    CHECK(!(r.flags & 1), "3Dh OUT.TXT again %x", r.ax);
+    h = r.ax;
+    r.bx = h, r.cx = (12u << 11) | (34u << 5) | 28u, r.dx = (20u << 9) | (6u << 5) | 15u;
+    call(&r, 0x5701);
+    r.bx = h, r.cx = 0, r.dx = 16;
+    call(&r, 0x4200);
+    r.bx = h, r.cx = 1, r.dx = 0x410;
+    call(&r, 0x4000);
     r.bx = h;
     call(&r, 0x3E00);
-    CHECK(!(r.flags & 1), "3Eh");
+    {
+        struct fat_ent fe;
+        CHECK(fsv_lookup(&vol, "\\OUT.TXT", &fe) == 0 && !(fe.wtime == ((12u << 11) | (34u << 5) | 28u)
+              && fe.wdate == ((20u << 9) | (6u << 5) | 15u)), "OUT.TXT after 5701h and a write: %x %x", fe.wtime, fe.wdate);
+    }
     r.bx = h;
     call(&r, 0x3E00);
     CHECK((r.flags & 1) && r.ax == 6, "3Eh twice: %x", r.ax);

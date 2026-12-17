@@ -18,6 +18,7 @@
 #include "glos/bootinfo.h"
 #include "glos/config.h"
 #include "kcfg.h"
+#include "update.h"
 #include "sshauth.h"
 #include "agent.h"
 #include "cache.h"
@@ -1033,6 +1034,7 @@ static void writer(void *arg)
     kdata_load();
     secrets_load();                             /* (SECRETS.DAT beside them: kernel/core/secrets.c) */
     sshauth_load();                             /* (KEYS\PASSWD: password logins, kernel/ssh/sshauth.c) */
+    update_install();                           /* (a staged release in before anything starts: update.c, UP2) */
     c.settled = 1;                              /* conventional memory in agent mode (P7) */
     dos_release();                              /* (and the agent's first job waits for this: kcfg_settled) */
     display_cfg_settled();                      /* (display modes M7: the modes listed with no desktop) */

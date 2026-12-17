@@ -3437,6 +3437,28 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
             r->cx = rd16(m, en + 0x0D), r->dx = rd16(m, en + 0x0F);
             return ok(r);
         }
+        if (al == 1) {                          /* the file's written date (DX) and time (CX), as MS-DOS sets them:
+                                                   the SFT's, its flags' "date/time set" (bit 14) and "written" (bit 6
+                                                   clear: the close brings the entry up to date), and the entry's from
+                                                   its next write-back on, until a write after it (fsv_file_settime;
+                                                   MS-DOS 7.1's close then the clock's: DOSDIFF 7); a read-only handle
+                                                   may (Desktop's Files, G4: DJGPP's utime) */
+            int i = dos_entry(&m->files, cur_psp(m), r->bx);
+            unsigned long en;
+
+            if (i < 0)
+                return err(m, r, 0x06);
+            if (m->files.k[i].cd)
+                return err(m, r, 0x05);         /* (a CD's file: nothing of it can change) */
+            en = m->files.table + 6 + (unsigned long)i * DOS_SFT_SIZE;
+            wr16(m, en + 0x0D, r->cx & 0xFFFF);
+            wr16(m, en + 0x0F, r->dx & 0xFFFF);
+            if (!m->files.k[i].dev && m->files.k[i].f.n) {
+                wr16(m, en + 0x05, (rd16(m, en + 0x05) | 0x4000) & ~0x0040u);
+                fsv_file_settime(&m->files.k[i].f, (unsigned short)r->dx, (unsigned short)r->cx);
+            }
+            return ok(r);
+        }
         break;
     case 0x58:
         switch (al) {

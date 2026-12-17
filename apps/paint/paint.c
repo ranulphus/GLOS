@@ -13,6 +13,17 @@
  * 1 actual size (the view's own); the middle button moves the picture about; F6 the History panel (every step,
  * a row chosen undoes or redoes to it). The tools change only what is selected, when something is (a
  * rectangle, an ellipse or the wand's shape).
+ *
+ * Several pictures at once (the toolkit's MDI, docs/v1/toolkit-parity-plan.md 5, step M3): each picture is a child
+ * window in the MDI area (struct pic: its document, its undo, its file, its selection, its view and zoom); the
+ * tools, the colours, the palette and what was copied are Paint's. The toolbar, the status bar, the layers' list, the
+ * History panel and Undo follow the active picture. New, Open, Paste as New Picture and a file handed over (M6:
+ * gui_on_open, SHELL's OPEN of a picture with PAINT.EXE, as Images' Edit in Paint and Files' Open do) each make a
+ * picture, unless the active one is the untitled one Paint starts with, unchanged: that one is replaced. The first
+ * picture is maximised, so that one picture is Paint's window as before; Ctrl+F6 and Ctrl+Tab the next picture,
+ * Ctrl+F4 (File's Close) closes one, the Window menu arranges them. Exit asks about each changed picture. View's
+ * Keep Session keeps the pictures open at the end, their places and states (gui_mdi_save), in PAINT.CFG beside the
+ * program: Paint started with no file opens them again.
  * "PAINT ..." lines on stdout (the suite's). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +38,7 @@
 
 enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_REDO, C_IN, C_OUT, C_ACTUAL, C_FIT, C_ABOUT, C_FILLED,
        C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LPROPS, C_FLATTEN, C_REDUCE, C_RADIAL, C_GLOBAL, C_HISTORY, C_CURVES,
+       C_CLOSE, C_PASTE_NEW, C_SESSION,         /* (M3: File's Close, Paste as New Picture, Keep Session) */
        C_TURN = 50,                     /* + PD_RIGHT, PD_LEFT, PD_ACROSS, PD_OVER */
        C_ADJUST = 60,                   /* + PD_INVERT ... PD_POSTERIZE */
        C_EFFECT = 70,                   /* + PD_BLUR ... PD_RELIEF */
@@ -65,79 +77,110 @@ static const unsigned swatches[28] = {
 };
 
 static struct gui_window *win;
-static struct gui_widget *view, *status, *pal, *first, *second, *tip_label, *tip_spin, *tol_label, *tol_spin, *layers;
+static struct gui_widget *area;         /* the MDI area: the pictures (M3) */
+static struct gui_widget *status, *pal, *first, *second, *tip_label, *tip_spin, *tol_label, *tol_spin, *layers;
 static struct gui_widget *history;      /* the History panel under the layers (View's History, F6): hidden at first */
-static struct gui_menu *layers_menu, *tools_menu, *view_menu;
+static struct gui_widget *history_list; /* (the active picture's history: gui_undo_list_set) */
+static struct gui_menu *layers_menu, *tools_menu, *view_menu, *window_menu;
 static int filling;                     /* the layers' list is being filled: its tellings are not the user's */
-static struct {                         /* the part of the picture selected (the Select tools, the Magic Wand,
-                                           Select All): none, w 0; a shape in that rectangle, or NULL: all of it */
-    int x, y, w, h;
-    unsigned char *mask;
-} sel;
 static struct {                         /* what was copied or cut (a layer's pixels there) */
     unsigned *px;
     int w, h;
 } clip;
 
+/* A picture: an MDI child of the area (its window's user), and what was Paint's one document before M3. */
+struct pic {
+    struct gui_window *win;
+    struct gui_widget *view;            /* the picture shown, the tools' (gui_image_view) */
+    struct pd_doc *doc;
+    struct gui_undo *undo;
+    char path[260];                     /* the file it is ("": never saved) */
+    int dirty;                          /* changed since it was saved or opened */
+    struct {                            /* the part of the picture selected (the Select tools, the Magic Wand,
+                                           Select All): none, w 0; a shape in that rectangle, or NULL: all of it */
+        int x, y, w, h;
+        unsigned char *mask;
+    } sel;
+};
+static struct pic *P;                   /* the active picture (the area's active child), or NULL: none open */
+static struct gui_undo *no_undo;        /* (Undo's and the History panel's while no picture is open: empty) */
+static char home[200];                  /* the program's folder: PAINT.CFG is there (none known: nothing kept) */
+
 static void deselect(void);
-static struct pd_doc *doc;
-static struct gui_undo *undo;
-static char path[260];                  /* the file it is ("": never saved) */
-static int tool = T_PENCIL, filled, dirty;      /* dirty: changed since it was saved or opened */
+static int tool = T_PENCIL, filled;
 static int radial, global;              /* the Gradient tool's kind; the Fill's and the Magic Wand's flood mode */
 static int history_on;
+static int session;                     /* View's Keep Session */
 static int sec_size, sec_zoom;
 static unsigned prev0, prev1;           /* the palette's two colours when last looked at */
 static struct {
     int on;
+    struct pic *pic;                    /* the picture it is on (the active one) */
     unsigned button, colour, other;
     int x0, y0, lx, ly;
     unsigned *before;
 } drag;
 
+/* The selection's rectangle, or the whole picture's with none: what a command acts on. */
+static void target(int *x, int *y, int *w, int *h)
+{
+    *x = P->sel.w ? P->sel.x : 0, *y = P->sel.w ? P->sel.y : 0;
+    *w = P->sel.w ? P->sel.w : P->doc->w, *h = P->sel.w ? P->sel.h : P->doc->h;
+}
+
 /* ---- what the window says */
 
-static void retitle(void)
+static const char *pic_name(const struct pic *p, char *name, unsigned room)     /* its file's name, or Untitled */
 {
-    char t[300], name[128];
-    snprintf(t, sizeof t, GUI_T("%s - Paint"), path[0] ? gui_dos_text(gui_path_name(path), name, sizeof name)
-                                                       : GUI_T("Untitled"));
-    gui_title(win, t);
+    return p->path[0] ? gui_dos_text(gui_path_name(p->path), name, room) : GUI_T("Untitled");
+}
+
+/* A picture's title: its child's ("house.bmp"), and so the window's while it is maximised ("house.bmp - Paint": the
+   area's GUI_MDI_DOC_TITLE). */
+static void retitle(struct pic *p)
+{
+    char name[128];
+    gui_title(p->win, pic_name(p, name, sizeof name));
 }
 
 static void status_parts(void)
 {
     char t[40];
-    snprintf(t, sizeof t, "%d x %d", doc->w, doc->h);
+    if (!P) {                                   /* (no picture open) */
+        gui_status_set(status, sec_size, "", NULL);
+        gui_status_set(status, sec_zoom, "", NULL);
+        return;
+    }
+    snprintf(t, sizeof t, "%d x %d", P->doc->w, P->doc->h);
     gui_status_set(status, sec_size, t, NULL);
-    snprintf(t, sizeof t, "%d%%", gui_cview_get_zoom(view));
+    snprintf(t, sizeof t, "%d%%", gui_cview_get_zoom(P->view));
     gui_status_set(status, sec_zoom, t, NULL);
 }
 
 static void show(int x0, int y0, int x1, int y1)        /* that part of the picture made again, and drawn */
 {
-    pd_flatten(doc, x0, y0, x1, y1);
-    if (gui_cview_get_zoom(view) < 100)         /* (shown smaller, the view keeps a small copy: made anew) */
-        gui_image_view_set(view, doc->flat, doc->w, doc->h, doc->w);
-    gui_damage(view);
+    pd_flatten(P->doc, x0, y0, x1, y1);
+    if (gui_cview_get_zoom(P->view) < 100)      /* (shown smaller, the view keeps a small copy: made anew) */
+        gui_image_view_set(P->view, P->doc->flat, P->doc->w, P->doc->h, P->doc->w);
+    gui_damage(P->view);
 }
 
 /* ---- undo: a step is the pixels a tool changed, before and after (paintdoc.c) */
 
 static void step_undo(void *p)
 {
-    pd_apply(doc, p, 0);
-    gui_damage(view);
-    dirty = 1;
+    pd_apply(P->doc, p, 0);
+    gui_damage(P->view);
+    P->dirty = 1;
     printf("PAINT undone\n");
     fflush(stdout);
 }
 
 static void step_redo(void *p)
 {
-    pd_apply(doc, p, 1);
-    gui_damage(view);
-    dirty = 1;
+    pd_apply(P->doc, p, 1);
+    gui_damage(P->view);
+    P->dirty = 1;
     printf("PAINT redone\n");
     fflush(stdout);
 }
@@ -147,12 +190,12 @@ static void step_drop(void *p) { pd_step_free(p); }
 /* What the tools changed since `before` was taken becomes a step (none if nothing did). */
 static void commit(const char *name, unsigned *before)
 {
-    struct pd_step *s = pd_step(doc, before);
-    pd_clean(doc);
+    struct pd_step *s = pd_step(P->doc, before);
+    pd_clean(P->doc);
     if (!s)
         return;
-    dirty = 1;
-    gui_undo_push(undo, name, step_undo, step_redo, s, pd_step_bytes(s), step_drop, NULL, 0);
+    P->dirty = 1;
+    gui_undo_push(P->undo, name, step_undo, step_redo, s, pd_step_bytes(s), step_drop, NULL, 0);
 }
 
 /* ---- the whole picture turned or flipped (Image's menu): undone by the turn the other way, with no pixels kept */
@@ -161,24 +204,24 @@ static void turned(int how)                     /* (the picture is another size:
 {
     static const char *const names[] = { "", "right", "left", "across", "over" };
     deselect();
-    gui_image_view_set(view, doc->flat, doc->w, doc->h, doc->w);
+    gui_image_view_set(P->view, P->doc->flat, P->doc->w, P->doc->h, P->doc->w);
     status_parts();
-    gui_damage(view);
-    dirty = 1;
-    printf("PAINT turned %s %dx%d\n", names[how], doc->w, doc->h);
+    gui_damage(P->view);
+    P->dirty = 1;
+    printf("PAINT turned %s %dx%d\n", names[how], P->doc->w, P->doc->h);
     fflush(stdout);
 }
 
 static void turn_undo(void *p)
 {
     int how = pd_turn_back(*(int *)p);
-    if (pd_turn(doc, how) == 0)
+    if (pd_turn(P->doc, how) == 0)
         turned(how);
 }
 
 static void turn_redo(void *p)
 {
-    if (pd_turn(doc, *(int *)p) == 0)
+    if (pd_turn(P->doc, *(int *)p) == 0)
         turned(*(int *)p);
 }
 
@@ -187,14 +230,14 @@ static void turn(int how)
     static const char *const names[] = { "", GUI_N("Turn Right"), GUI_N("Turn Left"), GUI_N("Flip Across"),
                                          GUI_N("Flip Over") };
     int *h = malloc(sizeof *h);
-    if (!h || pd_turn(doc, how) != 0) {
+    if (!h || pd_turn(P->doc, how) != 0) {
         free(h);
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory to turn this picture."), GUI_MB_OK);
         return;
     }
     *h = how;
     turned(how);
-    gui_undo_push(undo, GUI_T(names[how]), turn_undo, turn_redo, h, sizeof *h, free, NULL, 0);
+    gui_undo_push(P->undo, GUI_T(names[how]), turn_undo, turn_redo, h, sizeof *h, free, NULL, 0);
 }
 
 /* ---- the whole picture another size (Image's Resize and Canvas Size): the picture before is kept whole, and
@@ -204,11 +247,11 @@ static void turn(int how)
 
 static void deselect(void)
 {
-    sel.w = sel.h = 0;
-    gui_image_view_mark(view, 0, 0, 0, 0);
-    pd_clip(doc, 0, 0, 0, 0, NULL);
-    free(sel.mask);
-    sel.mask = NULL;
+    P->sel.w = P->sel.h = 0;
+    gui_image_view_mark(P->view, 0, 0, 0, 0);
+    pd_clip(P->doc, 0, 0, 0, 0, NULL);
+    free(P->sel.mask);
+    P->sel.mask = NULL;
 }
 
 /* A shape selected (the Ellipse Select tool's, the Magic Wand's): its rectangle, and the shape in it (taken over). */
@@ -217,9 +260,9 @@ static void select_shape(int x, int y, int w, int h, unsigned char *mask)
     deselect();
     if (!mask)
         return;
-    sel.x = x, sel.y = y, sel.w = w, sel.h = h, sel.mask = mask;
-    gui_image_view_mask(view, mask, x, y, w, h);
-    pd_clip(doc, x, y, w, h, mask);
+    P->sel.x = x, P->sel.y = y, P->sel.w = w, P->sel.h = h, P->sel.mask = mask;
+    gui_image_view_mask(P->view, mask, x, y, w, h);
+    pd_clip(P->doc, x, y, w, h, mask);
 }
 
 static void select_rect(int ax, int ay, int bx, int by)         /* two corners, either way round; clipped */
@@ -230,16 +273,16 @@ static void select_rect(int ax, int ay, int bx, int by)         /* two corners, 
     if (ay > by)
         t = ay, ay = by, by = t;
     ax = ax < 0 ? 0 : ax, ay = ay < 0 ? 0 : ay;
-    bx = bx >= doc->w ? doc->w - 1 : bx, by = by >= doc->h ? doc->h - 1 : by;
+    bx = bx >= P->doc->w ? P->doc->w - 1 : bx, by = by >= P->doc->h ? P->doc->h - 1 : by;
     if (bx <= ax || by <= ay) {                 /* (a click, or all of it outside: nothing selected) */
         deselect();
         return;
     }
-    free(sel.mask);
-    sel.mask = NULL;
-    sel.x = ax, sel.y = ay, sel.w = bx - ax + 1, sel.h = by - ay + 1;
-    gui_image_view_mark(view, sel.x, sel.y, sel.w, sel.h);
-    pd_clip(doc, sel.x, sel.y, sel.w, sel.h, NULL);
+    free(P->sel.mask);
+    P->sel.mask = NULL;
+    P->sel.x = ax, P->sel.y = ay, P->sel.w = bx - ax + 1, P->sel.h = by - ay + 1;
+    gui_image_view_mark(P->view, P->sel.x, P->sel.y, P->sel.w, P->sel.h);
+    pd_clip(P->doc, P->sel.x, P->sel.y, P->sel.w, P->sel.h, NULL);
 }
 
 static void select_oval(int ax, int ay, int bx, int by)       /* two corners: the ellipse in that box */
@@ -267,46 +310,49 @@ static void layers_fill(void)
     int i;
     filling = 1;
     gui_list_clear(layers);
-    for (i = doc->n - 1; i >= 0; i--) {
+    for (i = P ? P->doc->n - 1 : -1; i >= 0; i--) { /* (no picture open: none) */
         char t[48];
         const char *cells[1];
-        snprintf(t, sizeof t, doc->layer[i].visible ? "%s" : GUI_T("%s (hidden)"), doc->layer[i].name);
-        if (doc->layer[i].mode)                 /* (a blend mode other than normal: said, as the hidden are) */
-            snprintf(t + strlen(t), sizeof t - strlen(t), " (%s)", GUI_T(mode_names[doc->layer[i].mode]));
+        snprintf(t, sizeof t, P->doc->layer[i].visible ? "%s" : GUI_T("%s (hidden)"), P->doc->layer[i].name);
+        if (P->doc->layer[i].mode)              /* (a blend mode other than normal: said, as the hidden are) */
+            snprintf(t + strlen(t), sizeof t - strlen(t), " (%s)", GUI_T(mode_names[P->doc->layer[i].mode]));
         cells[0] = t;
         gui_list_add(layers, cells, NULL, NULL);
     }
-    gui_list_set(layers, doc->n - 1 - doc->cur);
+    if (P)
+        gui_list_set(layers, P->doc->n - 1 - P->doc->cur);
     filling = 0;
-    gui_menu_check(layers_menu, C_LSHOWN, doc->layer[doc->cur].visible);
+    gui_menu_check(layers_menu, C_LSHOWN, P && P->doc->layer[P->doc->cur].visible);
 }
 
 static void layers_on(struct gui_widget *w, int what)
 {
     int r = gui_list_get(w);
+    if (!P)
+        return;
     if (what == GUI_ON_ACTIVATE && !filling && !drag.on) {     /* (Enter, a double click: the layer's properties) */
         gui_post_command(win, C_LPROPS);
         return;
     }
-    if (what != GUI_ON_SELECT || filling || drag.on || r < 0 || r >= doc->n)
+    if (what != GUI_ON_SELECT || filling || drag.on || r < 0 || r >= P->doc->n)
         return;
-    doc->cur = doc->n - 1 - r;
-    gui_menu_check(layers_menu, C_LSHOWN, doc->layer[doc->cur].visible);
-    printf("PAINT layer %d\n", doc->cur + 1);
+    P->doc->cur = P->doc->n - 1 - r;
+    gui_menu_check(layers_menu, C_LSHOWN, P->doc->layer[P->doc->cur].visible);
+    printf("PAINT layer %d\n", P->doc->cur + 1);
     fflush(stdout);
 }
 
 static void kept_swap(void *p)
 {
-    if (pd_swap(doc, p) != 0)
+    if (pd_swap(P->doc, p) != 0)
         return;
     deselect();
-    gui_image_view_set(view, doc->flat, doc->w, doc->h, doc->w);
+    gui_image_view_set(P->view, P->doc->flat, P->doc->w, P->doc->h, P->doc->w);
     layers_fill();
     status_parts();
-    gui_damage(view);
-    dirty = 1;
-    printf("PAINT size %dx%d layers %d\n", doc->w, doc->h, doc->n);
+    gui_damage(P->view);
+    P->dirty = 1;
+    printf("PAINT size %dx%d layers %d\n", P->doc->w, P->doc->h, P->doc->n);
     fflush(stdout);
 }
 
@@ -319,17 +365,18 @@ static void kept_drop(void *p) { pd_kept_free(p); }
    A paste is a new layer, its corner at the selection's (the picture's, with none). */
 static void edit_command(int id)
 {
-    int x = sel.w ? sel.x : 0, y = sel.w ? sel.y : 0, w = sel.w ? sel.w : doc->w, h = sel.w ? sel.h : doc->h;
+    int x, y, w, h;
     struct pd_kept *k;
     unsigned *before;
+    target(&x, &y, &w, &h);
     switch (id) {
     case C_ALL:
-        select_rect(0, 0, doc->w - 1, doc->h - 1);
-        printf("PAINT select %d,%d %dx%d\n", sel.x, sel.y, sel.w, sel.h);
+        select_rect(0, 0, P->doc->w - 1, P->doc->h - 1);
+        printf("PAINT select %d,%d %dx%d\n", P->sel.x, P->sel.y, P->sel.w, P->sel.h);
         break;
     case C_COPY:
     case C_CUT: {
-        unsigned *px = pd_copy(doc, x, y, &w, &h);
+        unsigned *px = pd_copy(P->doc, x, y, &w, &h);
         if (!px)
             return;
         free(clip.px);
@@ -339,11 +386,11 @@ static void edit_command(int id)
         else
             clip.px = px, clip.w = w, clip.h = h;       /* (Paint's own) */
         printf("PAINT %s %dx%d%s\n", id == C_CUT ? "cut" : "copy", w, h, clip.px ? " kept here" : "");
-        if (id == C_COPY || !(before = pd_before(doc)))
+        if (id == C_COPY || !(before = pd_before(P->doc)))
             break;
-        pd_clean(doc);                          /* cut: clear there (the paper's colour on the bottom layer) */
-        pd_rect(doc, x, y, x + w - 1, y + h - 1, 0, 0, doc->cur ? PD_CLEAR : gui_colour_get(second));
-        show(doc->x0, doc->y0, doc->x1, doc->y1);
+        pd_clean(P->doc);                       /* cut: clear there (the paper's colour on the bottom layer) */
+        pd_rect(P->doc, x, y, x + w - 1, y + h - 1, 0, 0, P->doc->cur ? PD_CLEAR : gui_colour_get(second));
+        show(P->doc->x0, P->doc->y0, P->doc->x1, P->doc->y1);
         commit(GUI_T("Cut"), before);
         break;
     }
@@ -356,11 +403,11 @@ static void edit_command(int id)
             printf("PAINT paste none\n");
             break;
         }
-        if (!(k = pd_keep(doc))) {
+        if (!(k = pd_keep(P->doc))) {
             free(got);
             return;
         }
-        if (pd_paste(doc, px, w, h, x, y) != 0) {
+        if (pd_paste(P->doc, px, w, h, x, y) != 0) {
             pd_kept_free(k);
             free(got);
             gui_message(win, GUI_T("Paint"), GUI_T("There is no room for another layer."), GUI_MB_OK);
@@ -368,28 +415,28 @@ static void edit_command(int id)
         }
         free(got);
         layers_fill();
-        gui_damage(view);
-        dirty = 1;
+        gui_damage(P->view);
+        P->dirty = 1;
         printf("PAINT paste %dx%d at %d,%d\n", w, h, x, y);
-        gui_undo_push(undo, GUI_T("Paste"), kept_swap, kept_swap, k, pd_kept_bytes(k), kept_drop, NULL, 0);
+        gui_undo_push(P->undo, GUI_T("Paste"), kept_swap, kept_swap, k, pd_kept_bytes(k), kept_drop, NULL, 0);
         break;
     }
     case C_CROP:
-        if (!sel.w || !(k = pd_keep(doc)))
+        if (!P->sel.w || !(k = pd_keep(P->doc)))
             return;
-        if (sel.mask)                           /* (a shape: what is outside it clear) */
-            pd_mask_clear(doc, x, y, w, h, sel.mask);
-        if (pd_crop(doc, x, y, w, h) != 0) {
+        if (P->sel.mask)                        /* (a shape: what is outside it clear) */
+            pd_mask_clear(P->doc, x, y, w, h, P->sel.mask);
+        if (pd_crop(P->doc, x, y, w, h) != 0) {
             pd_kept_free(k);
             return;
         }
         deselect();
-        gui_image_view_set(view, doc->flat, doc->w, doc->h, doc->w);
+        gui_image_view_set(P->view, P->doc->flat, P->doc->w, P->doc->h, P->doc->w);
         status_parts();
-        gui_damage(view);
-        dirty = 1;
-        printf("PAINT crop %dx%d\n", doc->w, doc->h);
-        gui_undo_push(undo, GUI_T("Crop"), kept_swap, kept_swap, k, pd_kept_bytes(k), kept_drop, NULL, 0);
+        gui_damage(P->view);
+        P->dirty = 1;
+        printf("PAINT crop %dx%d\n", P->doc->w, P->doc->h);
+        gui_undo_push(P->undo, GUI_T("Crop"), kept_swap, kept_swap, k, pd_kept_bytes(k), kept_drop, NULL, 0);
         break;
     }
     fflush(stdout);
@@ -473,10 +520,11 @@ static void adjust(int kind)
                                           { GUI_N("&White (1 to 255):"), 1, 255, 255 },
                                           { GUI_N("&Gamma (hundredths):"), 10, 999, 100 } };
     static struct ask_value poster[1] = { { GUI_N("&Levels of each colour:"), 2, 64, 4 } };
-    int x = sel.w ? sel.x : 0, y = sel.w ? sel.y : 0, w = sel.w ? sel.w : doc->w, h = sel.w ? sel.h : doc->h;
+    int x, y, w, h;
     int v[3] = { 0, 0, 0 }, i;
     unsigned *before;
     struct ask_value *q = kind == PD_HUESAT ? hue : kind == PD_LEVELS ? levels : kind == PD_POSTERIZE ? poster : NULL;
+    target(&x, &y, &w, &h);
     if (kind == PD_BRIGHT) {
         bc.va = bc.vb = 0;
         if (!bright_ask())
@@ -490,13 +538,13 @@ static void adjust(int kind)
         for (i = 0; i < n; i++)
             v[i] = q[i].value;
     }
-    if (!(before = pd_before(doc))) {
+    if (!(before = pd_before(P->doc))) {
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for that."), GUI_MB_OK);
         return;
     }
-    pd_clean(doc);
-    pd_adjust_ex(doc, kind, v, x, y, w, h);
-    show(doc->x0, doc->y0, doc->x1, doc->y1);
+    pd_clean(P->doc);
+    pd_adjust_ex(P->doc, kind, v, x, y, w, h);
+    show(P->doc->x0, P->doc->y0, P->doc->x1, P->doc->y1);
     if (kind <= PD_BRIGHT)
         printf("PAINT adjust %s %d %d\n", words[kind], v[0], v[1]);
     else
@@ -629,11 +677,12 @@ static void curves(void)
 {
     struct gui_window *d = gui_window(GUI_T("Curves"), 290, 0, GUI_W_DIALOG);
     struct gui_widget *box = gui_vbox(d->root, 6, 8), *row, *c;
-    int x = sel.w ? sel.x : 0, y = sel.w ? sel.y : 0, w = sel.w ? sel.w : doc->w, h = sel.w ? sel.h : doc->h, i;
+    int x, y, w, h, i;
     unsigned char map[256];
     unsigned *before;
     char t[200];
     d->owner = win;
+    target(&x, &y, &w, &h);
     cv.n = 2, cv.cur = 0, cv.drag = 0;          /* (each time from no change: a straight line) */
     cv.x[0] = cv.y[0] = 0, cv.x[1] = cv.y[1] = 255;
     c = gui_canvas(box, 258, 258, curve_draw, curve_event);
@@ -650,13 +699,13 @@ static void curves(void)
     if (gui_modal(d) != 1)                      /* (which closes it) */
         return;
     pd_curve(cv.x, cv.y, cv.n, map);
-    if (!(before = pd_before(doc))) {
+    if (!(before = pd_before(P->doc))) {
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for that."), GUI_MB_OK);
         return;
     }
-    pd_clean(doc);
-    pd_adjust_map(doc, map, x, y, w, h);
-    show(doc->x0, doc->y0, doc->x1, doc->y1);
+    pd_clean(P->doc);
+    pd_adjust_map(P->doc, map, x, y, w, h);
+    show(P->doc->x0, P->doc->y0, P->doc->x1, P->doc->y1);
     snprintf(t, sizeof t, "PAINT adjust curves %d", cv.n);
     for (i = 0; i < cv.n; i++)
         snprintf(t + strlen(t), sizeof t - strlen(t), " %d,%d", cv.x[i], cv.y[i]);
@@ -666,7 +715,7 @@ static void curves(void)
 }
 
 /* An effect (Effects' menu; paintdoc.c): the current layer's pixels made from their neighbours, in the selection
-   or all of it; a step to undo, as an adjustment is. Blur and Pixelate ask how much in a line; the further ones
+   or all of it; a step to P->undo, as an adjustment is. Blur and Pixelate ask how much in a line; the further ones
    (phase F) ask for their values in a dialog of spins, which keeps them for the next time. */
 static void effect(int kind)
 {
@@ -692,9 +741,10 @@ static void effect(int kind)
         [PD_TILES] = { { GUI_N("&Tile size (4 to 200):"), 4, 200, 40 }, { GUI_N("&Curvature:"), -100, 100, 50 } },
         [PD_RELIEF] = { { GUI_N("&Angle (degrees):"), 0, 359, 45 } },
     };
-    int x = sel.w ? sel.x : 0, y = sel.w ? sel.y : 0, w = sel.w ? sel.w : doc->w, h = sel.w ? sel.h : doc->h;
+    int x, y, w, h;
     int v[2] = { 0, 0 };
     unsigned *before;
+    target(&x, &y, &w, &h);
     if (kind == PD_BLUR || kind == PD_PIXELATE) {
         char t[16];
         snprintf(t, sizeof t, "%d", kind == PD_BLUR ? 2 : 8);
@@ -710,12 +760,12 @@ static void effect(int kind)
             return;
         v[0] = asks[kind][0].value, v[1] = n > 1 ? asks[kind][1].value : 0;
     }
-    if (!(before = pd_before(doc)) || (pd_clean(doc), pd_effect_ex(doc, kind, v, x, y, w, h)) != 0) {
+    if (!(before = pd_before(P->doc)) || (pd_clean(P->doc), pd_effect_ex(P->doc, kind, v, x, y, w, h)) != 0) {
         free(before);
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for that."), GUI_MB_OK);
         return;
     }
-    show(doc->x0, doc->y0, doc->x1, doc->y1);
+    show(P->doc->x0, P->doc->y0, P->doc->x1, P->doc->y1);
     if (kind < PD_GAUSSIAN)
         printf("PAINT effect %s %d\n", words[kind], v[0]);
     else
@@ -744,7 +794,7 @@ static int props_ask(void)                      /* 1: OK */
 {
     struct gui_window *d = gui_window(GUI_T("Layer Properties"), 260, 0, GUI_W_DIALOG);
     struct gui_widget *box = gui_vbox(d->root, 6, 8), *form = gui_form(box), *row;
-    const struct pd_layer *l = &doc->layer[doc->cur];
+    const struct pd_layer *l = &P->doc->layer[P->doc->cur];
     int i;
     d->owner = win;
     op.name = gui_field(gui_row(form, GUI_T("&Name:"), NULL), 20);
@@ -773,23 +823,23 @@ static void layer_command(int id)
     int r = 0;
     if (id == C_LPROPS && !props_ask())
         return;
-    if (!(k = pd_keep(doc))) {
+    if (!(k = pd_keep(P->doc))) {
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for that."), GUI_MB_OK);
         return;
     }
     switch (id) {
-    case C_LADD: r = pd_layer_add(doc); break;
-    case C_LCOPY: r = pd_layer_copy(doc); break;
-    case C_LDELETE: r = pd_layer_delete(doc); break;
-    case C_LUP: r = pd_layer_move(doc, 1); break;
-    case C_LDOWN: r = pd_layer_move(doc, 0); break;
-    case C_LMERGE: r = pd_layer_merge(doc); break;
-    case C_LSHOWN: pd_layer_set(doc, doc->cur, !doc->layer[doc->cur].visible, -1); break;
+    case C_LADD: r = pd_layer_add(P->doc); break;
+    case C_LCOPY: r = pd_layer_copy(P->doc); break;
+    case C_LDELETE: r = pd_layer_delete(P->doc); break;
+    case C_LUP: r = pd_layer_move(P->doc, 1); break;
+    case C_LDOWN: r = pd_layer_move(P->doc, 0); break;
+    case C_LMERGE: r = pd_layer_merge(P->doc); break;
+    case C_LSHOWN: pd_layer_set(P->doc, P->doc->cur, !P->doc->layer[P->doc->cur].visible, -1); break;
     case C_LPROPS:
         if (op.vname[0])
-            snprintf(doc->layer[doc->cur].name, sizeof doc->layer[0].name, "%s", op.vname);
-        pd_layer_mode(doc, doc->cur, op.vmode);
-        pd_layer_set(doc, doc->cur, op.vshown, (op.v * 255 + 50) / 100);
+            snprintf(P->doc->layer[P->doc->cur].name, sizeof P->doc->layer[0].name, "%s", op.vname);
+        pd_layer_mode(P->doc, P->doc->cur, op.vmode);
+        pd_layer_set(P->doc, P->doc->cur, op.vshown, (op.v * 255 + 50) / 100);
         break;
     }
     if (r != 0) {                               /* (the only layer deleted, the top one moved up: nothing done) */
@@ -797,15 +847,17 @@ static void layer_command(int id)
         return;
     }
     layers_fill();
-    gui_damage(view);
-    dirty = 1;
-    printf("PAINT layer %s %d of %d", words[id - C_LADD], doc->cur + 1, doc->n);
-    if (id == C_LPROPS)
-        printf(" %s %s %d%%%s", doc->layer[doc->cur].name, pd_mode_name(doc->layer[doc->cur].mode),
-               (doc->layer[doc->cur].opacity * 100 + 127) / 255, doc->layer[doc->cur].visible ? "" : " hidden");
+    gui_damage(P->view);
+    P->dirty = 1;
+    printf("PAINT layer %s %d of %d", words[id - C_LADD], P->doc->cur + 1, P->doc->n);
+    if (id == C_LPROPS) {
+        const struct pd_layer *l = &P->doc->layer[P->doc->cur];
+        printf(" %s %s %d%%%s", l->name, pd_mode_name(l->mode), (l->opacity * 100 + 127) / 255,
+               l->visible ? "" : " hidden");
+    }
     printf("\n");
     fflush(stdout);
-    gui_undo_push(undo, GUI_T(names[id - C_LADD]), kept_swap, kept_swap, k, pd_kept_bytes(k), kept_drop, NULL, 0);
+    gui_undo_push(P->undo, GUI_T(names[id - C_LADD]), kept_swap, kept_swap, k, pd_kept_bytes(k), kept_drop, NULL, 0);
 }
 
 static struct {
@@ -834,8 +886,8 @@ static void resize(int canvas)
     struct pd_kept *k;
     int r, i;
     d->owner = win;
-    sz.w = gui_spin(gui_row(form, GUI_T("&Width:"), NULL), 1, PD_MAX, doc->w);
-    sz.h = gui_spin(gui_row(form, GUI_T("&Height:"), NULL), 1, PD_MAX, doc->h);
+    sz.w = gui_spin(gui_row(form, GUI_T("&Width:"), NULL), 1, PD_MAX, P->doc->w);
+    sz.h = gui_spin(gui_row(form, GUI_T("&Height:"), NULL), 1, PD_MAX, P->doc->h);
     sz.smooth = sz.where = NULL;
     if (canvas) {
         sz.where = gui_choice(gui_row(form, GUI_T("&Picture at:"), NULL), 12);
@@ -850,24 +902,24 @@ static void resize(int canvas)
     gui_button(row, GUI_T("OK"), size_button, 1)->flags |= GUI_DEFAULT;
     gui_button(row, GUI_T("Cancel"), size_button, 0)->flags |= GUI_CANCEL;
     r = gui_modal(d);                           /* (which closes it) */
-    if (r != 1 || (sz.vw == doc->w && sz.vh == doc->h))
+    if (r != 1 || (sz.vw == P->doc->w && sz.vh == P->doc->h))
         return;
-    if (!(k = pd_keep(doc))
-        || (canvas ? pd_canvas(doc, sz.vw, sz.vh, sz.vwhere % 3, sz.vwhere / 3, gui_colour_get(second))
-                   : pd_resize(doc, sz.vw, sz.vh, sz.vsmooth)) != 0) {
+    if (!(k = pd_keep(P->doc))
+        || (canvas ? pd_canvas(P->doc, sz.vw, sz.vh, sz.vwhere % 3, sz.vwhere / 3, gui_colour_get(second))
+                   : pd_resize(P->doc, sz.vw, sz.vh, sz.vsmooth)) != 0) {
         pd_kept_free(k);
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for a picture that large."), GUI_MB_OK);
         return;
     }
     deselect();
-    gui_image_view_set(view, doc->flat, doc->w, doc->h, doc->w);
+    gui_image_view_set(P->view, P->doc->flat, P->doc->w, P->doc->h, P->doc->w);
     status_parts();
-    gui_damage(view);
-    dirty = 1;
-    printf("PAINT %s %dx%d\n", canvas ? "canvas" : "resized", doc->w, doc->h);
+    gui_damage(P->view);
+    P->dirty = 1;
+    printf("PAINT %s %dx%d\n", canvas ? "canvas" : "resized", P->doc->w, P->doc->h);
     fflush(stdout);
-    gui_undo_push(undo, canvas ? GUI_T("Canvas Size") : GUI_T("Resize"), kept_swap, kept_swap, k, pd_kept_bytes(k), kept_drop,
-                  NULL, 0);
+    gui_undo_push(P->undo, canvas ? GUI_T("Canvas Size") : GUI_T("Resize"), kept_swap, kept_swap, k, pd_kept_bytes(k),
+                  kept_drop, NULL, 0);
 }
 
 /* ---- DOS-era pictures (Image's Flatten and Reduce Colours, phase F): the layers merged into one; the picture
@@ -878,20 +930,20 @@ static void resize(int canvas)
 static void whole_step(const char *name, struct pd_kept *k)     /* the picture changed all over: shown, a step */
 {
     deselect();
-    gui_image_view_set(view, doc->flat, doc->w, doc->h, doc->w);
+    gui_image_view_set(P->view, P->doc->flat, P->doc->w, P->doc->h, P->doc->w);
     layers_fill();
     status_parts();
-    gui_damage(view);
-    dirty = 1;
-    gui_undo_push(undo, name, kept_swap, kept_swap, k, pd_kept_bytes(k), kept_drop, NULL, 0);
+    gui_damage(P->view);
+    P->dirty = 1;
+    gui_undo_push(P->undo, name, kept_swap, kept_swap, k, pd_kept_bytes(k), kept_drop, NULL, 0);
 }
 
 static void flatten(void)
 {
     struct pd_kept *k;
-    if (doc->n < 2)
+    if (P->doc->n < 2)
         return;
-    if (!(k = pd_keep(doc)) || pd_flatten_all(doc, PD_NONE) != 0) {
+    if (!(k = pd_keep(P->doc)) || pd_flatten_all(P->doc, PD_NONE) != 0) {
         pd_kept_free(k);
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for that."), GUI_MB_OK);
         return;
@@ -950,7 +1002,7 @@ static void reduce(void)
         size_t len = 0;
         o.filters = pal_filters;
         if (!pal_path[0])
-            snprintf(pal_path, sizeof pal_path, "%s", path[0] ? path : glos_boot_root());
+            snprintf(pal_path, sizeof pal_path, "%s", P->path[0] ? P->path : glos_boot_root());
         if (!gui_file_dialog_ex(win, GUI_T("Palette"), 0, pal_path, sizeof pal_path, &o))
             return;
         data = pic_read_all(pal_path, &len);
@@ -963,17 +1015,17 @@ static void reduce(void)
         }
         n = n < want ? n : want;
     }
-    if (!(k = pd_keep(doc)) || pd_flatten_all(doc, 0xFFFFFF) != 0) {
+    if (!(k = pd_keep(P->doc)) || pd_flatten_all(P->doc, 0xFFFFFF) != 0) {
         pd_kept_free(k);
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for that."), GUI_MB_OK);
         return;
     }
     if (rc.vfrom == 0)
-        n = pd_palette_optimal(doc, want, pal);
+        n = pd_palette_optimal(P->doc, want, pal);
     else if (rc.vfrom == 1)
         n = pd_palette_vga(pal, want);
-    if (pd_reduce(doc, pal, n, rc.vdither) != 0) {
-        pd_swap(doc, k);                        /* (the flattening undone: nothing changed) */
+    if (pd_reduce(P->doc, pal, n, rc.vdither) != 0) {
+        pd_swap(P->doc, k);                     /* (the flattening undone: nothing changed) */
         pd_kept_free(k);
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for that."), GUI_MB_OK);
         return;
@@ -1012,21 +1064,21 @@ static void shape(int x, int y)
 {
     unsigned fill = filled ? drag.other : PD_NONE;
     if (tool == T_LINE)
-        pd_line(doc, drag.x0, drag.y0, x, y, drag.colour, tip());
+        pd_line(P->doc, drag.x0, drag.y0, x, y, drag.colour, tip());
     else if (tool == T_RECT)
-        pd_rect(doc, drag.x0, drag.y0, x, y, drag.colour, tip(), fill);
+        pd_rect(P->doc, drag.x0, drag.y0, x, y, drag.colour, tip(), fill);
     else if (tool == T_RRECT)
-        pd_rrect(doc, drag.x0, drag.y0, x, y, drag.colour, tip(), fill, RRECT_RADIUS);
+        pd_rrect(P->doc, drag.x0, drag.y0, x, y, drag.colour, tip(), fill, RRECT_RADIUS);
     else if (tool == T_GRADIENT)                /* (from the button's colour to the other) */
-        pd_gradient(doc, drag.x0, drag.y0, x, y, drag.colour, drag.other, radial);
+        pd_gradient(P->doc, drag.x0, drag.y0, x, y, drag.colour, drag.other, radial);
     else
-        pd_ellipse(doc, drag.x0, drag.y0, x, y, drag.colour, tip(), fill);
-    show(doc->x0, doc->y0, doc->x1, doc->y1);
+        pd_ellipse(P->doc, drag.x0, drag.y0, x, y, drag.colour, tip(), fill);
+    show(P->doc->x0, P->doc->y0, P->doc->x1, P->doc->y1);
 }
 
 /* ---- the Text tool (phase E): a press on the picture asks for a line of text and its font (GLOS's own faces and
    sizes: the toolkit's font dialog), and the letters are put on the current layer in the button's colour, their
-   top left corner where the press was: one step to undo. The letters are drawn by the 2D library into a picture
+   top left corner where the press was: one step to P->undo. The letters are drawn by the 2D library into a picture
    of their own, and the pixels they took are stamped on the layer (pd_stamp). */
 static struct gui_fontspec text_font = { GUI_FONT_SANS, 1 };
 static struct {
@@ -1076,7 +1128,7 @@ static void text_at(int x, int y, unsigned colour)
     w = gfx_text_width(f, tx.text, -1) + 2, h = f->height;
     if (w < 1 || h < 1 || !(px = calloc((size_t)w * (size_t)h, sizeof *px)))
         return;
-    if (!(mask = malloc((size_t)w * (size_t)h)) || !(before = pd_before(doc))) {
+    if (!(mask = malloc((size_t)w * (size_t)h)) || !(before = pd_before(P->doc))) {
         free(px);
         free(mask);
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory to draw on this picture."), GUI_MB_OK);
@@ -1086,9 +1138,9 @@ static void text_at(int x, int y, unsigned colour)
     gfx_text(&s, 1, 0, f, tx.text, -1, 0xFFFFFF);
     for (i = 0; i < w * h; i++)
         mask[i] = (px[i] & 0xFFFFFF) != 0;
-    pd_clean(doc);
-    pd_stamp(doc, mask, w, h, x, y, colour);
-    show(doc->x0, doc->y0, doc->x1, doc->y1);
+    pd_clean(P->doc);
+    pd_stamp(P->doc, mask, w, h, x, y, colour);
+    show(P->doc->x0, P->doc->y0, P->doc->x1, P->doc->y1);
     printf("PAINT text %d,%d %dx%d %06X %s\n", x, y, w, h, colour, tx.text);
     fflush(stdout);
     commit(GUI_T("Text"), before);
@@ -1106,24 +1158,24 @@ static void press(struct gui_ev *e, int x, int y)
     }
     if (tool == T_WAND) {                       /* the pixels like the one clicked: the selection */
         int sx = 0, sy = 0, sw = 0, sh = 0;
-        unsigned char *m = pd_wand(doc, x, y, gui_value(tol_spin) * 255 / 100, global, &sx, &sy, &sw, &sh);
+        unsigned char *m = pd_wand(P->doc, x, y, gui_value(tol_spin) * 255 / 100, global, &sx, &sy, &sw, &sh);
         deselect();
         if (m)
             select_shape(sx, sy, sw, sh, m);
-        printf("PAINT select wand %d,%d %dx%d\n", sel.x, sel.y, sel.w, sel.h);
+        printf("PAINT select wand %d,%d %dx%d\n", P->sel.x, P->sel.y, P->sel.w, P->sel.h);
         fflush(stdout);
         return;
     }
     if (tool == T_SELECT || tool == T_OVALSEL) {        /* a shape dragged out; a click takes the selection away */
         deselect();
-        drag.on = 1;
+        drag.on = 1, drag.pic = P;
         drag.button = e->button;
         drag.x0 = drag.lx = x, drag.y0 = drag.ly = y;
         return;
     }
     if (tool == T_PICK) {
-        if (x >= 0 && y >= 0 && x < doc->w && y < doc->h) {
-            unsigned c = pd_get(doc, x, y);
+        if (x >= 0 && y >= 0 && x < P->doc->w && y < P->doc->h) {
+            unsigned c = pd_get(P->doc, x, y);
             gui_colour_set(e->button == 1 ? first : second, c);
             printf("PAINT pick %06X\n", c);
             fflush(stdout);
@@ -1131,27 +1183,27 @@ static void press(struct gui_ev *e, int x, int y)
         return;
     }
     if (tool == T_ERASER)                       /* (the paper's colour on the bottom layer; over another, clear) */
-        colour = doc->cur ? PD_CLEAR : b;
-    if (!(drag.before = pd_before(doc))) {
+        colour = P->doc->cur ? PD_CLEAR : b;
+    if (!(drag.before = pd_before(P->doc))) {
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory to draw on this picture."), GUI_MB_OK);
         return;
     }
-    pd_clean(doc);
+    pd_clean(P->doc);
     if (tool == T_FILL) {
-        long n = pd_fill_ex(doc, x, y, colour, gui_value(tol_spin) * 255 / 100, global);
-        show(doc->x0, doc->y0, doc->x1, doc->y1);
+        long n = pd_fill_ex(P->doc, x, y, colour, gui_value(tol_spin) * 255 / 100, global);
+        show(P->doc->x0, P->doc->y0, P->doc->x1, P->doc->y1);
         printf("PAINT fill %ld %06X\n", n, colour);
         fflush(stdout);
         commit(GUI_T(tools[T_FILL].step), drag.before);
         drag.before = NULL;
         return;
     }
-    drag.on = 1;
+    drag.on = 1, drag.pic = P;
     drag.button = e->button, drag.colour = colour, drag.other = other;
     drag.x0 = drag.lx = x, drag.y0 = drag.ly = y;
     if (tool <= T_ERASER) {
-        pd_dot(doc, x, y, colour, tip());
-        show(doc->x0, doc->y0, doc->x1, doc->y1);
+        pd_dot(P->doc, x, y, colour, tip());
+        show(P->doc->x0, P->doc->y0, P->doc->x1, P->doc->y1);
     } else {
         shape(x, y);
     }
@@ -1170,10 +1222,10 @@ static void move(int x, int y)
     if (tool <= T_ERASER) {                     /* a stroke: one more piece of it */
         int s = tip(), ax = x < drag.lx ? x : drag.lx, ay = y < drag.ly ? y : drag.ly;
         int bx = x < drag.lx ? drag.lx : x, by = y < drag.ly ? drag.ly : y;
-        pd_line(doc, drag.lx, drag.ly, x, y, drag.colour, s);
+        pd_line(P->doc, drag.lx, drag.ly, x, y, drag.colour, s);
         show(ax - s, ay - s, bx + s + 1, by + s + 1);
     } else {                                    /* a shape: the last one taken away, this one drawn */
-        pd_restore(doc, drag.before);
+        pd_restore(P->doc, drag.before);
         shape(x, y);
     }
     drag.lx = x, drag.ly = y;
@@ -1187,7 +1239,8 @@ static void release(int x, int y)
         else
             select_oval(drag.x0, drag.y0, x, y);
         drag.on = 0;
-        printf("PAINT select %s%d,%d %dx%d\n", tool == T_OVALSEL ? "ellipse " : "", sel.x, sel.y, sel.w, sel.h);
+        printf("PAINT select %s%d,%d %dx%d\n", tool == T_OVALSEL ? "ellipse " : "", P->sel.x, P->sel.y, P->sel.w,
+               P->sel.h);
         fflush(stdout);
         return;
     }
@@ -1202,30 +1255,45 @@ static void release(int x, int y)
 
 static int key(struct gui_window *w, struct gui_ev *e);
 
+/* A stroke or a selection under way, ended where it is: its picture stops being the active one (Ctrl+F6 with the
+   button held, a picture closed or handed over). */
+static void drag_stop(void)
+{
+    if (!drag.on || drag.pic != P || !P)
+        return;
+    if (tool == T_SELECT || tool == T_OVALSEL)
+        drag.on = 0;
+    else
+        release(drag.lx, drag.ly);
+}
+
+/* A picture's view's events: the tools' on the active picture; where the pointer is, over any. */
 static int tool_event(struct gui_widget *w, struct gui_ev *e, int x, int y)
 {
-    (void)w;
+    struct pic *p = w->win ? w->win->user : NULL;
+    if (!p)
+        return 0;
     switch (e->type) {
     case GUI_EV_KEY:
         return key(win, e);
     case GUI_EV_PRESS:
-        if (drag.on || (e->button != 1 && e->button != 2))
+        if (drag.on || p != P || (e->button != 1 && e->button != 2))
             return drag.on;                     /* (the middle button moves the picture: the view's own) */
         press(e, x, y);
         return 1;
     case GUI_EV_MOVE: {
         char t[40];
-        if (x >= 0 && y >= 0 && x < doc->w && y < doc->h) {
+        if (x >= 0 && y >= 0 && x < p->doc->w && y < p->doc->h) {
             snprintf(t, sizeof t, "%d, %d", x, y);
             gui_set_text(status, t);
         }
-        if (!drag.on)
+        if (!drag.on || drag.pic != p)
             return 0;
         move(x, y);
         return 1;
     }
     case GUI_EV_RELEASE:
-        if (!drag.on || e->button != drag.button)
+        if (!drag.on || drag.pic != p || e->button != drag.button)
             return drag.on;
         release(x, y);
         return 1;
@@ -1233,50 +1301,140 @@ static int tool_event(struct gui_widget *w, struct gui_ev *e, int x, int y)
     return 0;
 }
 
-/* ---- the picture as a whole: a new one, one opened, saved */
+/* ---- the pictures: each an MDI child; a new one, one opened, saved, closed */
 
-static void adopt(struct pd_doc *d, const char *p)
+static void zoomed(struct gui_widget *w, int what);
+static void pic_closing(struct gui_window *w);
+
+/* Another picture is the active one (the area's GUI_ON_SELECT; NULL: the last has gone): the toolbar, the status
+   bar, the layers' list, Undo and Redo and the History panel are its from now on. */
+static void point_at(struct pic *n)
 {
-    pd_free(doc);
-    doc = d;
-    snprintf(path, sizeof path, "%s", p ? p : "");
-    dirty = 0;
-    gui_undo_clear(undo);
-    deselect();
-    gui_image_view_set(view, doc->flat, doc->w, doc->h, doc->w);
+    char name[128];
+    struct pic *was = P;
+    drag_stop();
+    P = n;
+    gui_undo_list_set(history_list, n ? n->undo : no_undo);
+    if (was)
+        gui_undo_commands(was->undo, NULL, 0, 0);
+    gui_undo_commands(n ? n->undo : no_undo, win, C_UNDO, C_REDO);
+    gui_command_enable(win, C_SAVE, n != NULL);
+    gui_command_enable(win, C_IN, n != NULL);
+    gui_command_enable(win, C_OUT, n != NULL);
     layers_fill();
-    gui_cview_zoom(view, 100);
-    gui_cview_scroll(view, 0, 0);
-    retitle();
     status_parts();
-    gui_damage(view);
+    printf("PAINT picture %s %d\n", n ? pic_name(n, name, sizeof name) : "none", gui_mdi_count(area));
+    fflush(stdout);
+}
+
+static void area_on(struct gui_widget *w, int what)
+{
+    struct gui_window *c = gui_mdi_active(w);
+    struct pic *n = c ? c->user : NULL;
+    if (what == GUI_ON_SELECT && n != P)
+        point_at(n);
+}
+
+/* A picture made a child of the area, d its document (taken over), shown as the active one: maximised if it is the
+   only one (Paint's window as it was before M3), else as the others are (the toolkit's). NULL: no memory. */
+static struct pic *pic_new(struct pd_doc *d, const char *path)
+{
+    struct pic *p = calloc(1, sizeof *p);
+    char name[128];
+    int cw, ch;
+    if (!p || !(p->undo = gui_undo_new(8u << 20))) {
+        free(p);
+        pd_free(d);
+        gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for another picture."), GUI_MB_OK);
+        return NULL;
+    }
+    p->doc = d;
+    snprintf(p->path, sizeof p->path, "%s", path ? path : "");
+    cw = d->w < 160 ? 160 : d->w > 360 ? 360 : d->w;   /* (its size when not maximised: the picture's, within bounds) */
+    ch = d->h < 120 ? 120 : d->h > 260 ? 260 : d->h;
+    p->win = gui_mdi_child(area, pic_name(p, name, sizeof name), cw, ch);
+    p->win->user = p;
+    p->win->on_close = pic_closing;
+    gui_window_icon(p->win, "file-image");
+    p->view = gui_image_view(p->win->root);
+    gui_grow(p->view, 1);
+    gui_cview_on_event(p->view, tool_event);
+    gui_cview_style(p->view, GUI_CV_CENTRE | GUI_CV_RING | GUI_CV_TOOLS, 0);    /* (the left button is the tools') */
+    gui_cview_cursor(p->view, GLOS_CURSOR_CROSS);
+    gui_on(p->view, zoomed, 0);
+    p->win->focus = p->view;
+    gui_image_view_set(p->view, d->flat, d->w, d->h, d->w);
+    gui_cview_zoom(p->view, 100);
+    if (!gui_mdi_active(area))
+        gui_mdi_state(p->win, GLOS_WS_MAX);
+    gui_show(p->win, 1);                        /* (made the active one: point_at) */
+    return p;
+}
+
+static void pic_free(struct pic *p)
+{
+    if (drag.pic == p)
+        drag.on = 0, drag.pic = NULL;
+    free(p->sel.mask);
+    pd_free(p->doc);
+    gui_undo_free(p->undo);
+    free(p);
+}
+
+static int pristine(const struct pic *p)       /* untitled and unchanged: the one Paint starts with, or a New one */
+{
+    return p && !p->path[0] && !p->dirty;
+}
+
+/* A document opened or made: the active picture's if that is pristine (replaced: Paint started with a file, Open just
+   after New), else a new picture's. 0: no memory for another. */
+static int adopt(struct pd_doc *d, const char *p)
+{
+    drag_stop();                                /* (a stroke under way, a file handed over: the stroke first, so
+                                                   the picture it was on is changed, and kept) */
+    if (!pristine(P))
+        return pic_new(d, p) != NULL;
+    pd_free(P->doc);
+    P->doc = d;
+    snprintf(P->path, sizeof P->path, "%s", p ? p : "");
+    P->dirty = 0;
+    gui_undo_clear(P->undo);
+    deselect();
+    gui_image_view_set(P->view, P->doc->flat, P->doc->w, P->doc->h, P->doc->w);
+    layers_fill();
+    gui_cview_zoom(P->view, 100);
+    gui_cview_scroll(P->view, 0, 0);
+    retitle(P);
+    status_parts();
+    gui_damage(P->view);
+    return 1;
 }
 
 static int save_to(const char *p)
 {
     if (ora_is(p)) {                            /* Paint's own layered pictures: OpenRaster, the layers as they are */
-        int r = ora_save(p, doc);
+        int r = ora_save(p, P->doc);
         if (r != 0) {
             gui_message(win, GUI_T("Paint"), r == -3 ? GUI_T("There isn't the memory to save this picture.")
                                                      : GUI_T("The picture couldn't be written there."), GUI_MB_OK);
             return 0;
         }
-        snprintf(path, sizeof path, "%s", p);
-        dirty = 0;
-        retitle();
-        printf("PAINT saved %s %dx%d layers %d\n", p, doc->w, doc->h, doc->n);
+        snprintf(P->path, sizeof P->path, "%s", p);
+        P->dirty = 0;
+        retitle(P);
+        printf("PAINT saved %s %dx%d layers %d\n", p, P->doc->w, P->doc->h, P->doc->n);
         fflush(stdout);
         return 1;
     }
     unsigned *out;
-    unsigned char *idx = doc->npal && pic_can_write8(p) ? pd_indices(doc, 0xFFFFFF) : NULL;
+    unsigned char *idx = P->doc->npal && pic_can_write8(p) ? pd_indices(P->doc, 0xFFFFFF) : NULL;
     int r = -3, eight = idx != NULL;
     if (idx) {                                  /* (reduced to a palette and not drawn on since: 8 bits, PCX or BMP) */
-        r = pic_write8(p, idx, doc->w, doc->h, doc->pal, doc->npal);
+        r = pic_write8(p, idx, P->doc->w, P->doc->h, P->doc->pal, P->doc->npal);
         free(idx);
-    } else if ((out = malloc((size_t)doc->w * (size_t)doc->h * sizeof *out)) != NULL) {
-        pd_render(doc, out, 0xFFFFFF);          /* as it shows, what is clear white: not the chequered ground */
-        r = pic_write(p, out, doc->w, doc->h, 0);
+    } else if ((out = malloc((size_t)P->doc->w * (size_t)P->doc->h * sizeof *out)) != NULL) {
+        pd_render(P->doc, out, 0xFFFFFF);       /* as it shows, what is clear white: not the chequered ground */
+        r = pic_write(p, out, P->doc->w, P->doc->h, 0);
         free(out);
     }
     if (r != 0) {
@@ -1285,10 +1443,10 @@ static int save_to(const char *p)
                                                    : GUI_T("The picture couldn't be written there."), GUI_MB_OK);
         return 0;
     }
-    snprintf(path, sizeof path, "%s", p);
-    dirty = 0;
-    retitle();
-    printf("PAINT saved %s %dx%d%s\n", p, doc->w, doc->h, eight ? " 8-bit" : "");
+    snprintf(P->path, sizeof P->path, "%s", p);
+    P->dirty = 0;
+    retitle(P);
+    printf("PAINT saved %s %dx%d%s\n", p, P->doc->w, P->doc->h, eight ? " 8-bit" : "");
     fflush(stdout);
     return 1;
 }
@@ -1305,7 +1463,7 @@ static int save_as(void)
     char p[260];
     memset(&o, 0, sizeof o);
     o.filters = save_filters;
-    snprintf(p, sizeof p, "%s", path[0] ? path : glos_boot_root());
+    snprintf(p, sizeof p, "%s", P->path[0] ? P->path : glos_boot_root());
     if (!gui_file_dialog_ex(win, GUI_T("Save As"), 1, p, sizeof p, &o))
         return 0;
     if (!pic_ext(gui_path_name(p))[0] && strlen(p) + 5 < sizeof p)     /* (no end: the kind chosen's) */
@@ -1315,20 +1473,38 @@ static int save_as(void)
 
 static int save(void)
 {
-    return path[0] && (pic_can_write(path) || ora_is(path)) ? save_to(path) : save_as();
+    return P->path[0] && (pic_can_write(P->path) || ora_is(P->path)) ? save_to(P->path) : save_as();
 }
 
-/* Changes not saved, before the picture goes: saved, let go (1), or the going called off (0). */
-static int let_go(void)
+/* A picture's changes not saved, before it goes: saved, let go (1), or the going called off (0). The picture asked
+   about is made the active one first, so that it is the one shown (and the one saved). */
+static int let_go(struct pic *p)
 {
     char t[300], name[128];
     int r;
-    if (!dirty)
+    if (!p->dirty)
         return 1;
-    snprintf(t, sizeof t, GUI_T("Save the changes to %s?"), path[0] ? gui_dos_text(gui_path_name(path), name, sizeof name)
-                                                                    : GUI_T("Untitled"));
+    if (p != P)
+        gui_mdi_activate(p->win);
+    snprintf(t, sizeof t, GUI_T("Save the changes to %s?"), pic_name(p, name, sizeof name));
     r = gui_message(win, GUI_T("Paint"), t, GUI_MB_YESNOCANCEL);
-    return r == GUI_YES ? save() : r == GUI_NO;
+    return r == GUI_YES ? P == p && save() : r == GUI_NO;
+}
+
+/* A picture's close box, Ctrl+F4, File's Close, the Window menu's, Exit (gui_mdi_close_all): its changes first. */
+static void pic_closing(struct gui_window *w)
+{
+    struct pic *p = w->user;
+    char name[128];
+    if (p && p != P)                            /* (the one going is the active one: the panels leave it as it goes) */
+        gui_mdi_activate(w);
+    if (!p || !let_go(p))
+        return;                                 /* (Cancel: it stays, and Exit stops there) */
+    printf("PAINT closed %s\n", pic_name(p, name, sizeof name));
+    fflush(stdout);
+    w->user = NULL;
+    gui_close(w);                               /* (another picture the active one, or none: point_at) */
+    pic_free(p);
 }
 
 static int open_file(const char *p)
@@ -1349,8 +1525,9 @@ static int open_file(const char *p)
             gui_message(win, GUI_T("Paint"), t, GUI_MB_OK);
             return 0;
         }
-        adopt(n, p);
-        printf("PAINT open %s %dx%d ORA layers %d\n", p, doc->w, doc->h, doc->n);
+        if (!adopt(n, p))
+            return 0;
+        printf("PAINT open %s %dx%d ORA layers %d\n", p, P->doc->w, P->doc->h, P->doc->n);
         fflush(stdout);
         return 1;
     }
@@ -1369,10 +1546,47 @@ static int open_file(const char *p)
     if (!strcmp(kind, "PCX"))                   /* (an 8-bit PCX's palette is the picture's: saved so again) */
         n->npal = pd_palette_read(d, len, n->pal) == 256 ? 256 : 0;
     free(d);
-    adopt(n, p);
-    printf("PAINT open %s %dx%d %s%s\n", p, w, h, kind, doc->npal ? " 8-bit" : "");
+    if (!adopt(n, p))
+        return 0;
+    printf("PAINT open %s %dx%d %s%s\n", p, w, h, kind, P->doc->npal ? " 8-bit" : "");
     fflush(stdout);
     return 1;
+}
+
+/* (M6) A file handed to this Paint while it runs (SHELL's OPEN with PAINT.EXE: Images' Edit in Paint, Files' Open of
+   a kind whose program Paint is; gui_on_open): opened as a picture of its own (the untitled one replaced). */
+static void handed(const char *path, const char *verb)
+{
+    printf("PAINT handed %s %s\n", path, verb);
+    fflush(stdout);
+    open_file(path);
+}
+
+/* Edit's Paste as New Picture: what Paste would paste, a picture of its own (paint.md's "a new picture"). */
+static void paste_new(void)
+{
+    int w = 0, h = 0;
+    unsigned *px = clip.px ? NULL : gui_clip_get_image(&w, &h);       /* (the desktop's picture, or Paint's own) */
+    struct pd_doc *n;
+    if (clip.px && (px = malloc((size_t)clip.w * (size_t)clip.h * sizeof *px)) != NULL) {
+        memcpy(px, clip.px, (size_t)clip.w * (size_t)clip.h * sizeof *px);
+        w = clip.w, h = clip.h;
+    }
+    if (!px) {
+        printf("PAINT paste none\n");
+        fflush(stdout);
+        return;
+    }
+    if (w > PD_MAX || h > PD_MAX || !(n = pd_from(px, w, h))) {
+        free(px);
+        gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for a picture that large."), GUI_MB_OK);
+        return;
+    }
+    if (!adopt(n, NULL))
+        return;
+    P->dirty = 1;                               /* (a picture never saved, with something in it) */
+    printf("PAINT paste new %dx%d\n", w, h);
+    fflush(stdout);
 }
 
 /* New's question: how large. */
@@ -1395,8 +1609,8 @@ static void new_picture(void)
     struct pd_doc *n;
     int r;
     d->owner = win;
-    nd.w = gui_spin(gui_row(form, GUI_T("&Width:"), NULL), 1, PD_MAX, doc ? doc->w : 320);
-    nd.h = gui_spin(gui_row(form, GUI_T("&Height:"), NULL), 1, PD_MAX, doc ? doc->h : 240);
+    nd.w = gui_spin(gui_row(form, GUI_T("&Width:"), NULL), 1, PD_MAX, P ? P->doc->w : 320);
+    nd.h = gui_spin(gui_row(form, GUI_T("&Height:"), NULL), 1, PD_MAX, P ? P->doc->h : 240);
     row = gui_hbox(box, 6, 0);
     gui_space(row, 0, 0);
     gui_button(row, GUI_T("OK"), new_button, 1)->flags |= GUI_DEFAULT;
@@ -1408,18 +1622,79 @@ static void new_picture(void)
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for a picture that large."), GUI_MB_OK);
         return;
     }
-    adopt(n, NULL);
+    if (!adopt(n, NULL))
+        return;
     printf("PAINT new %dx%d\n", nd.vw, nd.vh);
     fflush(stdout);
 }
 
+/* ---- View's Keep Session (M3): the pictures open at the end, as Notepad's session is, in PAINT.CFG beside the
+   program: "session 1", a picture's file a line ("file PATH", in the order they were made) and, when every picture
+   has a file, their places ("places " and gui_mdi_save's line); Paint started with no file opens them again, and
+   puts them back in their places if every one was opened. */
+static void session_save(void)
+{
+    char cfg[240], line[1024];
+    int i, all = 1;
+    FILE *f;
+    snprintf(cfg, sizeof cfg, "%s\\PAINT.CFG", home);
+    if (!home[0] || !(f = gui_fopen(cfg, "w")))
+        return;
+    fprintf(f, "session %d\n", session);
+    for (i = 0; session && i < gui_mdi_count(area); i++) {
+        struct pic *p = gui_mdi_at(area, i)->user;
+        if (p && p->path[0])
+            fprintf(f, "file %s\n", p->path);
+        else
+            all = 0;
+    }
+    if (session && all && gui_mdi_count(area) && gui_mdi_save(area, line, sizeof line) > 0)
+        fprintf(f, "places %s\n", line);
+    fclose(f);
+}
+
+static void session_load(int files)
+{
+    char cfg[240], line[1100], places[1100];
+    int want = 0, got = 0;
+    FILE *f;
+    snprintf(cfg, sizeof cfg, "%s\\PAINT.CFG", home);
+    if (!home[0] || !(f = gui_fopen(cfg, "r")))
+        return;
+    places[0] = 0;
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!strncmp(line, "session ", 8))
+            session = atoi(line + 8) != 0;
+        else if (!strncmp(line, "file ", 5) && files && session && line[5])
+            want++, got += open_file(line + 5);
+        else if (!strncmp(line, "places ", 7))
+            snprintf(places, sizeof places, "%s", line + 7);
+    }
+    fclose(f);
+    if (files && session && want && got == want && places[0])
+        gui_mdi_load(area, places);
+    if (files && session && want)
+        printf("PAINT session %d of %d%s\n", got, want, got == want && places[0] ? " placed" : "");
+}
+
 /* ---- the commands */
 
+/* Alt+F4, File's Exit: each picture asked about its changes, the front one first (gui_mdi_close_all); the session
+   kept before (the pictures open now). */
 static void closing(struct gui_window *w)
 {
     (void)w;
-    if (let_go())
+    session_save();
+    if (gui_mdi_close_all(area) == 0)
         gui_quit(0);
+}
+
+static int needs_pic(int id)                    /* a command on the active picture (with none open: nothing done) */
+{
+    return id != C_NEW && id != C_OPEN && id != C_EXIT && id != C_ABOUT && id != C_FILLED && id != C_HISTORY
+           && id != C_RADIAL && id != C_GLOBAL && id != C_PASTE_NEW && id != C_SESSION
+           && !(id >= C_TOOL && id < C_TOOL + T_COUNT);
 }
 
 static void command(struct gui_window *w, int id)
@@ -1429,6 +1704,8 @@ static void command(struct gui_window *w, int id)
     (void)w;
     if (drag.on)
         return;                                 /* (a stroke is under way: nothing else until the button is up) */
+    if (!P && needs_pic(id))
+        return;
     if (id >= C_TOOL && id < C_TOOL + T_COUNT) {
         choose(id - C_TOOL);
         return;
@@ -1454,28 +1731,33 @@ static void command(struct gui_window *w, int id)
         return;
     }
     switch (id) {
-    case C_NEW:
-        if (let_go())
-            new_picture();
-        break;
+    case C_NEW: new_picture(); break;           /* (M3: a picture of its own, the others left open) */
     case C_OPEN:
-        if (!let_go())
-            break;
         memset(&o, 0, sizeof o);
         o.filters = filters;
-        snprintf(p, sizeof p, "%s", path[0] ? path : glos_boot_root());
+        snprintf(p, sizeof p, "%s", P && P->path[0] ? P->path : glos_boot_root());
         if (gui_file_dialog_ex(win, GUI_T("Open"), 0, p, sizeof p, &o))
             open_file(p);
         break;
     case C_SAVE: save(); break;
     case C_SAVEAS: save_as(); break;
+    case C_CLOSE: pic_closing(P->win); break;   /* (as its close box: its changes asked about) */
+    case C_PASTE_NEW: paste_new(); break;
     case C_EXIT: closing(win); break;
-    case C_UNDO: gui_undo(undo); break;
-    case C_REDO: gui_redo(undo); break;
-    case C_IN: gui_cview_zoom(view, gui_cview_get_zoom(view) < 800 ? gui_cview_get_zoom(view) * 2 : 800); break;
-    case C_OUT: gui_cview_zoom(view, gui_cview_get_zoom(view) > 25 ? gui_cview_get_zoom(view) / 2 : 25); break;
-    case C_ACTUAL: gui_cview_zoom(view, 100); break;
-    case C_FIT: gui_cview_zoom(view, 0); break;
+    case C_UNDO: gui_undo(P->undo); break;
+    case C_REDO: gui_redo(P->undo); break;
+    case C_IN: gui_cview_zoom(P->view, gui_cview_get_zoom(P->view) < 800 ? gui_cview_get_zoom(P->view) * 2 : 800);
+        break;
+    case C_OUT: gui_cview_zoom(P->view, gui_cview_get_zoom(P->view) > 25 ? gui_cview_get_zoom(P->view) / 2 : 25); break;
+    case C_SESSION:                             /* View's Keep Session: the pictures open at the end, opened again */
+        session = !session;
+        gui_menu_check(view_menu, C_SESSION, session);
+        session_save();
+        printf("PAINT session %s\n", session ? "kept" : "not kept");
+        fflush(stdout);
+        break;
+    case C_ACTUAL: gui_cview_zoom(P->view, 100); break;
+    case C_FIT: gui_cview_zoom(P->view, 0); break;
     case C_RESIZE: resize(0); break;
     case C_FLATTEN: flatten(); break;
     case C_CURVES: curves(); break;
@@ -1516,7 +1798,8 @@ static void command(struct gui_window *w, int id)
         break;
     }
     status_parts();
-    gui_damage(view);
+    if (P)
+        gui_damage(P->view);
 }
 
 static int key(struct gui_window *w, struct gui_ev *e)
@@ -1533,7 +1816,7 @@ static int key(struct gui_window *w, struct gui_ev *e)
                 command(win, C_TOOL + i);
                 return 1;
             }
-    if (e->key == GUI_K_ESC && sel.w) {         /* (Esc: the selection taken away) */
+    if (e->key == GUI_K_ESC && P && P->sel.w) { /* (Esc: the selection taken away) */
         deselect();
         return 1;
     }
@@ -1571,8 +1854,7 @@ static void resized(struct gui_window *w)
 
 static void zoomed(struct gui_widget *w, int what)
 {
-    (void)w;
-    if (what == GUI_ON_CHANGE)
+    if (what == GUI_ON_CHANGE && P && w == P->view)
         status_parts();
 }
 
@@ -1586,13 +1868,23 @@ int main(int argc, char **argv)
         printf("PAINT no GLOS\n");
         return 1;
     }
+    {                                           /* its own folder, as DOS writes it: PAINT.CFG's place (Notepad's) */
+        char *q;
+        snprintf(home, sizeof home, "%s", argv[0]);
+        for (q = home; *q; q++)
+            *q = *q == '/' ? '\\' : (*q >= 'a' && *q <= 'z') ? (char)(*q - 32) : *q;
+        if ((q = strrchr(home, '\\')) != NULL)
+            *q = 0;
+        else
+            home[0] = 0;
+    }
     win = gui_window(GUI_T("Paint"), 560, 420, 0);
     gui_window_icon(win, "app-paint");
     win->on_command = command;
     win->on_key = key;
     win->on_close = closing;
     win->on_resize = resized;
-    undo = gui_undo_new(8u << 20);
+    no_undo = gui_undo_new(0);
     arc_files(gui_fopen, gui_unlink, gui_rename);       /* (the toolkit's: they know DOS's paths on the host too) */
     bar = gui_menubar(win);
     m = gui_menu(bar, GUI_T("&File"));
@@ -1600,6 +1892,7 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("&Open..."), C_OPEN, GUI_T("Ctrl+O"));
     gui_menu_item(m, GUI_T("&Save"), C_SAVE, GUI_T("Ctrl+S"));
     gui_menu_item(m, GUI_T("Save &As..."), C_SAVEAS, NULL);
+    gui_menu_item(m, GUI_T("&Close"), C_CLOSE, GUI_T("Ctrl+F4"));
     gui_menu_sep(m);
     gui_menu_item(m, GUI_T("E&xit"), C_EXIT, NULL);
     m = gui_menu(bar, GUI_T("&Edit"));
@@ -1609,6 +1902,7 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("Cu&t"), C_CUT, GUI_T("Ctrl+X"));
     gui_menu_item(m, GUI_T("&Copy"), C_COPY, GUI_T("Ctrl+C"));
     gui_menu_item(m, GUI_T("&Paste"), C_PASTE, GUI_T("Ctrl+V"));
+    gui_menu_item(m, GUI_T("Paste as &New Picture"), C_PASTE_NEW, GUI_T("Ctrl+Alt+V"));
     gui_menu_item(m, GUI_T("Select &All"), C_ALL, GUI_T("Ctrl+A"));
     view_menu = m = gui_menu(bar, GUI_T("&View"));
     gui_menu_item(m, GUI_T("Zoom &in"), C_IN, NULL);
@@ -1617,6 +1911,7 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("&Fit to window"), C_FIT, NULL);
     gui_menu_sep(m);
     gui_menu_item(m, GUI_T("&History"), C_HISTORY, GUI_T("F6"));
+    gui_menu_item(m, GUI_T("&Keep Session"), C_SESSION, NULL);
     m = gui_menu(bar, GUI_T("&Image"));
     gui_menu_item(m, GUI_T("Turn &Left"), C_TURN + PD_LEFT, NULL);
     gui_menu_item(m, GUI_T("Turn &Right"), C_TURN + PD_RIGHT, NULL);
@@ -1678,6 +1973,8 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("Shapes Fille&d"), C_FILLED, NULL);
     gui_menu_item(m, GUI_T("Radi&al Gradient"), C_RADIAL, NULL);
     gui_menu_item(m, GUI_T("Global Flood &Mode"), C_GLOBAL, NULL);
+    m = gui_menu(bar, GUI_T("&Window"));        /* (the toolkit's: arranging the pictures, and their list) */
+    window_menu = m;
     m = gui_menu(bar, GUI_T("&Help"));
     gui_menu_item(m, GUI_T("&About Paint"), C_ABOUT, NULL);
 
@@ -1706,11 +2003,15 @@ int main(int argc, char **argv)
     gui_command(win, C_OUT, GUI_T("Zoom &out"), NULL, gui_glyph("zoom-out"), GUI_T("Zoom out (-)"));
     gui_toolbar_command(tb, C_IN);
     gui_toolbar_command(tb, C_OUT);
-    gui_undo_commands(undo, win, C_UNDO, C_REDO);
+    gui_undo_commands(no_undo, win, C_UNDO, C_REDO);
 
-    row = gui_hbox(win->root, 0, 0);            /* the picture, and its layers beside it (the history under them) */
+    row = gui_hbox(win->root, 0, 0);            /* the pictures, and the layers beside them (the history under them) */
     gui_grow(row, 1);
-    view = gui_image_view(gui_vbox(row, 0, 0));
+    area = gui_mdi(row);                        /* (M3: each picture a child; one maximised: as before M3) */
+    gui_grow(area, 1);
+    gui_mdi_style(area, GUI_MDI_DOC_TITLE);     /* ("house.bmp - Paint", as Paint's title always was) */
+    gui_mdi_menu(area, window_menu);
+    gui_on(area, area_on, 0);
     {
         static const char *const heads[1] = { GUI_N("Layers") };
         static const int widths[1] = { 100 };
@@ -1723,16 +2024,11 @@ int main(int argc, char **argv)
         history = gui_vbox(side, 0, 0);
         gui_grow(history, 1);
         gui_label(history, GUI_T("History"));
-        gui_grow(gui_undo_list(history, undo), 1);
+        history_list = gui_undo_list(history, no_undo);
+        gui_grow(history_list, 1);
         gui_visible(history, 0);
     }
-    gui_cview_on_event(view, tool_event);
-    gui_cview_style(view, GUI_CV_CENTRE | GUI_CV_RING | GUI_CV_TOOLS, 0);       /* (the left button is the tools') */
-    gui_cview_cursor(view, GLOS_CURSOR_CROSS);
-    gui_on(view, zoomed, 0);
-    gui_grow(view->parent, 1);
-    gui_grow(view, 1);
-    win->focus = view;
+    win->focus = area;
 
     row = gui_hbox(win->root, 6, 3);            /* the colours: the two in hand, the palette; the tip's width */
     first = gui_colour_button(row, 0x000000, 0);
@@ -1749,23 +2045,26 @@ int main(int argc, char **argv)
     sec_size = gui_status_section(status, 90);
     sec_zoom = gui_status_section(status, 50);
 
-    doc = pd_new(320, 240, 0xFFFFFF);
-    if (!doc) {
-        printf("PAINT no memory\n");
-        return 1;
+    session_load(0);                            /* (View's Keep Session, as it was left) */
+    gui_menu_check(view_menu, C_SESSION, session);
+    {                                           /* the picture Paint starts with: untitled, maximised (one picture is
+                                                   Paint's window as before M3) */
+        struct pd_doc *d = pd_new(320, 240, 0xFFFFFF);
+        if (!d || !pic_new(d, NULL)) {
+            printf("PAINT no memory\n");
+            return 1;
+        }
     }
-    gui_image_view_set(view, doc->flat, doc->w, doc->h, doc->w);
-    layers_fill();
-    gui_cview_zoom(view, 100);
-    retitle();
     choose(T_PENCIL);
     gui_show(win, 1);
     status_parts();
+    gui_on_open(handed);                        /* (M6: files handed to this Paint while it runs) */
     if (argc > 1)
-        open_file(argv[1]);
+        open_file(argv[1]);                     /* (in place of the untitled one) */
     else {
-        printf("PAINT new %dx%d\n", doc->w, doc->h);
+        printf("PAINT new %dx%d\n", P->doc->w, P->doc->h);
         fflush(stdout);
+        session_load(1);                        /* (started bare: the session's pictures, if one is kept) */
     }
     gui_run();
     printf("PAINT end\n");

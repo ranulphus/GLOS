@@ -135,9 +135,12 @@ static void log_line(const char *fmt, ...)
     }
 }
 
+static const char *refused_why;                 /* (the last refusal's reason: a kernel's file, native_main's
+                                                   fallback to the usual one) */
 static int refuse(const char *why)
 {
     say("GLOS-REFUSE reason=%s", why);
+    refused_why = why;
     return 2;
 }
 
@@ -532,6 +535,8 @@ static int pk_flush(unsigned n, void *ctx)
     return 0;
 }
 
+static int memory_done;                         /* (raw_memory's map made: glos_main's first try) */
+
 /* self: a file's path in GLOS's folder (native_main's), where GLOSK.BIN and KEYS\ are. */
 static int glos_main(const char *self)
 {
@@ -579,7 +584,8 @@ static int glos_main(const char *self)
             return refuse("no-kernel");
         is_packed = 1;
     }
-    if (_dos_allocmem(KCHUNK >> 4, &buf_seg) != 0)     /* (the image goes up a piece at a time, below) */
+    if (!buf_seg && _dos_allocmem(KCHUNK >> 4, &buf_seg) != 0)  /* (the image goes up a piece at a time, below;
+                                                   the first try's buffer again for a second: native_main's) */
         return refuse("no-low-memory");
     buf_phys = (unsigned long)buf_seg << 4;
     bi.kernel_size = hdr.file_size;
@@ -589,10 +595,14 @@ static int glos_main(const char *self)
     else
         say("GLOS-BOOT step=kernel file=%lu total=%lu", hdr.file_size, bi.kernel_total);
 
-    /* Memory (raw mode: no DOS, no HIMEM; bootinfo's XMS fields stay 0), then A20. */
-    bi.a20_initial = a20_on();
-    bi.mode = BI_MODE_RAW;
-    if (raw_memory() != 0) return refuse("no-memory-map");
+    /* Memory (raw mode: no DOS, no HIMEM; bootinfo's XMS fields stay 0), then A20. Once: a second try (native_main's
+       fallback to the usual kernel) has the map already, and A20 as the first left it, not as the BIOS did. */
+    if (!memory_done) {
+        bi.a20_initial = a20_on();
+        bi.mode = BI_MODE_RAW;
+        if (raw_memory() != 0) return refuse("no-memory-map");
+        memory_done = 1;
+    }
     bi.kernel_phys = 0x110000UL;                /* above the HMA */
     a20_set(1);
     if (!a20_on()) return refuse("a20");
@@ -603,6 +613,7 @@ static int glos_main(const char *self)
     if (is_packed) {
         int r;
         pk_file = f, pk_seg = buf_seg, pk_at = 0, pk_left = packed.length;
+        pk_a = 1, pk_b = 0;                     /* (the sum from its start: a second try's too) */
         pk_size = hdr.file_size, pk_turned = hdr.magic == KERNEL_PACKED_X;
         r = inflate_stream(pk_fill, pk_flush, 0, (unsigned char far *)MK_FP(buf_seg, 0));
         fclose(f);
@@ -2093,6 +2104,7 @@ void __cdecl native_main(void)
     unsigned n = t[0] < 127 ? t[0] : 126, i;
     char *w, letter;
     unsigned char bios_imr[2];
+    int code;
 
     bios_imr[0] = (unsigned char)inp(0x21);     /* (the PICs' masks as the BIOS left them: a soft restart puts them
     bios_imr[1] = (unsigned char)inp(0xA1);        back for its INT 13h, stub.asm's native_end) */
@@ -2185,5 +2197,19 @@ void __cdecl native_main(void)
         stub_data.env_paras = ((envsize > n ? envsize : n) + 15) >> 4;
         say("GLOS-BOOT step=shell comspec=%s autoexec=%s", bi.comspec, bi.autoexec);
     }
-    say("GLOS-EXIT code=%d", glos_main(self));        /* (a start that failed: once resident, the stub ends) */
+    code = glos_main(self);
+    /* Another kernel than the usual (BOOTNEXT's once, an update's trial: UP2; or GLOSK.PRV, the start count's)
+       refused for its file (missing, damaged, cut short): the usual kernel instead, said, rather than a PC stopped
+       at the refusal with no one there (an update's restart, at night). Its start count is as BOOTNEXT's left it;
+       an update's trial not kept is the usual kernel's to undo (kernel/core/update.c). */
+    if (code == 2 && strcmp(kname, "GLOSK.BIN") && refused_why
+        && (!strcmp(refused_why, "no-kernel") || !strcmp(refused_why, "bad-kernel")
+            || !strcmp(refused_why, "short-kernel"))) {
+        say("GLOS-BOOT kernel=%s refused (%s): GLOSK.BIN instead", kname, refused_why);
+        strcpy(kname, "GLOSK.BIN");
+        bi.flags &= ~BI_F_OTHERKERNEL;
+        refused_why = 0;
+        code = glos_main(self);
+    }
+    say("GLOS-EXIT code=%d", code);            /* (a start that failed: once resident, the stub ends) */
 }

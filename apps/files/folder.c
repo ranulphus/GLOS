@@ -12,6 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef __DJGPP__
+#include <fcntl.h>
+#endif
 
 #include "files.h"
 #include "site.h"
@@ -29,6 +32,7 @@ struct view {
     struct gui_widget *address;         /* the browser's address bar (phase E): the folder's path, to type into */
     struct gui_menu *context;           /* the list's context menu (phase E) */
     int following;                      /* the tree is being taken to the folder shown (tree_follow) */
+    int tree_again;                     /* a node of it is asked for its folders again (tree_refresh) */
     struct gui_menu *view_menu;
     char dir[260];
     char hist[HIST][260];               /* the browser's way here: Back and Forward go along it */
@@ -52,7 +56,40 @@ struct view {
        its last listing gave, each one's whole name in arc_row (as an archive's). */
     int site;
     unsigned site_gen;                  /* which asking: an answer to an older one is nobody's */
+    /* (parity plan G4) The list is the virtual list over Files' own model (the rows below), its details the grid's. */
+    unsigned long *ids;                 /* each of ents' row id, kept by its name from one listing to the next */
+    int *ord;                           /* the rows: ents' places in the order shown (sorted by the header) */
+    int rows_room;                      /* (ids' and ord's) */
+    unsigned long next_id;
+    int sort_col, sort_down;            /* the header's sorting: the model's column, downward or not */
+    struct kept *kept;                  /* the names and ids of the last listing, for the next */
+    int nkept, kept_at;
+    char pend[200];                     /* a folder just made, its name edited in place when it shows (New Folder) */
+    struct gui_menu *col_menu;          /* View > Columns */
 };
+
+struct kept {
+    char name[64];
+    unsigned long id;
+};
+
+struct tpic {                           /* (a thumbnail: thumbnails, below) */
+    unsigned *px;
+    short w, h;
+    char state;                         /* 0 not looked at; 1 being made; 2 made (px); 3 none (no picture) */
+    char name[64];                      /* whose it is: the entry as it was then */
+    unsigned long size;
+    unsigned short date, time;
+};
+
+/* The details' columns (the grid's model's numbers). Modified is two columns, the date and its time (the grid's kinds);
+   View > Columns shows and hides them together, as it does the four attributes. */
+enum { COL_NAME, COL_SIZE, COL_TYPE, COL_DATE, COL_TIME, COL_R, COL_H, COL_S, COL_A, NCOLS };
+#define SHOW_SIZE  (1 << COL_SIZE)
+#define SHOW_TYPE  (1 << COL_TYPE)
+#define SHOW_DATE  (1 << COL_DATE | 1 << COL_TIME)
+#define SHOW_ATTR  (1 << COL_R | 1 << COL_H | 1 << COL_S | 1 << COL_A)
+#define SHOW_FIRST (SHOW_SIZE | SHOW_TYPE | SHOW_DATE)  /* (the attributes hidden until View > Columns shows them) */
 
 static struct view *views;
 static struct {                         /* the files cut or copied */
@@ -64,13 +101,14 @@ static struct {                         /* where folders' windows were, and how 
     char path[64][100];
     int x[64], y[64], w[64], h[64], view[64], n;
 } places;
-static struct {                         /* the browser's view and its columns, as they last were */
-    int set, view, widths[3], order[3]; /* (set: to be written to FOLDERS.CFG) */
-} bview = { 0, GUI_VIEW_DETAIL, { 130, 70, 120 }, { 0, 1, 2 } };
+static struct {                         /* the browser's view and the details' columns, as they last were */
+    int set, view, shown;               /* (set: to be written to FOLDERS.CFG; shown: SHOW_ bits) */
+    int widths[NCOLS], order[NCOLS];
+} bview = { 0, GUI_VIEW_DETAIL, SHOW_FIRST, { 112, 52, 60, 78, 45, 22, 22, 22, 22 }, { 0, 1, 2, 3, 4, 5, 6, 7, 8 } };
 
 enum { C_OPEN = 1, C_NEWDIR, C_RENAME, C_DELETE, C_CLOSE, C_CUT, C_COPY, C_PASTE, C_ALL, C_BIG, C_DETAILS, C_REFRESH,
        C_UP, C_BROWSER, C_BACK, C_FORWARD, C_ADDRESS, C_PROPS, C_FIND, C_EXTRACT, C_ZIP, C_DELETE_NOW, C_RECYCLE,
-       C_SMALL, C_THUMBS, C_OPENWITH, C_EXTRACT_TO, C_CONNECT };
+       C_SMALL, C_THUMBS, C_OPENWITH, C_EXTRACT_TO, C_CONNECT, C_COL_SIZE, C_COL_TYPE, C_COL_DATE, C_COL_ATTR };
 
 static void say(const char *what, const char *a)
 {
@@ -86,6 +124,241 @@ static struct view *view_of(struct gui_window *w)
             return v;
     return NULL;
 }
+
+/* ---- (parity plan G4) the rows: the view's entries in the order the header sorts them (ord), each with an id that
+   follows it by its name from one listing to the next (so the row chosen, and a name being edited, stay with it as the
+   folder is listed again). The virtual list's model (its icon views, typing's search) and the grid's are over them. */
+
+static int row_chosen(struct view *v, int row)
+{
+    return row >= 0 && row < v->n && gui_vlist_is_chosen(v->list, v->ids[v->ord[row]]);
+}
+
+static int cur_row(struct view *v)              /* the current row, if it is chosen; else -1 */
+{
+    int r = gui_vlist_get(v->list);
+    return r >= 0 && r < v->n && row_chosen(v, r) ? r : -1;
+}
+
+static int same_name(const struct view *v, const char *a, const char *b)
+{
+    return v->site ? !strcmp(a, b) : !strcasecmp(a, b);     /* (DOS's names in either case; another computer's not) */
+}
+
+/* A kind of file's name, the Type column's (Files' own kinds, icons.c's: [open] names programs, not kinds). */
+static const char *type_name(const struct gui_dirent *e, char *buf, int room)
+{
+    const char *dot;
+    switch (icon_for_file(e->name, e->dir)) {
+    case IC_FOLDER: return GUI_T("Folder");
+    case IC_ARCHIVE: return GUI_T("Archive");
+    case IC_TEXT: return GUI_T("Text");
+    case IC_PICTURE: return GUI_T("Picture");
+    case IC_SOUND: return GUI_T("Sound");
+    case IC_PROGRAM: return GUI_T("Program");
+    case IC_BATCH: return GUI_T("Batch file");
+    }
+    dot = strrchr(e->name, '.');
+    if (!dot || !dot[1])
+        return GUI_T("File");
+    snprintf(buf, (size_t)room, GUI_T("%.4s file"), dot + 1);
+    return buf;
+}
+
+static int by_column(struct view *v, int a, int b, int col)    /* two entries, as the column sorts them */
+{
+    const struct gui_dirent *x = &v->ents[a], *y = &v->ents[b];
+    char ta[24], tb[24];
+    int d;
+    if (x->dir != y->dir)
+        return x->dir ? -1 : 1;
+    if (col == COL_SIZE)
+        return x->size < y->size ? -1 : x->size > y->size;
+    if (col == COL_DATE || col == COL_TIME)
+        return x->date != y->date ? (x->date < y->date ? -1 : 1) : (x->time < y->time ? -1 : x->time > y->time);
+    if (col == COL_TYPE && (d = strcmp(type_name(x, ta, sizeof ta), type_name(y, tb, sizeof tb))) != 0)
+        return d;
+    return strcmp(x->name, y->name);
+}
+
+/* The rows put in the header's order: a merge sort of ord (stable: what compares equal keeps its order). */
+static void rows_sort(struct view *v)
+{
+    int n = v->n, width, i, *buf;
+    if (n < 2 || !(buf = malloc((size_t)n * sizeof *buf)))
+        return;
+    for (width = 1; width < n; width *= 2) {
+        for (i = 0; i < n; i += 2 * width) {
+            int a = i, am = i + width < n ? i + width : n, b = am, bm = i + 2 * width < n ? i + 2 * width : n, k = i;
+            while (a < am || b < bm) {
+                int take_a = b >= bm;
+                if (!take_a && a < am) {
+                    int d = by_column(v, v->ord[a], v->ord[b], v->sort_col);
+                    take_a = (v->sort_down ? -d : d) <= 0;
+                }
+                buf[k++] = take_a ? v->ord[a++] : v->ord[b++];
+            }
+        }
+        memcpy(v->ord, buf, (size_t)n * sizeof *buf);
+    }
+    free(buf);
+}
+
+/* What the view shows is about to be listed again: its entries' names and ids kept, for the new ones of those names. */
+static void kept_save(struct view *v)
+{
+    int i;
+    free(v->kept);
+    v->kept = NULL, v->nkept = v->kept_at = 0;
+    if (!v->n || !v->ids || !(v->kept = malloc((size_t)v->n * sizeof *v->kept)))
+        return;
+    for (i = 0; i < v->n; i++) {
+        snprintf(v->kept[i].name, sizeof v->kept[i].name, "%s", v->ents[i].name);
+        v->kept[i].id = v->ids[i];
+    }
+    v->nkept = v->n;
+}
+
+static unsigned long kept_id(struct view *v, const char *name)
+{
+    int j;
+    for (j = 0; j < v->nkept; j++) {            /* (in the same order as a rule: each looked for from the last) */
+        struct kept *k = &v->kept[(v->kept_at + j) % v->nkept];
+        if (k->name[0] && same_name(v, k->name, name)) {
+            v->kept_at = (v->kept_at + j + 1) % v->nkept;
+            k->name[0] = 0;
+            return k->id;
+        }
+    }
+    return ++v->next_id;
+}
+
+/* ents[from..n) have come (from 0: all of them are new): their ids, their rows at the end, all sorted again. */
+static void rows_made(struct view *v, int from)
+{
+    int i;
+    if (v->n > v->rows_room) {
+        int room = v->n + 64;
+        unsigned long *ids = realloc(v->ids, (size_t)room * sizeof *ids);
+        int *ord;
+        if (!ids)
+            abort();
+        v->ids = ids;
+        if (!(ord = realloc(v->ord, (size_t)room * sizeof *ord)))
+            abort();
+        v->ord = ord, v->rows_room = room;
+    }
+    if (from < 0 || from > v->n)
+        from = 0;
+    for (i = from; i < v->n; i++)
+        v->ids[i] = kept_id(v, v->ents[i].name), v->ord[i] = i;
+    rows_sort(v);
+    gui_vlist_changed(v->list);
+}
+
+/* The models. */
+static int m_count(void *ctx) { return ((struct view *)ctx)->n; }
+
+static unsigned long m_id(void *ctx, int row)
+{
+    struct view *v = ctx;
+    return row >= 0 && row < v->n ? v->ids[v->ord[row]] : 0;
+}
+
+static int m_find(void *ctx, unsigned long id)
+{
+    struct view *v = ctx;
+    int r;
+    for (r = 0; r < v->n; r++)
+        if (v->ids[v->ord[r]] == id)
+            return r;
+    return -1;
+}
+
+static void m_row(void *ctx, int row, struct gui_vrow *out)    /* (the icon views') */
+{
+    struct view *v = ctx;
+    const struct gui_dirent *e;
+    int i;
+    if (row < 0 || row >= v->n)
+        return;
+    i = v->ord[row], e = &v->ents[i];
+    out->cell[0] = e->text;
+    out->icon = icon(icon_for_file(e->name, e->dir), 0);
+    out->big = icon(icon_for_file(e->name, e->dir), 1);
+    out->id = v->ids[i];
+    if (v->tp && i < v->tp_n && v->tp[i].px)
+        out->thumb = v->tp[i].px, out->thumb_w = v->tp[i].w, out->thumb_h = v->tp[i].h;
+    out->dim = (e->attr & GUI_ATTR_HIDDEN) != 0;        /* (a hidden file, as Explorer shows one) */
+}
+
+static int m_match(void *ctx, const char *typed, int from)    /* typing: the row whose name begins so */
+{
+    struct view *v = ctx;
+    size_t n = strlen(typed);
+    int i;
+    for (i = 0; i < v->n; i++) {
+        int k = ((from < 0 ? 0 : from) + i) % v->n;
+        if (!strncasecmp(v->ents[v->ord[k]].text, typed, n))
+            return k;
+    }
+    return -1;
+}
+
+static int in_zip(const struct view *v);
+static int in_img(const struct view *v);
+
+static int can_rename(const struct view *v) { return !v->arc || in_zip(v) || in_img(v); }
+
+static const unsigned attr_bits[4] = { GUI_ATTR_READONLY, GUI_ATTR_HIDDEN, GUI_ATTR_SYSTEM, GUI_ATTR_ARCHIVE };
+
+static void m_cell(void *ctx, int row, int col, struct gui_cell *out)
+{
+    static char type[24];
+    struct view *v = ctx;
+    const struct gui_dirent *e;
+    int here;
+    if (row < 0 || row >= v->n)
+        return;
+    e = &v->ents[v->ord[row]];
+    here = !v->arc && !v->site;                 /* (this PC's: its dates and attributes can be set) */
+    switch (col) {
+    case COL_NAME:
+        out->text = e->text;
+        out->icon = icon(icon_for_file(e->name, e->dir), 0);
+        if (e->attr & GUI_ATTR_HIDDEN)
+            out->rgb = GUI_STYLE_ROLE(GLOS_ROLE_DIM);
+        if (!can_rename(v))
+            out->flags = GUI_CELL_LOCKED;
+        return;
+    case COL_SIZE:
+        if (e->dir)
+            out->flags = GUI_CELL_EMPTY;
+        out->number = (long long)e->size;
+        return;
+    case COL_TYPE:
+        out->text = type_name(e, type, sizeof type);
+        return;
+    case COL_DATE:
+    case COL_TIME:
+        if (!e->date) {                         /* (a folder only in an archive's names has none) */
+            out->flags = GUI_CELL_EMPTY;
+            return;
+        }
+        out->date = ((e->date >> 9) + 1980) * 10000 + ((e->date >> 5) & 15) * 100 + (e->date & 31);
+        out->time = (e->time >> 11) * 10000 + ((e->time >> 5) & 63) * 100 + (e->time & 31) * 2;
+        if (!here || e->dir)                    /* (DOS sets no folder's time) */
+            out->flags = GUI_CELL_LOCKED;
+        return;
+    }
+    if (col < COL_R || col > COL_A || !here) {  /* (an archive's, another computer's: none told) */
+        out->flags = GUI_CELL_EMPTY;
+        return;
+    }
+    out->on = (e->attr & attr_bits[col - COL_R]) != 0;
+}
+
+static int m_set(void *ctx, int row, int col, const struct gui_cell *in, char *why, int room);
 
 /* ---- Connect to a Computer (phase F): an address typed as for ssh, or one of the Terminal's saved sessions,
    which the line's list holds (apps/shared/sessions.h; site.c reads them). */
@@ -110,11 +383,44 @@ static void cn_button(struct gui_widget *b, int what)
     cn_done(b->id == 1);
 }
 
-static void cn_line_on(struct gui_widget *w, int what)
+/* (parity plan V4) The line's check, run as the keyboard leaves it changed and at OK (the default button, Enter in the
+   line too), which is held back while it is wrong: the line marked, its reason on the dialog's status bar. Right: one
+   of the saved sessions its list holds, or an address as for ssh, [user@]computer[:port][/folder] (sftp:// before it
+   or not), the computer a name or an address (gui_check_server), the port 1 to 65535, the user a word. */
+static int cn_check(struct gui_widget *w, const char *text, char *why, int room, void *ctx)
 {
-    (void)w;
-    if (what == GUI_ON_ACTIVATE)                /* (Enter in the line) */
-        cn_done(1);
+    char t[200], url[220], user[40], host[80], path[200];
+    const char *colon, *slash, *at, *end;
+    unsigned port;
+    int i;
+    (void)ctx;
+    while (*text == ' ')
+        text++;
+    snprintf(t, sizeof t, "%s", text);
+    while (t[0] && t[strlen(t) - 1] == ' ')
+        t[strlen(t) - 1] = 0;
+    if (!t[0]) {
+        snprintf(why, (size_t)room, "%s", GUI_T("Can't be empty"));
+        return -1;
+    }
+    for (i = 0; i < gui_combo_count(w); i++)    /* (a saved session's name: its computer) */
+        if (!strcmp(t, gui_combo_item(w, i)))
+            return 0;
+    snprintf(url, sizeof url, "%s%s", site_is(t) ? "" : "sftp://", t);
+    end = (slash = strchr(url + 7, '/')) != NULL ? slash : url + strlen(url);
+    at = memchr(url + 7, '@', (size_t)(end - (url + 7)));
+    colon = memchr(at ? at + 1 : url + 7, ':', (size_t)(end - (at ? at + 1 : url + 7)));
+    if (colon) {                                /* (its own reason; site_parse takes its digits as far as they go) */
+        char p[12];
+        snprintf(p, sizeof p, "%.*s", (int)(end - colon - 1), colon + 1);
+        if (gui_check_port(w, p, why, room, NULL) != 0)
+            return -1;
+    }
+    if (site_parse(url, user, sizeof user, host, sizeof host, &port, path, sizeof path) != 0 || strpbrk(user, " \t:")) {
+        snprintf(why, (size_t)room, "%s", GUI_T("An address as for ssh: user@computer:port/folder"));
+        return -1;
+    }
+    return gui_check_server(w, host, why, room, NULL);
 }
 
 static int connect_ask(struct gui_window *owner, char *out, int room)
@@ -122,7 +428,8 @@ static int connect_ask(struct gui_window *owner, char *out, int room)
     const char *names[32];
     struct gui_widget *box, *row;
     int n = site_sessions(names, 32, 0), i, r;
-    cn_win = gui_window(GUI_T("Connect to a Computer"), 430, 140, GUI_W_DIALOG);
+    cn_win = gui_window(GUI_T("Connect to a Computer"), 430, 140 + gui_font->height + 5, GUI_W_DIALOG);  /* (V4: a
+                                                   status bar's line more, gui_status's height, for the line's reason) */
     cn_win->owner = owner;
     box = gui_vbox(cn_win->root, 6, 10);
     gui_grow(box, 1);
@@ -131,12 +438,13 @@ static int connect_ask(struct gui_window *owner, char *out, int room)
     cn_line = gui_combo(box, 44);
     for (i = 0; i < n; i++)
         gui_combo_add(cn_line, names[i]);
-    gui_on(cn_line, cn_line_on, 0);
+    gui_set_check(cn_line, cn_check, NULL);     /* (V4; its Enter is the default button's now, so checked first) */
     gui_space(box, 0, 0);
     row = gui_hbox(box, 6, 0);
     gui_space(row, 0, 0);
     gui_button(row, GUI_T("OK"), cn_button, 1)->flags |= GUI_DEFAULT;
     gui_button(row, GUI_T("Cancel"), cn_button, 2)->flags |= GUI_CANCEL;
+    gui_status(cn_win);
     cn_text[0] = 0;
     gui_focus(cn_line);
     r = gui_modal(cn_win);                      /* (which closes it) */
@@ -304,7 +612,7 @@ static int arc_read(struct view *v)
 /* A row's path as the address bar would have it: the folder shown and the row's own name. */
 static int row_path(struct view *v, int row, char *out, size_t room)
 {
-    size_t idx = (size_t)gui_list_user(v->list, row);
+    size_t idx = (size_t)v->ord[row];
     const char *name = v->arc || v->site ? v->arc_row[idx] : v->ents[idx].name;
     if (strlen(v->dir) + strlen(name) + 2 > room)
         return -1;
@@ -343,7 +651,7 @@ static void arc_open_row(struct view *v, int row)
     const char *dos;
     FILE *f;
     int i, r;
-    snprintf(t, sizeof t, "%s%s%s", v->arc_in, v->arc_in[0] ? "/" : "", v->arc_row[(size_t)gui_list_user(v->list, row)]);
+    snprintf(t, sizeof t, "%s%s%s", v->arc_in, v->arc_in[0] ? "/" : "", v->arc_row[v->ord[row]]);
     if ((i = arc_find(v->arc, t)) < 0 || !(dos = arc_dos_path(v->arc, (unsigned)i)))
         return;
     arc_temp(dir, sizeof dir);
@@ -371,14 +679,13 @@ static void arc_open_row(struct view *v, int row)
 static void status_text(struct view *v)
 {
     char t[160];
-    int i, files = 0, dirs = 0, chosen = 0;
+    int i, files = 0, dirs = 0, chosen = gui_vlist_chosen(v->list, NULL, 0);
     unsigned long bytes = 0;
     for (i = 0; i < v->n; i++) {
         if (v->ents[i].dir)
             dirs++;
         else
             files++, bytes += v->ents[i].size;
-        chosen += gui_list_chosen(v->list, i);
     }
     if (chosen)
         snprintf(t, sizeof t, GUI_T("%d of %d chosen"), chosen, v->n);
@@ -419,23 +726,7 @@ struct lpiece {                         /* a piece of it, for the window's threa
     struct gui_dirent e[64];
 };
 
-static void add_row(struct view *v, int i)      /* the list's row for ents[i] */
-{
-    char size[24], date[24];
-    const char *cells[3];
-    const struct gui_dirent *e = &v->ents[i];
-    if (e->dir)
-        snprintf(size, sizeof size, GUI_T("Folder"));
-    else
-        snprintf(size, sizeof size, "%lu", e->size);
-    snprintf(date, sizeof date, "%04u-%02u-%02u %02u:%02u", (e->date >> 9) + 1980, (e->date >> 5) & 15, e->date & 31,
-             e->time >> 11, (e->time >> 5) & 63);
-    if (!e->date)
-        date[0] = 0;                            /* (a folder that is only in an archive's names has none) */
-    cells[0] = e->text, cells[1] = size, cells[2] = date;
-    gui_list_big(v->list, gui_list_add(v->list, cells, icon(icon_for_file(e->name, e->dir), 0), (void *)(size_t)i),
-                 icon(icon_for_file(e->name, e->dir), 1));
-}
+static void pend_check(struct view *v);
 
 static void list_stop(struct view *v)   /* a reading under way is no longer wanted */
 {
@@ -464,24 +755,23 @@ static void list_piece(void *data)      /* (the window's thread) a piece of the 
 {
     struct lpiece *p = data;
     struct view *v;
-    int was, i;
+    int was;
     for (v = views; v && v != p->v; v = v->next)
         ;
     if (v && v->ltask && v->lgen == p->gen && !v->arc) {
-        int top = gui_list_get(v->list) == 0;   /* (the first row chosen, as a folder just gone to has it: the
+        int top = cur_row(v) == 0;              /* (the first row chosen, as a folder just gone to has it: the
                                                    first row is chosen after too, whichever entry that is now;
                                                    a row the user went to stays the chosen one; but the last
                                                    row End went to stays the last, whichever entry that is now:
                                                    gui_vlist_follow_end, 2026-12-15) */
         was = v->n;
         if (list_append(v, p->e, p->n) == 0) {
-            for (i = was; i < v->n; i++)
-                add_row(v, i);
-            gui_list_resort(v->list);
+            rows_made(v, was);                  /* (in their places: the header's order) */
             if (!gui_vlist_follow_end(v->list) && top)
-                gui_list_set(v->list, 0);
+                gui_vlist_set(v->list, 0);
             thumbs_fit(v);
             status_text(v);
+            pend_check(v);
         }
     }
     free(p);
@@ -553,24 +843,28 @@ static void list_read(struct view *v)
     gui_dir_sort(v->ents, v->n);
 }
 
+/* The row chosen before a listing chosen alone after it, if it is still there (else none). */
+static void chosen_again(struct view *v, unsigned long id)
+{
+    gui_vlist_set(v->list, id ? m_find(v, id) : -1);
+}
+
+/* The view's rows made again from what it shows: this PC's folder read again, an archive's listed again, another
+   computer's last listing (site_listed's; Refresh asks for a new one). The ids are kept by the names. */
 static void fill(struct view *v)
 {
-    int i, keep = gui_list_get(v->list);
-    char keep_name[64] = "";
-    if (keep >= 0 && (size_t)gui_list_user(v->list, keep) < (size_t)v->n)      /* (the row's entry: the header sorts) */
-        snprintf(keep_name, sizeof keep_name, "%s", v->ents[(size_t)gui_list_user(v->list, keep)].name);
+    int keep = cur_row(v);
+    unsigned long keep_id = keep >= 0 ? v->ids[v->ord[keep]] : 0;
     list_stop(v);
-    if (v->site) {                              /* on another computer: what its last listing gave (Refresh asks) */
-        gui_list_clear(v->list);
-        for (i = 0; i < v->n; i++) {
-            add_row(v, i);
-            if (keep_name[0] && !strcmp(keep_name, v->ents[i].name))
-                gui_list_set(v->list, i);
-        }
-        gui_list_resort(v->list);
+    if (v->site) {                              /* on another computer: what its last listing gave (its names and ids
+                                                   kept by site_listed, before it took them) */
+        rows_made(v, 0);
+        chosen_again(v, keep_id);
         status_text(v);
+        pend_check(v);
         return;
     }
+    kept_save(v);
     if (v->arc && !arc_read(v)) {               /* the archive has gone: the folder it was in */
         snprintf(v->dir, sizeof v->dir, "%s", v->arc_file);
         gui_path_up(v->dir);
@@ -584,15 +878,11 @@ static void fill(struct view *v)
         v->n = 0;
         list_read(v);
     }
-    gui_list_clear(v->list);
-    for (i = 0; i < v->n; i++) {
-        add_row(v, i);
-        if (keep_name[0] && !strcmp(keep_name, v->ents[i].name))
-            gui_list_set(v->list, i);
-    }
-    gui_list_resort(v->list);                   /* (as the header has them sorted, if it has) */
+    rows_made(v, 0);                            /* (as the header has them sorted) */
+    chosen_again(v, keep_id);
     thumbs_fit(v);
     status_text(v);
+    pend_check(v);
 }
 
 /* ---- thumbnails (phase E: the thumbnail view; apps/shared/thumbs.c makes one)
@@ -605,15 +895,6 @@ static void fill(struct view *v)
    shows go, and are made again (from thumbs.c's kept files, quickly) when they are scrolled to. A folder listed
    again keeps the thumbnails of the files that have not changed. */
 #define THUMB_ROOM (3ul << 20)
-
-struct tpic {
-    unsigned *px;
-    short w, h;
-    char state;                         /* 0 not looked at; 1 being made; 2 made (px); 3 none (no picture) */
-    char name[64];                      /* whose it is: the entry as it was then */
-    unsigned long size;
-    unsigned short date, time;
-};
 
 struct tmake {                          /* one being made */
     struct view *v;
@@ -644,27 +925,15 @@ static void tp_free(struct tpic *t)
     t->px = NULL;
 }
 
-static int list_row_of(struct view *v, int ent)        /* the list's row that shows ents[ent] (sorting moves them) */
-{
-    int r, n = gui_list_count(v->list);
-    if (ent < n && (int)(size_t)gui_list_user(v->list, ent) == ent)
-        return ent;
-    for (r = 0; r < n; r++)
-        if ((int)(size_t)gui_list_user(v->list, r) == ent)
-            return r;
-    return -1;
-}
-
 static void thumbs_drop(struct view *v)         /* the view's all go (it shows another view, or it is closing) */
 {
     int i;
-    for (i = 0; v->tp && i < v->tp_n; i++) {
-        if (v->tp[i].px && v->list)
-            gui_list_thumb(v->list, list_row_of(v, i), NULL, 0, 0);
+    for (i = 0; v->tp && i < v->tp_n; i++)
         tp_free(&v->tp[i]);
-    }
     free(v->tp);
     v->tp = NULL, v->tp_n = 0;
+    if (v->list)
+        gui_damage(v->list);                    /* (the model's rows have no thumbnails now) */
 }
 
 /* The view's folder has been listed (fill): the thumbnails' places made for what is there now, those of entries
@@ -698,9 +967,8 @@ static void thumbs_fit(struct view *v)
                 break;
             }
         }
-        if (tp[i].px)
-            gui_list_thumb(v->list, list_row_of(v, i), tp[i].px, tp[i].w, tp[i].h);
     }
+    gui_damage(v->list);
     for (j = 0; old && j < old_n; j++)
         tp_free(&old[j]);
     free(old);
@@ -742,7 +1010,7 @@ static void thumb_done(struct gui_window *owner, void *arg, int cancelled)
                     t->px = m->px, t->w = (short)m->w, t->h = (short)m->h, t->state = 2;
                     thumbs.bytes += (unsigned long)t->w * (unsigned long)t->h * sizeof *t->px;
                     m->px = NULL;
-                    gui_list_thumb(v->list, list_row_of(v, i), t->px, t->w, t->h);
+                    gui_damage(v->list);
                     snprintf(line, sizeof line, "%s %dx%d %s", m->e.name, t->w, t->h, m->made ? "made" : "kept");
                     say("thumb", line);
                 } else {
@@ -767,17 +1035,17 @@ static int thumb_evict(int than)
         int first = 0, n, r, rows;
         if (!v->tp || v->view != GUI_VIEW_THUMBS)
             continue;
-        n = gui_list_shown(v->list, &first);
-        rows = gui_list_count(v->list);
+        n = gui_vlist_shown(v->list, &first);
+        rows = v->n;
         for (r = 0; r < rows; r++) {
-            int ent = (int)(size_t)gui_list_user(v->list, r), d = r < first ? first - r : r >= first + n ? r - (first + n) + 1 : 0;
+            int ent = v->ord[r], d = r < first ? first - r : r >= first + n ? r - (first + n) + 1 : 0;
             if (ent < v->tp_n && v->tp[ent].state == 2 && d > far)
                 far = d, best = ent, bv = v;
         }
     }
     if (!bv)
         return 0;
-    gui_list_thumb(bv->list, list_row_of(bv, best), NULL, 0, 0);
+    gui_damage(bv->list);
     tp_free(&bv->tp[best]);
     bv->tp[best].state = 0;
     return 1;
@@ -802,10 +1070,10 @@ static void thumb_next(void *arg)
         int first = 0, n, r, rows;
         if (!v->tp || v->view != GUI_VIEW_THUMBS)
             continue;
-        n = gui_list_shown(v->list, &first);
-        rows = gui_list_count(v->list);
+        n = gui_vlist_shown(v->list, &first);
+        rows = v->n;
         for (r = first; r < rows && r < first + 2 * n; r++) {  /* (what is shown, then as much after it) */
-            int ent = (int)(size_t)gui_list_user(v->list, r);
+            int ent = v->ord[r];
             struct tmake *m;
             if (ent >= v->n || ent >= v->tp_n || v->tp[ent].state != 0 || !tp_is(&v->tp[ent], &v->ents[ent]))
                 continue;
@@ -834,7 +1102,7 @@ static void thumb_next(void *arg)
 static void set_view(struct view *v, int view)
 {
     v->view = view;
-    gui_list_view(v->list, view);
+    gui_vlist_view(v->list, view);
     if (v->view_menu) {
         gui_menu_check(v->view_menu, C_BIG, view == GUI_VIEW_ICONS);
         gui_menu_check(v->view_menu, C_SMALL, view == GUI_VIEW_SMALL);
@@ -885,32 +1153,64 @@ static void way(struct view *v)
     }
 }
 
-/* The browser's tree follows the folder shown (phase E), however it was gone to (the address bar, Back, Up, a
-   folder opened in the list, Find's Go To): down from its drive, each folder on the way opened. */
-static void tree_follow(struct view *v)
+/* A folder's node in the browser's tree: down from its drive's, each folder on the way opened first (open), or not.
+   One on the way not there: the last one found (open), or NULL (not: a folder above it was never opened). */
+static struct gui_node *tree_walk(struct view *v, const char *dir, int open)
 {
     char root[4], part[64], shown[128];
     const char *rest, *e;
     struct gui_node *n, *c;
     size_t k;
-    if (!v->tree || !v->dir[0] || v->site)      /* (another computer's folders are not in the tree) */
-        return;
-    snprintf(root, sizeof root, "%c:", toupper((unsigned char)v->dir[0]));
+    snprintf(root, sizeof root, "%c:", toupper((unsigned char)dir[0]));
     if (!(n = gui_tree_child(v->tree, NULL, root)))
-        return;
-    v->following = 1;                           /* (what the tree tells on the way is no going) */
-    for (rest = strlen(v->dir) > 3 ? v->dir + 3 : ""; *rest; rest += k + (e ? 1 : 0)) {
+        return NULL;
+    for (rest = strlen(dir) > 3 ? dir + 3 : ""; *rest; rest += k + (e ? 1 : 0)) {
         e = strchr(rest, '\\');
         k = e ? (size_t)(e - rest) : strlen(rest);
         snprintf(part, sizeof part, "%.*s", (int)k, rest);
-        gui_tree_expand(v->tree, n, 1);
+        if (open)
+            gui_tree_expand(v->tree, n, 1);
         if (!(c = gui_tree_child(v->tree, n, gui_dos_text(part, shown, sizeof shown))))
-            break;
+            return open ? n : NULL;
         n = c;
     }
-    if (gui_tree_get(v->tree) != n)
+    return n;
+}
+
+/* The browser's tree follows the folder shown (phase E), however it was gone to (the address bar, Back, Up, a
+   folder opened in the list, Find's Go To): down from its drive, each folder on the way opened. */
+static void tree_follow(struct view *v)
+{
+    struct gui_node *n;
+    if (!v->tree || !v->dir[0] || v->site)      /* (another computer's folders are not in the tree) */
+        return;
+    v->following = 1;                           /* (what the tree tells on the way is no going) */
+    if ((n = tree_walk(v, v->dir, 1)) != NULL && gui_tree_get(v->tree) != n)
         gui_tree_set(v->tree, n);
     v->following = 0;
+}
+
+/* (2026-12-16) The tree after a change made here (a folder made, renamed, deleted, pasted or put back; Refresh),
+   once the folder shown has been listed: its node's folders asked for again (gui_tree_refresh: those still there
+   stay as they were, open or shut), opening and choosing nothing. The folder shown gone itself (renamed or deleted
+   from another window): the nearest one above it that is still there, so that its node goes, with all under it.
+   (An archive shown: the folder it is in.) Nothing if the folder's node isn't in the tree, or was never opened. */
+static void tree_refresh(struct view *v)
+{
+    char dir[260];
+    struct gui_node *n;
+    if (!v->tree || !v->dir[0] || v->site)
+        return;
+    snprintf(dir, sizeof dir, "%s", v->arc ? v->arc_file : v->dir);
+    if (v->arc)
+        gui_path_up(dir);
+    while (strlen(dir) > 3 && !gui_is_dir(dir))
+        gui_path_up(dir);
+    if ((n = tree_walk(v, dir, 0)) != NULL) {
+        v->tree_again = 1;
+        gui_tree_refresh(v->tree, n);
+        v->tree_again = 0;
+    }
 }
 
 /* ---- a folder on another computer (phase F; site.c): asked for, and shown when the answer has come */
@@ -940,7 +1240,7 @@ static void site_listed(void *ctx, int err, const char *why, const char *url, st
     struct view *v, *asked = a->v;
     unsigned gen = a->gen;
     char t[500];
-    int i;
+    int i, same, pending;
     free(a);
     for (v = views; v && v != asked; v = v->next)
         ;
@@ -961,6 +1261,7 @@ static void site_listed(void *ctx, int err, const char *why, const char *url, st
     }
     if (v->arc)
         arc_leave(v);
+    kept_save(v);                               /* (the names and ids as they were: the rows follow them) */
     arc_rows_free(v);
     free(v->ents);
     v->ents = calloc((size_t)(n ? n : 1), sizeof *v->ents);
@@ -979,6 +1280,7 @@ static void site_listed(void *ctx, int err, const char *why, const char *url, st
         v->n++;
     }
     free(ents);
+    same = v->site && !strcmp(v->dir, url);     /* (the folder shown again: a Refresh, a change made here) */
     v->site = 1;
     snprintf(v->dir, sizeof v->dir, "%s", url);
     if (v->watch)
@@ -987,9 +1289,10 @@ static void site_listed(void *ctx, int err, const char *why, const char *url, st
     thumbs_drop(v);
     way(v);
     retitle(v);
-    fill(v);
-    if (gui_list_count(v->list))
-        gui_list_set(v->list, 0);
+    pending = v->pend[0] != 0;
+    fill(v);                                    /* (the row chosen kept by its id; a new folder's name edited) */
+    if (!(pending && !v->pend[0]) && v->n && (!same || cur_row(v) < 0))
+        gui_vlist_set(v->list, 0);              /* (a folder gone to: its first row, as before) */
     status_text(v);
     snprintf(t, sizeof t, "%d %s", v->n, url);
     say("site listed", t);
@@ -1012,6 +1315,7 @@ static void go(struct view *v, const char *dir)
 {
     char file[260], in[520], t[300];
     int in_arc;
+    v->pend[0] = 0;                             /* (a folder just made elsewhere is no longer named here) */
     if (site_is(dir)) {                         /* on another computer: shown when it has answered */
         site_go(v, dir);
         return;
@@ -1065,8 +1369,8 @@ static void go(struct view *v, const char *dir)
     v->watch = glos_fs_watch(v->arc ? file : v->dir);
     retitle(v);
     fill(v);
-    if (gui_list_count(v->list)) {
-        gui_list_set(v->list, 0);
+    if (v->n) {
+        gui_vlist_set(v->list, 0);
         status_text(v);                         /* (the first chosen: as a refresh would say it) */
     }
 }
@@ -1097,7 +1401,7 @@ static int chosen_paths(struct view *v, char (*out)[260], int room)
 {
     int i, n = 0;
     for (i = 0; i < v->n && n < room; i++)
-        if (gui_list_chosen(v->list, i) && row_path(v, i, out[n], 260) == 0)
+        if (row_chosen(v, i) && row_path(v, i, out[n], 260) == 0)
             n++;
     return n;
 }
@@ -2014,10 +2318,12 @@ static void job_done(struct gui_window *owner, void *arg, int cancelled)
     }
     for (v = views; v; v = v->next) {           /* (where it wrote and what it took from, shown as they are now) */
         v->stale = 0;
-        if (v->site && j->site)
+        if (v->site && j->site) {
             site_go(v, v->dir);
-        else
+        } else {
             fill(v);
+            tree_refresh(v);                    /* (the folders made, moved or deleted in the tree too) */
+        }
     }
     gui_close(j->win);
     free(j->buf);
@@ -2380,19 +2686,344 @@ static void closing(struct gui_window *w);
 static void properties(struct view *v);
 static void find_files(struct view *v);
 static void open_with(struct view *v, const char *path);
+static void columns_show(struct view *v);
 
-/* A name typed (text) as DOS's bytes, in place: false, and said, if DOS's code page hasn't got all of it. */
+/* ---- (parity plan G4) names, dates and attributes changed in place: the grid's model's set, and New Folder */
+
+/* A name typed (text, UTF-8) as DOS can have it: its bytes in DOS's code page into out. 0, or -1 with the reason: a
+   letter the code page hasn't got, a character DOS's names never have, a device's name (CON, PRN, AUX, NUL, COM1-9,
+   LPT1-9, CLOCK$: DOS opens the device, whatever the folder), or, without long names, more than 8.3 or one of the
+   characters only long names may have. */
+static int name_refused(const struct view *v, const char *text, char *out, int room, char *why, int wroom)
+{
+    static const char *const devices[] = { "CON", "PRN", "AUX", "NUL", "CLOCK$", 0 };
+    const unsigned char *p;
+    char base[16];
+    int lfn = 0, stem = 0, ext = -1, k;
+#ifdef __DJGPP__
+    lfn = _use_lfn(v->dir) != 0;
+#else
+    (void)v;
+#endif
+    if (gui_text_dos(text, out, room) != 0) {
+        snprintf(why, (size_t)wroom, "%s", GUI_T("DOS's code page hasn't got all of its letters"));
+        return -1;
+    }
+    if (!strcmp(out, ".") || !strcmp(out, "..")) {
+        snprintf(why, (size_t)wroom, "%s", GUI_T("That is a folder's way up, not a name"));
+        return -1;
+    }
+    for (p = (const unsigned char *)out; *p; p++) {
+        if (*p < 0x20 || strchr("\"*/:<>?\\|", *p)) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("A name has none of \" * / : < > ? \\ |"));
+            return -1;
+        }
+        if (!lfn && strchr("+,;=[] ", *p)) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("Without long names a name has no space, nor + , ; = [ ]"));
+            return -1;
+        }
+        if (*p == '.' && ext < 0 && p != (const unsigned char *)out)
+            ext = 0;
+        else if (ext >= 0)
+            ext += *p == '.' ? 9 : 1;
+        else
+            stem++;
+    }
+    if (!lfn && (stem < 1 || stem > 8 || ext > 3)) {
+        snprintf(why, (size_t)wroom, "%s", GUI_T("A DOS name: up to 8 letters or digits, a dot and 3 (NOTES.TXT)"));
+        return -1;
+    }
+    for (k = 0; out[k] && out[k] != '.' && k < (int)sizeof base - 1; k++)
+        base[k] = (char)toupper((unsigned char)out[k]);
+    base[k] = 0;
+    for (k = 0; devices[k] && strcmp(devices[k], base); k++)
+        ;
+    if (devices[k] || ((!strncmp(base, "COM", 3) || !strncmp(base, "LPT", 3)) && base[3] >= '1' && base[3] <= '9'
+                       && !base[4])) {
+        snprintf(why, (size_t)wroom, GUI_T("%s is a device's name: DOS has no file of it"), base);
+        return -1;
+    }
+    return 0;
+}
+
+static void clean_name(const char *in, char *out, int room)    /* (spaces at its ends left out) */
+{
+    size_t n;
+    while (*in == ' ')
+        in++;
+    snprintf(out, (size_t)room, "%s", in);
+    for (n = strlen(out); n && out[n - 1] == ' '; n--)
+        out[n - 1] = 0;
+}
+
+static int name_taken(const struct view *v, int i, const char *name)    /* another of the entries has that name */
+{
+    int k;
+    for (k = 0; k < v->n; k++)
+        if (k != i && same_name(v, v->ents[k].name, name))
+            return 1;
+    return 0;
+}
+
+/* The entry i renamed, wherever it is (this PC, the ZIP or disk image shown, another computer): 0, its new name in it
+   (its id kept: the rows follow it when listed again), or -1 with the reason. */
+static int rename_ent(struct view *v, int i, const char *typed, char *why, int wroom)
+{
+    struct gui_dirent *e = &v->ents[i];
+    char name[260], dos[260], was[600], now[600];
+    int k;
+    clean_name(typed, name, sizeof name);
+    if (!name[0]) {
+        snprintf(why, (size_t)wroom, "%s", GUI_T("A name can't be empty"));
+        return -1;
+    }
+    if (v->site) {                              /* another computer's: its own names, by the site's rename */
+        if (strchr(name, '/') || !strcmp(name, ".") || !strcmp(name, "..")) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("A name has no / in it"));
+            return -1;
+        }
+        if (!strcmp(name, v->arc_row[i]))
+            return 0;
+        if (strlen(v->dir) + strlen(name) + 2 > sizeof now) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("The name is too long"));
+            return -1;
+        }
+        site_join(was, sizeof was, v->dir, v->arc_row[i]);
+        site_join(now, sizeof now, v->dir, name);
+        if (name_taken(v, i, name) || site_exists(now, NULL) == 1) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("There is one of that name there already"));
+            return -1;
+        }
+        if ((k = site_rename(was, now)) != REMOTE_OK) {
+            snprintf(why, (size_t)wroom, GUI_T("It couldn't be renamed: %s"), GUI_T(remote_error(k)));
+            return -1;
+        }
+        say("site renamed", name);
+    } else if (v->arc && !in_img(v)) {          /* the ZIP shown: the entry, or the folder and all under it */
+        if (strpbrk(name, "/\\:") || !strcmp(name, ".") || !strcmp(name, "..")) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("A name has no \\, / or : in it"));
+            return -1;
+        }
+        snprintf(was, sizeof was, "%s%s%s", v->arc_in, v->arc_in[0] ? "/" : "", v->arc_row[i]);
+        snprintf(now, sizeof now, "%s%s%s", v->arc_in, v->arc_in[0] ? "/" : "", name);
+        if (!strcmp(was, now))
+            return 0;
+        if (arc_find(v->arc, now) >= 0 || arc_has_folder(v->arc, now)) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("There is one of that name there already"));
+            return -1;
+        }
+        if ((k = arc_zip_rename(v->arc_file, was, now)) <= 0) {
+            snprintf(why, (size_t)wroom, "%s", k < 0 ? GUI_T(arc_error(k)) : GUI_T("It couldn't be renamed"));
+            return -1;
+        }
+        say("renamed", now);
+        arc_changed(v->arc_file);
+    } else {                                    /* DOS's names: this PC's, or the disk image's */
+        if (name_refused(v, name, dos, sizeof dos, why, wroom))
+            return -1;
+        if (!strcmp(dos, e->name))
+            return 0;
+        if (!same_name(v, dos, e->name) && name_taken(v, i, dos)) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("There is one of that name here already"));
+            return -1;
+        }
+        if (in_img(v)) {
+            snprintf(was, sizeof was, "%s%s%s", v->arc_in, v->arc_in[0] ? "/" : "", v->arc_row[i]);
+            if (img_edit(v->arc_file, was, dos) != 0) {
+                snprintf(why, (size_t)wroom, "%s", GUI_T("It couldn't be renamed"));
+                return -1;
+            }
+            say("renamed", dos);
+            arc_changed(v->arc_file);
+        } else {
+            struct gui_dirent st;
+            gui_path_join(was, sizeof was, v->dir, e->name);
+            gui_path_join(now, sizeof now, v->dir, dos);
+            if (!same_name(v, dos, e->name) && (gui_stat(now, &st) == 0 || gui_is_dir(now))) {
+                snprintf(why, (size_t)wroom, "%s", GUI_T("There is one of that name here already"));
+                return -1;
+            }
+            if (gui_rename(was, now) != 0) {
+                snprintf(why, (size_t)wroom, "%s", GUI_T("It couldn't be renamed: is it open in a program?"));
+                return -1;
+            }
+            say("renamed", now);
+        }
+        snprintf(name, sizeof name, "%s", dos);
+    }
+    if (v->arc_row && (v->arc || v->site)) {    /* (the entry as it is now, its id kept) */
+        char *keep = malloc(strlen(name) + 1);
+        if (keep) {
+            strcpy(keep, name);
+            free(v->arc_row[i]);
+            v->arc_row[i] = keep;
+        }
+    }
+    snprintf(e->name, sizeof e->name, "%s", name);
+    if (v->arc || v->site)
+        arc_text(name, e->text, sizeof e->text);
+    else
+        gui_dos_text(name, e->text, sizeof e->text);
+    return 0;
+}
+
+/* The entry i's date or time (the column's) set, or one of its attributes (this PC's alone). */
+static int stamp_ent(struct view *v, int i, int col, const struct gui_cell *in, char *why, int wroom)
+{
+    struct gui_dirent *e = &v->ents[i];
+    char path[300], line[340];
+    if (v->arc || v->site) {                    /* (locked there: a set asked all the same) */
+        snprintf(why, (size_t)wroom, "%s", GUI_T("Only this PC's files have dates and attributes to change"));
+        return -1;
+    }
+    gui_path_join(path, sizeof path, v->dir, e->name);
+    if (col == COL_DATE || col == COL_TIME) {
+        int d = ((e->date >> 9) + 1980) * 10000 + ((e->date >> 5) & 15) * 100 + (e->date & 31);
+        int t = (e->time >> 11) * 10000 + ((e->time >> 5) & 63) * 100 + (e->time & 31) * 2;
+        unsigned short dd, tt;
+        if (col == COL_DATE)
+            d = in->date;
+        else
+            t = in->time;
+        if (d / 10000 < 1980 || d / 10000 > 2107) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("DOS's dates run from 1980 to 2107"));
+            return -1;
+        }
+        if (e->attr & GUI_ATTR_READONLY) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("It is read-only: DOS won't change its date"));
+            return -1;
+        }
+        dd = (unsigned short)((d / 10000 - 1980) << 9 | (d / 100 % 100) << 5 | d % 100);
+        tt = (unsigned short)((t / 10000) << 11 | (t / 100 % 100) << 5 | (t % 100) / 2);
+        if (gui_set_time(path, dd, tt) != 0) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("Its date couldn't be changed: is it open in a program?"));
+            return -1;
+        }
+        e->date = dd, e->time = tt;
+        snprintf(line, sizeof line, "%s %04d-%02d-%02d %02d:%02d", path, d / 10000, d / 100 % 100, d % 100, t / 10000,
+                 t / 100 % 100);
+        say("dated", line);
+        return 0;
+    }
+    {
+        unsigned bit = attr_bits[col - COL_R], a = in->on ? e->attr | bit : e->attr & ~bit;
+        if (gui_set_attr(path, a) != 0) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("Its attributes couldn't be changed"));
+            return -1;
+        }
+        e->attr = (unsigned char)a;
+        snprintf(line, sizeof line, "%s %c%c%c%c", path, a & GUI_ATTR_READONLY ? 'R' : '-',
+                 a & GUI_ATTR_HIDDEN ? 'H' : '-', a & GUI_ATTR_SYSTEM ? 'S' : '-', a & GUI_ATTR_ARCHIVE ? 'A' : '-');
+        say("attributes", line);
+    }
+    return 0;
+}
+
+static int m_set(void *ctx, int row, int col, const struct gui_cell *in, char *why, int room)
+{
+    struct view *v = ctx;
+    if (row < 0 || row >= v->n)
+        return -1;
+    if (col == COL_NAME)
+        return rename_ent(v, v->ord[row], in->text ? in->text : "", why, room);
+    return stamp_ent(v, v->ord[row], col, in, why, room);
+}
+
+/* An edit of the row's name begun in place (F2, Rename, a folder just made). */
+static void rename_start(struct view *v, int r)
+{
+    if (r < 0)
+        return;
+    if (gui_grid_edit(v->list, r, COL_NAME) != 0) {
+        if (v->arc && !can_rename(v))
+            gui_message(v->win, GUI_T("Files"), GUI_T("Only what is in a ZIP can be renamed."), GUI_MB_OK);
+        return;
+    }
+    say("naming", v->ents[v->ord[r]].text);
+}
+
+/* (New Folder) the folder just made shows: chosen, its name edited in place. */
+static void pend_check(struct view *v)
+{
+    int r;
+    if (!v->pend[0])
+        return;
+    for (r = 0; r < v->n && !same_name(v, v->ents[v->ord[r]].name, v->pend); r++)
+        ;
+    if (r == v->n)
+        return;                                 /* (not yet: a big folder's later piece, another computer's answer) */
+    v->pend[0] = 0;
+    gui_vlist_set(v->list, r);
+    status_text(v);
+    rename_start(v, r);
+}
+
+/* New Folder: one made at once under a name nothing there has (NEWDIR, NEWDIR~1 ...; newfolder, newfolder2 ... on
+   another computer), then its name edited in place (Esc keeps that one). */
+static void new_folder(struct view *v)
+{
+    char name[64], to[600];
+    int k;
+    if (v->site) {
+        for (k = 1; k < 100; k++) {
+            snprintf(name, sizeof name, k > 1 ? "newfolder%d" : "newfolder", k);
+            if (!name_taken(v, -1, name))
+                break;
+        }
+        site_join(to, sizeof to, v->dir, name);
+        if (strlen(v->dir) + strlen(name) + 2 > sizeof to || site_mkdir(to) != REMOTE_OK) {
+            gui_message(v->win, GUI_T("Files"), GUI_T("The folder couldn't be made."), GUI_MB_OK);
+            return;
+        }
+        say("site made", name);
+        snprintf(v->pend, sizeof v->pend, "%s", name);
+        site_go(v, v->dir);                     /* (its name edited when the listing shows it: pend_check) */
+        return;
+    }
+    snprintf(name, sizeof name, "NEWDIR");
+    for (k = 1; k < 100 && name_taken(v, -1, name); k++)
+        snprintf(name, sizeof name, "NEWDIR~%d", k);
+    if (v->arc) {                               /* in the ZIP or the disk image shown */
+        snprintf(to, sizeof to, "%s%s%s", v->arc_in, v->arc_in[0] ? "/" : "", name);
+        if (in_img(v)) {
+            k = img_edit(v->arc_file, to, NULL);
+        } else {
+            struct arcw *z;
+            k = arc_find(v->arc, to) >= 0 || arc_has_folder(v->arc, to) || !(z = arcw_open(v->arc_file, 1, 2, NULL))
+                || (arcw_folder(z, to, 0, 0), arcw_close(z, 1)) != ARC_OK ? -1 : 0;
+        }
+        arc_changed(v->arc_file);
+    } else {
+        struct gui_dirent st;
+        gui_path_join(to, sizeof to, v->dir, name);
+        if (gui_stat(to, &st) == 0 && free_name(v->dir, name, to, sizeof to) != 0)
+            k = -1;
+        else
+            k = gui_mkdir(to);
+        snprintf(name, sizeof name, "%s", gui_path_name(to));
+    }
+    if (k != 0) {
+        gui_message(v->win, GUI_T("Files"), GUI_T("The folder couldn't be made."), GUI_MB_OK);
+    } else {
+        say("made", to);
+        snprintf(v->pend, sizeof v->pend, "%s", name);
+    }
+    fill(v);                                    /* (its name edited now: pend_check) */
+    tree_refresh(v);
+}
+
 /* A command in a view of another computer's folder: 1 if the rest of command() is to do it as for any folder
    (what only looks at the list and the window), 0 if it was done here or is not done there at all. */
 static int site_command(struct view *v, int id, int r)
 {
     struct gui_window *w = v->win;
-    char name[128], from[260], to[260], t[300];
+    char t[300], to[260];
     struct job *j;
     int i, k;
     switch (id) {
     case C_OPEN: case C_CLOSE: case C_COPY: case C_PASTE: case C_ALL: case C_BIG: case C_SMALL: case C_DETAILS:
-    case C_BACK: case C_FORWARD: case C_ADDRESS: case C_RECYCLE: case C_CONNECT:
+    case C_BACK: case C_FORWARD: case C_ADDRESS: case C_RECYCLE: case C_CONNECT: case C_NEWDIR: case C_RENAME:
+    case C_COL_SIZE: case C_COL_TYPE: case C_COL_DATE: case C_COL_ATTR:
         return 1;
     case C_REFRESH:
         site_go(v, v->dir);
@@ -2402,41 +3033,15 @@ static int site_command(struct view *v, int id, int r)
         if (site_up(to) == 0)
             go(v, to);
         return 0;
-    case C_NEWDIR:
-        snprintf(name, sizeof name, "%s", "newfolder");
-        if (gui_ask(w, GUI_T("New Folder"), GUI_T("The new folder's name:"), name, sizeof name) && name[0]
-            && !strchr(name, '/') && strlen(v->dir) + strlen(name) + 2 <= sizeof to) {
-            site_join(to, sizeof to, v->dir, name);
-            if (site_mkdir(to) != REMOTE_OK)
-                gui_message(w, GUI_T("Files"), GUI_T("The folder couldn't be made."), GUI_MB_OK);
-            else
-                say("site made", name);
-            site_go(v, v->dir);
-        }
-        return 0;
-    case C_RENAME:
-        if (r < 0 || row_path(v, r, from, sizeof from) != 0)
-            return 0;
-        snprintf(name, sizeof name, "%s", site_last(from));
-        if (gui_ask(w, GUI_T("Rename"), GUI_T("Its new name:"), name, sizeof name) && name[0] && !strchr(name, '/')
-            && strcmp(name, site_last(from)) && strlen(v->dir) + strlen(name) + 2 <= sizeof to) {
-            site_join(to, sizeof to, v->dir, name);
-            if (site_exists(to, NULL) == 1 || site_rename(from, to) != REMOTE_OK)
-                gui_message(w, GUI_T("Files"), GUI_T("It couldn't be renamed (is there one of that name already?)."), GUI_MB_OK);
-            else
-                say("site renamed", name);
-            site_go(v, v->dir);
-        }
-        return 0;
     case C_DELETE:
     case C_DELETE_NOW:
         for (i = k = 0; i < v->n; i++)
-            k += gui_list_chosen(v->list, i);
+            k += row_chosen(v, i);
         if (!k)
             return 0;
         if (k == 1)
             snprintf(t, sizeof t, GUI_T("Delete %s from the other computer? It can't be had back."),
-                     v->arc_row[(size_t)gui_list_user(v->list, r >= 0 ? r : 0)]);
+                     v->arc_row[v->ord[r >= 0 ? r : 0]]);
         else
             snprintf(t, sizeof t, GUI_T("Delete these %d things from the other computer? They can't be had back."), k);
         if (gui_message(w, GUI_T("Files"), t, GUI_MB_YESNO) != GUI_YES)
@@ -2447,25 +3052,14 @@ static int site_command(struct view *v, int id, int r)
         }
         j->site = j->del = 1;
         for (i = 0; i < v->n && j->n < JOB_ITEMS; i++)
-            if (gui_list_chosen(v->list, i) && row_path(v, i, j->from[j->n], sizeof j->from[0]) == 0) {
-                j->arc[j->n] = v->ents[(size_t)gui_list_user(v->list, i)].dir;
+            if (row_chosen(v, i) && row_path(v, i, j->from[j->n], sizeof j->from[0]) == 0) {
+                j->arc[j->n] = v->ents[v->ord[i]].dir;
                 j->n++;
             }
         job_start(j);
         return 0;
     }
     return 0;
-}
-
-static int dos_name(struct gui_window *w, char *name)
-{
-    char b[128];
-    if (gui_text_dos(name, b, sizeof b) != 0) {
-        gui_message(w, GUI_T("Files"), GUI_T("DOS's code page hasn't got all of the name's letters."), GUI_MB_OK);
-        return 0;
-    }
-    strcpy(name, b);
-    return 1;
 }
 
 static void command(struct gui_window *w, int id)
@@ -2476,7 +3070,7 @@ static void command(struct gui_window *w, int id)
     int r, n, i;
     if (!v)
         return;
-    r = gui_list_get(v->list);
+    r = cur_row(v);
     if (v->site && !site_command(v, id, r))
         return;                                 /* (on another computer: done there its own way, or not at all) */
     if (v->arc && (id == C_CUT || id == C_FIND || id == C_EXTRACT || id == C_ZIP || id == C_EXTRACT_TO || id == C_OPENWITH
@@ -2489,9 +3083,9 @@ static void command(struct gui_window *w, int id)
             gui_send(v->list, GUI_ON_ACTIVATE);
         break;
     case C_OPENWITH:                            /* the chosen file, by a program chosen for it */
-        if (r >= 0 && !v->arc && !v->ents[(size_t)gui_list_user(v->list, r)].dir) {
+        if (r >= 0 && !v->arc && !v->ents[v->ord[r]].dir) {
             char p[260];
-            gui_path_join(p, sizeof p, v->dir, v->ents[(size_t)gui_list_user(v->list, r)].name);
+            gui_path_join(p, sizeof p, v->dir, v->ents[v->ord[r]].name);
             open_with(v, p);
         }
         break;
@@ -2499,7 +3093,7 @@ static void command(struct gui_window *w, int id)
     case C_EXTRACT_TO:                          /* ... or in a folder chosen for it */
         if (r < 0)
             break;
-        gui_path_join(from, sizeof from, v->dir, v->ents[(size_t)gui_list_user(v->list, r)].name);
+        gui_path_join(from, sizeof from, v->dir, v->ents[v->ord[r]].name);
         if (!arc_name_is(from) || gui_is_dir(from)) {
             gui_message(w, GUI_T("Files"), GUI_T("That is no archive Files can unpack."), GUI_MB_OK);
             break;
@@ -2517,7 +3111,7 @@ static void command(struct gui_window *w, int id)
                         *q = (char)(*q - 32);
                 say("extract to", base);
             }
-            snprintf(name, sizeof name, "%s", v->ents[(size_t)gui_list_user(v->list, r)].name);
+            snprintf(name, sizeof name, "%s", v->ents[v->ord[r]].name);
             if ((dot = strrchr(name, '.')) != NULL)
                 *dot = 0;
             gui_path_join(to, sizeof to, base, name);
@@ -2538,107 +3132,33 @@ static void command(struct gui_window *w, int id)
             job_start(j);
         }
         break;
-    case C_NEWDIR:
-        snprintf(name, sizeof name, "NEWDIR");
-        if (gui_ask(w, GUI_T("New Folder"), GUI_T("The new folder's name:"), name, sizeof name) && name[0]) {
-            if (!dos_name(w, name))
-                break;
-            if (in_img(v)) {                    /* in the image shown: a folder made there */
-                snprintf(t, sizeof t, "%s%s%s", v->arc_in, v->arc_in[0] ? "/" : "", name);
-                if (img_edit(v->arc_file, t, NULL) != 0)
-                    gui_message(w, GUI_T("Files"), GUI_T("The folder couldn't be made."), GUI_MB_OK);
-                else
-                    say("made", t);
-                arc_changed(v->arc_file);
-                fill(v);
-                break;
-            }
-            if (v->arc) {                       /* in the ZIP shown: an entry for it */
-                struct arcw *z;
-                snprintf(t, sizeof t, "%s%s%s", v->arc_in, v->arc_in[0] ? "/" : "", name);
-                if (arc_find(v->arc, t) >= 0 || arc_has_folder(v->arc, t) || !(z = arcw_open(v->arc_file, 1, 2, NULL))
-                    || (arcw_folder(z, t, 0, 0), arcw_close(z, 1)) != ARC_OK)
-                    gui_message(w, GUI_T("Files"), GUI_T("The folder couldn't be made."), GUI_MB_OK);
-                else
-                    say("made", t);
-                arc_changed(v->arc_file);
-                fill(v);
-                break;
-            }
-            gui_path_join(to, sizeof to, v->dir, name);
-            if (gui_mkdir(to) != 0)
-                gui_message(w, GUI_T("Files"), GUI_T("The folder couldn't be made."), GUI_MB_OK);
-            else
-                say("made", to);
-            fill(v);
-        }
+    case C_NEWDIR:                              /* (G4) made at once, its name edited in place */
+        new_folder(v);
+        return;                                 /* (the keyboard the name's editor's) */
+    case C_RENAME:                              /* (G4) the name edited in place, in any view */
+        rename_start(v, r);
+        return;
+    case C_COL_SIZE:                            /* (G4) View > Columns: in every window's details */
+    case C_COL_TYPE:
+    case C_COL_DATE:
+    case C_COL_ATTR: {
+        struct view *o;
+        int bits = id == C_COL_SIZE ? SHOW_SIZE : id == C_COL_TYPE ? SHOW_TYPE
+                   : id == C_COL_DATE ? SHOW_DATE : SHOW_ATTR;
+        bview.shown ^= bits;
+        bview.set = 1;
+        for (o = views; o; o = o->next)
+            columns_show(o);
+        say("columns", id == C_COL_SIZE ? "size" : id == C_COL_TYPE ? "type" : id == C_COL_DATE ? "modified"
+                       : "attributes");
         break;
-    case C_RENAME:
-        if (r < 0)
-            break;
-        if (v->arc) {                           /* in the ZIP shown: the entry, or the folder and all under it */
-            char was[600], now[600];
-            int k;
-            if (in_img(v)) {                    /* in the image shown: a DOS name in its folder */
-                snprintf(name, sizeof name, "%s", v->ents[(size_t)gui_list_user(v->list, r)].text);
-                if (!gui_ask(w, GUI_T("Rename"), GUI_T("Its new name:"), name, sizeof name) || !name[0] || !dos_name(w, name))
-                    break;
-                snprintf(was, sizeof was, "%s%s%s", v->arc_in, v->arc_in[0] ? "/" : "",
-                         v->arc_row[(size_t)gui_list_user(v->list, r)]);
-                if (img_edit(v->arc_file, was, name) != 0)
-                    gui_message(w, GUI_T("Files"), GUI_T("It couldn't be renamed: is there one of that name already?"), GUI_MB_OK);
-                else
-                    say("renamed", name);
-                arc_changed(v->arc_file);
-                fill(v);
-                break;
-            }
-            if (strcmp(arc_kind(v->arc), "ZIP") != 0) {
-                gui_message(w, GUI_T("Files"), GUI_T("Only what is in a ZIP can be renamed."), GUI_MB_OK);
-                break;
-            }
-            snprintf(name, sizeof name, "%s", v->ents[(size_t)gui_list_user(v->list, r)].text);
-            if (!gui_ask(w, GUI_T("Rename"), GUI_T("Its new name:"), name, sizeof name) || !name[0])
-                break;
-            if (strpbrk(name, "/\\:") || !strcmp(name, ".") || !strcmp(name, "..")) {
-                gui_message(w, GUI_T("Files"), GUI_T("A name has no \\, / or : in it."), GUI_MB_OK);
-                break;
-            }
-            snprintf(was, sizeof was, "%s%s%s", v->arc_in, v->arc_in[0] ? "/" : "",
-                     v->arc_row[(size_t)gui_list_user(v->list, r)]);
-            snprintf(now, sizeof now, "%s%s%s", v->arc_in, v->arc_in[0] ? "/" : "", name);
-            if (!strcmp(was, now))
-                break;
-            if (arc_find(v->arc, now) >= 0 || arc_has_folder(v->arc, now)) {
-                gui_message(w, GUI_T("Files"), GUI_T("There is one of that name there already."), GUI_MB_OK);
-                break;
-            }
-            k = arc_zip_rename(v->arc_file, was, now);
-            if (k <= 0)
-                gui_message(w, GUI_T("Files"), k < 0 ? GUI_T(arc_error(k)) : GUI_T("It couldn't be renamed."), GUI_MB_OK);
-            else
-                say("renamed", now);
-            arc_changed(v->arc_file);
-            fill(v);
-            break;
-        }
-        gui_path_join(from, sizeof from, v->dir, v->ents[(size_t)gui_list_user(v->list, r)].name);
-        snprintf(name, sizeof name, "%s", v->ents[(size_t)gui_list_user(v->list, r)].text);
-        if (gui_ask(w, GUI_T("Rename"), GUI_T("Its new name:"), name, sizeof name) && name[0]) {
-            if (!dos_name(w, name))
-                break;
-            gui_path_join(to, sizeof to, v->dir, name);
-            if (gui_rename(from, to) != 0)
-                gui_message(w, GUI_T("Files"), GUI_T("It couldn't be renamed."), GUI_MB_OK);
-            else
-                say("renamed", to);
-            fill(v);
-        }
-        break;
+    }
     case C_RECYCLE:
         recycle_window(w);
-        for (v = views; v; v = v->next)         /* (what was put back is shown where it is again) */
+        for (v = views; v; v = v->next) {       /* (what was put back is shown where it is again) */
             fill(v);
+            tree_refresh(v);
+        }
         return;
     case C_DELETE:                              /* to the Recycle folder, where the drive has one (recycle.c) ... */
     case C_DELETE_NOW: {                        /* ... or for good: Shift+Del, an archive's things, a floppy's */
@@ -2723,7 +3243,7 @@ static void command(struct gui_window *w, int id)
         break;
     case C_ALL:
         for (i = 0; i < v->n; i++)
-            if (!gui_list_chosen(v->list, i)) {
+            if (!row_chosen(v, i)) {
                 struct gui_ev e;
                 memset(&e, 0, sizeof e);
                 e.type = GUI_EV_KEY;
@@ -2749,6 +3269,7 @@ static void command(struct gui_window *w, int id)
         break;
     case C_REFRESH:
         fill(v);
+        tree_refresh(v);
         break;
     case C_UP:
         if (strlen(v->dir) > 3) {
@@ -2865,42 +3386,57 @@ static void list_on(struct gui_widget *w, int what)
         status_text(v);
         return;
     }
-    if (what != GUI_ON_ACTIVATE || (r = gui_list_get(w)) < 0)
+    if (what == GUI_ON_SORT) {                  /* (G4) a head pressed: the rows sorted by its column */
+        gui_vlist_sort(w, &v->sort_col, &v->sort_down);
+        rows_sort(v);
+        gui_vlist_changed(w);
+        return;
+    }
+    if (what == GUI_ON_CHANGE) {                /* (G4) a name, a date or an attribute changed in place: listed again
+                                                   (the row kept by its id), what the disk has now shown */
+        if (v->site) {
+            site_go(v, v->dir);
+        } else {
+            fill(v);
+            tree_refresh(v);                    /* (a folder renamed: in the tree too) */
+        }
+        return;
+    }
+    if (what != GUI_ON_ACTIVATE || (r = cur_row(v)) < 0)
         return;
     if (v->site) {                              /* on another computer: its folders gone into, its files fetched */
         if (row_path(v, r, p, sizeof p) != 0)
             return;
-        if (v->ents[(size_t)gui_list_user(w, r)].dir)
+        if (v->ents[v->ord[r]].dir)
             go(v, p);
         else
             site_open(v, p);
         return;
     }
     if (v->arc) {                               /* in an archive: its folders gone into, its files opened unpacked */
-        if (!v->ents[(size_t)gui_list_user(w, r)].dir)
+        if (!v->ents[v->ord[r]].dir)
             arc_open_row(v, r);
         else if (row_path(v, r, p, sizeof p) == 0)
             go(v, p);
         return;
     }
-    gui_path_join(p, sizeof p, v->dir, v->ents[(size_t)gui_list_user(w, r)].name);
-    if (v->browser && (v->ents[(size_t)gui_list_user(w, r)].dir || arc_name_is(p)))
+    gui_path_join(p, sizeof p, v->dir, v->ents[v->ord[r]].name);
+    if (v->browser && (v->ents[v->ord[r]].dir || arc_name_is(p)))
         go(v, p);                               /* (an archive is gone into as a folder is) */
     else
         files_open(p);
 }
 
-static int by_column(struct gui_widget *w, int a, int b, int col)
+/* (G4) F2 is Rename's in any view and whatever cell was pressed last: the name edited (the grid's own F2 would edit
+   the column pressed last). */
+static int list_keys(struct gui_widget *w, struct gui_ev *e)
 {
-    struct view *v = view_of(w->win);
-    const struct gui_dirent *x = &v->ents[(size_t)gui_list_user(w, a)], *y = &v->ents[(size_t)gui_list_user(w, b)];
-    if (x->dir != y->dir)
-        return x->dir ? -1 : 1;
-    if (col == 1)
-        return x->size < y->size ? -1 : x->size > y->size;
-    if (col == 2)
-        return x->date != y->date ? (x->date < y->date ? -1 : 1) : (x->time < y->time ? -1 : x->time > y->time);
-    return strcmp(x->name, y->name);
+    if (e->type == GUI_EV_KEY && e->key == GUI_K_F1 + 1
+        && !(e->mods & (GLOS_MOD_CTRL | GLOS_MOD_ALT | GLOS_MOD_SHIFT))) {
+        command(w->win, C_RENAME);
+        return 1;
+    }
+    return 0;
 }
 
 static void closing(struct gui_window *w)
@@ -2946,10 +3482,15 @@ static void closing(struct gui_window *w)
             gui_menu_free(v->context);
         }
         free(v->ents);
+        free(v->ids);
+        free(v->ord);
+        free(v->kept);
         free(v);
     }
     gui_close_later(w);                         /* (its own event may be what closes it) */
 }
+
+static struct gui_menu *menus_cols;     /* (the last menus' View > Columns) */
 
 static struct gui_menu *menus(struct gui_window *w, int browser)
 {
@@ -2980,6 +3521,13 @@ static struct gui_menu *menus(struct gui_window *w, int browser)
     gui_menu_item(m, GUI_T("&Small icons"), C_SMALL, NULL);
     gui_menu_item(m, GUI_T("&Thumbnails"), C_THUMBS, NULL);
     gui_menu_item(m, GUI_T("&Details"), C_DETAILS, NULL);
+    {                                           /* (G4) the details' columns shown */
+        struct gui_menu *c = menus_cols = gui_menu_sub(m, GUI_T("&Columns"));
+        gui_menu_item(c, GUI_T("&Size"), C_COL_SIZE, NULL);
+        gui_menu_item(c, GUI_T("&Type"), C_COL_TYPE, NULL);
+        gui_menu_item(c, GUI_T("&Modified"), C_COL_DATE, NULL);
+        gui_menu_item(c, GUI_T("&Attributes"), C_COL_ATTR, NULL);
+    }
     gui_menu_sep(m);
     gui_menu_item(m, GUI_T("&Refresh"), C_REFRESH, GUI_T("F5"));
     {
@@ -3163,7 +3711,7 @@ static void properties(struct view *v)
     struct gui_widget *box, *form, *row;
     struct gui_dirent ent;
     char path[260], t[160], name[128];
-    int r = gui_list_get(v->list), item = r >= 0;
+    int r = cur_row(v), item = r >= 0;
     memset(&ent, 0, sizeof ent);
     if (v->arc) {                               /* a thing of an archive, or the archive's folder shown */
         const struct arc_entry *e = NULL;
@@ -3171,9 +3719,8 @@ static void properties(struct view *v)
         unsigned i;
         size_t n;
         if (item) {
-            ent = v->ents[(size_t)gui_list_user(v->list, r)];
-            snprintf(path, sizeof path, "%s%s%s", v->arc_in, v->arc_in[0] ? "/" : "",
-                     v->arc_row[(size_t)gui_list_user(v->list, r)]);
+            ent = v->ents[v->ord[r]];
+            snprintf(path, sizeof path, "%s%s%s", v->arc_in, v->arc_in[0] ? "/" : "", v->arc_row[v->ord[r]]);
         } else {
             snprintf(path, sizeof path, "%s", v->arc_in);
             ent.dir = 1;
@@ -3221,7 +3768,7 @@ static void properties(struct view *v)
         return;
     }
     if (item) {
-        ent = v->ents[(size_t)gui_list_user(v->list, r)];
+        ent = v->ents[v->ord[r]];
         gui_path_join(path, sizeof path, v->dir, ent.name);
     } else {
         snprintf(path, sizeof path, "%s", v->dir);
@@ -3238,9 +3785,8 @@ static void properties(struct view *v)
         props_row(form, GUI_T("Kind:"), GUI_T("Folder"));
         props_holds(form, path);
     } else {
-        const char *dot = strrchr(ent.name, '.');
-        snprintf(t, sizeof t, dot && dot[1] ? GUI_T("%s file") : GUI_T("File"), dot ? dot + 1 : "");
-        props_row(form, GUI_T("Kind:"), t);
+        char kind[24];                          /* (G4: the details' Type column's name for it) */
+        props_row(form, GUI_T("Kind:"), type_name(&ent, kind, sizeof kind));
         snprintf(t, sizeof t, GUI_T("%lu bytes"), ent.size);
         props_row(form, GUI_T("Size:"), t);
     }
@@ -3682,8 +4228,8 @@ static void find_files(struct view *v)
     else
         folder_open(dir);
     for (i = 0; v->browser && i < v->n; i++)
-        if (!strcmp(v->ents[(size_t)gui_list_user(v->list, i)].name, name))
-            gui_list_set(v->list, i);
+        if (!strcmp(v->ents[v->ord[i]].name, name))
+            gui_vlist_set(v->list, i);
     say("went", name);
 }
 
@@ -3728,11 +4274,39 @@ static void address_on(struct gui_widget *w, int what)
     gui_focus(v->list);
 }
 
+/* (G4) View > Columns: a column (or the two of Modified, the four attributes) shown or hidden in the window's details,
+   and so in the next window's (FOLDERS.CFG). */
+static void columns_show(struct view *v)
+{
+    int c;
+    for (c = COL_SIZE; c < NCOLS; c++)
+        gui_grid_show(v->list, c, (bview.shown & (1 << c)) != 0);
+    if (v->col_menu) {
+        gui_menu_check(v->col_menu, C_COL_SIZE, (bview.shown & SHOW_SIZE) != 0);
+        gui_menu_check(v->col_menu, C_COL_TYPE, (bview.shown & SHOW_TYPE) != 0);
+        gui_menu_check(v->col_menu, C_COL_DATE, (bview.shown & SHOW_DATE) != 0);
+        gui_menu_check(v->col_menu, C_COL_ATTR, (bview.shown & SHOW_ATTR) != 0);
+    }
+}
+
+/* The details' columns (the grid's): the name edited in place, a size as a number, the kind's name, the date and the
+   time (both edited: the file's time set), the attributes as checks (ticked: set). */
+#define COLUMN(head, kind, width, flags) { sizeof(struct gui_column), head, kind, width, flags, 0, 0, 0, NULL, NULL }
+static const struct gui_column columns[NCOLS] = {
+    COLUMN(GUI_N("Name"), GUI_CELL_TEXT, 112, GUI_COL_EDIT | GUI_COL_SORT),
+    COLUMN(GUI_N("Size"), GUI_CELL_NUMBER, 52, GUI_COL_RIGHT | GUI_COL_SORT),
+    COLUMN(GUI_N("Type"), GUI_CELL_TEXT, 60, GUI_COL_SORT),
+    COLUMN(GUI_N("Modified"), GUI_CELL_DATE, 78, GUI_COL_EDIT | GUI_COL_SORT),
+    COLUMN(GUI_N("Time"), GUI_CELL_TIME, 45, GUI_COL_EDIT | GUI_COL_SORT),
+    COLUMN(GUI_N("R"), GUI_CELL_CHECK, 22, GUI_COL_EDIT | GUI_COL_HIDDEN),
+    COLUMN(GUI_N("H"), GUI_CELL_CHECK, 22, GUI_COL_EDIT | GUI_COL_HIDDEN),
+    COLUMN(GUI_N("S"), GUI_CELL_CHECK, 22, GUI_COL_EDIT | GUI_COL_HIDDEN),
+    COLUMN(GUI_N("A"), GUI_CELL_CHECK, 22, GUI_COL_EDIT | GUI_COL_HIDDEN),
+};
+
 static struct view *new_view(const char *dir, int browser)
 {
     struct view *v = calloc(1, sizeof *v);
-    static const char *const heads[3] = { GUI_N("Name"), GUI_N("Size"), GUI_N("Modified") };
-    static const int widths[3] = { 130, 70, 120 };
     int i, x = -1, y = -1, w = 420, h = 280;
     if (!v)
         abort();
@@ -3747,6 +4321,7 @@ static struct view *new_view(const char *dir, int browser)
     v->win->on_command = command;
     v->win->on_close = closing;
     v->view_menu = menus(v->win, browser);
+    v->col_menu = menus_cols;
     if (browser) {                              /* its toolbar and its address bar (phase E) */
         static const struct { int id; const char *text, *glyph, *tip; } tools[] = {
             { C_BACK, GUI_N("&Back"), "back", GUI_N("Back (Alt+Left)") },
@@ -3789,16 +4364,31 @@ static struct view *new_view(const char *dir, int browser)
             gui_size(v->tree, 170, 0);
             gui_grow(v->tree, 0);
         }
-        v->list = gui_list(row, browser ? 3 : 1, browser ? heads : NULL, browser ? widths : NULL);
-        gui_list_multi(v->list, 1);
+        {                                       /* (G4) the virtual list over Files' rows, its details the grid's */
+            struct gui_model m;
+            struct gui_grid_model gm;
+            memset(&m, 0, sizeof m);
+            m.count = m_count, m.row = m_row, m.find = m_find, m.match = m_match, m.ctx = v;
+            v->list = gui_vlist(row, 1, NULL, NULL, &m);
+            gui_grow(v->list, 1);
+            memset(&gm, 0, sizeof gm);
+            gm.size = sizeof gm;
+            gm.count = m_count, gm.id = m_id, gm.cell = m_cell, gm.set = m_set, gm.find = m_find, gm.ctx = v;
+            if (gui_vlist_grid(v->list, columns, NCOLS, &gm) != 0)
+                abort();
+            gui_grid_flags(v->list, GUI_GRID_SLOW);     /* (a list's keys; a slow second press renames) */
+            gui_vlist_sort_show(v->list, COL_NAME, 0);  /* (by name, folders first, from the start) */
+            gui_keys(v->list, list_keys);
+        }
+        gui_vlist_multi(v->list, 1);
         {                                       /* (2026-12-14) a drag's source and a drop's target */
             static unsigned formats[2];
             formats[0] = GLOS_CLIP_FILES, formats[1] = sftp_urls();
             gui_drag_source(v->list, GLOS_DND_COPY, drag_offer, NULL);
             gui_drop_target(v->list, formats, formats[1] ? 2 : 1, GLOS_DND_COPY, drop_in);
         }
-        if (browser)                            /* (its columns as they were last left) */
-            gui_vlist_set_columns(v->list, bview.order, bview.widths);
+        gui_vlist_set_columns(v->list, bview.order, bview.widths);     /* (its columns as they were last left) */
+        columns_show(v);
         gui_on(v->list, list_on, 0);
         {                                       /* the list's context menu (the right button, the Menu key) */
             struct gui_menu *c = v->context = gui_menu_new();
@@ -3819,9 +4409,6 @@ static struct view *new_view(const char *dir, int browser)
             gui_menu_item(c, GUI_T("P&roperties"), C_PROPS, NULL);
             gui_context(v->list, c);
         }
-        gui_list_sort(v->list, 0, by_column);       /* (a column's head sorts by it; and a big folder's later
-                                                       pieces go to their places by it, in a folder's own window
-                                                       too) */
     }
     v->status = gui_status(v->win);
     set_view(v, v->view);
@@ -3858,15 +4445,22 @@ static void tree_on(struct gui_widget *w, int what)
     if (!v || !n)
         return;
     path = gui_node_user(n);
-    if (what == GUI_ON_CHANGE) {                /* a folder opening: its folders, now */
+    if (what == GUI_ON_CHANGE) {                /* a folder opening: its folders, now (or again: tree_refresh) */
         struct gui_dirent *e;
         int k, i;
         if ((k = gui_dir_read(path, &e)) < 0)
             return;
         for (i = 0; i < k; i++)
             if (e[i].dir && !recycle_is(path, e[i].name)) {
-                char *p = malloc(260);
-                gui_path_join(p, 260, path, e[i].name);
+                struct gui_node *was = v->tree_again ? gui_tree_child(w, n, e[i].text) : NULL;
+                char to[260], *p = was ? gui_node_user(was) : NULL;
+                gui_path_join(to, sizeof to, path, e[i].name);
+                if (!p || strcmp(p, to)) {      /* (asked again: the old node's path taken over, so that a refresh
+                                                   leaves no paths behind; only gone folders' are) */
+                    if (!(p = malloc(260)))
+                        break;
+                    snprintf(p, 260, "%s", to);
+                }
                 gui_tree_add(w, n, e[i].text, icon(IC_FOLDER, 0), p, 1);
             }
         free(e);
@@ -3910,15 +4504,25 @@ void folders_load(void)
         return;
     while (fgets(line, sizeof line, f) && places.n < 64) {
         int n = 0, k = places.n, view = 0, m = 0;
-        if (!strncmp(line, "browser ", 8)) {    /* the browser's view and columns */
-            int b[7];
-            if (sscanf(line + 8, "%d %d %d %d %d %d %d", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &b[6]) == 7
-                && b[0] >= GUI_VIEW_DETAIL && b[0] <= GUI_VIEW_THUMBS && b[4] + b[5] + b[6] == 3
-                && b[4] >= 0 && b[5] >= 0 && b[6] >= 0 && b[4] != b[5] && b[5] != b[6] && b[4] != b[6]) {
-                bview.set = 1, bview.view = b[0];
-                memcpy(bview.widths, b + 1, sizeof bview.widths);
-                memcpy(bview.order, b + 4, sizeof bview.order);
+        if (!strncmp(line, "browser2 ", 9)) {  /* (G4) the browser's view, the details' columns shown, their widths
+                                                   and their order */
+            int b[2 + 2 * NCOLS], k = 0, at = 9, used, seen = 0, i;
+            while (k < 2 + 2 * NCOLS && sscanf(line + at, "%d%n", &b[k], &used) == 1)
+                k++, at += used;
+            for (i = 0; k == 2 + 2 * NCOLS && i < NCOLS; i++)
+                if (b[2 + NCOLS + i] >= 0 && b[2 + NCOLS + i] < NCOLS)
+                    seen |= 1 << b[2 + NCOLS + i];
+            if (k == 2 + 2 * NCOLS && seen == (1 << NCOLS) - 1 && b[0] >= GUI_VIEW_DETAIL && b[0] <= GUI_VIEW_THUMBS) {
+                bview.set = 1, bview.view = b[0], bview.shown = b[1] & (SHOW_SIZE | SHOW_TYPE | SHOW_DATE | SHOW_ATTR);
+                memcpy(bview.widths, b + 2, sizeof bview.widths);
+                memcpy(bview.order, b + 2 + NCOLS, sizeof bview.order);
             }
+            continue;
+        }
+        if (!strncmp(line, "browser ", 8)) {    /* (before G4: three columns) its view; the columns are new */
+            int b0;
+            if (sscanf(line + 8, "%d", &b0) == 1 && b0 >= GUI_VIEW_DETAIL && b0 <= GUI_VIEW_THUMBS)
+                bview.set = 1, bview.view = b0;
             continue;
         }
         if (sscanf(line, "%d %d %d %d %n", &places.x[k], &places.y[k], &places.w[k], &places.h[k], &n) != 4)
@@ -3941,9 +4545,14 @@ void folders_save(void)
     snprintf(p, sizeof p, "%s\\FOLDERS.CFG", files_home);
     if ((!places.n && !bview.set) || !(f = gui_fopen(p, "w")))
         return;
-    if (bview.set)
-        fprintf(f, "browser %d %d %d %d %d %d %d\n", bview.view, bview.widths[0], bview.widths[1], bview.widths[2],
-                bview.order[0], bview.order[1], bview.order[2]);
+    if (bview.set) {
+        fprintf(f, "browser2 %d %d", bview.view, bview.shown);
+        for (i = 0; i < NCOLS; i++)
+            fprintf(f, " %d", bview.widths[i]);
+        for (i = 0; i < NCOLS; i++)
+            fprintf(f, " %d", bview.order[i]);
+        fprintf(f, "\n");
+    }
     for (i = 0; i < places.n; i++)
         fprintf(f, "%d %d %d %d view=%d %s\n", places.x[i], places.y[i], places.w[i], places.h[i], places.view[i],
                 places.path[i]);

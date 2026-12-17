@@ -11,7 +11,10 @@
  * of its current element: the list's choice moving the grid's row and the form; the form's change written as another
  * element is chosen, a wrong one holding the move back; a cell edited in the grid (its member's range and check, the
  * form and the list following); the grid sorted by the toolkit, the current element kept; rows added through the new
- * row and deleted by Del (the table's add and del), the index kept; elements added in code (gui_bind_changed). */
+ * row and deleted by Del (the table's add and del), the index kept; elements added in code (gui_bind_changed). B4:
+ * values written in the order bound; the app's own changes making a binder dirty (gui_bind_touch); Apply greyed with
+ * the keyboard giving it to OK; a window told the keyboard moved (on_focus); every section watched past the eighth; an
+ * empty setting of lines right. */
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -579,6 +582,81 @@ static void tables(void)
     gui_close(win);
 }
 
+/* ---- (B4, the Control Panel's needs) values written in the order bound; the app's own changes (gui_bind_touch); Apply
+   greyed with the keyboard: the keyboard to the default button; the window told the keyboard moved (on_focus); every
+   section watched past GLOS_WATCH_MAX; an empty setting of lines right */
+static char order[8];
+static int norder;
+
+static void ord_get(void *ctx, char *out, int room) { (void)ctx; snprintf(out, (size_t)room, "%s", "x"); }
+
+static int ord_set(void *ctx, const char *v, char *why, int room)
+{
+    (void)v, (void)why, (void)room;
+    if (norder < (int)sizeof order - 1)
+        order[norder++] = *(const char *)ctx;
+    return 0;
+}
+
+static struct gui_widget *focused;
+static void on_focus(struct gui_window *w, struct gui_widget *to) { (void)w; focused = to; }
+
+static void b4(void)
+{
+    struct gui_window *win = gui_window("b4", 400, 300, 0);
+    struct gui_widget *root = win->root, *f[3], *ok, *apply, *env, *other;
+    struct gui_binder *b = gui_binder(win, 0);
+    static const char names[3] = { 'a', 'b', 'c' };
+    static struct gui_value v[3];
+    static const char *const nine[][2] = { { "display", "gpu_watchdog" }, { "input", "repeat_rate" },
+        { "joystick", "map" }, { "time", "server" }, { "region", "decimal" } };
+    int i;
+    for (i = 0; i < 3; i++) {
+        memset(&v[i], 0, sizeof v[i]);
+        v[i].size = sizeof v[i], v[i].get = ord_get, v[i].set = ord_set, v[i].ctx = (void *)&names[i];
+        f[i] = gui_field(root, 8);
+    }
+    env = gui_editor(root);
+    other = gui_field(root, 8);
+    ok = gui_button(root, "OK", NULL, 0);
+    ok->flags |= GUI_DEFAULT;
+    apply = gui_button(root, "Apply", NULL, 0);
+    gui_place(root, 0, 0, win->w, win->h);
+
+    /* Written in the order bound (c bound first here: the list isn't the newest first). */
+    CHECK(gui_bind_value(b, f[2], &v[2]) == 0 && gui_bind_value(b, f[0], &v[0]) == 0 && gui_bind_value(b, f[1], &v[1]) == 0,
+          "values not bound");
+    typed(f[0], "1"), typed(f[1], "1"), typed(f[2], "1");
+    CHECK(gui_bind_apply(b) == 0 && !strcmp(order, "cab"), "written in the order %s, not c a b", order);
+
+    /* The app's own change: dirty, Apply usable, until apply or revert. */
+    gui_bind_enable(b, apply);
+    CHECK(apply->flags & GUI_DISABLED, "Apply usable with nothing changed");
+    gui_bind_touch(b);
+    CHECK(gui_bind_dirty(b) && !(apply->flags & GUI_DISABLED), "touched: not dirty, or Apply greyed");
+    gui_bind_revert(b);
+    CHECK(!gui_bind_dirty(b) && apply->flags & GUI_DISABLED, "touched, reverted: still dirty");
+
+    /* Apply greyed while it has the keyboard: the keyboard to OK; the window told each move. */
+    win->on_focus = on_focus;
+    gui_bind_touch(b);
+    gui_focus(apply);
+    CHECK(focused == apply, "on_focus not told");
+    CHECK(gui_bind_apply(b) == 0 && apply->flags & GUI_DISABLED && win->focus == ok && focused == ok,
+          "greyed with the keyboard: the keyboard to %p, not OK", (void *)win->focus);
+    win->on_focus = NULL;
+
+    /* An empty setting of lines (no lines) is right: the binder's check, as gui_check_setting's. */
+    CHECK(gui_bind_setting(b, env, "program GAME.EXE", "env") == 0 && gui_check_all(win) == 0 && !gui_marked(env),
+          "an empty environment refused: %s", gui_tip_of(env) ? gui_tip_of(env) : "");
+
+    /* Past GLOS_WATCH_MAX sections (five here, five before): every section watched. */
+    for (i = 0; i < 5; i++)
+        CHECK(gui_bind_setting(b, i ? gui_field(root, 8) : other, nine[i][0], nine[i][1]) == 0, "%s not bound", nine[i][0]);
+    CHECK(shim_watched("region") && shim_watched("editor"), "the ninth section and the rest not watched");
+    gui_close(win);
+}
+
 void glosshim_unit(int bpp);                     /* (glosshim.c's: a screen for a unit test's windows) */
 
 int main(void)
@@ -591,6 +669,7 @@ int main(void)
     now();
     settings();
     tables();
+    b4();
     printf("bind_test: %s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
     return fails != 0;
 }

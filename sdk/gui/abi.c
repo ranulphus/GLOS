@@ -11,9 +11,11 @@
  *   frozen              the app's, read by the toolkit: size and layout fixed at 1.0; more is a new structure
  *                       (its size first) and a new function
  *   opaque              declared, never defined in the headers: stays so (a pointer here)
- * A new structure in gui.h is added here with its rule, then `tools/mkshlib.py --write-abi`. */
+ * A new structure in gui.h (or the other export headers: gfx.h, ttf.h) is added here with its rule, then
+ * `tools/mkshlib.py --write-abi`. */
 #include <stddef.h>
 #include "glos/gui.h"
+#include "glos/ttf.h"
 
 #define ABI(kind, s) struct s abi__##kind##__##s
 #define ABI_OPAQUE(s) struct s *abi__opaque__##s
@@ -66,6 +68,11 @@ ABI(frozen, gui_grid_model);            /* (G1) a grid's model, its size first *
 ABI(frozen, gui_value);                 /* (parity plan B1) a bound value of the app's own, its size first */
 ABI(frozen, gui_member);                /* (B3) a table's members, in an array stepped through by its member_size */
 ABI(frozen, gui_table);                 /* (B3) an array of the app's elements, its size first */
+ABI(frozen, ttf);                       /* (parity plan R1) the TrueType reader's (include/glos/ttf.h): the app's, */
+ABI(frozen, ttf_sink);                  /* ... which the reader fills and reads */
+ABI(frozen, gui_rformat);               /* (parity plan R2) a rich-text document's character format, its size first */
+ABI(frozen, gui_rpara);                 /* (R2) ... a paragraph format, its size first */
+ABI(frozen, gui_rpic);                  /* (R2) ... a picture, its size first */
 
 /* Opaque (5.4's fourth row), and the ones the table doesn't name. */
 ABI_OPAQUE(gui_node);
@@ -80,3 +87,6 @@ ABI_OPAQUE(gui_ext);                    /* gui_widget's ext: the toolkit's own r
                                            plan's shared ground) */
 ABI_OPAQUE(gui_style);                  /* a style (the parity plan's 6, step S1: gui_style_new) */
 ABI_OPAQUE(gui_binder);                 /* a window's bindings (the parity plan's 4, step B1: gui_binder) */
+ABI_OPAQUE(gui_rtext);                  /* a rich-text document (the parity plan's 1, step R2: sdk/gui/rtext.c) */
+ABI_OPAQUE(gui_mdi);                    /* gui_window's mdi: an MDI child's or an MDI parent's area's record (the parity
+                                           plan's 5, step M2: sdk/gui/mdi.c) */

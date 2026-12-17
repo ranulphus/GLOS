@@ -1,0 +1,182 @@
+# Controls (apps/controls; toolkit-parity-plan.md 5, M2): the MDI page. Its window of its own, Documents: three
+# children made (Widgets, a widget of each kind; Letter, which asks before it closes; Picture, which says where it was
+# pressed), cascaded as made, the last active. The Window menu (the toolkit's): Cascade, Tile Horizontally (one under
+# another) and Tile Vertically (side by side), each child's place said (File > Places: its client area in the area,
+# as the toolkit placed it). The keyboard: Ctrl+F6 and Ctrl+Tab to the next child and back with Shift; Tab within the
+# active child; Ctrl+Tab in its tabs while the keyboard is in them, the next child once it has left them; Enter its
+# own default button; Alt and a letter its own. The pointer: a press in Picture's canvas (its own coordinates), a
+# title dragged, an edge dragged, a minimise box; a minimised icon dragged and Arrange Icons. Maximised (Alt+minus,
+# Maximise): the title joined, the child's icon and boxes in the menu bar; Ctrl+F6 keeps them maximised (a minimised
+# one too); the icon's menu; the bar's restore box. Ctrl+F4 closes one. Eleven children: More Windows... Places saved,
+# tiled, loaded back (the same picture). The four themes (frames as the window manager's). Close All stopped by the
+# letter's question (Cancel), then Alt+F4 with No: every child gone, the window closed.
+run CONTROLS.EXE mdi -today 20261214
+wait "Controls"
+shot start "Controls"
+key alt+m
+wait "Documents"
+said CONTROLS mdi active Picture
+shot made "Documents"
+key ctrl+p
+said CONTROLS mdi place Picture normal 39 58 160 100
+key alt+w c
+key ctrl+p
+said CONTROLS mdi place Picture normal 39 58 418 219
+shot cascade "Documents"
+key alt+w h
+key ctrl+p
+said CONTROLS mdi place Picture normal 1 234 558 86
+shot tile-down "Documents"
+key alt+w v
+key ctrl+p
+said CONTROLS mdi place Picture normal 374 20 185 300
+shot tile-across "Documents"
+key ctrl+f6
+said CONTROLS mdi active Widgets
+key ctrl+tab
+said CONTROLS mdi active Letter
+key ctrl+shift+f6
+said CONTROLS mdi active Widgets
+shot widgets "Documents"
+key tab tab tab tab tab tab tab
+# (the name, the combo box, the choice, Bold, the spin box, the date, the slider: the tabs' strip has it)
+key ctrl+tab
+said CONTROLS mdi tabs page 1
+shot tabs-page "Documents"
+key ctrl+shift+tab
+said CONTROLS mdi tabs page 0
+# (back on the slider, out of the tabs: Ctrl+Tab is the area's)
+key shift+tab ctrl+tab
+said CONTROLS mdi active Letter
+key ctrl+shift+tab enter
+said CONTROLS mdi said Ada
+key alt+n
+type Bo
+key enter
+said CONTROLS mdi said Bo
+# (a pop-up of a child's: the choice's list, under it on the screen; Large chosen)
+key tab tab space
+shot choice ""
+key down enter
+shot chosen "Documents"
+# (Picture's canvas, its own 26, 20; Letter's title dragged by 50, 50; Widgets' right edge and its foot dragged in)
+click "Documents" 400 60
+said CONTROLS mdi picture pressed 26 20
+drag "Documents" 250 29 300 79
+said CONTROLS mdi active Letter
+drag "Documents" 185 200 140 200
+said CONTROLS mdi active Widgets
+drag "Documents" 90 340 90 250
+key ctrl+p
+said CONTROLS mdi place Widgets normal 1 20 139 210
+shot moved-sized "Documents"
+# (Picture's minimise box; Letter minimised from its menu; Picture's icon dragged up, then Arrange Icons)
+click "Documents" 513 29
+key ctrl+p
+said CONTROLS mdi place Picture min
+shot minimised "Documents"
+key alt+w 2 alt+- n
+key ctrl+p
+said CONTROLS mdi place Letter min
+drag "Documents" 80 330 300 200
+key alt+w a
+shot icons "Documents"
+key alt+w 3
+said CONTROLS mdi active Picture
+key alt+- x
+wait "Documents - [Picture]"
+shot max "Documents - [Picture]"
+key ctrl+p
+said CONTROLS mdi place Picture max 0 0 560 321
+# (the next one maximised too, the minimised Letter as well; its icon's menu in the bar; the bar's restore box)
+key ctrl+f6
+wait "Documents - [Widgets]"
+key ctrl+f6
+wait "Documents - [Letter]"
+shot max-letter "Documents - [Letter]"
+click "Documents - [Letter]" 8 9
+shot icon-menu ""
+key esc
+click "Documents - [Letter]" 532 9
+wait "Documents"
+key ctrl+p
+said CONTROLS mdi place Letter normal 237 70 185 300
+shot restored "Documents"
+# (Widgets closed by Ctrl+F4; nine more children: the Window menu's ninth, then More Windows..., Home chooses Letter)
+key alt+w 1 ctrl+f4
+said CONTROLS mdi active Letter
+key ctrl+n ctrl+n ctrl+n ctrl+n ctrl+n ctrl+n ctrl+n ctrl+n ctrl+n
+said CONTROLS mdi active Child 12
+key alt+w
+shot window-menu ""
+key m
+wait "Select Window"
+shot more "Select Window"
+key home enter
+gone "Select Window"
+said CONTROLS mdi active Letter
+# (the letter changed; the places saved, tiled, loaded back: the same picture; the four themes and back)
+type Hello
+key alt+f s
+said CONTROLS mdi saved mdi1 0 0;236 50 185 300 n 10;373 0 185 300 n 0;0 0 180 60 n 1;19 19 180 60 n 2;38 38 180 60 n 3;57 57 180 60 n 4;76 76 180 60 n 5;95 95 180 60 n 6;114 114 180 60 n 7;133 133 180 60 n 8;152 152 180 60 n 9
+shot saved "Documents"
+key alt+w v
+shot tiled "Documents"
+key alt+f l
+said CONTROLS mdi loaded 0
+shot loaded "Documents"
+same saved loaded
+theme terminal
+shot terminal "Documents"
+theme synthwave
+shot synthwave "Documents"
+theme ninety-eight
+shot ninety-eight "Documents"
+theme classic
+shot classic "Documents"
+same loaded classic
+# (Close All: Letter, in front, asked first: Cancel, nothing closed; Alt+F4: No, then every child gone, the front first)
+key alt+f a
+wait "Letter"
+shot ask "Letter"
+key esc
+gone "Letter"
+said CONTROLS mdi close all -1
+key alt+f4
+wait "Letter"
+key alt+n
+said CONTROLS mdi closed
+gone "Documents"
+key alt+f4
+gone "Controls"
+expect CONTROLS start pages=20 widgets=144
+expect CONTROLS mdi place Widgets normal 1 20 250 196
+expect CONTROLS mdi place Letter normal 20 39 220 110
+expect CONTROLS mdi place Picture normal 39 58 160 100
+expect CONTROLS mdi place Widgets normal 1 20 418 219
+expect CONTROLS mdi place Letter normal 20 39 418 219
+expect CONTROLS mdi place Picture normal 39 58 418 219
+expect CONTROLS mdi place Widgets normal 1 20 558 86
+expect CONTROLS mdi place Letter normal 1 127 558 86
+expect CONTROLS mdi place Picture normal 1 234 558 86
+expect CONTROLS mdi place Widgets normal 1 20 184 300
+expect CONTROLS mdi place Letter normal 187 20 185 300
+expect CONTROLS mdi place Picture normal 374 20 185 300
+expect CONTROLS mdi tabs page 1
+expect CONTROLS mdi said Ada
+expect CONTROLS mdi said Bo
+expect CONTROLS mdi picture pressed 26 20
+expect CONTROLS mdi place Widgets normal 1 20 139 210
+expect CONTROLS mdi place Letter normal 237 70 185 300
+expect CONTROLS mdi place Picture min
+expect CONTROLS mdi place Letter min
+expect CONTROLS mdi place Picture max 0 0 560 321
+expect CONTROLS mdi active Child 12
+expect CONTROLS mdi loaded 0
+expect CONTROLS mdi close all -1
+expect CONTROLS mdi letter asked 2
+expect CONTROLS mdi letter asked 4
+expect CONTROLS mdi active none
+expect CONTROLS mdi none left
+expect CONTROLS mdi closed
+expect CONTROLS end

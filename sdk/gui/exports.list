@@ -2,7 +2,7 @@
 # came in. APPEND ONLY: an export's place is its slot (functions: 8 bytes each in the jump table, after the code's
 # first 4 KB; slot 0 is the library's own start, this list's functions from slot 1, in this order) or its variable's
 # place (rw ones from the start of the data, ro ones from the start of the code, each in this order, with the room
-# tools/mkshlib.py's VAR_ROOM keeps for it). Made from include/glos/gui.h, gfx.h and cp.h (gcc -aux-info) by
+# tools/mkshlib.py's VAR_ROOM keeps for it). Made from include/glos/gui.h, gfx.h, cp.h and ttf.h (gcc -aux-info) by
 # tools/mkshlib.py --append-exports, which appends what is new; tools/mkshlib.py --check holds the tree to it.
 # NAME                          KIND        MINOR
 gui_init                        function    1.0
@@ -565,3 +565,67 @@ gui_bind_member                 function    1.0
 gui_bind_current                function    1.0
 gui_bind_go                     function    1.0
 gui_list_dim                    function    1.0
+gui_style_bevel                 function    1.0
+gui_style_button                function    1.0
+gui_style_button_pictures       function    1.0
+gui_vlist_is_chosen             function    1.0
+gui_vlist_sort_show             function    1.0
+gui_grid_show                   function    1.0
+gui_set_attr                    function    1.0
+gui_tree_refresh                function    1.0
+gui_check_server                function    1.0
+gui_mdi                         function    1.0
+gui_mdi_child                   function    1.0
+gui_mdi_active                  function    1.0
+gui_mdi_activate                function    1.0
+gui_mdi_arrange                 function    1.0
+gui_mdi_state                   function    1.0
+gui_mdi_get_state               function    1.0
+gui_mdi_menu                    function    1.0
+gui_mdi_count                   function    1.0
+gui_mdi_at                      function    1.0
+gui_mdi_close_all               function    1.0
+gui_mdi_save                    function    1.0
+gui_mdi_load                    function    1.0
+gui_mdi_style                   function    1.0
+gui_undo_list_set               function    1.0
+gui_on_open                     function    1.0
+ttf_open                        function    1.0
+ttf_by_unicode                  function    1.0
+ttf_by_symbol                   function    1.0
+ttf_by_mac                      function    1.0
+ttf_next_code                   function    1.0
+ttf_advance                     function    1.0
+ttf_outline                     function    1.0
+gui_font_scaled                 function    1.0
+gui_font_budget                 function    1.0
+gui_font_face                   function    1.0
+gui_rtext_new                   function    1.0
+gui_rtext_free                  function    1.0
+gui_rtext_length                function    1.0
+gui_rtext_read                  function    1.0
+gui_rtext_text                  function    1.0
+gui_rtext_paras                 function    1.0
+gui_rtext_para_start            function    1.0
+gui_rtext_para_of               function    1.0
+gui_rtext_insert                function    1.0
+gui_rtext_delete                function    1.0
+gui_rtext_picture               function    1.0
+gui_rtext_get_picture           function    1.0
+gui_rtext_picture_size          function    1.0
+gui_rtext_format                function    1.0
+gui_rtext_get_format            function    1.0
+gui_rtext_para                  function    1.0
+gui_rtext_get_para              function    1.0
+gui_rtext_run                   function    1.0
+gui_rtext_copy                  function    1.0
+gui_rtext_paste                 function    1.0
+gui_rtext_undo                  function    1.0
+gui_rtext_begin                 function    1.0
+gui_rtext_end                   function    1.0
+gui_rtext_changes               function    1.0
+gui_rtext_state                 function    1.0
+gui_rtext_watch                 function    1.0
+gui_rtext_load                  function    1.0
+gui_rtext_save                  function    1.0
+gui_bind_touch                  function    1.0

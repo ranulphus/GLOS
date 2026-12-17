@@ -259,6 +259,28 @@ host-test-run: build/host/libpdfbr32.a
 	  -DGLOSSHIM_NO_MAIN \
 	  -o build/host/style_test tests/host/style_test.c tests/host/glosshim.c $(GUI_SRCS) \
 	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && GLOS_HOST_DRIVES=build/host/style-drives build/host/style_test
+	@# (the scaled fonts against the PDF Viewer's drawing: docs/v1/toolkit-parity-plan.md 1, step R1; PDFFONTS.DAT,
+	@# FONTS.DAT and SMOOTH.DAT beside it, and again without PDFFONTS.DAT)
+	@rm -rf build/host/rtext-drives build/host/rtext-bare && mkdir -p build/host/rtext-drives/C/GLOS build/host/rtext-bare/C/GLOS \
+	  && cp sdk/gui/fonts/FONTS.DAT sdk/gui/fonts/SMOOTH.DAT build/host/rtext-drives/C/GLOS/ \
+	  && cp sdk/gui/fonts/FONTS.DAT sdk/gui/fonts/SMOOTH.DAT build/host/rtext-bare/C/GLOS/ \
+	  && python3 tools/mkpdffonts.py --pack apps/pdf/fonts build/host/rtext-drives/C/GLOS/PDFFONTS.DAT
+	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
+	  -DGLOSSHIM_NO_MAIN \
+	  -o build/host/rtext_test tests/host/rtext_test.c tests/host/glosshim.c $(GUI_SRCS) \
+	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) apps/shared/pdfdraw.c apps/shared/pdffont.c apps/shared/psfont.c \
+	  apps/shared/pdf.c apps/shared/pdfcrypt.c loader/inflate.c build/host/libpdfbr32.a -lm \
+	  && GLOS_HOST_DRIVES=build/host/rtext-drives build/host/rtext_test \
+	  && GLOS_HOST_DRIVES=build/host/rtext-bare build/host/rtext_test nofaces
+	@# (the toolkit's MDI: docs/v1/toolkit-parity-plan.md 5, step M2. A child's frame against the window manager's own:
+	@# kernel/wm/wm.c linked beside the shim's frame.c and theme.c, at 8, 16 and 32 bits; ICONS.DAT beside it)
+	@rm -rf build/host/mditest-drives && mkdir -p build/host/mditest-drives/C/GLOS \
+	  && cp sdk/gui/fonts/FONTS.DAT sdk/gui/fonts/SMOOTH.DAT sdk/gui/fonts/ICONS.DAT build/host/mditest-drives/C/GLOS/
+	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
+	  -DGLOSSHIM_NO_MAIN \
+	  -o build/host/mdi_test tests/host/mdi_test.c tests/host/glosshim.c $(GUI_SRCS) kernel/wm/wm.c \
+	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) \
+	  && for b in 8 16 32; do GLOS_HOST_DRIVES=build/host/mditest-drives build/host/mdi_test $$b || exit 1; done
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/backup_test tests/host/backup_test.c apps/shared/backup.c \
 	  && rm -rf build/host/bk && mkdir -p build/host/bk && build/host/backup_test build/host/bk
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Itests/host/kstub -Ikernel/include -Iinclude \
@@ -330,12 +352,12 @@ host-test-run: build/host/libpdfbr32.a
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/pdf_test tests/host/pdf_test.c apps/shared/pdf.c apps/shared/pdfnav.c \
 	  apps/shared/pdfcrypt.c loader/inflate.c build/host/libpdfbr32.a -lm \
 	  && build/host/pdf_test `python3 tests/host/pdf_cases.py build/host/pdfcases`
-	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/pdfdraw_test tests/host/pdfdraw_test.c apps/shared/pdfdraw.c \
-	  apps/shared/pdffont.c apps/shared/psfont.c apps/shared/ttf.c apps/shared/pdf.c apps/shared/pdfcrypt.c loader/inflate.c \
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/pdfdraw_test tests/host/pdfdraw_test.c apps/shared/pdfdraw.c \
+	  apps/shared/pdffont.c apps/shared/psfont.c sdk/gui/ttf.c apps/shared/pdf.c apps/shared/pdfcrypt.c loader/inflate.c \
 	  build/host/libpdfbr32.a -lm && build/host/pdfdraw_test build/host/pdfcases apps/pdf/fonts
-	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/ttf_test tests/host/ttf_test.c apps/shared/ttf.c \
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/ttf_test tests/host/ttf_test.c sdk/gui/ttf.c \
 	  && build/host/ttf_test apps/pdf/fonts
-	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/psfont_test tests/host/psfont_test.c apps/shared/psfont.c -lm \
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/psfont_test tests/host/psfont_test.c apps/shared/psfont.c -lm \
 	  && build/host/psfont_test `python3 tests/host/psfont_cases.py build/host/pscases`
 	@mkdir -p build/host/packed && $(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/packed_test \
 	  tests/host/packed_test.c $(SOURCE_SRCS) -lm && build/host/packed_test tests/host/sndfix build/host/packed
@@ -354,7 +376,9 @@ host-test-run: build/host/libpdfbr32.a
 	  && tests/host/disk_test.sh build/host/disk_test build/host/disk
 	@$(MAKE) -s fat-test-run
 	@$(MAKE) -s softopl-test-run
-	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/shell_test tests/host/shell_test.c sdk/shell/shell.c \
+	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -o build/host/digest_test tests/host/digest_test.c sdk/shell/digest.c \
+	  && build/host/digest_test
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/shell_test tests/host/shell_test.c sdk/shell/shell.c sdk/shell/digest.c \
 	  kernel/fs/fat.c kernel/fs/fatchk.c $(CP_SRCS) \
 	  && tests/host/shell_test.sh build/host/shell_test build/host/shell
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/edit_test tests/host/edit_test.c sdk/shell/edit.c \
@@ -405,9 +429,16 @@ host-test-run: build/host/libpdfbr32.a
 # (sdk/gui/abi.c isn't the toolkit's: the structures' layouts for tools/mkshlib.py, docs/v1/shared-toolkit-plan.md 5.4;
 # shlib.c and stub.c are the shared toolkit's, DJGPP's alone: plan 7, make shlib)
 GUI_SRCS := $(filter-out sdk/gui/abi.c sdk/gui/shlib.c sdk/gui/stub.c,$(wildcard sdk/gui/*.c))
+# (the window manager's frames and the built-in themes, kernel/wm/frame.c and theme.c: MDI children's frames, parity
+# plan M2, as the window manager draws its windows'; wm_frame.o and wm_theme.o, linked only by a program with an MDI
+# area, mdi.o naming them. The host's builds have them in tests/host/glosshim.c, which includes both.)
+GUI_WM_SRCS := kernel/wm/frame.c kernel/wm/theme.c
+GUI_WM_DEPS := $(GUI_WM_SRCS) kernel/include/frame.h kernel/include/wm.h kernel/include/theme.h kernel/include/gfx.h \
+               kernel/include/types.h
 GUI_HOST := $(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude
 build/host/guitest: tests/dos/guitest.c $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h \
                     tests/host/glosshim.c kernel/include/keymap.h kernel/include/wmmenu.h $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h \
+                    $(GUI_WM_DEPS) \
                     $(LIBGLOS_GFX) kernel/wm/theme.c kernel/include/theme.h
 	@mkdir -p build/host
 	$(Q)$(GUI_HOST) -Dmain=app_main -c -o build/host/guitest-app.o tests/dos/guitest.c
@@ -423,7 +454,7 @@ APP_MARK_term := --system               # (N6g.6b: the Terminal the system VM's:
 APP_HOST_FLAGS := -Ithird_party/stb
 define app_host
 build/host/$(1): $$(wildcard apps/$(1)/*.c apps/$(1)/*.h) $$(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h tests/host/glosshim.c \
-                 $$(LIBGLOS_GFX) kernel/wm/theme.c kernel/include/theme.h \
+                 $$(LIBGLOS_GFX) kernel/wm/theme.c kernel/include/theme.h $$(GUI_WM_DEPS) \
                  kernel/include/keymap.h $$(CFG_SRCS) $$(CP_SRCS) include/glos/config.h include/glos/tz.h sdk/config/assoc.c $$(APP_HOST_LIBS_$(1))
 	@mkdir -p build/host
 	$$(Q)$$(GUI_HOST) $$(APP_HOST_FLAGS) $$(APP_CFLAGS_$(1)) -Dmain=app_main -c -o build/host/$(1)-app.o apps/$(1)/$(1).c
@@ -431,7 +462,7 @@ build/host/$(1): $$(wildcard apps/$(1)/*.c apps/$(1)/*.h) $$(GUI_SRCS) sdk/gui/g
 	  tests/host/glosshim.c $$(GUI_SRCS) $$(LIBGLOS_GFX) kernel/lib/png.c $$(CFG_SRCS) $$(CP_SRCS) sdk/config/assoc.c $$(APP_HOST_LIBS_$(1)) -lm
 endef
 # The terminal's ssh (M10): the client for the host too, 32-bit as the rest, its crypto without -Werror.
-APP_HOST_LIBS_term = tests/host/shimshell.c sdk/shell/shell.c sdk/shell/edit.c apps/shared/sessions.c \
+APP_HOST_LIBS_term = tests/host/shimshell.c sdk/shell/shell.c sdk/shell/digest.c sdk/shell/edit.c apps/shared/sessions.c \
   apps/shared/termsig.c apps/shared/rpane.c tests/host/remoteshim.c $(ARC_SRCS) sdk/vga/vgapix.c build/host/libsshc32.a
 APP_LIBS_term = apps/shared/sessions.c apps/shared/termsig.c apps/shared/rpane.c apps/shared/remote.c $(ARC_SRCS) \
   build/sdk/libsshc.a build/sdk/libgui.a      # (= not :=: ARC_SRCS is below; libgui again: the pane's tasks)
@@ -517,11 +548,12 @@ APP_AFTER_disks := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/D
 GAMES_SRCS := apps/shared/gamedb.c apps/shared/gamelib.c apps/shared/picfile.c apps/shared/thumbs.c
 APP_HOST_LIBS_games := $(GAMES_SRCS)
 APP_LIBS_games := $(GAMES_SRCS)
-# PDF files read and drawn (the PDF Viewer, phase F); its stand-in fonts as one file beside the program.
+# PDF files read and drawn (the PDF Viewer, phase F); its stand-in fonts as one file beside the program. (Its TrueType
+# reader is the toolkit's since the parity plan's R1: sdk/gui/ttf.c, in libgui.a and GUI.SHL.)
 PDF_SRCS := apps/shared/pdf.c apps/shared/pdfnav.c apps/shared/pdfcrypt.c apps/shared/pdfdraw.c apps/shared/pdffont.c \
-            apps/shared/psfont.c apps/shared/ttf.c apps/shared/picfile.c loader/inflate.c
+            apps/shared/psfont.c apps/shared/picfile.c loader/inflate.c
 APP_HOST_LIBS_pdf := $(PDF_SRCS) build/host/libpdfbr32.a
-APP_LIBS_pdf := $(PDF_SRCS) build/sdk/libbearssl.a
+APP_LIBS_pdf := $(PDF_SRCS) build/sdk/libbearssl.a build/sdk/libgui.a     # (libgui.a again: ttf.o for pdffont.c)
 # A locked PDF's hashes and AES (apps/shared/pdfcrypt.c) are BearSSL's: the DOS program links build/sdk/libbearssl.a;
 # the host's program and tests are 32-bit, and take the few files of it they use, built so.
 PDF_BR := hash/md5 hash/sha2small hash/sha2big symcipher/aes_big_cbcdec symcipher/aes_big_cbcenc symcipher/aes_big_dec \
@@ -854,23 +886,55 @@ KCFLAGS := -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protecto
            -isystem $(shell $(HOST_CC) -m32 -print-file-name=include) -Ikernel/include/libc -Ikernel/net/port \
            -Ithird_party/lwip/src/include -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Ithird_party/mlkem -Ikernel/ssh \
            -I$(RETROGPU)/hal/include
-KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c kernel/arch/pmc.c kernel/core/main.c kernel/core/timer.c kernel/core/starts.c kernel/core/cpurate.c \
-         kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c kernel/drv/hwmon.c kernel/drv/hwmchip.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c kernel/vm/ndscreen.c kernel/vm/vgasave.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c kernel/ndos/fucase.c kernel/drv/nic.c kernel/core/kmod.c kernel/lib/kmodlink.c \
-         kernel/net/net.c kernel/net/ipconf.c kernel/net/ping.c kernel/net/pingfmt.c kernel/net/nettab.c kernel/net/tabfmt.c kernel/net/dnsq.c kernel/net/dnsfmt.c kernel/net/route.c kernel/net/routefmt.c kernel/net/sock.c kernel/lib/libc.c \
-         kernel/core/random.c kernel/core/kat.c kernel/ssh/ssh.c kernel/ssh/sshbuf.c kernel/ssh/sshkeys.c \
-         kernel/ssh/sshd.c kernel/ssh/sshpw.c kernel/ssh/sshauth.c \
-         kernel/drv/serial.c kernel/lib/kprintf.c kernel/mm/pmm.c kernel/mm/heap.c kernel/mm/vmm.c kernel/mm/kslots.c kernel/mm/umapage.c \
-         kernel/dbg/gdbstub.c kernel/dbg/gdbprog.c kernel/vm/v86.c kernel/vm/session.c kernel/vm/v86dec.c kernel/vm/vpic.c kernel/vm/vcom.c kernel/vm/vdev.c kernel/vm/vcon.c \
-         kernel/vm/vkbc.c kernel/vm/vmouse.c kernel/vm/vkeyb.c kernel/vm/mscdex.c kernel/vm/ems.c kernel/vm/vds.c kernel/vm/emsvm.c kernel/vm/int15.c kernel/vm/vjoy.c kernel/vm/vdma.c kernel/vm/vsb.c kernel/vm/vsbdev.c kernel/drv/uhci.c kernel/drv/usbser.c kernel/drv/usbline.c kernel/drv/usbnet.c kernel/drv/line.c kernel/drv/lineassign.c kernel/drv/ehci.c kernel/drv/ess.c kernel/drv/isapnp.c kernel/drv/pnpbus.c kernel/drv/ac97.c kernel/drv/uhcitd.c kernel/drv/msc.c kernel/drv/ohci.c kernel/drv/ohcitd.c kernel/drv/ehcitd.c kernel/drv/hidparse.c kernel/drv/xpad.c kernel/drv/usbkbd.c kernel/vm/xms.c kernel/dos/agent.c kernel/dos/watch.c \
-         kernel/dos/shot.c kernel/lib/png.c kernel/dos/dos.c kernel/dos/dosnat.c kernel/ssh/sftp.c \
-         kernel/disk/bdisk.c kernel/disk/letters.c kernel/disk/mbr.c kernel/disk/mbrboot.S kernel/disk/fatfmt.c kernel/disk/fdboot.S \
-         kernel/disk/diskcmd.c kernel/drv/uart.c kernel/net/slip.c kernel/net/member.c kernel/drv/plip.c kernel/drv/lpt.c \
-         kernel/shell/shsess.c kernel/shell/cmdcom.c kernel/shell/lcon.c kernel/shell/scon.c kernel/ndos/started.c \
-         kernel/dpmi/host.c kernel/dpmi/ldt.c kernel/dpmi/mem.c kernel/dpmi/rmcall.c kernel/dpmi/int31.c \
-         kernel/dpmi/deliver.c kernel/dpmi/level.c kernel/dpmi/dosx.c kernel/dpmi/shlib.c kernel/dbg/crash.c \
-         kernel/app/app.c kernel/app/api.c kernel/app/api2.c kernel/app/api2win.c kernel/app/api2in.c kernel/app/api2thr.c kernel/app/api2set.c kernel/app/api2clip.c kernel/app/api2fs.c kernel/app/api2shell.c kernel/app/api2start.c kernel/app/api2job.c kernel/app/api2sys.c kernel/app/api2audio.c kernel/app/api2net.c kernel/app/api2sess.c kernel/app/api2cap.c kernel/app/api2dbg.c kernel/app/api2sec.c kernel/app/fslist.c kernel/app/clipstore.c kernel/app/tsync.c kernel/app/handle.c kernel/app/dev.c kernel/app/clip.c kernel/app/stat.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/own.c kernel/gfx/radeon.c kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/gfx/rgdesk.c kernel/gfx/vdsrefuse.c kernel/drv/sb16.c kernel/drv/mixer.c kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c kernel/drv/fmtab.c kernel/drv/softopl.c kernel/drv/softfm.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c kernel/wm/saver.c kernel/wm/deskshell.c kernel/wm/deskpass.c kernel/wm/desk.c kernel/wm/deskin.c kernel/wm/deskapp.c kernel/wm/vnc.c kernel/wm/pstate.c kernel/wm/present.c
+KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c kernel/arch/pmc.c \
+         kernel/core/main.c kernel/core/timer.c kernel/core/starts.c kernel/core/update.c kernel/lib/sha256s.c \
+         kernel/core/cpurate.c kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c \
+         kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c \
+         kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c \
+         kernel/drv/hwmon.c kernel/drv/hwmchip.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c \
+         kernel/vm/ndscreen.c kernel/vm/vgasave.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c \
+         kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c \
+         kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c \
+         kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c \
+         kernel/ndos/fucase.c kernel/drv/nic.c kernel/core/kmod.c kernel/lib/kmodlink.c kernel/net/net.c \
+         kernel/net/ipconf.c kernel/net/ping.c kernel/net/pingfmt.c kernel/net/nettab.c kernel/net/tabfmt.c \
+         kernel/net/dnsq.c kernel/net/dnsfmt.c kernel/net/route.c kernel/net/routefmt.c kernel/net/sock.c \
+         kernel/lib/libc.c kernel/core/random.c kernel/core/kat.c kernel/ssh/ssh.c kernel/ssh/sshbuf.c \
+         kernel/ssh/sshkeys.c kernel/ssh/sshd.c kernel/ssh/sshpw.c kernel/ssh/sshauth.c kernel/drv/serial.c \
+         kernel/lib/kprintf.c kernel/mm/pmm.c kernel/mm/heap.c kernel/mm/vmm.c kernel/mm/kslots.c \
+         kernel/mm/umapage.c kernel/dbg/gdbstub.c kernel/dbg/gdbprog.c kernel/vm/v86.c kernel/vm/session.c \
+         kernel/vm/v86dec.c kernel/vm/vpic.c kernel/vm/vcom.c kernel/vm/vdev.c kernel/vm/vcon.c kernel/vm/vkbc.c \
+         kernel/vm/vmouse.c kernel/vm/vkeyb.c kernel/vm/mscdex.c kernel/vm/ems.c kernel/vm/vds.c kernel/vm/emsvm.c \
+         kernel/vm/int15.c kernel/vm/vjoy.c kernel/vm/vdma.c kernel/vm/vsb.c kernel/vm/vsbdev.c kernel/drv/uhci.c \
+         kernel/drv/usbser.c kernel/drv/usbline.c kernel/drv/usbnet.c kernel/drv/line.c kernel/drv/lineassign.c \
+         kernel/drv/ehci.c kernel/drv/ess.c kernel/drv/isapnp.c kernel/drv/pnpbus.c kernel/drv/ac97.c \
+         kernel/drv/uhcitd.c kernel/drv/msc.c kernel/drv/ohci.c kernel/drv/ohcitd.c kernel/drv/ehcitd.c \
+         kernel/drv/hidparse.c kernel/drv/xpad.c kernel/drv/usbkbd.c kernel/vm/xms.c kernel/dos/agent.c \
+         kernel/dos/watch.c kernel/dos/shot.c kernel/lib/png.c kernel/dos/dos.c kernel/dos/dosnat.c \
+         kernel/ssh/sftp.c kernel/disk/bdisk.c kernel/disk/letters.c kernel/disk/mbr.c kernel/disk/mbrboot.S \
+         kernel/disk/fatfmt.c kernel/disk/fdboot.S kernel/disk/diskcmd.c kernel/drv/uart.c kernel/net/slip.c \
+         kernel/net/member.c kernel/drv/plip.c kernel/drv/lpt.c kernel/shell/shsess.c kernel/shell/cmdcom.c \
+         kernel/shell/lcon.c kernel/shell/scon.c kernel/ndos/started.c kernel/dpmi/host.c kernel/dpmi/ldt.c \
+         kernel/dpmi/mem.c kernel/dpmi/rmcall.c kernel/dpmi/int31.c kernel/dpmi/deliver.c kernel/dpmi/level.c \
+         kernel/dpmi/dosx.c kernel/dpmi/shlib.c kernel/dbg/crash.c kernel/dbg/panicsave.c kernel/app/app.c \
+         kernel/app/api.c kernel/app/api2.c kernel/app/api2win.c kernel/app/api2in.c kernel/app/api2thr.c \
+         kernel/app/api2set.c kernel/app/api2clip.c kernel/app/api2fs.c kernel/app/api2shell.c \
+         kernel/app/api2start.c kernel/app/api2job.c kernel/app/api2sys.c kernel/app/api2audio.c \
+         kernel/app/api2net.c kernel/app/api2sess.c kernel/app/api2cap.c kernel/app/api2dbg.c kernel/app/api2sec.c \
+         kernel/app/fslist.c kernel/app/clipstore.c kernel/app/tsync.c kernel/app/handle.c kernel/app/dev.c \
+         kernel/app/clip.c kernel/app/stat.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c \
+         kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c \
+         kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/rgdesk.c kernel/gfx/vdsrefuse.c \
+         kernel/gfx/own.c kernel/gfx/radeon.c \
+         kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/mixer.c \
+         kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c \
+         kernel/drv/fmtab.c kernel/drv/softopl.c kernel/drv/softfm.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c \
+         kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c \
+         kernel/wm/saver.c kernel/wm/deskshell.c kernel/wm/deskpass.c kernel/wm/desk.c kernel/wm/deskin.c \
+         kernel/wm/deskapp.c kernel/wm/vnc.c kernel/wm/pstate.c kernel/wm/present.c
 KOBJS := $(patsubst kernel/%,build/kernel/%.o,$(KSRCS)) build/kernel/kexports.o build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/kernel/sdk_cp.o build/kernel/sdk_cp_tables.o build/kernel/sdk_assoc.o build/kernel/sdk_sched.o \
-         build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/gui_vt.o build/kernel/sdk_vgapix.o
+         build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/sdk_shell_digest.o build/kernel/gui_vt.o \
+         build/kernel/sdk_vgapix.o
 # The toolkit's xterm screen (sdk/gui/vt.c, the terminal widget's; toolkit 2, C8) for the prompt on the PC's own text screen (kernel/shell/lcon.c,
 # S2d), at a text screen's sizes: 132 by 60 cells at most (two screens of them: about 127 KB, taken when the prompt
 # starts).
@@ -887,7 +951,8 @@ build/kernel/sdk_vgapix.o: sdk/vga/vgapix.c include/glos/vgapix.h
 	$(Q)$(HOST_CC) $(KCFLAGS) -MMD -MP -c -o $@ $<
 # GLOS's shell and its line editor (sdk/shell; docs/v1/shell.md): the same code the Terminal app and the host's
 # tests have.
-build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o: build/kernel/sdk_shell_%.o: sdk/shell/%.c sdk/shell/shell.h sdk/shell/edit.h
+build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/sdk_shell_digest.o: build/kernel/sdk_shell_%.o: sdk/shell/%.c \
+    sdk/shell/shell.h sdk/shell/edit.h sdk/shell/digest.h
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KCC     $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -MMD -MP -c -o $@ $<
@@ -1046,19 +1111,27 @@ loopa-sched: all dos-tests check-deps
 loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE doslfn check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py api -j $(JOBS)
 # The shared toolkit's step S2 (docs/v1/shared-toolkit-plan.md): GUI.SHL in GLOS's folder, SHLTEST (linked with the
-# stub) and APITEST's MODULES cases over SSH, in the system VM and in a machine: one copy mapped by many.
-loopa-shlib: all build/dj/SHLTEST.EXE build/dj/APITEST.EXE check-deps
+# stub) and APITEST's MODULES cases over SSH, in the system VM and in a machine: one copy mapped by many. S4's
+# shlib-two: CALC and NOTEPAD at once on a desktop, shared and then static (build/apps/static, below), their frames
+# counted (SHLIB_ONLY=two or s2 with jobs.py shlib run directly: those cases alone).
+loopa-shlib: all build/dj/SHLTEST.EXE build/dj/APITEST.EXE build/apps/CALC.EXE build/apps/NOTEPAD.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py shlib -j $(JOBS)
 # An app's own threads (phase B step 4): THRTEST through the agent.
 loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE build/dj/VESALFB.EXE build/dj/VDSTEST.EXE \
             build/dj/PROFCHK.EXE build/dj/GLWCHK.EXE build/dj/RUNTEST.EXE build/apps/TERM.EXE build/dj/APITEST.EXE \
             dosgl-inputs check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py ndos -j $(JOBS)
-loopa-nboot: all native-loader dos-tests build/dj/DOSCALLS.EXE build/kernel/GLOSK.PAK build/apps/EDIT.EXE build/ow/SETUP.EXE check-deps
+# What tools/floppy/install.py ships (its "not built" list): every suite that installs GLOS builds it all, never
+# leaning on another suite's build in the same tree (the gate of 2026-12-17: UPDATE.EXE, built by loopa-pkg alone,
+# missing for nboot, floppy and cdrom on devserver).
+GLOS_SHIPPED := apps native-loader build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/UPDATE.EXE build/apps/PKG.EXE \
+                build/glos/CPURATE.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB
+loopa-nboot: all native-loader dos-tests build/dj/DOSCALLS.EXE build/kernel/GLOSK.PAK build/apps/EDIT.EXE build/ow/SETUP.EXE \
+             $(GLOS_SHIPPED) check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py nboot -j $(JOBS)
 # N4's CD-ROM (docs/v1/native-dos.md, C1-C7), native: a disc in 86Box's drive (RetroGPU's run.py --cdrom), its
 # audio, and images as drives (glos cdrom mount); CDTEST's MSCDEX checks, DISKRD's DJGPP read.
-loopa-cdrom: all native-loader dos-tests build/dj/DISKRD.EXE check-deps
+loopa-cdrom: all native-loader dos-tests build/dj/DISKRD.EXE $(GLOS_SHIPPED) check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py cdrom -j $(JOBS)
 loopa-thr: all dos-tests build/dj/THRTEST.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py thr -j $(JOBS)
@@ -1186,10 +1259,10 @@ loopa-https: all build/apps/FETCH.EXE build/apps/WEB.EXE build/dj/IRCTEST.EXE bu
 # U5 (docs/v1/usb-plan.md): GLOS's USB storage in QEMU (tools/qemu/usbtest.py): UHCI, OHCI and EHCI, a stick on
 # each, read, written, pulled out and put back. QEMU and KVM are the build host's (devserver has neither): one of
 # merge-gate.sh's HERE_SUITES.
-loopa-qemu-usb: all
+loopa-qemu-usb: all build/dj/APITEST.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
+	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in uhci ohci ehci; do python3 tools/qemu/usbtest.py $$c 0 || r=1; done; exit $$r
 # U9 (docs/v1/usb-plan.md): a USB RS232 adapter in QEMU (tools/qemu/sertest.py): QEMU's usb-serial (an FTDI FT232)
 # on UHCI and on OHCI, bytes both ways at 9600 and 115,200, pulled out and put back. The build host's, as above.
@@ -1202,7 +1275,7 @@ loopa-qemu-usb: all
 loopa-qemu-sse: all build/dj/SSETEST.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
+	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in pentium3 pentium2 486; do python3 tools/qemu/ssetest.py $$c 0 || r=1; done; exit $$r
 # DRAW's CACHE for a machine's own DOS memory (tools/qemu/cachetest.py, N6g.6c 2026-12-12): APITEST machine's m-cache
 # in QEMU with KVM, on a Pentium III (the PAT's write-combining), a Pentium II without its PAT (the fixed ranges,
@@ -1210,24 +1283,24 @@ loopa-qemu-sse: all build/dj/SSETEST.EXE
 loopa-qemu-cache: all build/dj/APITEST.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
+	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in pentium3 pentium2 486; do python3 tools/qemu/cachetest.py $$c 0 || r=1; done; exit $$r
 loopa-qemu-net: all
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
+	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in uhci ohci; do python3 tools/qemu/nettest.py $$c 0 || r=1; done; exit $$r
 loopa-qemu-serial: all apps build/ow/dos/SERECHO.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
+	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in uhci ohci; do python3 tools/qemu/sertest.py $$c 0 || r=1; done; exit $$r
 
 loopa-vnc: all apps check-deps
 	$(Q)python3 tests/loopa/jobs.py vnc -j $(JOBS)
 # M10 step E: packages from a signed source on the host (tools/pkg), and FreeDOS's.
-loopa-pkg: all build/apps/PKG.EXE build/host/mkcerts build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB dos-tests \
-           check-deps
+loopa-pkg: all build/apps/PKG.EXE build/apps/UPDATE.EXE build/host/mkcerts build/glos/CERTS.DAT \
+           build/glos/KEYS/PKG/GLOS.PUB dos-tests $(GLOS_SHIPPED) check-deps
 	$(Q)python3 tests/loopa/jobs.py pkg -j $(JOBS)
 # M10 step D: the terminal's ssh, sftp and ssh-keygen against OpenSSH in a container (tests/sshd).
 loopa-sshc: all build/apps/TERM.EXE build/apps/FILES.EXE build/apps/DISKS.EXE check-deps     # (and SSH_EXES: below)
@@ -1238,7 +1311,8 @@ loopa-m10: loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc lo
 loopa-input: all dos-tests build/dj/DIRTEST.EXE check-deps
 	$(Q)python3 tests/loopa/jobs.py input -j $(JOBS)
 # M4a: the DPMI host's checks (DPMIMINI, DPMICONF-32 against CWSDPMI and HDPMI32i).
-loopa-dpmi: all dos-tests build/dj/DPMICONF.EXE build/dj/LAZYCHK.EXE build/dj/CACHEWC.EXE build/dj/RMDEEP.EXE build/dj/IFTEST.EXE check-deps
+loopa-dpmi: all dos-tests build/dj/DPMICONF.EXE build/dj/LAZYCHK.EXE build/dj/CACHEWC.EXE build/dj/RMDEEP.EXE build/dj/IFTEST.EXE \
+            build/dj/LARPROBE.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py dpmi -j $(JOBS)
 loopa-m4a: loopa-dpmi
 # M4b: DJGPP 2.05's tests and CRASHME against CWSDPMI; MGA-Glide's STACKPG, MOUSETST, JOYTEST, SBBEEP.
@@ -1282,6 +1356,11 @@ build/dj/IFTEST.EXE: tests/dos/iftest.c
 	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
 survey-tools: build/dj/IFTEST.EXE
 # DPMICONF-32 (tests/dos/dpmiconf.c, its handlers in dpmiconf_h.S): the DPMI host's conformance checks, DJGPP (M4a, M4b).
+# LARPROBE (tests/dos/larprobe.c): every LDT selector probed by LAR and LSL, as DOS/4GW's start does (2026-12-17)
+build/dj/LARPROBE.EXE: tests/dos/larprobe.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
 build/dj/DPMICONF.EXE: tests/dos/dpmiconf.c tests/dos/dpmiconf_h.S
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $<"
@@ -1605,12 +1684,24 @@ $(eval $(call ssh_exe,SFTP,1))
 $(eval $(call ssh_exe,SSHKEY,2))
 # PKG (apps/pkg; M10 step E): packages from signed sources. Its zips through stb_image's inflater, signatures with
 # TinySSH's Ed25519 (in libsshc), downloads with sdk/http.
-build/apps/PKG.EXE: $(wildcard apps/pkg/*.c apps/pkg/*.h) $(NET_LIBS) build/sdk/libsshc.a build/sdk/libgui.a tools/glosmark.py
+build/apps/PKG.EXE: $(wildcard apps/pkg/*.c apps/pkg/*.h) apps/shared/sigcheck.c apps/shared/sigcheck.h $(NET_LIBS) \
+    build/sdk/libsshc.a build/sdk/libgui.a tools/glosmark.py
 	@mkdir -p build/apps
 	$(Q)echo "  DJCC    apps/pkg"
 	$(Q)$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/bearssl/inc -Ithird_party/stb \
-	  -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -o $@ $(wildcard apps/pkg/*.c) \
+	  -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Iapps/shared -o $@ $(wildcard apps/pkg/*.c) \
+	  apps/shared/sigcheck.c \
 	  build/sdk/libhttp.a build/sdk/libtls.a build/sdk/libbearssl.a build/sdk/libsshc.a build/sdk/libgui.a \
+	  build/sdk/libglos.a -lm
+	$(Q)python3 tools/glosmark.py $@
+# UPDATE (docs/v1/update-plan.md 2-3, UP1): GLOS's releases from updates.nulph.dev, checked with PKG's keys.
+build/apps/UPDATE.EXE: apps/update/update.c apps/shared/sigcheck.c apps/shared/sigcheck.h $(NET_LIBS) \
+    build/sdk/libsshc.a tools/glosmark.py
+	@mkdir -p build/apps
+	$(Q)echo "  DJCC    apps/update"
+	$(Q)$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/bearssl/inc -Ikernel/ssh \
+	  -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Iapps/shared -o $@ apps/update/update.c \
+	  apps/shared/sigcheck.c build/sdk/libhttp.a build/sdk/libtls.a build/sdk/libbearssl.a build/sdk/libsshc.a \
 	  build/sdk/libglos.a -lm
 	$(Q)python3 tools/glosmark.py $@
 # C:\GLOS\CERTS.DAT: the trust anchors, from curl's cacert.pem (pinned in tools/setup/versions.mk).
@@ -1670,9 +1761,10 @@ USB_MB ?= 128
 build/usb/keys/HOSTKEY:
 	@mkdir -p build/usb/keys
 	$(Q)ssh-keygen -q -t ed25519 -N "" -C "$(USB_HOST)" -f $@
-usb-stick: all apps native-loader build/ow/SETUP.EXE build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/usb/keys/HOSTKEY check-deps
+usb-stick: all apps native-loader build/ow/SETUP.EXE build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/UPDATE.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/usb/keys/HOSTKEY check-deps
 	@[ -n "$(FLOPPY_AUTHKEYS)" ] && grep -q '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" \
 	  || { echo "usb-stick: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
+	$(call glosbench_whole,usb-stick)
 	$(Q)grep '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" > build/usb/keys/AUTHKEYS
 	$(Q)$(DEV) python3 tools/ndos/stick.py build/usb/glos-usb.img --keys build/usb/keys --name $(USB_HOST) --mb $(USB_MB)
 # GLOS's boot CD (tools/ndos/cdimage.py; docs/v1/native-dos.md, N4's C8): build/cd/glos.iso, the setup floppy as
@@ -1682,9 +1774,10 @@ CD_HOST ?= glos
 build/cd/keys/HOSTKEY:
 	@mkdir -p build/cd/keys
 	$(Q)ssh-keygen -q -t ed25519 -N "" -C "$(CD_HOST)" -f $@
-cd-image: all apps native-loader build/glos/CPURATE.EXE build/kernel/GLOSK.PAK build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/cd/keys/HOSTKEY check-deps
+cd-image: all apps native-loader build/glos/CPURATE.EXE build/kernel/GLOSK.PAK build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/UPDATE.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/cd/keys/HOSTKEY check-deps
 	@[ -n "$(FLOPPY_AUTHKEYS)" ] && grep -q '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" \
 	  || { echo "cd-image: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
+	$(call glosbench_whole,cd-image)
 	$(Q)grep '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" > build/cd/keys/AUTHKEYS
 	$(Q)$(DEV) python3 tools/ndos/cdimage.py build/cd/glos.iso --keys build/cd/keys --name $(CD_HOST)
 # ... in Loop A (tests/loopa/jobs.py floppy): a 486 with no network card, a parallel cable and a blank disk starts
@@ -1704,7 +1797,7 @@ build/host/fdbootdisk: tests/host/fdbootdisk.c kernel/disk/mbr.c kernel/disk/fat
 	$(Q)echo "  HOSTCC  $@"
 	$(Q)$(DEV) $(HOST_CC) -m32 -D_FILE_OFFSET_BITS=64 -O1 -g -Wall -Wextra -Werror -Wl,-z,noexecstack -o $@ tests/host/fdbootdisk.c \
 	  kernel/disk/mbr.c kernel/disk/fatfmt.c kernel/disk/mbrboot.S kernel/disk/fdboot.S
-loopa-floppy: all native-loader build/kernel/GLOSK.PAK build/apps/EDIT.EXE apps build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/host/mbrdisk build/host/fdbootdisk check-deps
+loopa-floppy: all native-loader $(GLOS_SHIPPED) build/kernel/GLOSK.PAK build/apps/EDIT.EXE apps build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/host/mbrdisk build/host/fdbootdisk check-deps
 	@mkdir -p out/floppy-keys out/fdboot
 	$(Q)$(DEV) build/host/mbrdisk out/floppy-mbr.img 20160
 	$(Q)cp tests/keys/hostkey out/floppy-keys/HOSTKEY && cp tests/keys/hostkey.pub out/floppy-keys/HOSTKEY.pub \
@@ -1717,13 +1810,16 @@ loopa-floppy: all native-loader build/kernel/GLOSK.PAK build/apps/EDIT.EXE apps 
 # The toolkit (sdk/gui, include/glos/gui.h; M9): build/sdk/libgui.a, linked before libglos.a.
 # (sdk/config's templates, mask.c: the toolkit's fields', parity plan V2; the host's builds have it in CFG_SRCS)
 GUI_CFG_SRCS := sdk/config/mask.c
-build/sdk/libgui.a: $(GUI_SRCS) $(GUI_CFG_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h \
-                    include/glos/gfx.h include/glos/config.h
+build/sdk/libgui.a: $(GUI_SRCS) $(GUI_CFG_SRCS) $(GUI_WM_DEPS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h \
+                    include/glos/glos.h include/glos/gfx.h include/glos/config.h include/glos/ttf.h sdk/gui/rtint.h sdk/gui/piece.h
 	@mkdir -p build/sdk/gui
 	$(Q)echo "  DJCC    sdk/gui"
 	$(Q)rm -f $@ build/sdk/gui/*.o
 	$(Q)for f in $(GUI_SRCS) $(GUI_CFG_SRCS); do \
 	    $(DJCC) -O2 -Wall -Werror -Iinclude -c -o build/sdk/gui/$$(basename $$f .c).o $$f || exit 1; \
+	  done
+	$(Q)for f in $(GUI_WM_SRCS); do \
+	    $(DJCC) -O2 -Wall -Werror -Iinclude -Ikernel/include -c -o build/sdk/gui/wm_$$(basename $$f .c).o $$f || exit 1; \
 	  done
 	$(Q)$(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-ar rcs $@ build/sdk/gui/*.o
 # The shared toolkit (docs/v1/shared-toolkit-plan.md 3.2 and 7; step S1). build/sdk/GUI.SHL, the library GLOS maps
@@ -1743,9 +1839,11 @@ GUI_PRIVATE_SRCS := sdk/config/cfg.c sdk/config/tz.c
 SHLIB_OBJS := $(patsubst sdk/gui/%.c,$(SHLIB_DIR)/gui/%.o,$(GUI_SRCS)) \
               $(foreach f,$(LIBGLOS_GFX),$(SHLIB_DIR)/gfx/$(basename $(notdir $(f))).o) \
               $(patsubst sdk/config/%.c,$(SHLIB_DIR)/cp/%.o,$(CP_SRCS) $(GUI_CFG_SRCS) $(GUI_PRIVATE_SRCS)) $(SHLIB_DIR)/shlib.o \
-              $(patsubst sdk/gui/fb/%.c,$(SHLIB_DIR)/fb/%.o,$(wildcard sdk/gui/fb/*.c))
-shlib: build/sdk/GUI.SHL build/sdk/libguis.a
-$(SHLIB_DIR)/gui/%.o: sdk/gui/%.c sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h include/glos/gfx.h
+              $(patsubst sdk/gui/fb/%.c,$(SHLIB_DIR)/fb/%.o,$(wildcard sdk/gui/fb/*.c)) \
+              $(patsubst kernel/wm/%.c,$(SHLIB_DIR)/wm/%.o,$(GUI_WM_SRCS))
+shlib: build/sdk/GUI.SHL build/sdk/libguis.a build/sdk/gloswrap.opt    # (the opt: shlib_test links GUITEST with it)
+$(SHLIB_DIR)/gui/%.o: sdk/gui/%.c sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h include/glos/gfx.h \
+                      include/glos/ttf.h
 	@mkdir -p $(dir $@)
 	$(Q)$(DJCC) -O2 -Wall -Werror -fdata-sections -Iinclude -c -o $@ $<
 $(SHLIB_DIR)/gfx/%.o: kernel/gfx/%.c include/glos/gfx.h
@@ -1754,6 +1852,11 @@ $(SHLIB_DIR)/gfx/%.o: kernel/gfx/%.c include/glos/gfx.h
 $(SHLIB_DIR)/gfx/%.o: kernel/gfx/fonts/%.c include/glos/gfx.h
 	@mkdir -p $(dir $@)
 	$(Q)$(DJCC) -O2 -Wall -Werror -ffreestanding -fdata-sections -Iinclude -Ikernel/include -c -o $@ $<
+$(SHLIB_DIR)/gui/mdi.o: $(GUI_WM_DEPS)
+$(SHLIB_DIR)/gui/rtext.o $(SHLIB_DIR)/gui/rtfile.o $(SHLIB_DIR)/gui/code.o $(SHLIB_DIR)/gui/piece.o: sdk/gui/rtint.h sdk/gui/piece.h
+$(SHLIB_DIR)/wm/%.o: kernel/wm/%.c $(GUI_WM_DEPS) include/glos/gfx.h include/glos/api.h
+	@mkdir -p $(dir $@)
+	$(Q)$(DJCC) -O2 -Wall -Werror -fdata-sections -Iinclude -Ikernel/include -c -o $@ $<
 $(SHLIB_DIR)/cp/%.o: sdk/config/%.c include/glos/cp.h include/glos/config.h include/glos/tz.h
 	@mkdir -p $(dir $@)
 	$(Q)$(DJCC) -O2 -Wall -Werror -fdata-sections -Iinclude -c -o $@ $<
@@ -1856,8 +1959,19 @@ APP_AFTER_games := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/G
 # S8): build/sdk/libguis.a, the stub, in place of libgui.a (the toolkit is GLOS's GUI.SHL, mapped at the app's start),
 # with libglos's lock round the C library (@build/sdk/gloswrap.opt: the stub's import table names the app's malloc,
 # so it is the lock's) and the link's map checked (wrapcheck.py); libglos.a after them, as for every app.
-SHARED_APPS := calc
+SHARED_APPS := calc notepad
+# (S4) Each app's way of linking in a stamp, build/apps/NAME.link ("shared" or "static"), rewritten only when it changes:
+# an app moved into SHARED_APPS (or out) is linked again, though its EXE is newer than libguis.a.
+$(shell mkdir -p build/apps; $(foreach a,$(APPS),h=$(if $(filter $(a),$(SHARED_APPS)),shared,static); \
+  echo $$h | cmp -s - build/apps/$(a).link || echo $$h > build/apps/$(a).link;))
+# (S4) The SHARED_APPS linked static as well, on the side: build/apps/static/NAME.EXE, as the app was linked before it
+# joined (libgui.a, its own link options: the lock only where the app has it of its own; a map of its own beside it).
+# Never installed: the shlib suite's shlib-two compares them with the shared ones (the plan's 8.2, "today").
+# `make shared-statics`.
+SHARED_STATICS := $(foreach a,$(SHARED_APPS),build/apps/static/$(shell echo $(a) | tr a-z A-Z).EXE)
 define shared_app
+APP_LINK_STATIC_$(1) := $$(subst build/apps/$(2).map,build/apps/static/$(2).map,$$(APP_LINK_$(1)))
+APP_AFTER_STATIC_$(1) := $$(subst build/apps/$(2).map,build/apps/static/$(2).map,$$(APP_AFTER_$(1)))
 APP_GUI_$(1) := build/sdk/libguis.a
 APP_DEPS_$(1) += build/sdk/gloswrap.opt tools/wrapcheck.py
 ifeq ($$(findstring gloswrap.opt,$$(APP_LINK_$(1))),)
@@ -1867,7 +1981,8 @@ endif
 endef
 $(foreach a,$(SHARED_APPS),$(eval $(call shared_app,$(a),$(shell echo $(a) | tr a-z A-Z))))
 define app_exe
-build/apps/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) $$(or $$(APP_GUI_$(2)),build/sdk/libgui.a) build/sdk/libglos.a tools/glosmark.py $$(APP_LIBS_$(2)) $$(APP_DEPS_$(2))
+build/apps/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) $$(or $$(APP_GUI_$(2)),build/sdk/libgui.a) build/sdk/libglos.a tools/glosmark.py $$(APP_LIBS_$(2)) $$(APP_DEPS_$(2)) \
+                     build/apps/$(2).link
 	@mkdir -p build/apps
 	$$(Q)echo "  DJCC    apps/$(2)$$(if $$(APP_GUI_$(2)), (shared))"
 	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/stb $$(APP_CFLAGS_$(2)) -o $$@ $$(wildcard apps/$(2)/*.c) $$(or $$(APP_GUI_$(2)),build/sdk/libgui.a) \
@@ -1876,6 +1991,20 @@ build/apps/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) $$(or $$(APP_GUI_$
 	$$(Q)python3 tools/glosmark.py $$(APP_MARK_$(2)) $$@
 endef
 $(foreach a,$(APPS),$(eval $(call app_exe,$(shell echo $(a) | tr a-z A-Z),$(a))))
+define static_app
+build/apps/static/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) build/sdk/libgui.a build/sdk/libglos.a tools/glosmark.py $$(APP_LIBS_$(2)) \
+                            $$(APP_DEPS_$(2))
+	@mkdir -p build/apps/static
+	$$(Q)echo "  DJCC    apps/$(2) (static, on the side)"
+	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/stb $$(APP_CFLAGS_$(2)) -o $$@ $$(wildcard apps/$(2)/*.c) build/sdk/libgui.a \
+	  $$(APP_LIBS_$(2)) build/sdk/libglos.a -lm $$(APP_LINK_STATIC_$(2))
+	$$(Q)$$(or $$(APP_AFTER_STATIC_$(2)),true)
+	$$(Q)python3 tools/glosmark.py $$(APP_MARK_$(2)) $$@
+endef
+$(foreach a,$(SHARED_APPS),$(eval $(call static_app,$(shell echo $(a) | tr a-z A-Z),$(a))))
+.PHONY: shared-statics
+shared-statics: $(SHARED_STATICS)
+loopa-shlib: $(SHARED_STATICS)                  # (shlib-two: CALC and NOTEPAD both ways)
 # The savers (phase D, D6; apps/savers): GLOS apps that draw with RetroGPU's DOS-GL as it is built there (no copy
 # of it), each NAME.SCR in GLOS's folder (kernel/wm/saver.c). (DJGPP's linker makes a DOS program of a name that
 # ends .EXE only: built as one, then named.)
@@ -1909,6 +2038,17 @@ glosbench:
 	  done; [ -z "$$none" ] || echo "glosbench: not in $(GLOSBENCH_DIR)/build/data, so not copied:$$none"; \
 	else echo "glosbench: no GLBENCH.EXE in $(GLOSBENCH_DIR)/build/dos (GLOSBench's build): GLOS Bench's program and packs not copied"; fi
 apps: glosbench
+# The stick and the CD (make usb-stick, cd-image) carry GLOS Bench whole: without it they fail, not go without (GLOS,
+# 2026-12-16: a stick that quietly lacked GLBENCH.EXE and its scenes, GLOSBench's build not visible inside tools/dev,
+# where only the tree is mounted). GLOSBENCH_DIR's GLBENCH.EXE must be visible here and it and all four packs copied
+# to build/glos. GLOSBENCH_DIR= (empty) leaves GLOS Bench off on purpose: the QEMU suites' sticks.
+define glosbench_whole
+	@if [ -n "$(GLOSBENCH_DIR)" ]; then \
+	  for f in "$(GLOSBENCH_DIR)/build/dos/GLBENCH.EXE" build/glos/GLBENCH.EXE $(GLOSBENCH_PACKS:%=build/glos/BENCH/%.PAK); do \
+	    [ -f "$$f" ] || { echo "$(1): GLOS Bench's $$f isn't there: GLOSBENCH_DIR ($(GLOSBENCH_DIR)) not built, or not visible here (inside tools/dev only the tree is mounted: export GLOSBENCH_DIR=<GLOSBench checkout> for tools/dev to mount it; or build it without GLOS Bench on purpose: make $(1) GLOSBENCH_DIR=)"; exit 1; }; \
+	  done; \
+	fi
+endef
 # The hovercraft game (phase F): its truth (apps/shared/hv*.c) and a picture drawn with RetroGPU's DOS-GL, as the
 # savers draw (no copy of it). Not a toolkit program: its window is DOS-GL's.
 HVCRAFT_SRCS := apps/hover/hvcraft.c apps/hover/hvsound.c apps/hover/hvlink.c apps/hover/lobby.c apps/shared/hvarena.c apps/shared/hvgame.c \

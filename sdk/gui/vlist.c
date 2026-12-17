@@ -283,6 +283,8 @@ static void vl_draw(struct gui_widget *w, struct gfx_surface *s)
             cell_at(l, l->drop_at, &x, &y);
             gfx_frame(s, x, y - 2, cw, ch, GUI_MARK);
         }
+        if (l->grid)                            /* (G4: a name being edited, over its icon's name) */
+            gui_grid_ops->layout(w);
         if (l->band) {                          /* the rubber band */
             int x0 = l->bx0 < l->bx1 ? l->bx0 : l->bx1, x1 = l->bx0 < l->bx1 ? l->bx1 : l->bx0;
             int y0b = l->by0 < l->by1 ? l->by0 : l->by1, y1 = l->by0 < l->by1 ? l->by1 : l->by0;
@@ -428,8 +430,9 @@ static int vl_event(struct gui_widget *w, struct gui_ev *e)
 {
     struct vlist *l = VL(w);
     int shift = (e->mods & GLOS_MOD_SHIFT) != 0, ctrl = (e->mods & GLOS_MOD_CTRL) != 0, n = count(l), c, r;
-    if (l->grid && !icons(l) && (r = gui_grid_ops->event(w, e)) >= 0)
-        return r;                               /* (G1: a grid's detail view, grid.c's first; -1: the list's) */
+    if (l->grid && (r = gui_grid_ops->event(w, e)) >= 0)
+        return r;                               /* (G1: a grid's detail view, grid.c's first; -1: the list's. G4: its
+                                                   icon views too, for editing names there) */
     place(l, n);
     if (e->type == GUI_EV_KEY || e->type == GUI_EV_PRESS || e->type == GUI_EV_WHEEL)
         l->at_end = 0;                          /* (the user's own act: the last row no longer followed; End again
@@ -705,6 +708,12 @@ void gui_vlist_hooks(struct gui_widget *w, void (*sort)(struct gui_widget *w, in
 
 void *gui_vlist_ctx(struct gui_widget *w) { return VL(w)->m.ctx; }
 
+void gui_vlist_set_ctx(struct gui_widget *w, void *ctx)        /* (undo.c's: the history list shown another history) */
+{
+    VL(w)->m.ctx = ctx;
+    gui_vlist_changed(w);
+}
+
 int gui_vlist_is_chosen(struct gui_widget *w, unsigned long id)
 {
     struct vlist *l = VL(w);
@@ -846,6 +855,8 @@ void gui_vlist_view(struct gui_widget *w, int view)
 {
     struct vlist *l = VL(w);
     int cur = l->cur;
+    if (l->grid)
+        gui_grid_ops->view(w);                  /* (G4: an edit committed before its place goes) */
     l->view = view == GUI_VIEW_ICONS || view == GUI_VIEW_SMALL || view == GUI_VIEW_THUMBS ? view : GUI_VIEW_DETAIL;
     l->band = 0;
     l->top = 0;
@@ -935,3 +946,36 @@ void gui_vl_foot(struct gui_widget *w, int foot)
 }
 
 void gui_vl_go(struct gui_widget *w, int row, int extend) { go(VL(w), row, extend, 0); }
+
+/* (G4) For grid.c: an icon view shown; a drag's drop place; a row's name in an icon view, where an editor goes over it
+   (wider than a big icon's cell, as a name typed may be: centred on it, inside the list); the row at a point there. */
+int gui_vl_icons(struct gui_widget *w) { return icons(VL(w)); }
+
+int gui_vl_drop_at(struct gui_widget *w) { return VL(w)->drop_at; }
+
+int gui_vl_label(struct gui_widget *w, int row, struct gfx_rect *r)
+{
+    struct vlist *l = VL(w);
+    int x, y, line = row / per_line(l), lo = w->r.x + 1, hi = w->r.x + w->r.w - GUI_SB - 1;
+    if (!icons(l) || row < 0 || row >= count(l) || line < l->top || line >= l->top + shown(l))
+        return 0;
+    cell_at(l, row, &x, &y);
+    if (l->view == GUI_VIEW_SMALL) {            /* (the name beside its icon) */
+        r->x = x + 2 + GUI_ICON_W - 1, r->y = y, r->w = cell_w(l) - GUI_ICON_W - 1, r->h = GUI_ROW_H;
+    } else {                                    /* (the name under its picture) */
+        r->w = cell_w(l) + 40, r->h = GUI_ROW_H;
+        r->x = x + (cell_w(l) - r->w) / 2, r->y = y + pic(l) + ICON_GAP - 1;   /* (over the name's ground) */
+    }
+    if (r->w > hi - lo)
+        r->w = hi - lo;
+    if (r->x + r->w > hi)
+        r->x = hi - r->w;
+    if (r->x < lo)
+        r->x = lo;
+    return r->y + r->h <= w->r.y + w->r.h - 1;
+}
+
+int gui_vl_row_at(struct gui_widget *w, int x, int y)
+{
+    return icons(VL(w)) ? icon_row(VL(w), x, y, count(VL(w))) : -1;
+}

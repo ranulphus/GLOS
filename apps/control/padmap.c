@@ -177,6 +177,7 @@ static void on_button(struct gui_widget *b, int ev)
         char w[64];
         words(w, sizeof w);
         gui_set_text(M.field, w);
+        gui_send(M.field, GUI_ON_CHANGE);       /* (the binder's, Apply's to write, as typed: parity plan B4) */
         printf("CONTROL padmap done %s\n", w);
         fflush(stdout);
         gui_end_modal(M.win, 1);

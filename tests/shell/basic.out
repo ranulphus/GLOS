@@ -2,7 +2,7 @@ GLOS shell 1.0. HELP lists its commands.
 
 [[C:\>]]
 ver
-GLOS shell 1.0 (GLOS API 2.34)
+GLOS shell 1.0 (GLOS API 2.36)
 [[C:\>]]
 cd \work
 [[C:\WORK>]]
@@ -242,6 +242,7 @@ MORE [file]         a page at a time (also: command | MORE)
 FIND [/V] [/C] [/N] [/I] "text" [files]  the lines with the text (also: command | FIND "text")
 SORT [/R] [/+n] [files]  the lines in order (also: command | SORT)
 FC [/A /C /L /LBn /N /T /W /nnnn] file1 file2, FC /B file1 file2  where two files differ
+sha256sum [-c] [--tag] [FILE]...  SHA-256 checksums: printed, or checked with -c (also sha1sum, md5sum)
 COMP file1 file2 [/D] [/A] [/L] [/N=n] [/C]  two files' bytes compared
 TREE [path] [/F] [/A]  the folders under one (/F: their files too)
 LABEL [drive:][label]  a drive's label shown, set or taken away

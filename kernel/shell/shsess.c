@@ -1707,9 +1707,53 @@ static int cmd_machine(struct shsess *s, const char *line, const char *cwd, cons
    system VM's whole, as those programs' own lines are (the owner's "DOS-GL in system VM", 2026-12-09). DOS-GL's bench
    runner runs its programs from a RUN.BAT, which went into a COMMAND.COM machine with them inside: no write-combining,
    no AGP, a machine's clock (PilotIslands' PILOTIS on bench A, 2026-12-10: wc=-2 agp=0x). Each line's first word,
-   after an @, beside the batch file first (C:\TEST\X.EXE, as the runner ships them), else where the shell finds it
-   (DOS's own commands none); its first 4 KB, 64 lines. 1 if one is, else 0. (N6g.6b) Kinds as machine_wanted's:
+   after an @, beside the batch file first (C:\TEST\X.EXE, as the runner ships them), then in the folder the batch's
+   own CD lines have gone to (CD \TEST, then FWHEEL.EXE: DOS-GL's t42pro runs, 2026-12-16), else where the shell finds
+   it (DOS's own commands none); its first 4 KB, 64 lines. 1 if one is, else 0. (N6g.6b) Kinds as machine_wanted's:
    an app's (1) keeps the batch in a machine with [dos] apps_in_machines on, an app linking DOS-GL's (3) never. */
+/* A batch line's CD (CD PATH, CHDIR PATH, CD\PATH): the folder it goes to, from cd (cl long: none yet 0) and the
+   batch file's own drive, into cd as "X:\PATH\"; its new length, or cl as it was (not a CD, or a path not followed:
+   another drive's relative one, a variable's) */
+static u32 batch_cd(const char *bat, const char *l, u32 n, char *cd, u32 cl)
+{
+    char a[SH_PATH];
+    u32 i = 0, k = 0, m;
+
+    while (i < n && (l[i] == ' ' || l[i] == '\t' || l[i] == '@'))
+        i++;
+    if (i + 2 <= n && (l[i] | 0x20) == 'c' && (l[i + 1] | 0x20) == 'd')
+        i += 2;
+    else if (i + 5 <= n && (l[i] | 0x20) == 'c' && (l[i + 1] | 0x20) == 'h' && (l[i + 2] | 0x20) == 'd'
+             && (l[i + 3] | 0x20) == 'i' && (l[i + 4] | 0x20) == 'r')
+        i += 5;
+    else
+        return cl;
+    if (i < n && l[i] != ' ' && l[i] != '\t' && l[i] != '\\' && l[i] != '.')
+        return cl;                              /* (CDROM.EXE, a word that only starts so) */
+    while (i < n && (l[i] == ' ' || l[i] == '\t'))
+        i++;
+    while (i < n && k < sizeof a - 2 && l[i] != ' ' && l[i] != '\t' && l[i] != '\r' && l[i] != '\n')
+        a[k++] = l[i++];
+    a[k] = 0;
+    if (!k || strchr(a, '%') || !strcmp(a, ".") || bat[1] != ':')
+        return cl;
+    if (a[1] == ':' && a[2] == '\\')          /* (X:\PATH) */
+        m = (u32)sh_fmt(cd, SH_PATH, "%s", a);
+    else if (a[1] == ':')                       /* (another drive's own folder: not known here) */
+        return cl;
+    else if (a[0] == '\\')                    /* (\PATH: the batch's own drive) */
+        m = (u32)sh_fmt(cd, SH_PATH, "%c:%s", bat[0], a);
+    else if (cl && cl + k + 2 < SH_PATH && !strstr(a, ".."))
+        m = (u32)sh_fmt(cd + cl, SH_PATH - cl, "%s", a) + cl;    /* (relative to where the last CD went) */
+    else
+        return cl;
+    if (m + 2 >= SH_PATH)
+        return 0;
+    if (cd[m - 1] != '\\')
+        cd[m++] = '\\', cd[m] = 0;
+    return m;
+}
+
 static int batch_runs_glos(struct shsess *s, const char *bat)
 {
     const char *rest, *b = strrchr(bat, '\\');
@@ -1717,16 +1761,17 @@ static int batch_runs_glos(struct shsess *s, const char *bat)
     struct fsv_file *f;
     char *t, *w, *p;
     long n = -1;
-    u32 i = 0, j, lines, dl = b ? (u32)(b - bat) + 1 : 0;
+    u32 i = 0, j, lines, dl = b ? (u32)(b - bat) + 1 : 0, cl = 0;
     int k = 0, sys = 0;
+    char *cd;                                   /* (the folder the batch's CD lines went to, "X:\PATH\"; cl its length) */
 
     if (!v || !(f = kmalloc(sizeof *f)))
         return 0;
-    if (!(t = kmalloc(4097 + 2 * SH_PATH))) {
+    if (!(t = kmalloc(4097 + 3 * SH_PATH))) {
         kfree(f);
         return 0;
     }
-    w = t + 4097, p = w + SH_PATH;
+    w = t + 4097, p = w + SH_PATH, cd = p + SH_PATH;
     if (fsv_open(v, rest, FSV_READ, FSV_DENY_NONE, f) == 0) {
         n = fsv_read(f, t, 4096);
         fsv_close(f);
@@ -1742,12 +1787,20 @@ static int batch_runs_glos(struct shsess *s, const char *bat)
         for (j = 0; i + j < e && j < SH_PATH - 5 && !strchr(" \t/<>|=,;", t[i + j]); j++)
             w[j] = t[i + j];
         w[j] = 0;
+        cl = batch_cd(bat, t + i, e - i, cd, cl);
         if (j && w[0] != ':' && !strchr(w, '%')) {
             if (!strchr(w, '\\') && !strchr(w, ':') && dl && dl + j + 5 < SH_PATH) {   /* (beside the batch file) */
                 memcpy(p, bat, dl);
                 memcpy(p + dl, w, j + 1);
                 if (!strchr(w, '.'))
                     memcpy(p + dl + j, ".EXE", 5);
+                k = exe_kind(p);
+            }
+            if (!k && !strchr(w, '\\') && !strchr(w, ':') && cl && cl + j + 5 < SH_PATH) {   /* (where its CD went) */
+                memcpy(p, cd, cl);
+                memcpy(p + cl, w, j + 1);
+                if (!strchr(w, '.'))
+                    memcpy(p + cl + j, ".EXE", 5);
                 k = exe_kind(p);
             }
             if (!k && sh_line_program(&s->sh, w, p, SH_PATH) == 0)

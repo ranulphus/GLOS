@@ -134,6 +134,9 @@ static void f_visible(struct field *f)
     int room = f->w.r.w - 8 - f->btn - (gui_marked(&f->w) ? GUI_MARK_W : 0);  /* (V3: a mark's glyph at its end) */
     if (room <= 0)                              /* (not laid out yet: done when it is drawn) */
         return;
+    if (f->off && f_width(f, (int)strlen(t)) <= room)
+        f->off = 0;                             /* (V4: the whole text fits again, a mark's glyph gone or the text
+                                                   made shorter: none of it kept scrolled out of sight) */
     if (f->caret < f->off)
         f->off = f->caret;
     while (f->off < f->caret && f_width(f, f->caret) - f_width(f, f->off) > room)

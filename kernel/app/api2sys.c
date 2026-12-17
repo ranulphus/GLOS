@@ -31,9 +31,13 @@
 #include "usb.h"
 #include "devlist.h"
 #include "vm.h"
+#include "vdos.h"
 
 #define TEXT_ROOM 4096u
 #define DEV_ROOM 12288u                 /* (the devices' list: a PC's thirty and their details) */
+#define OPEN_ROOM 16384u                /* (2.35: OPEN_FILES, up to 96 handles of 164 bytes) */
+#define USB_ROOM (24u * sizeof(struct glos_sys_usb))  /* (2.36: USB_LIST, uhci.c's 8 controllers and 16 devices at
+                                                   most: every record fits, so the count is always the whole) */
 
 static void put_str(char *to, u32 room, const char *from)
 {
@@ -65,7 +69,8 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
     int r, i;
     if (a2_rd(tf, &q, sizeof q, &size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
-    if (!(b = kmalloc(q.kind == GLOS_STAT_DEVICES || q.kind == GLOS_STAT_DEVICE_LIST ? DEV_ROOM : TEXT_ROOM)))
+    if (!(b = kmalloc(q.kind == GLOS_STAT_OPEN_FILES ? OPEN_ROOM : q.kind == GLOS_STAT_USB_LIST ? USB_ROOM
+                      : q.kind == GLOS_STAT_DEVICES || q.kind == GLOS_STAT_DEVICE_LIST ? DEV_ROOM : TEXT_ROOM)))
         return a2_fail(tf, GLOS_E_MEMORY);
     switch (q.kind) {
     case GLOS_STAT_SYSTEM: {
@@ -193,6 +198,20 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
     case GLOS_STAT_DEVICE_LIST:                 /* (2.33: kernel/drv/devlist.c's lines, as records) */
         n = dev_records((struct glos_sys_device *)b, DEV_ROOM / sizeof(struct glos_sys_device));
         r = give(tf, &q, size, b, n * sizeof(struct glos_sys_device), sizeof(struct glos_sys_device));
+        break;
+    case GLOS_STAT_DRIVES:                      /* (2.35, U7: kernel/vm/vdos.c's drives, as records) */
+        n = vdos_drive_records((struct glos_sys_drive *)b, TEXT_ROOM / sizeof(struct glos_sys_drive));
+        r = give(tf, &q, size, b, n * sizeof(struct glos_sys_drive), sizeof(struct glos_sys_drive));
+        break;
+    case GLOS_STAT_OPEN_FILES:                  /* (2.35, U7: vdos.c's register of open handles) */
+        n = vdos_open_records((struct glos_sys_open *)b, OPEN_ROOM / sizeof(struct glos_sys_open));
+        r = give(tf, &q, size, b, n * sizeof(struct glos_sys_open), sizeof(struct glos_sys_open));
+        break;
+    case GLOS_STAT_USB_LIST:                    /* (2.36: kernel/drv/uhci.c's controllers and devices, as records) */
+        n = usb_records((struct glos_sys_usb *)b, USB_ROOM / sizeof(struct glos_sys_usb));
+        if (n > USB_ROOM / sizeof(struct glos_sys_usb))
+            n = USB_ROOM / sizeof(struct glos_sys_usb);      /* (never: MAX_HC + MAX_DEV) */
+        r = give(tf, &q, size, b, n * sizeof(struct glos_sys_usb), sizeof(struct glos_sys_usb));
         break;
     case GLOS_STAT_NET:
         n = net_stat(b, TEXT_ROOM, 0);

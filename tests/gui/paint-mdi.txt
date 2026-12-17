@@ -1,0 +1,76 @@
+# Paint's pictures (apps/paint; toolkit-parity-plan.md 5, M3: the toolkit's MDI): A.PNG opened at the start (in the
+# untitled picture's place, maximised: Paint's window as before), B.JPG opened by Open: a second picture, maximised as
+# the first is, the window's title its own. Ctrl+F6 to A, a part of it selected and copied; Ctrl+Tab to B, pasted
+# there (a layer). Window > Tile Vertically: both side by side, the window's own title. The History panel (F6) and the
+# layers' list are the active picture's: B's paste, then (Ctrl+F6) A's none. Edit > Paste as New Picture: a third,
+# Untitled, its own picture of what was copied, placed below and right of the last; Window > Cascade. The Window
+# menu's list of the pictures. B chosen from it and closed by Ctrl+F4 with its question (No). A chosen, maximised from
+# its menu (Alt+minus): its title the window's again. Alt+F4: each picture asked about, the front one first: A has no
+# changes, the untitled one is asked about (No).
+run PAINT.EXE C:\GUI\IMG\A.PNG
+wait "A.PNG - Paint"
+said PAINT open C:\GUI\IMG\A.PNG 160x120 PNG
+key ctrl+o
+wait "Open"
+type C:\\GUI\\IMG\\B.JPG\n
+gone "Open"
+wait "B.JPG - Paint"
+said PAINT picture B.JPG 2
+shot two "B.JPG - Paint"
+key ctrl+f6
+wait "A.PNG - Paint"
+said PAINT picture A.PNG 2
+key s
+drag "A.PNG - Paint" 160 150 220 200
+said PAINT select 20,11 61x51
+key ctrl+c
+said PAINT copy 61x51
+key ctrl+tab
+wait "B.JPG - Paint"
+key ctrl+v
+said PAINT paste 61x51 at 0,0
+shot pasted "B.JPG - Paint"
+key alt+w v
+wait "Paint"
+shot tiled "Paint"
+key f6
+said PAINT history 1
+shot history-b "Paint"
+key ctrl+f6
+said PAINT picture A.PNG 2
+shot history-a "Paint"
+key f6
+said PAINT history 0
+key ctrl+alt+v
+said PAINT paste new 61x51
+said PAINT picture Untitled 3
+shot paste-new "Paint"
+key alt+w c
+shot cascade "Paint"
+key alt+w
+shot window-menu ""
+key 2
+said PAINT picture B.JPG 3
+key ctrl+f4
+wait "Paint" 2
+shot question "Paint"
+key alt+n
+said PAINT closed B.JPG
+wait "Paint" 1
+shot closed "Paint"
+key alt+w 1
+said PAINT picture A.PNG 2
+key alt+- x
+wait "A.PNG - Paint"
+shot max "A.PNG - Paint"
+key alt+f4
+said PAINT closed A.PNG
+wait "Paint"
+key alt+n
+expect PAINT open C:\GUI\IMG\B.JPG 160x120 JPG
+expect PAINT history 1
+expect PAINT history 0
+expect PAINT closed B.JPG
+expect PAINT closed A.PNG
+expect PAINT closed Untitled
+expect PAINT end

@@ -216,8 +216,8 @@ static void set_cursor(struct cview *v, int on)
     if (on == v->cursor_on && (!on || shape == v->cursor_on - 1))
         return;
     v->cursor_on = on ? shape + 1 : 0;
-    if (v->w.win && v->w.win->id)
-        glos_set(v->w.win->id, GLOS_PROP_WIN_CURSOR, shape);
+    if (v->w.win)                               /* (an MDI child's: its parent's window's) */
+        gui_win_cursor(v->w.win, shape);
 }
 
 /* The zoom made z (a percentage; 0: fitted), the document's point (dx, dy) kept at the screen's (sx, sy). */

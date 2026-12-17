@@ -941,45 +941,91 @@ static void tun_fill(void)                      /* the tunnels' list, from their
     }
 }
 
+/* (parity plan B4) The fields are bound to `cur` (the toolkit's binder; sess_show and sess_read set and read each
+   field by hand before): its texts and numbers as they are (a text read without the blanks at its ends, a number of
+   none shown empty), its kind, colours, text size, flow and SFTP tick as they are, and its characters and a serial
+   line's frame as the lists' places (char_at, bits_at, parity_at, stop_at). Open and Save write what was changed
+   (gui_bind_apply, after the fields' checks); a session shown is put in `cur` and every field shows it again
+   (gui_bind_revert: what was typed given up, the marks gone). The tunnels are their list's, edited by Add and Remove
+   (tunnels_now). */
+static struct session cur;
+static int char_at, bits_at, parity_at, stop_at;
+static struct gui_binder *sbind;
+
+static void sess_trim(const char *text, char *out, size_t room);
+
+struct sess_text { struct gui_value v; char *text; int room; };        /* a text of the session's */
+struct sess_num { struct gui_value v; int *n; };                       /* a number of its: none (0) empty */
+static struct sess_text s_texts[6];
+static struct sess_num s_nums[4];
+
+static void text_get(void *ctx, char *out, int room)
+{
+    const struct sess_text *t = ctx;
+    snprintf(out, (size_t)room, "%s", t->text);
+}
+
+static int text_set(void *ctx, const char *value, char *why, int room)
+{
+    const struct sess_text *t = ctx;
+    char v[300];
+    (void)why, (void)room;
+    sess_trim(value, v, sizeof v);
+    snprintf(t->text, (size_t)t->room, "%s", v);
+    return 0;
+}
+
+static void num_get(void *ctx, char *out, int room)
+{
+    const struct sess_num *t = ctx;
+    if (*t->n)
+        snprintf(out, (size_t)room, "%d", *t->n);
+    else
+        out[0] = 0;
+}
+
+static int num_set(void *ctx, const char *value, char *why, int room)
+{
+    const struct sess_num *t = ctx;
+    char v[16];
+    (void)why, (void)room;
+    sess_trim(value, v, sizeof v);
+    *t->n = (int)strtol(v, NULL, 10);             /* (its check has taken it: digits in its range, or none) */
+    return 0;
+}
+
+static void bind_text(struct gui_widget *w, struct sess_text *t, char *text, int room)
+{
+    t->v.size = sizeof t->v;
+    t->v.get = text_get, t->v.set = text_set, t->v.ctx = t;
+    t->text = text, t->room = room;
+    gui_bind_value(sbind, w, &t->v);
+}
+
+static void bind_num(struct gui_widget *w, struct sess_num *t, int *n)
+{
+    t->v.size = sizeof t->v;
+    t->v.get = num_get, t->v.set = num_set, t->v.ctx = t;
+    t->n = n;
+    gui_bind_value(sbind, w, &t->v);
+}
+
 static void sess_show(const struct session *k)  /* a session into the fields */
 {
-    char n[16];
-    int i;
-    gui_set_value(skind, k->kind);
-    {                                           /* a serial line's: its speed, its frame (8N1 if none), its flow */
-        unsigned bits = 8, parity = 0, stop = 1;
-        char sp[16];
-        session_frame(k->frame, &bits, &parity, &stop);
-        snprintf(sp, sizeof sp, "%d", k->speed);
-        gui_set_text(sspeed, k->speed ? sp : "");
-        gui_set_value(sbits, (int)bits - 5);
-        gui_set_value(sparity, (int)parity);
-        gui_set_value(sstop, (int)stop - 1);
-        gui_set_value(sflow, k->flow);
-    }
-    for (i = NCHARS - 1; i > 0 && char_pages[i] != k->charset; i--)
+    unsigned bits = 8, parity = 0, stop = 1;
+    cur = *k;
+    session_frame(k->frame, &bits, &parity, &stop);     /* (8N1 if none) */
+    bits_at = (int)bits - 5, parity_at = (int)parity, stop_at = (int)stop - 1;
+    for (char_at = NCHARS - 1; char_at > 0 && char_pages[char_at] != k->charset; char_at--)
         ;
-    gui_set_value(schars, i);
-    gui_set_text(sname, k->name);
-    gui_set_text(shost, k->host);
-    snprintf(n, sizeof n, "%d", k->port);
-    gui_set_text(sport, k->port ? n : "");
-    gui_set_text(suser, k->user);
-    gui_set_text(skey, k->key);
-    gui_set_text(scmd, k->command);
-    snprintf(n, sizeof n, "%d", k->keepalive);
-    gui_set_text(salive, k->keepalive ? n : "");
-    gui_set_checked(ssftp, k->sftp);
-    gui_set_text(slog, k->log);
+    gui_bind_revert(sbind);                     /* (each field as cur has it, its mark gone: V4) */
     snprintf(tunnels_now, sizeof tunnels_now, "%s", k->tunnels);
     tun_fill();
     gui_set_text(tport, "");
     gui_set_text(tto, "");
     gui_set_checked(topen, 0);
-    gui_set_value(scolours, k->colours);
-    gui_set_value(sfont, k->font);
-    snprintf(n, sizeof n, "%d", k->lines);
-    gui_set_text(slines, k->lines ? n : "");
+    gui_error(tport, NULL);                     /* (the tunnel's fields: no session's, their marks by hand) */
+    gui_error(tto, NULL);
 }
 
 /* A field's text without the blanks at its ends: 1 if it is a word (nothing a command line would take apart). */
@@ -994,72 +1040,128 @@ static int sess_word(struct gui_widget *field, char *out, size_t room, int word)
     return !strpbrk(out, word ? " \t\"'&|<>" : "\t\r\n");
 }
 
-static int sess_number(struct gui_widget *field, int low, int high, int *out)   /* empty: 0 */
+/* (parity plan V4) The form's checks, each field's own (gui_set_check): run as the keyboard leaves a field it
+   changed, and for every field at Open (the default button) and Save and Add (GUI_CHECKS), which are held back while
+   one is wrong: each wrong field marked, its reason on the dialog's status bar while it has the keyboard (and its
+   tooltip), the first revealed (its page chosen). A message box named the first wrong one before, the keyboard left
+   where it was. Each takes the field's text without the blanks at its ends, as the session is read. */
+static void sess_trim(const char *text, char *out, size_t room)
 {
-    char t[16], *end;
-    long v;
-    if (!sess_word(field, t, sizeof t, 1))
-        return 0;
-    *out = 0;
-    if (!t[0])
-        return 1;
-    v = strtol(t, &end, 10);
-    if (*end || v < low || v > high)
-        return 0;
-    *out = (int)v;
-    return 1;
+    while (*text == ' ')
+        text++;
+    snprintf(out, room, "%s", text);
+    while (out[0] && out[strlen(out) - 1] == ' ')
+        out[strlen(out) - 1] = 0;
 }
 
-/* The fields as a session: 0, or -1 with the user told what is wrong. named: it must have a name (Save). */
+static int sess_wrong(char *why, int room, const char *reason)
+{
+    snprintf(why, (size_t)room, "%s", GUI_T(reason));
+    return -1;
+}
+
+static int chk_name(struct gui_widget *w, const char *text, char *why, int room, void *ctx)
+{
+    char t[64];
+    (void)w, (void)ctx;
+    sess_trim(text, t, sizeof t);
+    if (t[0] && (strpbrk(t, " \t\"'&|<>") || !session_name_ok(t)))
+        return sess_wrong(why, room, GUI_N("A session's name is a word of up to 23 characters, without @ : \\ or /"));
+    return 0;
+}
+
+static int chk_host(struct gui_widget *w, const char *text, char *why, int room, void *ctx)   /* the kind's host */
+{
+    char t[100];
+    (void)ctx;
+    sess_trim(text, t, sizeof t);
+    if (gui_value(skind) == SESSION_SERIAL)
+        return session_com(t) ? 0 : sess_wrong(why, room, GUI_N("A serial session's host is its port: COM1, COM2, "
+                                                                "COM3 or COM4"));
+    return gui_check_server(w, t, why, room, NULL);     /* (wanted: a computer's name or its address) */
+}
+
+static int chk_word(struct gui_widget *w, const char *text, char *why, int room, void *ctx)   /* ctx: its reason */
+{
+    char t[300];
+    (void)w;
+    sess_trim(text, t, sizeof t);
+    return strpbrk(t, " \t\"'&|<>") ? sess_wrong(why, room, ctx) : 0;
+}
+
+static int chk_line(struct gui_widget *w, const char *text, char *why, int room, void *ctx)   /* (a paste's tab) */
+{
+    (void)w, (void)ctx;
+    return strpbrk(text, "\t\r\n") ? sess_wrong(why, room, GUI_N("The command is one line")) : 0;
+}
+
+static int chk_path(struct gui_widget *w, const char *text, char *why, int room, void *ctx)   /* a file's: optional */
+{
+    char t[300];
+    (void)ctx;
+    sess_trim(text, t, sizeof t);
+    return gui_check_path(w, t, why, room, GUI_CHECK_OPTIONAL);
+}
+
+struct sess_range { int low, high; const char *why; };
+static const struct sess_range r_port = { 1, 65535, GUI_N("The port is a number from 1 to 65535 (none: SSH's own, 22)") },
+    r_alive = { 1, 3600, GUI_N("Keep alive is a number of seconds up to 3600 (none: no such packets)") },
+    r_lines = { 100, 20000, GUI_N("The lines kept are 100 to 20000 (none: 1000)") },
+    r_speed = { 50, 115200, GUI_N("The speed is 50 to 115200 bits a second (none: 115200)") },
+    r_tport = { 1, 65535, GUI_N("This PC's port is a number from 1 to 65535") };
+
+static int chk_number(struct gui_widget *w, const char *text, char *why, int room, void *ctx)  /* empty: none */
+{
+    const struct sess_range *r = ctx;
+    char t[16], *end;
+    long v;
+    (void)w;
+    if (r == &r_speed && gui_value(skind) != SESSION_SERIAL)
+        return 0;                               /* (a serial line's alone) */
+    sess_trim(text, t, sizeof t);
+    if (!t[0])
+        return 0;
+    v = strtol(t, &end, 10);
+    return *end || v < r->low || v > r->high ? sess_wrong(why, room, r->why) : 0;
+}
+
+static int chk_to(struct gui_widget *w, const char *text, char *why, int room, void *ctx)     /* a tunnel's end */
+{
+    char t[100], spec[110];
+    (void)w, (void)ctx;
+    sess_trim(text, t, sizeof t);
+    snprintf(spec, sizeof spec, "1:%s", t);
+    if (t[0] && (strpbrk(t, " \t") || session_tunnel(spec, -1, 0, 0, 0, 0, 0) != 0))
+        return sess_wrong(why, room, GUI_N("Where it goes: a host and its port, as intranet:80"));
+    return 0;
+}
+
+/* The fields as a session (their checks passed: the toolkit ran them before Open or Save was told): written into cur
+   by the binder, and the session made of it; 0, or -1 with the name marked when one is wanted (named: Save) and there
+   is none. */
 static int sess_read(struct session *k, int named)
 {
-    const char *wrong = NULL;
-    session_defaults(k);
-    if (!sess_word(sname, k->name, sizeof k->name, 1) || (k->name[0] && !session_name_ok(k->name)) || (named && !k->name[0]))
-        wrong = GUI_T("A session's name is a word of up to 23 characters, without @ : \\ or /.");
-    else if (!sess_word(shost, k->host, sizeof k->host, 1) || !k->host[0])
-        wrong = GUI_T("A session wants a host: a computer's name or its address.");
-    else if (!sess_number(sport, 1, 65535, &k->port))
-        wrong = GUI_T("The port is a number from 1 to 65535 (none: SSH's own, 22).");
-    else if (!sess_word(suser, k->user, sizeof k->user, 1))
-        wrong = GUI_T("The user is a word without spaces.");
-    else if (!sess_word(skey, k->key, sizeof k->key, 1))
-        wrong = GUI_T("The key's file is a path without spaces.");
-    else if (!sess_word(scmd, k->command, sizeof k->command, 0))
-        wrong = GUI_T("The command is one line.");
-    else if ((k->sftp = gui_checked(ssftp)), !sess_number(salive, 1, 3600, &k->keepalive))
-        wrong = GUI_T("Keep alive is a number of seconds up to 3600 (none: no such packets).");
-    else if (!sess_word(slog, k->log, sizeof k->log, 1))
-        wrong = GUI_T("The log's file is a path without spaces.");
-    else if (!sess_number(slines, 100, 20000, &k->lines))
-        wrong = GUI_T("The lines kept are 100 to 20000 (none: 1000).");
-    if (wrong) {
+    if (gui_bind_apply(sbind) != 0)
+        return -1;
+    *k = cur;
+    if (named && !k->name[0]) {
         printf("TERM session wrong\n");
         fflush(stdout);
-        gui_message(sdlg, GUI_T("Sessions"), wrong, GUI_MB_OK);
+        gui_reveal(sname);
+        gui_error(sname, GUI_T("A session kept wants a name"));
         return -1;
     }
     snprintf(k->tunnels, sizeof k->tunnels, "%s", tunnels_now);
-    k->colours = gui_value(scolours), k->font = gui_value(sfont);
-    k->kind = gui_value(skind);
-    k->charset = gui_value(schars) > 0 && gui_value(schars) < NCHARS ? char_pages[gui_value(schars)] : 0;
+    k->charset = char_at > 0 && char_at < NCHARS ? char_pages[char_at] : 0;
+    k->frame[0] = 0;
     if (k->kind == SESSION_SERIAL) {            /* a serial line's: its port in the host's place, and the Serial page */
-        int b = gui_value(sbits), pa = gui_value(sparity), st = gui_value(sstop);
-        wrong = NULL;
-        if (!session_com(k->host))
-            wrong = GUI_T("A serial session's host is its port: COM1, COM2, COM3 or COM4.");
-        else if (!sess_number(sspeed, 50, 115200, &k->speed))
-            wrong = GUI_T("The speed is 50 to 115200 bits a second (none: 115200).");
-        if (wrong) {
-            printf("TERM session wrong\n");
-            fflush(stdout);
-            gui_message(sdlg, GUI_T("Sessions"), wrong, GUI_MB_OK);
-            return -1;
-        }
-        if (b != 3 || pa != 0 || st != 0)       /* (8N1 is what a frame left out means) */
-            snprintf(k->frame, sizeof k->frame, "%c%c%c", '5' + b, "NOE"[pa < 0 || pa > 2 ? 0 : pa], '1' + st);
-        k->flow = gui_value(sflow) >= 0 && gui_value(sflow) <= 2 ? gui_value(sflow) : 0;
+        if (bits_at != 3 || parity_at != 0 || stop_at != 0)    /* (8N1 is what a frame left out means) */
+            snprintf(k->frame, sizeof k->frame, "%c%c%c", '5' + bits_at, "NOE"[parity_at < 0 || parity_at > 2 ? 0
+                                                                                  : parity_at], '1' + stop_at);
+        k->flow = k->flow >= 0 && k->flow <= 2 ? k->flow : 0;
         k->host[0] = 'C', k->host[1] = 'O', k->host[2] = 'M';     /* (as it is written) */
+    } else {
+        k->speed = k->flow = 0;                 /* (a serial line's alone) */
     }
     return 0;
 }
@@ -1204,25 +1306,32 @@ static void sess_button(struct gui_widget *b, int what)
     case 15: {                                  /* Browse: the key's file */
         char path[260];
         snprintf(path, sizeof path, "%s", gui_get_text(skey)[0] ? gui_get_text(skey) : sess_dir);
-        if (gui_file_dialog(sdlg, GUI_T("A Private Key"), 0, path, sizeof path) == 1)
+        if (gui_file_dialog(sdlg, GUI_T("A Private Key"), 0, path, sizeof path) == 1) {
             gui_set_text(skey, path);
+            gui_send(skey, GUI_ON_CHANGE);      /* (the binder's, as typed; a mark about the text before checked again) */
+        }
         return;
     }
     case 18: {                                  /* ... and the log's (one to make, or one to add to) */
         char path[260];
         snprintf(path, sizeof path, "%s", gui_get_text(slog));
-        if (gui_file_dialog(sdlg, GUI_T("The Session's Log"), 1, path, sizeof path) == 1)
+        if (gui_file_dialog(sdlg, GUI_T("The Session's Log"), 1, path, sizeof path) == 1) {
             gui_set_text(slog, path);
+            gui_send(slog, GUI_ON_CHANGE);
+        }
         return;
     }
-    case 16: {                                  /* a tunnel added: PORT, and HOST:PORT it goes to */
+    case 16: {                                  /* a tunnel added: PORT, and HOST:PORT it goes to (each checked by
+                                                   the toolkit first, the page's checks: GUI_CHECKS; V4) */
         char port[16], to[100], spec[130];
-        if (!sess_word(tport, port, sizeof port, 1) || !sess_word(tto, to, sizeof to, 1))
-            port[0] = 0;
+        sess_word(tport, port, sizeof port, 1);
+        sess_word(tto, to, sizeof to, 1);
         snprintf(spec, sizeof spec, "%s%s:%s", gui_checked(topen) ? "*:" : "", port, to);
-        if (!port[0] || session_tunnel(spec, -1, 0, 0, 0, 0, 0) != 0) {
-            gui_message(sdlg, GUI_T("Sessions"), GUI_T("A tunnel wants a port of this PC (1 to 65535), and where it goes: a "
-                        "host and its port, as intranet:80."), GUI_MB_OK);
+        if (!port[0] || !to[0] || session_tunnel(spec, -1, 0, 0, 0, 0, 0) != 0) {
+            struct gui_widget *w = !port[0] ? tport : tto;
+            gui_reveal(w);
+            gui_error(w, !port[0] ? GUI_T("A tunnel wants a port of this PC (1 to 65535)")
+                                  : GUI_T("Where it goes: a host and its port, as intranet:80"));
             return;
         }
         if (session_tunnels_ok(tunnels_now) >= SESSION_TUNNELS || strlen(tunnels_now) + strlen(spec) + 2 > sizeof tunnels_now) {
@@ -1284,7 +1393,8 @@ static void sess_dialog(void)
     struct gui_widget *box, *cols, *left, *page, *form, *row;
     struct session none;
     int r, i;
-    sdlg = gui_window(GUI_T("Sessions"), 580, 330, GUI_W_DIALOG);
+    sdlg = gui_window(GUI_T("Sessions"), 580, 330 + gui_font->height + 5, GUI_W_DIALOG);    /* (V4: a status bar's
+                                                   line more, gui_status's height, for a mark's reason) */
     sdlg->owner = win;
     box = gui_vbox(sdlg->root, 8, 8);
     gui_grow(box, 1);
@@ -1332,7 +1442,7 @@ static void sess_dialog(void)
     tto = gui_field(gui_row(form, GUI_T("&Goes to:"), NULL), 28);
     topen = gui_check(gui_row(form, "", NULL), GUI_T("Other computers ma&y use it"), 0);
     row = gui_hbox(page, 6, 0);
-    gui_button(row, GUI_T("A&dd"), sess_button, 16);
+    gui_button(row, GUI_T("A&dd"), sess_button, 16)->flags |= GUI_CHECKS;  /* (its page's checks: V4) */
     gui_button(row, GUI_T("Remov&e"), sess_button, 17);
     page = gui_tab(spages, GUI_T("Serial"));      /* a serial session's: its port is the Computer page's host */
     gui_label(page, GUI_T("A session of the kind Serial: its host is its port"));
@@ -1379,15 +1489,55 @@ static void sess_dialog(void)
     }
     row = gui_hbox(box, 6, 0);
     gui_button(row, GUI_T("&Open"), sess_button, 10)->flags |= GUI_DEFAULT;
-    gui_button(row, GUI_T("&Save"), sess_button, 11);
+    gui_button(row, GUI_T("&Save"), sess_button, 11)->flags |= GUI_CHECKS;
     gui_space(row, 0, 0);
     gui_button(row, GUI_T("Close"), sess_button, 13)->flags |= GUI_CANCEL;
+    gui_status(sdlg);                           /* (V4: where a wrong field's reason is said) */
+    session_defaults(&cur);
+    sbind = gui_binder(sdlg, 0);                /* (B4: the fields bound to cur, above) */
+    bind_text(sname, &s_texts[0], cur.name, sizeof cur.name);
+    gui_bind_int(sbind, skind, &cur.kind);
+    bind_text(shost, &s_texts[1], cur.host, sizeof cur.host);
+    bind_num(sport, &s_nums[0], &cur.port);
+    bind_text(suser, &s_texts[2], cur.user, sizeof cur.user);
+    bind_text(skey, &s_texts[3], cur.key, sizeof cur.key);
+    bind_text(scmd, &s_texts[4], cur.command, sizeof cur.command);
+    bind_num(salive, &s_nums[1], &cur.keepalive);
+    gui_bind_int(sbind, ssftp, &cur.sftp);
+    bind_text(slog, &s_texts[5], cur.log, sizeof cur.log);
+    bind_num(sspeed, &s_nums[2], &cur.speed);
+    gui_bind_int(sbind, sbits, &bits_at);
+    gui_bind_int(sbind, sparity, &parity_at);
+    gui_bind_int(sbind, sstop, &stop_at);
+    gui_bind_int(sbind, sflow, &cur.flow);
+    gui_bind_int(sbind, scolours, &cur.colours);
+    gui_bind_int(sbind, sfont, &cur.font);
+    bind_num(slines, &s_nums[3], &cur.lines);
+    gui_bind_int(sbind, schars, &char_at);
+    gui_set_check(sname, chk_name, NULL);       /* (V4: the checks, above) */
+    gui_set_check(shost, chk_host, NULL);
+    gui_set_check(sport, chk_number, (void *)&r_port);
+    gui_set_check(suser, chk_word, (void *)GUI_N("The user is a word without spaces"));
+    gui_set_check(skey, chk_path, NULL);
+    gui_set_check(scmd, chk_line, NULL);
+    gui_set_check(salive, chk_number, (void *)&r_alive);
+    gui_set_check(slog, chk_path, NULL);
+    gui_set_check(slines, chk_number, (void *)&r_lines);
+    gui_set_check(sspeed, chk_number, (void *)&r_speed);
+    gui_set_check(tport, chk_number, (void *)&r_tport);
+    gui_set_check(tto, chk_to, NULL);
+    {                                           /* (the numbers: digits alone) */
+        struct gui_widget *const digits[] = { sport, salive, slines, sspeed, tport };
+        for (i = 0; i < (int)(sizeof digits / sizeof digits[0]); i++)
+            gui_field_allow(digits[i], "0123456789");
+    }
     session_defaults(&none);
     sess_show(&none);
     sess_fill(-1);
     gui_focus(sname);
-    r = gui_modal(sdlg);                        /* (which closes it) */
+    r = gui_modal(sdlg);                        /* (which closes it, and its binder) */
     sdlg = NULL;
+    sbind = NULL;
     if (r == 10)
         sess_open(&opened);
 }

@@ -1,11 +1,18 @@
-/* TrueType fonts read (ttf.h): the table directory, the character maps (formats 0, 4, 6 and 12), the advances and
- * the outlines of "glyf": simple glyphs (contours of points, on the curve or off it: two off-curve points in a
- * row have an on-curve one between them, unsaid) and glyphs put together from others, each placed by a matrix.
- * Written from the TrueType reference; every offset and count is checked against the table it lies in, and
- * glyphs within glyphs go eight deep at most. */
+/* TrueType fonts read (include/glos/ttf.h): the table directory, the character maps (formats 0, 4, 6 and 12), the
+ * advances, hhea's vertical metrics, and the outlines of "glyf": simple glyphs (contours of points, on the curve or
+ * off it: two off-curve points in a row have an on-curve one between them, unsaid) and glyphs put together from
+ * others, each placed by a matrix. Written from the TrueType reference; every offset and count is checked against
+ * the table it lies in, and glyphs within glyphs go eight deep at most.
+ *
+ * (Parity plan R1, docs/v1/toolkit-parity-plan.md 1) Moved here from apps/shared: the toolkit's scaled fonts
+ * (scaled.c) read the PDF Viewer's stand-in faces with it, and the PDF Viewer uses it from here. A simple glyph's
+ * points are malloc'd for it (they were a static 40 KB, which every program linking the toolkit would carry), so
+ * two threads may read outlines at once: the PDF Viewer's page drawn ahead in a task, the toolkit's glyphs in the
+ * window's thread. */
+#include <stdlib.h>
 #include <string.h>
 
-#include "ttf.h"
+#include "glos/ttf.h"
 
 #define MAX_POINTS 8192
 
@@ -53,6 +60,11 @@ int ttf_open(struct ttf *t, const unsigned char *d, unsigned long n)
     }
     if (!head || !maxp || !t->loca || !t->glyf)
         return -1;
+    if (hhea) {                                 /* (R1) the lines' metrics: ascender, descender, line gap */
+        t->ascent = s16(d + hhea + 4), t->descent = -s16(d + hhea + 6), t->gap = s16(d + hhea + 8);
+        t->ascent = t->ascent < 0 ? 0 : t->ascent, t->descent = t->descent < 0 ? 0 : t->descent;
+        t->gap = t->gap < 0 ? 0 : t->gap;
+    }
     t->em = u16(d + head + 18);
     t->long_loca = s16(d + head + 50) != 0;
     t->glyphs = u16(d + maxp + 4);
@@ -141,6 +153,74 @@ unsigned ttf_by_symbol(const struct ttf *t, unsigned code)
     return g ? g : map(t, t->map_symbol, t->len_symbol, 0xF000u + code);
 }
 
+/* (R1) The Unicode map's next character after `after`: each kind's ranges gone through from there, a character a
+   candidate where its range gives it a glyph, and the candidate taken only where map() (ttf_by_unicode) agrees (a
+   font whose ranges overlap answers as map() reads it). At most 65,536 candidates a call. */
+unsigned long ttf_next_code(const struct ttf *t, unsigned long after)
+{
+    const unsigned char *m = t->d + t->map_unicode;
+    unsigned long len = t->len_unicode, c, best, tries = 0;
+    unsigned format;
+    if (!t->map_unicode || len < 6 || after >= 0x10FFFFul)
+        return 0;
+    format = u16(m);
+    if (format == 0 || format == 6) {
+        unsigned long first = format == 6 ? u16(m + 6) : 0, count = format == 6 ? (len >= 10 ? u16(m + 8) : 0) : 256;
+        for (c = after + 1 > first ? after + 1 : first; c < first + count; c++)
+            if (map(t, t->map_unicode, len, c))
+                return c;
+        return 0;
+    }
+    if (format == 4 && len >= 16) {
+        unsigned long segs = u16(m + 6) / 2, i;
+        if (16 + 8 * segs > len)
+            return 0;
+        for (i = 0; i < segs; i++) {            /* (in order of their ends, as the format has them) */
+            unsigned long end = u16(m + 14 + 2 * i), start = u16(m + 16 + 2 * segs + 2 * i);
+            unsigned delta = u16(m + 16 + 4 * segs + 2 * i), range = u16(m + 16 + 6 * segs + 2 * i), g;
+            if (end <= after || end < start)
+                continue;
+            for (c = start > after ? start : after + 1; c <= end && c < 0xFFFF && tries < 65536ul; c++, tries++) {
+                if (!range) {
+                    g = (unsigned)(c + delta) & 0xFFFF;
+                } else {
+                    unsigned long where = 16 + 6 * segs + 2 * i + range + 2 * (c - start);
+                    if (where + 2 > len)
+                        break;
+                    g = u16(m + where);
+                    g = g ? (g + delta) & 0xFFFF : 0;
+                }
+                if (g && g <= t->glyphs && map(t, t->map_unicode, len, c))
+                    return c;
+            }
+        }
+        return 0;
+    }
+    if (format == 12 && len >= 16) {
+        unsigned long groups = u32(m + 12), i;
+        if (groups > (len - 16) / 12)
+            groups = (len - 16) / 12;
+        for (; tries < 64; tries++) {           /* (the least candidate of the groups; again past it if map() says
+                                                   otherwise) */
+            best = 0;
+            for (i = 0; i < groups; i++) {
+                unsigned long start = u32(m + 16 + 12 * i), end = u32(m + 20 + 12 * i), g0 = u32(m + 24 + 12 * i);
+                c = start > after ? start : after + 1;
+                if (c == start && !g0)          /* (glyph 0 is "none": the group's next) */
+                    c++;
+                if (c > end || c > 0x10FFFFul || g0 + (c - start) > t->glyphs)
+                    continue;
+                if (!best || c < best)
+                    best = c;
+            }
+            if (!best || map(t, t->map_unicode, len, best))
+                return best;
+            after = best;
+        }
+    }
+    return 0;
+}
+
 int ttf_advance(const struct ttf *t, unsigned glyph)
 {
     unsigned long at;
@@ -177,13 +257,14 @@ static void place(const double *m, double x, double y, double *ox, double *oy)
     *ox = m[0] * x + m[2] * y + m[4], *oy = m[1] * x + m[3] * y + m[5];
 }
 
+static int points_of(const unsigned char *p, const unsigned char *q, const unsigned char *end, const double *m,
+                     const struct ttf_sink *s, int contours, int points, short *xs, short *ys, unsigned char *on);
+
 static int outline(const struct ttf *t, unsigned g, const double *m, const struct ttf_sink *s, int depth)
 {
-    static short xs[MAX_POINTS], ys[MAX_POINTS];        /* (one outline at a time: the reader's caller sees to it) */
-    static unsigned char on[MAX_POINTS];
     const unsigned char *p, *end, *q;
     unsigned long len;
-    int contours, i, points, x, y;
+    int contours, points;
     if (glyph_at(t, g, &p, &len) != 0)
         return -1;
     if (len < 10)
@@ -249,6 +330,23 @@ static int outline(const struct ttf *t, unsigned g, const double *m, const struc
     if (points > MAX_POINTS || (unsigned long)(end - q) < 2ul + u16(q))
         return -1;
     q += 2 + u16(q);
+    {                                           /* (its points' room: malloc'd for it, five bytes a point) */
+        unsigned char *room = malloc((size_t)points * 5);
+        int r;
+        if (!room)
+            return -1;
+        r = points_of(p, q, end, m, s, contours, points, (short *)room, (short *)room + points, room + 4 * (size_t)points);
+        free(room);
+        return r;
+    }
+}
+
+/* A simple glyph's points, read from q (a flag a point, then the x's, then the y's) into the caller's room for them
+   (xs, ys, on), and each of its contours given to the sink. */
+static int points_of(const unsigned char *p, const unsigned char *q, const unsigned char *end, const double *m,
+                     const struct ttf_sink *s, int contours, int points, short *xs, short *ys, unsigned char *on)
+{
+    int i, x, y;
     for (i = 0; i < points; ) {
         unsigned f, again = 0;
         if (q >= end)

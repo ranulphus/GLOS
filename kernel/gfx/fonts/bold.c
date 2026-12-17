@@ -676,5 +676,5 @@ static const struct gfx_range more[] = {
 };
 
 const struct gfx_font gfx_font_bold = {
-    "DejaVu Sans Bold 11", 14, 11, 0x20, 352, glyphs, bits, 643, more, 11
+    "DejaVu Sans Bold 11", 14, 11, 0x20, 352, glyphs, bits, 643, more, 11, 0
 };

@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "glos/api.h"
+#include "digest.h"
 #include "shell.h"
 
 static int upper(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
@@ -1772,6 +1773,278 @@ static int each_file(struct sh *s, const char *word, int (*each)(struct sh *s, v
     }
     s->h->dir_free(s->h->ctx, e);
     return took;
+}
+
+/* ---- md5sum, sha1sum, sha256sum (the owner, 2026-12-17: GLOS had no hash tool; docs/v1/cli.md's C4, brought
+   forward): as GNU coreutils' have them. Each FILE's digest and its name as typed ("HASH  NAME"; --tag BSD's
+   "SHA256 (NAME) = HASH"), * and ? the shell's; no FILE: the input (< FILE, or COMMAND | sha256sum), named "-".
+   -c LIST: each "HASH  NAME" (or " *NAME", or the --tag form) checked, "NAME: OK" or "NAME: FAILED" ("FAILED open
+   or read" for one not there), GNU's warnings at the end on the error stream; --quiet leaves the OKs out, --status
+   says nothing (the exit code alone). Exit code 1 if anything failed, couldn't be read or wasn't understood.
+   -b and -t taken and ignored (DOS has no text mode to differ). Names are printed as typed, backslashes and all
+   (GNU's escaping of a backslash is Linux's, and every DOS path has them). */
+#define SUM_BUF 8192
+#define SUM_LIST (64u * 1024u)                  /* a checksum list read whole, at most */
+struct sum {
+    int kind, tag, quiet, status;
+    const char *prog;                           /* "sha256sum": its messages' */
+    unsigned char *buf;
+    int bad, stopped;                           /* stopped: Ctrl+C (the rest not done) */
+};
+
+static const char *sum_algo(int kind) { return kind == DIGEST_MD5 ? "MD5" : kind == DIGEST_SHA1 ? "SHA1" : "SHA256"; }
+
+/* path's digest as hex: 0, -1 not read, -2 stopped (Ctrl+C) */
+static int sum_path(struct sh *s, struct sum *u, const char *path, char *hex)
+{
+    struct digest d;
+    unsigned char bin[32];
+    void *h = s->h->open(s->h->ctx, path, 'r');
+    int n;
+    if (!h)
+        return -1;
+    digest_init(&d, u->kind);
+    while ((n = s->h->read(s->h->ctx, h, u->buf, SUM_BUF)) > 0) {
+        digest_update(&d, u->buf, (unsigned long)n);
+        if (s->h->stop && s->h->stop(s->h->ctx)) {
+            s->h->close(s->h->ctx, h);
+            s->ctrlc = u->stopped = 1;          /* (the batch file's next turn asks: sh->ctrlc) */
+            return -2;
+        }
+    }
+    s->h->close(s->h->ctx, h);
+    if (n < 0)
+        return -1;
+    digest_final(&d, bin);
+    digest_hex(bin, digest_size(u->kind), hex);
+    return 0;
+}
+
+static int sum_say(struct sh *s, void *arg, const char *path, const char *shown)
+{
+    struct sum *u = arg;
+    char hex[65], line[SH_PATH + 100];
+    int r;
+    if (u->stopped)
+        return -2;
+    if ((r = sum_path(s, u, path, hex)) == -2)
+        return -2;
+    if (r != 0) {
+        sh_fmt(line, sizeof line, "%s: %s: No such file or directory\r\n", u->prog, shown);    /* (GNU's, for one
+                                                   that can't be opened: the shell's hosts don't say why) */
+        err(s, line);
+        u->bad = 1;
+        return 0;                               /* (said: each_file's caller says nothing more) */
+    }
+    if (u->tag)
+        sh_fmt(line, sizeof line, "%s (%s) = %s\r\n", sum_algo(u->kind), shown, hex);
+    else
+        sh_fmt(line, sizeof line, "%s  %s\r\n", hex, shown);
+    say(s, line);
+    return 0;
+}
+
+static int hexval(int c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+/* One line of a list: its hash (2*size hex digits) and its name, as GNU reads them: "HASH  NAME", "HASH *NAME",
+   or "ALGO (NAME) = HASH". 0, or -1 not a line of this algorithm's. */
+static int sum_parse(const struct sum *u, char *l, char **hash, char **name)
+{
+    int want = 2 * digest_size(u->kind), i;
+    const char *algo = sum_algo(u->kind);
+    size_t al = strlen(algo);
+    if (!strncmp(l, algo, al) && l[al] == ' ' && l[al + 1] == '(') {      /* (--tag's) */
+        char *e = strstr(l + al + 2, ") = ");
+        if (!e)
+            return -1;
+        *e = 0;
+        *name = l + al + 2;
+        *hash = e + 4;
+    } else {
+        *hash = l;
+        for (i = 0; i < want && hexval((unsigned char)l[i]) >= 0; i++) ;
+        if (i != want || l[want] != ' ' || (l[want + 1] != ' ' && l[want + 1] != '*'))
+            return -1;
+        l[want] = 0;
+        *name = l + want + 2;
+    }
+    for (i = 0; (*hash)[i]; i++)
+        if (hexval((unsigned char)(*hash)[i]) < 0)
+            return -1;
+    return i == want && **name ? 0 : -1;
+}
+
+static int sum_check(struct sh *s, struct sum *u, const char *list, const char *shown_list)
+{
+    char *text, *l, *next, line[SH_PATH + 100], hex[65], full[SH_PATH];
+    void *h = s->h->open(s->h->ctx, list, 'r');
+    unsigned long have = 0;
+    int n, good = 0, improper = 0, failed = 0, unread = 0, i;
+    if (!h) {
+        sh_fmt(line, sizeof line, "%s: %s: No such file or directory\r\n", u->prog, shown_list);
+        err(s, line);
+        return 1;
+    }
+    if (!(text = s->h->alloc(s->h->ctx, SUM_LIST + 1))) {
+        s->h->close(s->h->ctx, h);
+        sh_fmt(line, sizeof line, "%s: not enough memory\r\n", u->prog);
+        err(s, line);
+        return 1;
+    }
+    while (have < SUM_LIST && (n = s->h->read(s->h->ctx, h, text + have, (int)(SUM_LIST - have))) > 0)
+        have += (unsigned long)n;
+    s->h->close(s->h->ctx, h);
+    text[have] = 0;
+    for (l = text; l && *l; l = next) {
+        char *hash, *name;
+        next = strchr(l, '\n');
+        if (next)
+            *next++ = 0;
+        n = (int)strlen(l);
+        while (n && (l[n - 1] == '\r' || l[n - 1] == 0x1A))
+            l[--n] = 0;
+        if (!n || l[0] == '#')
+            continue;
+        if (sum_parse(u, l, &hash, &name) != 0) {
+            improper++;
+            continue;
+        }
+        good++;
+        full_path(s, name, full, sizeof full);
+        if ((i = sum_path(s, u, full, hex)) == -2) {
+            s->h->free(s->h->ctx, text);
+            return 1;                           /* (Ctrl+C: no summary) */
+        }
+        if (i != 0) {
+            unread++;
+            if (!u->status) {
+                sh_fmt(line, sizeof line, "%s: %s: No such file or directory\r\n", u->prog, name);
+                err(s, line);
+                sh_fmt(line, sizeof line, "%s: FAILED open or read\r\n", name);
+                say(s, line);
+            }
+            continue;
+        }
+        for (i = 0; hex[i] && hexval((unsigned char)hash[i]) == hexval((unsigned char)hex[i]); i++) ;
+        if (hex[i]) {
+            failed++;
+            if (!u->status) {
+                sh_fmt(line, sizeof line, "%s: FAILED\r\n", name);
+                say(s, line);
+            }
+        } else if (!u->quiet && !u->status) {
+            sh_fmt(line, sizeof line, "%s: OK\r\n", name);
+            say(s, line);
+        }
+    }
+    s->h->free(s->h->ctx, text);
+    if (!good) {
+        sh_fmt(line, sizeof line, "%s: %s: no properly formatted checksum lines found\r\n", u->prog, shown_list);
+        err(s, line);
+        return 1;
+    }
+    if (!u->status) {
+        if (improper) {
+            sh_fmt(line, sizeof line, "%s: WARNING: %d line%s improperly formatted\r\n", u->prog, improper,
+                   improper == 1 ? " is" : "s are");
+            err(s, line);
+        }
+        if (unread) {
+            sh_fmt(line, sizeof line, "%s: WARNING: %d listed file%s could not be read\r\n", u->prog, unread,
+                   unread == 1 ? "" : "s");
+            err(s, line);
+        }
+        if (failed) {
+            sh_fmt(line, sizeof line, "%s: WARNING: %d computed checksum%s did NOT match\r\n", u->prog, failed,
+                   failed == 1 ? "" : "s");
+            err(s, line);
+        }
+    }
+    return failed || unread ? 1 : 0;
+}
+
+static int cmd_sum(struct sh *s, int argc, char **argv, const char *source, int kind)
+{
+    struct sum u;
+    char line[SH_PATH + 100], hex[65], full[SH_PATH];
+    int k, files = 0, check = 0, r = 0, opts = 1;
+    memset(&u, 0, sizeof u);
+    u.kind = kind;
+    u.prog = kind == DIGEST_MD5 ? "md5sum" : kind == DIGEST_SHA1 ? "sha1sum" : "sha256sum";
+    for (k = 1; k < argc; k++) {
+        const char *a = argv[k];
+        if (opts && !strcmp(a, "--")) {
+            opts = 0;
+        } else if (opts && (!strcmp(a, "-c") || !strcmp(a, "--check"))) {
+            check = 1;
+        } else if (opts && !strcmp(a, "--tag")) {
+            u.tag = 1;
+        } else if (opts && !strcmp(a, "--quiet")) {
+            u.quiet = 1;
+        } else if (opts && !strcmp(a, "--status")) {
+            u.status = 1;
+        } else if (opts && (!strcmp(a, "-b") || !strcmp(a, "-t") || !strcmp(a, "--binary") || !strcmp(a, "--text")
+                            || !strcmp(a, "-w") || !strcmp(a, "--warn") || !strcmp(a, "--strict"))) {
+            ;
+        } else if (opts && (!strcmp(a, "--help") || !strcmp(a, "/?"))) {
+            sh_fmt(line, sizeof line, "Usage: %s [-c] [--tag] [--quiet] [--status] [FILE]...\r\n"
+                   "Print or check %s checksums. With no FILE, read the input (< FILE, or COMMAND | %s).\r\n"
+                   "  -c, --check  read checksums from the FILEs and check them\r\n", u.prog, sum_algo(kind), u.prog);
+            say(s, line);
+            return s->level = 0;
+        } else if (opts && a[0] == '-' && a[1]) {
+            sh_fmt(line, sizeof line, "%s: invalid option -- '%s'\r\nTry '%s --help' for more information.\r\n",
+                   u.prog, a + (a[1] == '-' ? 2 : 1), u.prog);
+            err(s, line);
+            return s->level = 1;
+        } else {
+            argv[++files] = argv[k];
+        }
+    }
+    if (!(u.buf = s->h->alloc(s->h->ctx, SUM_BUF))) {
+        sh_fmt(line, sizeof line, "%s: not enough memory\r\n", u.prog);
+        err(s, line);
+        return s->level = 1;
+    }
+    if (!files || (files == 1 && !strcmp(argv[1], "-"))) {      /* the input */
+        if (!source || !source[0]) {
+            sh_fmt(line, sizeof line, "%s FILE..., %s < FILE, or COMMAND | %s\r\n", u.prog, u.prog, u.prog);
+            err(s, line);
+            r = 1;
+        } else if (check) {
+            r = sum_check(s, &u, source, "-");
+        } else if (sum_path(s, &u, source, hex) == 0) {
+            if (u.tag)
+                sh_fmt(line, sizeof line, "%s (-) = %s\r\n", sum_algo(kind), hex);
+            else
+                sh_fmt(line, sizeof line, "%s  -\r\n", hex);
+            say(s, line);
+        } else {
+            r = 1;
+        }
+    } else {
+        for (k = 1; k <= files && !u.stopped; k++) {
+            int n;
+            if (check) {
+                full_path(s, argv[k], full, sizeof full);
+                r |= sum_check(s, &u, full, argv[k]);
+                continue;
+            }
+            n = each_file(s, argv[k], sum_say, &u);
+            if (n > 0 || u.stopped)
+                continue;
+            sh_fmt(line, sizeof line, n < 0 ? "%s: %s: Is a directory\r\n" : "%s: %s: No such file or directory\r\n",
+                   u.prog, argv[k]);
+            err(s, line);
+            r = 1;
+        }
+        r |= u.bad | u.stopped;
+    }
+    s->h->free(s->h->ctx, u.buf);
+    return s->level = r;
 }
 
 /* FIND [/V] [/C] [/N] [/I] "string" [[drive:][path]filename ...]: the lines that have the string (/V: that haven't),
@@ -4384,6 +4657,7 @@ static const char *const builtins[] = { "CD", "CHDIR", "DIR", "COPY", "MOVE", "R
     "START", "DF", "DU", "CALL", "FOR", "GOTO", "IF", "PAUSE", "REM", "SHIFT", "VOL", "TRUENAME", "BREAK", "VERIFY",
     "LH", "LOADHIGH", "CTTY", "ATTRIB", "XCOPY", "MORE", "DELTREE", "CHOICE", "FIND", "SORT",
     "FC", "COMP", "TREE", "LABEL", "MEM", "MODE", "KEYB", "CHKDSK", "SCANDISK", "DOSKEY", "FORMAT", "FDISK", "SYS",
+    "SHA256SUM", "SHA1SUM", "MD5SUM",
     0 };
 
 static const char *const helps[] = {
@@ -4399,6 +4673,7 @@ static const char *const helps[] = {
     "FIND [/V] [/C] [/N] [/I] \"text\" [files]  the lines with the text (also: command | FIND \"text\")",
     "SORT [/R] [/+n] [files]  the lines in order (also: command | SORT)",
     "FC [/A /C /L /LBn /N /T /W /nnnn] file1 file2, FC /B file1 file2  where two files differ",
+    "sha256sum [-c] [--tag] [FILE]...  SHA-256 checksums: printed, or checked with -c (also sha1sum, md5sum)",
     "COMP file1 file2 [/D] [/A] [/L] [/N=n] [/C]  two files' bytes compared",
     "TREE [path] [/F] [/A]  the folders under one (/F: their files too)",
     "LABEL [drive:][label]  a drive's label shown, set or taken away",
@@ -5216,6 +5491,9 @@ static int run_line(struct sh *s, char *line)
         r = cmd_find(s, line, source);
     } else if (same(argv[0], "SORT")) {
         r = cmd_sort(s, argc, argv, source);
+    } else if (same(argv[0], "SHA256SUM") || same(argv[0], "SHA1SUM") || same(argv[0], "MD5SUM")) {
+        r = cmd_sum(s, argc, argv, source, same(argv[0], "MD5SUM") ? DIGEST_MD5 : same(argv[0], "SHA1SUM") ? DIGEST_SHA1
+                                                                                                    : DIGEST_SHA256);
     } else if (same(argv[0], "FC")) {
         r = cmd_fc(s, argc, argv);
     } else if (same(argv[0], "COMP")) {
@@ -5479,9 +5757,12 @@ static void next_command(struct sh *s)
         if (s->under_way)
             return;
         /* the line is done: a FOR's next turn, a batch file's next line, or the prompt */
-        if (!s->nbat && !s->loop.items)
+        if (!s->nbat && !s->loop.items) {
+            s->ctrlc = 0;                       /* (a typed line's: nothing left for it to stop) */
             break;
-        if (s->h->stop && s->h->stop(s->h->ctx)) {      /* Ctrl+C */
+        }
+        if (s->ctrlc || (s->h->stop && s->h->stop(s->h->ctx))) {      /* Ctrl+C (a built-in's that had it too) */
+            s->ctrlc = 0;
             if (ask_stop(s))
                 return;
             continue;                           /* (nobody to ask: they have ended) */

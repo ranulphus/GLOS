@@ -6,7 +6,9 @@
  *
  * The toolkit's other files reach this one only through gui_bind_ops (check.c's pointer, set by gui_binder) and only
  * for a widget whose extension record names a binder, so a program that binds nothing links none of it and an
- * unbound widget pays nothing more (the parity plan's cost rule: no binding code on core.c's hot paths). */
+ * unbound widget pays nothing more (the parity plan's cost rule: no binding code on core.c's hot paths). (B4) The
+ * public calls that would link more are in files of their own: gui_bind_setting in bindset.c (the schema), gui_bind_grid
+ * in bindgrid.c (the grid); this one reaches the schema's check only through gui_bind_cfg_check, which bindset.c sets. */
 #include <stdio.h>
 
 #include "glos/config.h"
@@ -70,9 +72,11 @@ struct gui_binder {
     struct gui_widget *enable;          /* gui_bind_enable's */
     struct btab *tabs;                  /* (B3) */
     int syncing;                        /* (widgets shown by the binder: their events aren't the user's) */
+    int touched;                        /* (B4: gui_bind_touch) the app's own, changed by the user, not written */
 };
 
 static struct gui_binder *all;
+int (*gui_bind_cfg_check)(const struct cfg_key *k, const char *value, char *why, int room);   /* (bindset.c's) */
 
 /* ---- the region's forms: numbers, sizes, dates, times */
 
@@ -724,17 +728,37 @@ static int dirty(struct gui_binder *b)
     for (t = b->tabs; t; t = t->next)
         if (t->touched)
             return 1;
-    return 0;
+    return b->touched;
+}
+
+/* The default button (GUI_DEFAULT) that shows in w and can be used, or NULL (one on a page not chosen isn't). */
+static struct gui_widget *default_button(struct gui_widget *w)
+{
+    struct gui_widget *c, *d;
+    if (w->flags & (GUI_DISABLED | GUI_HIDDEN))
+        return NULL;
+    if (w->flags & GUI_DEFAULT)
+        return w;
+    for (c = w->first; c; c = c->next)
+        if ((d = default_button(c)) != NULL)
+            return d;
+    return NULL;
 }
 
 static void enable_sync(struct gui_binder *b)
 {
+    struct gui_widget *d_button;
     int d;
     if (!b->enable)
         return;
     d = dirty(b);
-    if ((!(b->enable->flags & GUI_DISABLED)) != d)
-        gui_enable(b->enable, d);
+    if ((!(b->enable->flags & GUI_DISABLED)) == d)
+        return;
+    if (!d && b->win->focus == b->enable && b->win->root && (d_button = default_button(b->win->root)) != NULL)
+        gui_focus(d_button);                    /* (B4: greyed with the keyboard, as Apply is once pressed: the
+                                                   keyboard to the window's default button, OK, as Windows' property
+                                                   sheets have it, not round to the window's first field) */
+    gui_enable(b->enable, d);
 }
 
 static void src_free(struct src *s)
@@ -794,6 +818,17 @@ static void show_all(struct gui_binder *b, struct src *s, struct bnd *except)
     b->syncing--;
 }
 
+/* (B4) A new source at the list's end: gui_bind_apply writes in the order the values were first bound (the Control
+   Panel binds its screen mode last, to be written last and tried). */
+static void src_append(struct gui_binder *b, struct src *s)
+{
+    struct src **p;
+    for (p = &b->srcs; *p; p = &(*p)->next)
+        ;
+    s->next = NULL;
+    *p = s;
+}
+
 static struct src *src_get(struct gui_binder *b, int kind, void *ptr, int room, unsigned bit)
 {
     struct src *s;
@@ -803,8 +838,7 @@ static struct src *src_get(struct gui_binder *b, int kind, void *ptr, int room, 
     if (!(s = calloc(1, sizeof *s)))
         return NULL;
     s->kind = kind, s->ptr = ptr, s->room = room, s->bit = bit;
-    s->next = b->srcs;
-    b->srcs = s;
+    src_append(b, s);
     return s;
 }
 
@@ -947,12 +981,14 @@ static int hook_check(struct gui_widget *w, char *why, int room)
         if (x->src->tab->cur >= 0 && member_check(x->src->tab, x->src->tab->cur, x->src->member, val, why, room) != 0)
             return -1;
         break;
-    case S_SETTING:                             /* (as SET checks it: each line of a setting of lines) */
+    case S_SETTING:                             /* (as SET checks it: each line of a setting of lines; B4: none, an
+                                                   empty one, is right, as gui_check_setting has it) */
         for (p = val;; p = e + 1) {
             char one[VAL_MAX];
             e = x->src->k->type == CFG_ENV ? strchr(p, '\n') : NULL;
             snprintf(one, sizeof one, "%.*s", e ? (int)(e - p) : (int)strlen(p), p);
-            if (cfg_check(x->src->k, one, why, room) != 0) {
+            if ((one[0] || x->src->k->type != CFG_ENV) && gui_bind_cfg_check
+                && gui_bind_cfg_check(x->src->k, one, why, room) != 0) {
                 capital(why);
                 return -1;
             }
@@ -1197,6 +1233,8 @@ int gui_bind_apply(struct gui_binder *b)
         }
     for (t = b->tabs; t && !bad; t = t->next)
         t->touched = 0;
+    if (!bad)
+        b->touched = 0;                         /* (B4: the app writes its own now) */
     enable_sync(b);
     return bad ? -1 : 0;
 }
@@ -1214,10 +1252,19 @@ void gui_bind_revert(struct gui_binder *b)
     }
     for (t = b->tabs; t; t = t->next)           /* (what the grid wrote into the elements stays: the app's array) */
         t->touched = 0;
+    b->touched = 0;                             /* (B4: the app gives up its own) */
     enable_sync(b);
 }
 
 int gui_bind_dirty(struct gui_binder *b) { return b ? dirty(b) : 0; }
+
+void gui_bind_touch(struct gui_binder *b)
+{
+    if (!b)
+        return;
+    b->touched = 1;
+    enable_sync(b);
+}
 
 void gui_bind_refresh(struct gui_binder *b)
 {
@@ -1263,25 +1310,32 @@ void gui_bind_enable(struct gui_binder *b, struct gui_widget *w)
 /* ---- (B2) GLOS.CFG's settings */
 
 static char watched[GLOS_WATCH_MAX][48];        /* the sections this program has asked GLOS to tell it of */
-static int nwatched;
+static int nwatched, watch_all;
 
+/* (B4) A ninth section (GLOS_WATCH_MAX a program), or one GLOS has no room for: every section watched, as GLOS allows
+   ("": all of them; the Control Panel binds twenty-two). hook_setting picks its own out of what comes. */
 static void watch(const char *section)
 {
     int i;
     for (i = 0; i < nwatched && !same_ci(watched[i], section); i++)
         ;
-    if (i < nwatched || nwatched == GLOS_WATCH_MAX || glos_setting_watch(section, 1) != 0)
-        return;                                 /* (watched already, or no room: such a setting isn't followed) */
-    snprintf(watched[nwatched++], sizeof watched[0], "%s", section);
+    if (i < nwatched || watch_all)
+        return;                                 /* (watched already) */
+    if (nwatched < GLOS_WATCH_MAX && glos_setting_watch(section, 1) == 0) {
+        snprintf(watched[nwatched++], sizeof watched[0], "%s", section);
+        return;
+    }
+    watch_all = glos_setting_watch("", 1) == 0;  /* (else such a setting isn't followed) */
 }
 
-int gui_bind_setting(struct gui_binder *b, struct gui_widget *w, const char *section, const char *key)
+/* (bindset.c's gui_bind_setting, with the schema's entry for section and key: k, NULL if none) */
+int gui_bind_setting_k(struct gui_binder *b, struct gui_widget *w, const struct cfg_key *k, const char *section,
+                       const char *key)
 {
     static const char *const when[] = { GUI_N("Takes effect at once."), GUI_N("Takes effect when GLOS next starts."),
                                         GUI_N("Takes effect when the program next starts."),
                                         GUI_N("Takes effect when the desktop next starts."),
                                         GUI_N("Takes effect when an app next starts.") };
-    const struct cfg_key *k = section && key ? cfg_find(section, key) : NULL;
     int shape = w ? shape_of(w) : 0, two;
     struct src *s;
     char t[VAL_MAX];
@@ -1301,8 +1355,7 @@ int gui_bind_setting(struct gui_binder *b, struct gui_widget *w, const char *sec
         snprintf(s->sec, sizeof s->sec, "%s", section);
         snprintf(s->key, sizeof s->key, "%s", key);
         s->ptr = s;                             /* (no pointer of the app's: gui_bind_changed never matches it) */
-        s->next = b->srcs;
-        b->srcs = s;
+        src_append(b, s);
         setting_read(s);
     }
     /* The widget made to fit: a choice's or a combo box's items, a spin box's or a slider's range, a field's length. */
@@ -1822,7 +1875,11 @@ static int g_find(void *ctx, unsigned long id)
     return e >= 0 && e < x->nord ? x->pos[e] : -1;
 }
 
-struct gui_widget *gui_bind_grid(struct gui_binder *b, struct gui_widget *parent, const struct gui_table *t)
+/* (bindgrid.c's gui_bind_grid, with the grid's making: grid.c's gui_grid and gui_grid_flags) */
+struct gui_widget *gui_bind_grid_with(struct gui_binder *b, struct gui_widget *parent, const struct gui_table *t,
+                                      struct gui_widget *(*make)(struct gui_widget *parent, const struct gui_column *cols,
+                                                                 int n, const struct gui_grid_model *model),
+                                      void (*flags)(struct gui_widget *w, unsigned flags))
 {
     struct btab *tb = tab_get(b, t);
     struct gui_column *cols;
@@ -1854,7 +1911,7 @@ struct gui_widget *gui_bind_grid(struct gui_binder *b, struct gui_widget *parent
     m.count = g_count, m.id = g_id, m.cell = g_cell, m.set = g_set, m.find = g_find, m.ctx = x;
     m.add = tb->t.add ? g_add : NULL;
     m.del = tb->t.del ? g_del : NULL;
-    w = gui_grid(parent, cols, tb->t.nmembers, &m);
+    w = make(parent, cols, tb->t.nmembers, &m);
     free(cols);
     if (!w || !(e = gui_ext_of(w)) || (e->bind && e->bind != b)) {
         for (p = &b->bnds; *p != x; p = &(*p)->next)
@@ -1867,7 +1924,7 @@ struct gui_widget *gui_bind_grid(struct gui_binder *b, struct gui_widget *parent
     }
     x->w = w;
     e->bind = b;
-    gui_grid_flags(w, GUI_GRID_CELLS | GUI_GRID_LINES | (tb->t.add ? GUI_GRID_ADD : 0) | (tb->t.del ? GUI_GRID_DELETE : 0));
+    flags(w, GUI_GRID_CELLS | GUI_GRID_LINES | (tb->t.add ? GUI_GRID_ADD : 0) | (tb->t.del ? GUI_GRID_DELETE : 0));
     masters_show(tb, NULL);
     return w;
 }

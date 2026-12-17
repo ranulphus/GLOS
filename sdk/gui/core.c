@@ -38,6 +38,8 @@ enum { OS_KEY = 1, OS_MOUSE, OS_WHEEL, OS_FOCUS, OS_RESIZE, OS_CLOSE };
 
 static unsigned dblclick = GUI_DBLCLICK;       /* [input] double_click (M9) */
 
+unsigned gui_dblclick_ms(void) { return dblclick; }
+
 /* The theme in force (gui.h). Slate until GLOS says. */
 struct glos_theme gui_theme = {
     sizeof(struct glos_theme), "slate", 0, GLOS_ROLES,
@@ -643,12 +645,15 @@ struct gui_widget *gui_space(struct gui_widget *parent, int w, int h)
 
 static struct gui_widget *hit(struct gui_widget *w, int x, int y, struct gfx_rect clip);
 
-/* (parity plan S2) A widget with edges: its border and padding are its; what is in it is inside them. */
+/* (parity plan S2) A widget with edges: its border and padding are its; what is in it is inside them. (S4) A shaped
+   one is hit inside its shape alone: a press outside it is what is beneath's (its style decides, not its class). */
 static GUI_APART struct gui_widget *hit_edged(struct gui_widget *w, int x, int y, struct gfx_rect clip)
 {
     struct gui_widget *c, *found;
     struct gfx_rect r = w->ext->outer;
     if (w->flags & GUI_HIDDEN || !gfx_rect_cut(&r, &clip) || x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h)
+        return NULL;
+    if (w->ext->shape && !gui_style_in(w, x, y))
         return NULL;
     r = w->r;
     if (gfx_rect_cut(&r, &clip))
@@ -690,7 +695,7 @@ struct gui_window *gui_painting;
 
 static void grip_state(struct gui_window *w, int state)
 {
-    w->grip = !(w->flags & (GUI_W_FIXED | GUI_W_POPUP | GUI_W_DIALOG | GUI_W_BARE | GUI_W_DESKTOP))
+    w->grip = !(w->flags & (GUI_W_FIXED | GUI_W_POPUP | GUI_W_DIALOG | GUI_W_BARE | GUI_W_DESKTOP | GUI_W_CHILD))
               && state == GLOS_WS_NORMAL && w->w >= 3 * GUI_SB && w->h >= 3 * GUI_SB;
 }
 
@@ -871,23 +876,24 @@ static void layout_window(struct gui_window *win)
     gfx_region_set(&win->dirty, &all);
 }
 
-static void redraw(struct gui_window *win)
+/* What is damaged drawn into the window's back buffer, laid out first if it must be: 0 if nothing was. win->dirty
+   says what (redraw copies it on and presents it; an MDI child's area shows it: gui_win_paint). */
+static int paint(struct gui_window *win)
 {
     struct gfx_rect all = { 0, 0, win->w, win->h };
     struct gui_scope sc;
     unsigned i;
-    if (!win->id || !win->shown || win->closing)
-        return;
-    if (surfaces(win) != 0)
-        return;
     if (gui_style_epoch)                        /* (a style changed: its widgets damaged and laid out again) */
         gui_style_sweep(win);
     gui_scope_base(&sc);                        /* (a window drawn from a class's event, a pop-up's: from the theme) */
     if (win->relayout)
         layout_window(win);
+    if (win->mdi && !(win->flags & GUI_W_CHILD))        /* (parity plan M2: an MDI parent's children first, which
+                                                   damage it where they show) */
+        gui_mdi_ops->children(win);
     if (!win->dirty.n) {
         gui_scope_leave(&sc);
-        return;
+        return 0;
     }
     if (win->dirty.rough) {                     /* (too many pieces: all of it, once) */
         gfx_region_set(&win->dirty, &all);
@@ -908,6 +914,18 @@ static void redraw(struct gui_window *win)
         }
         gfx_clip(&win->back, NULL);
     }
+    return 1;
+}
+
+static void redraw(struct gui_window *win)
+{
+    unsigned i;
+    if (!win->id || !win->shown || win->closing)
+        return;
+    if (surfaces(win) != 0)
+        return;
+    if (!paint(win))
+        return;
     gfx_clip(&win->s, NULL);
     for (i = 0; i < win->dirty.n; i++) {
         const struct gfx_rect *r = &win->dirty.r[i];
@@ -920,6 +938,29 @@ static void redraw(struct gui_window *win)
             glos_present(win->id, b.x, b.y, b.w, b.h);
     }
     gfx_region_set(&win->dirty, NULL);
+}
+
+/* (parity plan M2, mdi.c's) An MDI child's present: its back buffer made at its client size in its parent's format
+   (all of it damaged then), and what is damaged drawn there; its area shows it. 1 and the bounds in b, or 0. */
+int gui_win_paint(struct gui_window *win, const struct gfx_fmt *fmt, struct gfx_rect *b)
+{
+    if (win->w <= 0 || win->h <= 0 || !win->root)
+        return 0;
+    if (!win->back_mem || win->back.w != win->w || win->back.h != win->h || win->back.fmt.bpp != fmt->bpp) {
+        unsigned pitch = (unsigned)win->w * (fmt->bpp / 8u);
+        struct gfx_rect all = { 0, 0, win->w, win->h };
+        free(win->back_mem);
+        win->back_mem = malloc((size_t)pitch * (unsigned)win->h + 4);
+        if (!win->back_mem)
+            abort();
+        gfx_init(&win->back, win->back_mem, win->w, win->h, pitch, fmt);
+        gfx_region_set(&win->dirty, &all);
+    }
+    if (!paint(win))
+        return 0;
+    gfx_region_bounds(&win->dirty, b);
+    gfx_region_set(&win->dirty, NULL);
+    return 1;
 }
 
 /* ---- windows */
@@ -959,7 +1000,7 @@ struct gui_window *gui_window(const char *title, int w, int h, unsigned flags)
 struct gui_window *gui_window_of(unsigned id)
 {
     struct gui_window *w;
-    for (w = G.wins; w; w = w->next)
+    for (w = G.wins; w && id; w = w->next)     /* (0 is no GLOS window's: one not made yet, an MDI child) */
         if (w->id == id && !w->closing)
             return w;
     return NULL;
@@ -1014,7 +1055,7 @@ void gui_fit(struct gui_window *w)
         pw = 80;
     if (ph < 20)
         ph = 20;
-    if (w->id)
+    if (w->id || w->flags & GUI_W_CHILD)
         gui_resize(w, pw, ph);
     else
         w->w = pw, w->h = ph;
@@ -1022,11 +1063,72 @@ void gui_fit(struct gui_window *w)
 
 static void put_steps(struct gui_window *w);
 
+/* (parity plan M6; API 2.31: 5.6) Files handed to the running app (gui_on_open): GLOS_PROP_WIN_OPENS on its first
+   window (the oldest made that is no dialog, pop-up, tool window or MDI child), set once GLOS has made that window;
+   GLOS_EV_OPEN told to the app's fn, or kept while a modal dialog is up (the app's code under gui_modal must find
+   the document it began with) and told once it has gone. */
+#define OPENS_KEPT 8
+static void (*open_fn)(const char *path, const char *verb);
+static struct gui_window *opens_win;            /* the window the property is on (NULL: none yet) */
+static struct opens_rec { char path[200], verb[16]; } *opens_kept;     /* (OPENS_KEPT of them, made by gui_on_open:
+                                                   a program that takes no documents pays nothing) */
+static int opens_n;
+
+static void opens_put(void)
+{
+    struct gui_window *w, *first = NULL;
+    if (!open_fn || opens_win)
+        return;
+    for (w = G.wins; w; w = w->next)            /* (the list is the newest first) */
+        if (!(w->flags & (GUI_W_DIALOG | GUI_W_POPUP | GUI_W_TOOL | GUI_W_CHILD)) && !w->closing)
+            first = w;
+    if (first && first->id && glos_set(first->id, GLOS_PROP_WIN_OPENS, 1) == 0)
+        opens_win = first;                      /* (a GLOS before 2.31 refuses it: nothing is handed over) */
+}
+
+void gui_on_open(void (*fn)(const char *path, const char *verb))
+{
+    if (!fn && opens_win && opens_win->id)
+        glos_set(opens_win->id, GLOS_PROP_WIN_OPENS, 0);
+    if (!fn)
+        opens_win = NULL, opens_n = 0;
+    if (fn && !opens_kept && !(opens_kept = calloc(OPENS_KEPT, sizeof *opens_kept)))
+        return;                                 /* (no memory: nothing taken) */
+    open_fn = fn;
+    opens_put();
+}
+
+static void opens_tell(void)                    /* the files kept, told now that no modal dialog is up */
+{
+    while (opens_n && !G.modal && open_fn) {
+        char path[200], verb[16];
+        memcpy(path, opens_kept[0].path, sizeof path);
+        memcpy(verb, opens_kept[0].verb, sizeof verb);
+        memmove(opens_kept, opens_kept + 1, (size_t)--opens_n * sizeof opens_kept[0]);
+        open_fn(path, verb);
+    }
+}
+
+static void opens_got(const struct glos_ev_open *e)
+{
+    unsigned i;
+    if (e->ev.size < sizeof *e || opens_n == OPENS_KEPT)
+        return;                                 /* (eight waiting for a dialog to go: the ninth is lost) */
+    for (i = 0; i < sizeof e->path - 1 && e->path[i]; i++)
+        opens_kept[opens_n].path[i] = e->path[i];
+    opens_kept[opens_n].path[i] = 0;
+    for (i = 0; i < sizeof e->verb - 1 && e->verb[i]; i++)
+        opens_kept[opens_n].verb[i] = e->verb[i];
+    opens_kept[opens_n].verb[i] = 0;
+    opens_n++;
+    opens_tell();
+}
+
 void gui_win_realize(struct gui_window *w, int x, int y, int anywhere)
 {
     unsigned f = 0, kind = GLOS_WK_NORMAL;
     glos_handle h;
-    if (w->id)
+    if (w->id || w->flags & GUI_W_CHILD)        /* (an MDI child has none: its area shows it) */
         return;
     if (w->flags & GUI_W_DIALOG || w->w <= 0 || w->h <= 0)
         gui_fit(w);
@@ -1059,8 +1161,12 @@ void gui_win_realize(struct gui_window *w, int x, int y, int anywhere)
         gui_window_icon(w, w->icon);
     if (w->steps[2] || w->steps[3])             /* (2.18: its steps, likewise) */
         put_steps(w);
+    if (w->mdi)                                 /* (an MDI parent: its title joined to a maximised child's) */
+        gui_mdi_ops->title(w);
     if (gui_dnd_hook)                           /* (its widgets' drop targets: the window's DND target) */
         gui_dnd_register(w);
+    if (open_fn && !opens_win)                  /* (M6: the app's first window takes documents) */
+        opens_put();
 }
 
 /* Where a dialog goes: the middle of its owner, on the screen. */
@@ -1100,8 +1206,39 @@ static struct gui_widget *first_focus(struct gui_widget *w)
 
 static void trace_focus(struct gui_widget *w);
 
+/* (parity plan M2) An MDI child shown in its area (placed there and made the active one: mdi.c), its first focus told
+   it has the keyboard; or hidden. It has no GLOS window: its area draws it. */
+static void child_show(struct gui_window *w, int on)
+{
+    struct gui_widget *f;
+    if (!w->mdi || !on == !w->shown)
+        return;
+    if (!on) {
+        w->shown = 0;
+        gui_mdi_ops->shown(w, 0);
+        return;
+    }
+    if (w->w <= 0 || w->h <= 0)
+        gui_fit(w);
+    w->shown = 1;
+    gui_mdi_ops->shown(w, 1);
+    f = w->focus ? w->focus : first_focus(w->root);
+    w->focus = NULL;
+    if (f)
+        gui_focus(f);
+    if (gui_tracing && w->focus) {              /* (the first focus's place: laid out now) */
+        if (w->relayout)
+            layout_window(w);
+        trace_focus(w->focus);
+    }
+}
+
 void gui_show(struct gui_window *w, int on)
 {
+    if (w->flags & GUI_W_CHILD) {
+        child_show(w, on);
+        return;
+    }
     if (on && !w->id) {
         int x = w->gw.x, y = w->gw.y, any = w->gw.flags & GLOS_WF_ANYWHERE;
         if (w->flags & GUI_W_DIALOG) {
@@ -1146,12 +1283,17 @@ void gui_title(struct gui_window *w, const char *title)
 {
     strncpy(w->gw.title, title, sizeof w->gw.title - 1);
     w->gw.title[sizeof w->gw.title - 1] = 0;
-    if (w->id)
+    if (w->mdi)                                 /* (parity plan M2: a child's frame and its area's Window menu; a
+                                                   parent's title joined to its maximised child's) */
+        gui_mdi_ops->title(w);
+    else if (w->id)
         glos_set_text(w->id, GLOS_PROP_WIN_TITLE, w->gw.title);
 }
 
 int gui_origin(struct gui_window *w, int *x, int *y)
 {
+    if (w->flags & GUI_W_CHILD)                 /* (an MDI child: its parent's, its area's place, its own in that) */
+        return w->mdi ? gui_mdi_ops->origin(w, x, y) : -1;
     if (!w->id || glos_get(w->id, GLOS_PROP_WIN_X, x) != 0 || glos_get(w->id, GLOS_PROP_WIN_Y, y) != 0)
         return -1;
     return 0;
@@ -1206,6 +1348,10 @@ void gui_window_steps(struct gui_window *w, int base_w, int base_h, int step_w, 
 
 void gui_resize(struct gui_window *w, int cw, int ch)
 {
+    if (w->mdi && w->flags & GUI_W_CHILD) {    /* (parity plan M2: an MDI child, sized in its area) */
+        gui_mdi_ops->resize(w, cw, ch);
+        return;
+    }
     if (!w->id) {
         w->w = cw, w->h = ch;
         return;
@@ -1222,6 +1368,13 @@ void gui_close(struct gui_window *w)
     if (w == G.modal) {                         /* (gui_modal frees it) */
         w->closing = 1;
         return;
+    }
+    if (w->mdi) {                               /* (parity plan M2) an MDI child out of its area (closing already,
+                                                   should the area's events close its parent); a parent's children
+                                                   closed below, its area told nothing more */
+        if (w->flags & GUI_W_CHILD)
+            w->closing = 1;
+        gui_mdi_ops->closed(w);
     }
     gui_menu_gone(w);                           /* (an open menu of it, or it a menu's pop-up: forgotten) */
     popup_gone(w);
@@ -1240,6 +1393,8 @@ void gui_close(struct gui_window *w)
         gui_close(o);
     }
     w->closing = 1;
+    if (w == opens_win)                         /* (GLOS takes the property away with the window) */
+        opens_win = NULL;
     if (w->id)
         glos_close(w->id);
     destroy(w->root);
@@ -1296,6 +1451,12 @@ void gui_focus(struct gui_widget *w)
     gui_scroll_reveal(w);                       /* (inside a scrolling area: into view) */
     if (gui_tracing)
         trace_focus(w);
+    if (win->on_focus) {                        /* (B4: the app told, in the theme's look as its `on` is) */
+        struct gui_scope sc;
+        gui_scope_base(&sc);
+        win->on_focus(win, w);
+        gui_scope_leave(&sc);
+    }
 }
 
 void gui_focus_next(struct gui_window *win, int back)
@@ -1327,6 +1488,9 @@ int gui_reveal(struct gui_widget *w)
     int n = 0;
     if (!win)
         return 0;
+    if (win->mdi && win->flags & GUI_W_CHILD)  /* (parity plan M2: an MDI child's: it restored and made the active one,
+                                                   its area given its parent's keyboard) */
+        gui_mdi_ops->reveal(win);
     for (p = w; p->parent; p = p->parent) {
         gui_tabs_show_page(p);
         gui_split_show_pane(p);
@@ -1431,7 +1595,7 @@ static int deaf(struct gui_window *w)
     return 1;
 }
 
-static void tabs_key(struct gui_window *w, struct gui_ev *e);
+static int tabs_key(struct gui_window *w, struct gui_ev *e);
 
 /* The context menu of t, or of the nearest of its parents that has one, opened at x, y of the window: 1 if
    there is one. The widget that has it is told first (GUI_ON_CONTEXT). */
@@ -1449,6 +1613,88 @@ static int context_menu(struct gui_window *w, struct gui_widget *t, int x, int y
 
 void gui_context(struct gui_widget *w, struct gui_menu *m) { w->context = m; }
 
+/* A key in a window: its focus's, its menu bar's, its own (Tab, Enter, Esc, Alt and a letter, on_key, F1): 1 if taken.
+   An MDI child's (parity plan M2: gui_win_key, from its area) leaves its parent what is the parent's: the menu bar's
+   keys and F1; Ctrl+Tab and Ctrl+PgUp and PgDn while the keyboard isn't in its tabs; Tab while nothing in it takes the
+   keyboard. */
+static int key_in(struct gui_window *w, struct gui_ev *e)
+{
+    int child = (w->flags & GUI_W_CHILD) != 0;
+    if (!child && !(w->flags & GUI_W_POPUP) && gui_menubar_key(w, e, 0))
+        return 1;
+    if (w->focus && usable(w->focus) && w->focus->keys && w->focus->keys(w->focus, e))
+        return 1;                               /* (the app's own keys in it: gui_keys) */
+    if (w->focus && usable(w->focus) && gui_event_to(w->focus, e))
+        return 1;
+    /* A pop-up's one widget has had the key (a menu, a drop-down). A pop-up that is a whole panel (the Start
+       menu: it has on_key) has a window's keys from here on: Tab, Alt and a letter, its buttons, on_key. */
+    if (w->flags & GUI_W_POPUP && !w->on_key)
+        return 1;
+    if (!child && gui_menubar_key(w, e, 1))
+        return 1;
+    if ((e->key == GUI_K_MENU && !e->mods) || (e->key == GUI_K_F10 && e->mods == GLOS_MOD_SHIFT)) {
+        struct gui_widget *f = w->focus;        /* the context menu of what has the keyboard, by it */
+        if (f && context_menu(w, f, f->r.x + 8, f->r.y + (f->r.h > 24 ? 24 : f->r.h)))
+            return 1;
+    }
+    if (e->key == GUI_K_F4 && (e->mods & (GLOS_MOD_CTRL | GLOS_MOD_ALT)) == GLOS_MOD_CTRL) {
+        struct gui_widget *t;                   /* Ctrl+F4 in a page: its tabs' (GUI_TABS_CLOSE) */
+        for (t = w->focus; t && t->cls != &gui_tabs_class; t = t->parent)
+            ;
+        if (t && t != w->focus && gui_event_to(t, e))
+            return 1;
+    }
+    if ((e->key == GUI_K_TAB || e->key == GUI_K_PGUP || e->key == GUI_K_PGDN) && e->mods & GLOS_MOD_CTRL)
+        return tabs_key(w, e) || !child;
+    if (e->key == GUI_K_TAB && !(e->mods & (GLOS_MOD_CTRL | GLOS_MOD_ALT))) {
+        if (child && !first_focus(w->root))
+            return 0;
+        gui_focus_next(w, (e->mods & GLOS_MOD_SHIFT) != 0);
+        return 1;
+    }
+    if ((e->key == GUI_K_ENTER || e->key == GUI_K_KPENTER) && !e->mods) {
+        struct gui_widget *d = find_flag(w->root, GUI_DEFAULT);
+        if (d) {
+            press_widget(d);
+            return 1;
+        }
+    }
+    if (e->key == GUI_K_ESC && !e->mods) {
+        struct gui_widget *c = find_flag(w->root, GUI_CANCEL);
+        if (c) {
+            press_widget(c);
+            return 1;
+        }
+    }
+    if (e->mods & GLOS_MOD_ALT && !(e->mods & GLOS_MOD_CTRL)) {
+        unsigned c = key_letter(e->key);
+        struct gui_widget *m = c ? find_mnemonic(w->root, c) : NULL;
+        if (m) {
+            if (m->cls == &gui_label_class) {
+                struct gui_widget *n = after(m);
+                if (n)
+                    gui_focus(n);
+            } else {
+                if (m->cls->flags & GUI_C_FOCUS)
+                    gui_focus(m);
+                press_widget(m);
+            }
+            return 1;
+        }
+    }
+    if (w->on_key && w->on_key(w, e))
+        return 1;
+    if (child)
+        return 0;
+    if (e->key == GUI_K_F1 && !e->mods) {       /* (nobody's: Help's, at this program's page) */
+        gui_help(NULL);
+        return 1;
+    }
+    return 0;
+}
+
+int gui_win_key(struct gui_window *win, struct gui_ev *e) { return key_in(win, e); }
+
 static void key(struct gui_window *w, const struct os_event *ev)
 {
     struct gui_ev e;
@@ -1465,76 +1711,7 @@ static void key(struct gui_window *w, const struct os_event *ev)
         if (p)
             w = p;
     }
-    if (!(w->flags & GUI_W_POPUP) && gui_menubar_key(w, &e, 0))
-        return;
-    if (w->focus && usable(w->focus) && w->focus->keys && w->focus->keys(w->focus, &e))
-        return;                                 /* (the app's own keys in it: gui_keys) */
-    if (w->focus && usable(w->focus) && gui_event_to(w->focus, &e))
-        return;
-    /* A pop-up's one widget has had the key (a menu, a drop-down). A pop-up that is a whole panel (the Start
-       menu: it has on_key) has a window's keys from here on: Tab, Alt and a letter, its buttons, on_key. */
-    if (w->flags & GUI_W_POPUP && !w->on_key)
-        return;
-    if (gui_menubar_key(w, &e, 1))
-        return;
-    if ((e.key == GUI_K_MENU && !e.mods) || (e.key == GUI_K_F10 && e.mods == GLOS_MOD_SHIFT)) {
-        struct gui_widget *f = w->focus;        /* the context menu of what has the keyboard, by it */
-        if (f && context_menu(w, f, f->r.x + 8, f->r.y + (f->r.h > 24 ? 24 : f->r.h)))
-            return;
-    }
-    if (e.key == GUI_K_F4 && (e.mods & (GLOS_MOD_CTRL | GLOS_MOD_ALT)) == GLOS_MOD_CTRL) {
-        struct gui_widget *t;                   /* Ctrl+F4 in a page: its tabs' (GUI_TABS_CLOSE) */
-        for (t = w->focus; t && t->cls != &gui_tabs_class; t = t->parent)
-            ;
-        if (t && t != w->focus && gui_event_to(t, &e))
-            return;
-    }
-    if (e.key == GUI_K_TAB && e.mods & GLOS_MOD_CTRL) {
-        tabs_key(w, &e);
-        return;
-    }
-    if ((e.key == GUI_K_PGUP || e.key == GUI_K_PGDN) && e.mods & GLOS_MOD_CTRL) {
-        tabs_key(w, &e);
-        return;
-    }
-    if (e.key == GUI_K_TAB && !(e.mods & (GLOS_MOD_CTRL | GLOS_MOD_ALT))) {
-        gui_focus_next(w, (e.mods & GLOS_MOD_SHIFT) != 0);
-        return;
-    }
-    if ((e.key == GUI_K_ENTER || e.key == GUI_K_KPENTER) && !e.mods) {
-        struct gui_widget *d = find_flag(w->root, GUI_DEFAULT);
-        if (d) {
-            press_widget(d);
-            return;
-        }
-    }
-    if (e.key == GUI_K_ESC && !e.mods) {
-        struct gui_widget *c = find_flag(w->root, GUI_CANCEL);
-        if (c) {
-            press_widget(c);
-            return;
-        }
-    }
-    if (e.mods & GLOS_MOD_ALT && !(e.mods & GLOS_MOD_CTRL)) {
-        unsigned c = key_letter(e.key);
-        struct gui_widget *m = c ? find_mnemonic(w->root, c) : NULL;
-        if (m) {
-            if (m->cls == &gui_label_class) {
-                struct gui_widget *n = after(m);
-                if (n)
-                    gui_focus(n);
-            } else {
-                if (m->cls->flags & GUI_C_FOCUS)
-                    gui_focus(m);
-                press_widget(m);
-            }
-            return;
-        }
-    }
-    if (w->on_key && w->on_key(w, &e))
-        return;
-    if (e.key == GUI_K_F1 && !e.mods)           /* (nobody's: Help's, at this program's page) */
-        gui_help(NULL);
+    key_in(w, &e);
 }
 
 static void send_ev(struct gui_widget *w, struct gui_ev *e)
@@ -1629,6 +1806,54 @@ static void mouse(struct gui_window *w, const struct os_event *ev)
     }
 }
 
+/* (parity plan M2, mdi.c's) An MDI child's pointer, from its area, in its own coordinates: as GLOS would give its
+   window (a press, a release, a move; its wheel, to the widget under it and then its parents), and gone from it. */
+void gui_win_mouse(struct gui_window *win, const struct gui_ev *e)
+{
+    struct os_event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = OS_MOUSE, ev.time = e->time;
+    ev.x = e->x, ev.y = e->y, ev.buttons = e->buttons, ev.mods = e->mods;
+    if (e->type == GUI_EV_PRESS || e->type == GUI_EV_RELEASE)
+        ev.key = e->button, ev.down = e->type == GUI_EV_PRESS;
+    mouse(win, &ev);
+}
+
+int gui_win_wheel(struct gui_window *win, const struct gui_ev *e)
+{
+    struct gui_widget *t;
+    struct gui_ev w = *e;
+    for (t = gui_hit(win->root, e->x, e->y); t; t = t->parent)
+        if (usable(t) && gui_event_to(t, &w))
+            return 1;
+    return 0;
+}
+
+void gui_win_leave(struct gui_window *win)
+{
+    struct gui_ev l;
+    if (!win->hover)
+        return;
+    memset(&l, 0, sizeof l);
+    l.type = GUI_EV_LEAVE;
+    send_ev(win->hover, &l);
+    win->hover = NULL;
+    gui_tip_at(NULL, 0, NULL);
+}
+
+/* The GLOS window w shows in, and the pointer's shape over it (an MDI child's are its parent's). */
+unsigned gui_win_handle(const struct gui_window *w)
+{
+    return w->flags & GUI_W_CHILD ? (w->owner ? w->owner->id : 0) : w->id;
+}
+
+void gui_win_cursor(struct gui_window *w, int shape)
+{
+    unsigned h = gui_win_handle(w);
+    if (h)
+        glos_set(h, GLOS_PROP_WIN_CURSOR, shape);
+}
+
 static void resized(struct gui_window *w)
 {
     int state = GLOS_WS_NORMAL;
@@ -1689,6 +1914,8 @@ static void dispatch(const struct os_event *ev)
     struct gui_window *w = gui_window_of(ev->window);
     if (!w && (ev->type == OS_KEY || ev->type == OS_CLOSE))    /* (for a pop-up that has closed since: its owner's) */
         w = popup_owner(ev->window);
+    if (w && w->flags & GUI_W_CHILD)            /* (... an MDI child's: its parent's, whose keyboard and close it is) */
+        w = w->owner;
     if (!w)
         return;
     if ((ev->type == OS_KEY && ev->down) || ev->type == OS_WHEEL || (ev->type == OS_MOUSE && ev->key && ev->down)
@@ -1735,6 +1962,8 @@ static void dispatch(const struct os_event *ev)
         w->active = ev->down != 0;
         if (w->focus)
             gui_damage(w->focus);
+        if (w->mdi)                             /* (parity plan M2: an MDI parent's active child, and its frame) */
+            gui_mdi_ops->active(w);
         if (!ev->down && w->flags & GUI_W_POPUP && w->on_popdown)
             w->on_popdown(w);
         if (ev->down && deaf(w) && G.modal->id)
@@ -1757,7 +1986,7 @@ static void dispatch(const struct os_event *ev)
                 ;
             if (!t || t->closing)
                 return;
-            w = t;
+            w = t->flags & GUI_W_CHILD ? t->owner : t;  /* (a menu of an MDI child's: Alt+F4 is its parent's) */
         }
         if (deaf(w))
             return;
@@ -1773,13 +2002,15 @@ static void dispatch(const struct os_event *ev)
 
 /* ---- tabs' keys, here because the window has them (Ctrl+Tab, Ctrl+PgUp/PgDn) */
 
-static void tabs_key(struct gui_window *w, struct gui_ev *e)
+/* (parity plan M2) 1 if tabs had it. In an MDI child or parent tabs have it only while the keyboard is inside them:
+   otherwise it is the area's (the next child), however many tabs the window or a child has elsewhere. */
+static int tabs_key(struct gui_window *w, struct gui_ev *e)
 {
     struct gui_widget *t = w->focus;
     int back = (e->key == GUI_K_TAB && e->mods & GLOS_MOD_SHIFT) || e->key == GUI_K_PGUP;
     while (t && t->cls != &gui_tabs_class)
         t = t->parent;
-    if (!t) {                                   /* the first tabs in the window */
+    if (!t && !w->mdi) {                        /* the first tabs in the window */
         struct gui_widget *stack[64], *x, *k;
         int sp = 0;
         stack[sp++] = w->root;
@@ -1791,8 +2022,10 @@ static void tabs_key(struct gui_window *w, struct gui_ev *e)
                 stack[sp++] = k;
         }
     }
-    if (t)
-        gui_tabs_step(t, back ? -1 : 1);
+    if (!t)
+        return 0;
+    gui_tabs_step(t, back ? -1 : 1);
+    return 1;
 }
 
 /* ---- the loop */
@@ -1894,6 +2127,10 @@ void gui_close_later(struct gui_window *w)
         w->closing = 2;
         if (w->id)
             glos_show(w->id, GLOS_WS_HIDDEN);
+        else if (w->mdi && w->flags & GUI_W_CHILD && w->shown) {     /* (an MDI child: out of sight in its area) */
+            w->shown = 0;
+            gui_mdi_ops->shown(w, 0);
+        }
     }
 }
 
@@ -1939,6 +2176,8 @@ int gui_step(unsigned wait_ms)
     int got, how;
     gui_scope_base(&sc);                        /* (the theme's look while the loop turns: a class's dialog's, from
                                                    its event, the app's idle functions; the scope again on return) */
+    if (opens_n && !G.modal)                    /* (files handed over while a dialog was up: M6) */
+        opens_tell();
     for (w = G.wins; w; w = w->next) {
         if (w->toolbar && w->on_update)         /* (a toolbar shows what can be used now: the app asked before it
                                                    is drawn; what changed damages it) */
@@ -1964,6 +2203,8 @@ int gui_step(unsigned wait_ms)
             }
             if (app_events)
                 app_events(&u.ev);
+        } else if (how == 0 && u.ev.kind == GLOS_EV_OPEN && open_fn) {
+            opens_got((const struct glos_ev_open *)&u.ev);      /* (a file handed to the app: M6) */
         } else if (how == 0 && u.ev.kind == GLOS_EV_SETTING && gui_bind_ops) {
             gui_bind_ops->setting(&u.ev);       /* (B2: settings bound in a binder follow; then the app's own turn) */
             if (app_events)
@@ -2029,6 +2270,7 @@ int gui_modal(struct gui_window *w)
 int (*gui_dnd_hook)(const struct glos_ev *ev);  /* (dnd.c sets it at the first source or target) */
 int (*gui_post_hook)(unsigned code);    /* (task.c sets it at the first task: a program with no tasks has no
                                            threads, and is not linked with what they need) */
+const struct gui_mdi_ops *gui_mdi_ops;  /* (mdi.c's gui_mdi sets it: a program with no MDI area links none of it) */
 
 void gui_modal_on(struct gui_window *w)
 {

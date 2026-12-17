@@ -342,6 +342,7 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
 | DRIVES | The drives: kind (floppy, hard disk, CD, network, RAM), label, size and free space; a floppy changed (new) |
 | WATCH | A folder or a file watched for changes, as 1.x's GLOS_FN_WATCH (new: a file, for Notepad's "changed on disk") |
 | SECTORS | A disk's sectors read or written through INT 13h, the disk cache told (new: Disk Tools) |
+| DRIVE | (2.35) A removable drive ejected, unmounted or mounted again: the shell's EJECT, UNMOUNT and MOUNT n, for Files' and Disks' buttons |
 
 - **Long file names:** through DOS's LFN API (INT 21h 71xxh), which GLOS passes through. GLOS's boot image loads
   FreeDOS's DOSLFN by default, so every GLOS install has it. GLOS's calls (LIST, INFO, WATCH) and DOS's own take
@@ -615,6 +616,39 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   it isn't), threads and machine. No new function. Tests: APITEST's sys-netifs, sys-device-list (against the
   list's text), sys-memory-whose, sys-programs-more, sys-service-list (APITEST's own copy as a service, then
   gone); net mode's net-netifs, net-netifs-bytes, net-device-list; machine mode's m-programs.
+- **2.35 (2026-12-16): the removable drives, for U7's desktop half** (docs/v1/usb-plan.md U7; Files' Eject, Disks'
+  Mount, Unmount and Eject, the task bar's "Safely remove", the notices; Desktop's apps). `GLOS_STAT_DRIVES` (7): a
+  `struct glos_sys_drive` for each letter GLOS's DOS has, and for each removable disk UNMOUNT or EJECT gave up
+  (letter 0, its `slot`): kind (FS DRIVES' kinds), bus (the BIOS's calls, GLOS's IDE, GLOS's USB, memory, network),
+  flags (removable, mounted, dirty: writes held back and not yet on the disk; unclean: mounted with FAT's clean bit
+  cleared, until CHKDSK /F; long names; ejectable: EJECT tells the device), slot, the files open on it, sizes
+  (FFFFFFFFh where not known without reading the disk: nothing is read for it, no floppy spun, no stick's FAT
+  walked), label, and the device it is on as DEVICE_LIST names it ("usb1:2"). The Task Manager's planned DISKS:
+  its counters grow these records at the end. `GLOS_STAT_OPEN_FILES` (8): a `struct glos_sys_open` for each handle
+  open on any drive: its drive, the app holding it (or 0 with `holder`: a DOS program's name, or GLOS's own, "SFTP",
+  "DOS"), the machine, read or write, and its path as it was opened. FS's **DRIVE** (function 7,
+  `struct glos_fs_drive_op`): EJECT and UNMOUNT write out what GLOS holds of the drive (the call waits for it) and
+  give its letters up, EJECT telling the device (a stick's SCSI START STOP UNIT, a CD's tray); a file open on it
+  refuses both with the new **GLOS_E_BUSY** (22), nothing closed for the caller; MOUNT n brings a disk UNMOUNT gave
+  up back (a stick EJECT told is loaded again first) and says its letters. **GLOS_EV_DRIVE** (FS's event 2,
+  `struct glos_ev_drive`) to an app with WATCH's "*:": CAME (a stick plugged in and mounted), WENT (taken out after
+  it was put away), SAFE (EJECT or UNMOUNT done), UNCLEAN (mounted with the clean bit cleared), PULLED (taken out
+  without being put away; `lost` if writes were held back or files open), with its letter, slot and all its
+  letters. libglos: `glos_fs_drive(op, letter, slot, &letters)`. Found on the way: KEV_TERM and KEV_FILES were both
+  9 in the kernel's event kinds since 2.1, so that GLOS_EV_TERMINAL was taken for a watch's and never reached an
+  app; it does now. Tests: APITEST's sys-drive-list, sys-open-files (a file held open listed with its path, gone
+  after its close), fs-drive (C: refused, slot 99 none, the "*:" watch); usbtest.py's ejected and mounted-again
+  (QEMU's stick answers NOT READY after EJECT until MOUNT loads it); the cdrom suite's xdisk case.
+- **2.36 (2026-12-17): SYS STAT's USB_LIST** (stat kinds stage two's first; docs/v1/apps/task-manager.md's gap: a USB
+  device's controller and its numbers). `GLOS_STAT_USB_LIST` (9): a `struct glos_sys_usb` for each USB controller
+  GLOS drives, then for each device plugged in: kind (controller, device), id (DEVICE_LIST's: a controller's PCI
+  address, a device's "usb1:2"), parent (a device's hub, or its controller on a root port), the controller's kind
+  (UHCI, OHCI, EHCI), the port, a controller's or hub's ports, the speed, vendor, product and release (a
+  controller's: its PCI vendor and device), the device's and its first interface's class, GLOS's word for it (glos
+  usb's driver=), state (OK, or NO_DRIVER for "other"), its interrupt pipe's reports and errors, a disk's first
+  drive and a serial adapter's COM number. The tree is the caller's to draw from parent and port. Every record fits
+  the call's own room (8 controllers and 16 devices at most). Tests: APITEST's sys-usb-list (each record well
+  formed, the controllers first, each device's parent in the list, GLOS_E_ROOM with the whole count).
 
 ### 0Ch SETTINGS
 
@@ -735,7 +769,7 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
 ## Errors
 
 - **The general ones as 1.x's:** no such function, not an app, a bad argument, the wrong version, refused, no such
-  handle, no memory.
+  handle, no memory. (2.35) Busy (GLOS_E_BUSY, 22): a drive EJECT or UNMOUNT finds a file open on.
 - **Each area's own** in its range (the network's as 1.x's NET errors).
 - **A call that fails with a reason** (a setting refused by the schema) puts the reason's text in its structure.
 

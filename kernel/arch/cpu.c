@@ -6,6 +6,7 @@
 #include "../drv/ide.h"
 #include "io.h"
 #include "kprintf.h"
+#include "panicsave.h"
 #include "mm.h"
 #include "random.h"
 #include "sched.h"
@@ -339,6 +340,7 @@ void panic(const char *why, struct trapframe *tf)
     kprintf_direct();
     vcon_panic();
     dump(why, tf);
+    panic_save();                               /* (its report into PANIC.DAT for the next start, UP3) */
     last_sound();
     for (;;)
         hlt();
@@ -375,6 +377,7 @@ void double_fault(void)
             && v / 2 != SEL_ESPFIX / 8 && bad++ < 8)
             kprintf("GLOS-PANIC gdt=%x is=%p was=%p\n", v / 2 * 8, gdt[v], gdt_copy[v]);
     sched_panic_report();
+    panic_save();
     last_sound();
     for (;;)
         hlt();

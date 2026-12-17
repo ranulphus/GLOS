@@ -2244,3 +2244,1325 @@ byte for byte the same, disks.txt's among them.
   more (463,392 to 488,672), its data 16 and its bss 400 (the watched sections' names); 18 slots more (548). The
   Control Panel's 300 lines less and the Terminal's 150 are B4's.
 - **No Loop A** was run (the task's rule): the cost above is the host's.
+
+## As built (S4 styles, 2026-12-16)
+
+Step S4 on branch styles-s4 (from shlib-s3: main c61b3c3c with the shared toolkit's S3 and the Task Manager's second
+batch; G4 built beside it on another branch). A style's bevel, and a button's look, shape and pictures. sdk/gui/btnlook.c
+(new, 336 lines: the looks, the shapes' rows and rings, the pictures and text placed, the measure), style.c (the bevel
+in the scopes; the button's parts kept and read; hit-testing by shape), basic.c (the button class: the pointer
+tracked, toggles, its look asked for), core.c (`hit_edged` asks the shape), guiint.h; docs/v1/toolkit-2.md, "Styles";
+docs/v1/apps/controls.md.
+
+**The API** (gui.h's "styles"; exports.list 1.0 by `mkshlib.py --append-exports`, 552 slots; `mkshlib.py --check`
+PASS, abi.txt unchanged):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_style_bevel(s, bevel)`: `GLOS_BEVEL_FLAT`, `_RAISED`, `_SOFT`, `_DEEP`, or `GUI_BEVEL_THEME` (-1, a macro) the theme's again; -1 refused | (new function) |
+| `gui_style_button(s, look, shape, place)`: `GUI_BTN_THEME`, `_FLAT`, `_POPUP`, `_TOGGLE`, `_PICTURE`; `GUI_SHAPE_RECT`, `_ROUNDED`, `_ROUND`, `_PICTURE`; `GUI_PLACE_BESIDE`, `_ABOVE`, `_ALONE` (macros); -1 refused | (new function) |
+| `gui_style_button_pictures(s, normal, hot, pressed, off, w, h)`: the app's 00RRGGBBh pixels (kept), a pixel with its top bit set clear; `normal` NULL none; the other three NULL made from it; -1 for a size outside 1 to 16384 | (new function) |
+| `gui_checked(w)`, `gui_set_checked(w, on)` on a button: a toggle's state | (no new function: a button, where they did nothing before; check boxes and radio buttons as they were) |
+| `struct gui_style` | (opaque) grew inside style.c: the bevel, the look, shape and place, four pictures and their size |
+| `struct gui_ext` (guiint.h): `shape`, `shown` | the toolkit's own (opaque to apps) |
+| the button's own record (basic.c's `struct button`, which `gui_button` allocates): `hot`, `checked` | the toolkit's own |
+
+**As built:**
+
+- **The bevel** (`gui_style_bevel`) is a theme's field, so a scope writes it, as a colour: a stack entry keeps the
+  bevel it wrote over (or none), a base entry writes the theme's over any an entry below wrote, `gui_style_rebase`
+  gives the lowest saved one the new theme's. It is **inherited** as the font is (an entry's ambient part keeps it):
+  a panel's buttons, spin boxes, sliders' knobs, combo boxes' and calendars' buttons draw in it. A change draws again
+  only. The stack's entries grew a byte (GUI.SHL's bss 64 bytes).
+- **The looks, shape and pictures are the button's own,** not inherited and not written by a scope: the button class
+  reads them from its own style (`gui_style_btn`) as it measures, draws and is clicked, and btnlook.c draws them. A
+  style with none of S4's parts (the theme's look, the rectangle, no picture) leaves the button to the class's own
+  code, as before (S1-S3's styled buttons draw the same pixels).
+- **Looks:** `GUI_BTN_THEME` the class's own drawing (`gui_draw_box` in the theme's bevel); `_FLAT` the same drawing
+  under `GLOS_BEVEL_FLAT` (a line round the face; pressed, the dim face, as the flat bevel); `_POPUP` flat until the
+  pointer is over it or it is held down, then the theme's; `_TOGGLE` the theme's pressed look (the dim face, the text
+  and picture a pixel right and down) while checked or held; `_PICTURE` no face or edge, the picture and text alone
+  (the parent's ground beneath, drawn first in each damaged piece as for transparency).
+- **The pointer:** the button class's `GUI_EV_MOVE` (over its shape) and `GUI_EV_LEAVE` (core.c's, as the pointer
+  goes to another widget) keep `hot`; the button is drawn again only when its look shows it (`_POPUP`, a picture for
+  the pointer), so an unstyled button pointed at damages nothing (style_test checks it).
+- **Toggles:** a click, Space or Enter on a `_TOGGLE` button turns it over, then says `GUI_ON_CLICK` (its `on` reads
+  `gui_checked`); `gui_set_checked` sets it, saying nothing. Any button keeps the state; only the toggle look shows it
+  and turns it over.
+- **Pictures:** each row's runs of pixels that aren't clear, `gfx_image` a run (dithered at 8 bits as ever); beside the
+  text (4 pixels between), above it (2) or alone, the whole centred. Pointed at: its own or the normal; pressed (or a
+  toggle checked): its own, or the normal a pixel right and down; off: its own, or the normal's shape in `GUI_DIM`.
+  A contrast theme keeps them.
+- **Measured:** text alone as the class measures it; with a picture the content and 20 across (8 with no text), and 8
+  down at least `GUI_BTN_H`, at least `GUI_BTN_W` with text; the picture look the content and 4 (the focus's dots
+  round it); `GUI_SHAPE_ROUND` the content's rectangle and 6, times 1.41, and 4 (its corners inside the ellipse; a
+  square picture alone makes a circle).
+- **Shapes** are rows' spans (`gui_shape_span`): `_ROUNDED` a quarter circle in each corner, its radius a quarter of
+  the shorter side and at most 8; `_ROUND` the ellipse in the rectangle (the pixels whose middles are inside it:
+  32-bit sides in 64-bit integer sums, a binary search a row, no floating point). Drawn as draw.c's box draws each
+  bevel: the face, then rings, a ring being the pixels with a neighbour outside (those with the one below or to the
+  right outside in the dark colour: a bevel's lower and right sides), the shape worn by a ring's width before the next
+  so rings meet with no gap; the default's line outside them, the focus's dots three in.
+- **Hit-testing by shape:** `gui_style_inset` marks a shaped widget edged (S2's: its whole kept), and its border gives
+  way to the shape (no width, not drawn). `hit` already sends an edged widget to `hit_edged` (out of line), which now
+  asks `gui_style_in` after its rectangle's test: a press outside the shape is what is beneath's (the parent's; the
+  keyboard to the nearest widget that takes it, as on any empty ground). `struct gui_class` is untouched; the plain
+  path's test (`ext`, then `edged`) is S2's. The button's own test for a press held and moved uses the same, and so the
+  padding of an S2 padded button now counts as the button's there too (it was `w->r` alone). `GUI_SHAPE_PICTURE`: hit
+  where the button last drew its normal picture (`shown`) on a pixel that isn't clear; drawn as the picture look.
+- **Any widget** given a shape is hit by it (a canvas drawing something round); only a button draws it.
+
+**Controls' Styles page** grows S4's part (apps/controls/styles.c, inside the page's marks; the pictures' code after
+the page's first lines): buttons flat, pop-up and toggle (Togg&le), and one with rounded corners; two pictures made in
+code (a play arrow 16 by 16, a sun 20 by 20, clear round them) beside a button's text (&Start), above it (Sunny), alone
+with the picture look (Sun), and a disabled one (Off: the arrow's shape dimmed); a round button (&Round, the arrow
+alone, in a row of its own: below, a box stretches); a panel with the deep bevel, its button and spin box inheriting
+it. Nine more widgets in Controls' list (139: controls-buttons', -styles', -masks' and -binding's start lines).
+
+**Tests:**
+
+- **style_test** (make host-test) gains: a bad look, shape, place, picture size or bevel refused; a style with a
+  button look alone enters no scope (one entered, the bevel's panel); a round button 30 by 30 hit in its middle and at
+  its left edge's middle, its corners its parent's, drawn so (its corner the parent's ground, its top the line, inside
+  its face), a press moved to its corner and let go not a click, one inside a click; a toggle held in when set (its
+  face dim), Space turning it over before its `on`, a plain button set and clicked keeping it; the pop-up look flat,
+  the theme's light edge when the pointer is over it, flat when it leaves, a plain button pointed at damaging nothing;
+  a button in a deep-bevelled panel drawn deep, one outside soft; a picture alone 8 by 8 (4 and the dots' room), its
+  clear pixel the parent's, moved a pixel when pressed, the pressed picture unmoved, its shape dimmed when disabled;
+  `GUI_SHAPE_PICTURE` hit on its pixels and not on its clear one; a picture beside text measured; the theme's bevel as
+  it was after. (Checked that it can fail: with `hit_edged`'s shape test, the toggle's turn or the pop-up's damage
+  taken out, the round, picture-shape, toggle and pop-up cases fail.)
+- **controls-styles.txt** (8, 16 and 32 bits): after S3's shots, Find "Panel with a deep bevel" (`buttons`: the page
+  at its foot); Alt+L (`toggled`, held in; `toggled-page`); the pointer over Pop-up (`popup-hot`) and off it
+  (`popup-left`, the same as `toggled`); a click in the round button's corner (`corner`; `corner-page` the same as
+  `toggled-page` with what the keyboard's move changes blacked out: the status bar still the toggle's), a click in
+  its middle (`RoundButton clicked 1`, `round-clicked`); Ninety-Eight and Synthwave; Classic and Alt+L (`untoggled`).
+  34 pictures a depth (S3's 23). (Checked that it can fail: with `hit_edged`'s shape test taken out the corner's click
+  counts and `same toggled-page corner-page` fails.)
+
+**The cost** (condition 5, and As built (S3)'s rule): an unstyled tree pays no new test on a drawing path; the
+button's measure and draw test `ext` once more (a test a button), a move over a button stores `hot`; `hit` is S2's.
+btnlook.c holds the styled code, out of core.c's and basic.c's drawing functions. **Measured** as S3 was (the host,
+the dev container, pinned to one CPU, Files at 16 bits on C:\BIG, 3,040 files in the details view, its window 540 by
+330; the user and system CPU of the whole run, the least of seven, the two builds taken in turn; build/cost's scripts,
+not committed: 1,000 `theme classic` events, and 1,000 End and Home):
+
+| 1,000 times | shlib-s3 | S4 |
+|---|---|---|
+| drawn whole (a theme event: laid out and drawn again) | 0.600 s | 0.589 s |
+| scrolled to the end and back (End, then Home) | 1.202 s | 1.176 s |
+
+Starting and listing alone: 0.059 s, each. S4 is 1.8% and 2.2% faster with no S4 code run in Files' window (it has
+no styled widget): the code's layout again (the machine was loaded, 25 on 20 CPUs, through both builds' runs). GUI.SHL's
+code grew 7,312 bytes (524,944 to 532,256), its bss 64 (the stack's entries), its data none; 3 slots more (552). Loop
+A's measure (`glos desk bench`'s way) wasn't taken: this step ran no Loop A.
+
+**Pictures** (against shlib-s3's, built in a second worktree on /srv/bulk; 2,712 there, 2,745 here): 2,637 byte for
+byte the same; grip.txt's 6 differ by their Files list's times, as ever; controls-styles.txt's 69 older shots (23 a
+depth) differ only in the page's scroll bar (x 591 to 606: its thumb, the page being longer); its 33 new ones are S4's
+(`buttons`, `toggled`, `toggled-page`, `popup-hot`, `popup-left`, `corner`, `corner-page`, `round-clicked`,
+`buttons-ninety-eight`, `buttons-synthwave`, `untoggled`). No other Controls picture changed: only the start lines'
+count (130 to 139).
+
+**What the plan got wrong or left open:**
+
+- **"`_PICTURE` (the picture's alpha)":** the toolkit's pictures have no alpha (00RRGGBBh; gfx blends nothing but
+  smoothed text), so a picture's clear pixels are those with their top bit set (GFX_NONE's): not drawn, not hit. Soft
+  edges would need gfx to blend (with R1's scaled fonts, perhaps).
+- **A shape and a border:** not said. As built the shape is the widget's edge and a style's border gives way to it
+  (S2's rule for a class's own frame, the other way round).
+- **A shape on another widget:** "hit-testing follows the shape" holds for any widget (WinForms' Region), but only a
+  button draws it: gfx clips to rectangles, so a shaped panel draws as a rectangle.
+- **"`_ROUND` (an ellipse)":** an ellipse in the rectangle the layout gives it, and boxes stretch what is in them
+  across: a round button in a row of taller widgets is an ellipse as tall as the row. Controls gives it a row of its
+  own; a shape kept at its measured size (a circle centred in a larger place) is for S8 to settle if the Player's
+  transport wants it.
+- **"Flat until the pointer is over it":** GLOS tells a window nothing when the pointer leaves it, so no
+  `GUI_EV_LEAVE` comes then, and a pop-up button left by moving straight out of the window stays raised until the
+  pointer is back over the window (as the toolbar's pointed-at button does today). A "pointer left" event is the API's
+  (the GLOS session's): open.
+- **"`_TOGGLE` (held in while checked)":** it says `GUI_ON_CLICK`, a button's event, not `GUI_ON_CHANGE`, so V3's
+  checks and B1's bindings (`gui_bind_flag` is a check box's) don't see it as a value: for S7 (the Calculator's
+  toggles) or a binding step.
+- **`gui_style_bevel`:** the plan listed the bevel among "the theme's own fields" without saying whether it is
+  inherited; as built it is, as the font is.
+- **"Buttons 300"** lines: btnlook.c 336, style.c about 120 more, basic.c 60, core.c 3; GUI.SHL 7 KB.
+- **No Loop A** was run (the task's rule): the cost above is the host's.
+
+## As built (G4, 2026-12-16)
+
+Step G4 on branch grid-g4 (from shlib-s3: main with S3's shared toolkit, G1-G3 and B1-B3), a commit for the toolkit
+and one for Files. sdk/gui/grid.c (the list-like editing, the icon views' names, the slow second press, columns
+shown and hidden, the drop's place), vlist.c (an icon view's name's place, the grid told of a view's change),
+files.c (attributes read and set), core.c (the double click's time for grid.c); apps/files/folder.c (its own rows
+and models, rename and New Folder in place, the columns, dates and attributes); docs/v1/apps/files.md, docs/gui.md.
+
+**The API** (each function new, exports.list 1.0 by `mkshlib.py --append-exports`; no structure grew, abi.txt as it
+was; `mkshlib.py --check` PASS: 552 functions, 107 imports, 49 structures):
+
+| Call or name | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_grid_show(w, col, on)`: a column shown or hidden after the grid is made (an edit in it committed first, the current column moved off it) | (new function) |
+| `GUI_GRID_SLOW` (0x10): a slow second press edits | a flag of `gui_grid_flags`' (macro) |
+| `GUI_CELL_EMPTY` (0x04): a cell showing nothing, not edited (a folder's size, an attribute where there is none) | a bit of `struct gui_cell`'s flags (callback's: cleared first; macro) |
+| `gui_vlist_is_chosen(w, id)`, `gui_vlist_sort_show(w, col, down)` | (new function) each: vlist.c's own since C10 (list.c's and grid.c's), exported for an app that keeps its rows itself |
+| `gui_set_attr(path, attr)`; `GUI_ATTR_READONLY`, `_HIDDEN`, `_SYSTEM`, `_ARCHIVE` | (new function); macros |
+| `struct gui_dirent`'s `attr` | there since M9, never filled: DOS's find's attributes now (the host's: below) |
+| imports.list: `_chmod` (1.0) | `gui_set_attr`'s; libglos wraps it (below) |
+| `struct gui_grid_ops`' `view` (grid.c's for vlist.c), `gui_vl_icons`, `_drop_at`, `_label`, `_row_at`, `gui_dblclick_ms` | the toolkit's own (guiint.h) |
+
+**The grid without GUI_GRID_CELLS edits as a list's names are edited** (a ListView's labels, Explorer's), which no
+grid did before (G2's editing was tested with the current cell alone):
+- F2 and `gui_grid_edit` begin with the text chosen whole (the focus's choosing it is left, no End sent): what is
+  typed takes its place. Enter commits and stays on the row. The field has S2's line round it (a cell's editor in a
+  grid with the current cell keeps no border), so that it shows over a chosen row; its text starts after the cell's
+  icon, which stays showing (any grid: no grid of G1-G3 has icons in an edited column).
+- **Tab** commits and goes on along the row to its next editable cell (Shift+Tab back): an editor there, or, for a
+  check, the cell framed as the current cell is in a grid with it (Space turns it, Tab and Shift+Tab go on, Esc or any
+  other key leaves it; Shift, Ctrl and Alt alone don't). Past the last, the row as it was. This is the keyboard's way to
+  Files' dates and attributes: the current column, without GUI_GRID_CELLS, can't be seen or moved by keys.
+- **A slow second press** (GUI_GRID_SLOW): a press on the row chosen alone, in a cell that can be edited (not a check:
+  its box is turned by a press), with no Shift or Ctrl, waits; let go, a timer of the double click's time
+  (`[input] double_click`, `gui_dblclick_ms`) begins; a second press first (the list's double click, GUI_ON_ACTIVATE),
+  a move of more than 4 pixels with the button down (a drag), a key or the keyboard gone elsewhere forget it; at its
+  end, the row still chosen alone and the list with the keyboard, the edit begins in the cell pressed.
+- **A date or time** is edited from its first part (Home sent to the field as the edit begins): the field is made once
+  and reused, and was left at the part last typed.
+
+**Icon views of a list made a grid** (`gui_vlist_grid`): column 0 is the name each icon shows, edited over it: F2,
+`gui_grid_edit(w, row, 0)` (another column refused there) and the slow second press on a name (on its text, not the
+picture). The editor is centred under a big icon or a thumbnail, 40 pixels wider than its cell (a name typed may be
+longer), beside a small icon, inside the list; it follows scrolling as a cell's editor does (`gui_vl_label`, placed at
+each icon view's draw). Enter and Tab commit and stay. A press elsewhere commits first (as in the details); a change of
+view commits (or, refused, gives the edit up), the keyboard back to the list. vl_event gives a grid's events to grid.c
+in every view now (grid.c's icon part takes only those); fit() leaves an icon view without columns or a bar across.
+
+**`gui_grid_show`**, **the drop's place** (a drag over a grid's details drawn as over a list's: a line of the mark's
+colour at the nearer row edge; vlist.c's `drop_at`, which grid_draw didn't draw), **`GUI_CELL_EMPTY`** (nothing
+drawn after the cell's current frame and mark; not editable; "" in Ctrl+C's text).
+
+**Attributes** (files.c):
+- **Read:** DOS's find (`from_find`, gui_stat's and the folder readers') gives them; `attr` was memset and never
+  filled, so Files' Properties said "Attributes: None" for every file on every PC. On the host a file has the
+  archive's attribute and a folder none (DOS sets it on a file written; mtools' mcopy, Loop A's, does), unless
+  `gui_set_attr` set others.
+- **Set:** `gui_set_attr` is DJGPP's `_chmod(path, 1, attr)` (INT 21h 4301h, 7143h with long names). `_chmod` passes
+  the path through the transfer buffer: tools/wrapcheck.py refused it unwrapped, so libglos wraps it (wrap.list,
+  gloswrap.c: `__wrap__chmod`, its lock round it, as `open`'s, the variadic attribute read as open's mode is), and
+  GUI.SHL imports it (`_chmod` 1.0: 1.0 isn't released). On the host the toolkit keeps a table for the run (by the
+  path as native() makes it; a rename takes its entry along, a delete drops it), by which a read-only file's time isn't
+  set and it isn't deleted (EACCES), as DOS refuses both.
+
+**Files** (apps/files/folder.c; docs/v1/apps/files.md, "The details and editing in place"):
+- **Its own rows:** `gui_list` gave way to the virtual list over the view's entries (`ents`), with `ord` (the rows in
+  the header's order: a stable merge sort by `by_column` of the column and direction GUI_ON_SORT says) and an id each
+  (`ids`), kept by name from one listing to the next (`kept`: the last listing's names and ids, matched in order, DOS's
+  names in either case, another computer's exactly). The current row and the chosen ones, and an edit under way, follow
+  their ids through a listing (the old list made new ids at each fill: a file renamed lost its row's choice, and Files
+  chose by the old name, which was gone). A big folder's later pieces join `ord` at its end and are sorted in.
+  Thumbnails come from the model's rows (`m_row`), not the list's (`gui_list_thumb`).
+- **The columns** (the grid, `gui_vlist_grid`, without GUI_GRID_CELLS: a list's keys, typing's search, Enter and a
+  double click open; GUI_GRID_SLOW): Name 112 (its icon; a hidden file's dimmed, and its icon in the icon views),
+  Size 52 (a number, right-aligned; empty for a folder), Type 60, Modified 78 (a date) and Time 45, R, H, S and A
+  (checks, 22 each, hidden at first). Name, Size, Type, Modified and Time sort; the Name head shows it from the start
+  (`gui_vlist_sort_show`). In the browser the first five fit its 355 pixels (Modified from x 395: the scripts' masks
+  of x 371 on still cover the dates). **View > Columns** (Size, Type, Modified: the date and time; Attributes: the
+  four) in every window at once; FOLDERS.CFG's `browser2` line keeps the view, the columns shown, their widths and
+  order (an older `browser` line: its view alone, the columns being new). A folder's own window has the same details.
+- **Rename in place** (`rename_ent`, the model's `set` for Name): this PC's, a ZIP's (`arc_zip_rename`), a disk
+  image's (`img_edit`), another computer's (`site_rename`, then the folder listed again). F2 is Files' Rename in every
+  view (`gui_keys` on the list: the grid's own F2 edits the column pressed last), as are the menus' Rename; the slow
+  second press; New Folder. The `gui_ask` dialogs for Rename and New Folder are gone. The reasons: a name empty; DOS's:
+  a letter the code page hasn't got, `" * / : < > ? \ |` or a control character, a device's name (CON, PRN, AUX, NUL,
+  CLOCK$, COM1-9, LPT1-9, before any dot: CON.TXT is CON), and without long names (`_use_lfn`; the host has none) a
+  space or `+ , ; = [ ]`, or more than 8.3; a name another entry there has (DOS's in either case; a change of case alone
+  is a rename); a ZIP's `\ / :`; another computer's `/`; then the call's failure. FILES says `naming NAME` when an edit
+  of a name begins (Files' own F2, Rename, New Folder: not the slow press's, which the grid begins).
+- **New Folder** makes NEWDIR (NEWDIR~1 ... where it is taken; on another computer newfolder, newfolder2 ...), says
+  `made`, then edits its name as soon as its row shows (`pend`: at once here, in a ZIP or image; when another
+  computer's listing comes; in a big folder's later piece). Esc keeps NEWDIR.
+- **Dates and attributes** (`stamp_ent`): this PC's files alone. A date or time set (`gui_set_time`), refused for a
+  read-only file ("It is read-only: DOS won't change its date") and outside 1980-2107; a folder's are locked (DOS
+  opens a file to set its time). An attribute's check turned sets them all (`gui_set_attr`). FILES says `dated PATH
+  yyyy-mm-dd hh:mm` and `attributes PATH RHSA`. In an archive and on another computer the dates are locked and the
+  attributes empty. After any change in place (GUI_ON_CHANGE) the folder is listed again, as the disk has it now; the
+  row stays.
+- **Properties:** Kind is the Type column's name (Text, Picture, Program ...; "TXT file" before); Attributes are
+  DOS's (None before, always).
+
+**Tests:**
+- **tests/host/grid_test.c** (make host-test), G4's part: a virtual list made a grid without GUI_GRID_CELLS: F2's text
+  chosen whole and replaced, Enter keeping the row; Tab to a number's editor, Shift+Tab back to the name, Tab on to a
+  check's cell framed (its pixel the field's colour inside the chosen row's), Shift alone not ending it, Space turning
+  it, Shift+Tab to the number again, Esc; an empty cell neither edited nor drawn; a column hidden (not asked for, the
+  current column moved off it, not edited) and shown; a drag's drop place drawn in the mark's colour and gone with the
+  drag; a slow second press editing once the double click's time has gone by, a double click and a first press not; an
+  icon view: column 1 refused, column 0's editor over the name's place, the view changed committing it.
+- **tests/gui/files-rename.txt** (new; 11 shots a depth): New Folder in place (WORK), two files copied in; F2 and
+  Enter; F2 and Esc; CON refused (the mark, the status bar's reason) and put right as typed on (CONFIG.TXT); `A?B`
+  refused, Esc; a clash; the slow second press (HELLO.BAT to RUN.BAT); F2 in the large icons (CONFIG.TXT to SETUP.TXT);
+  WORK deleted for good.
+- **tests/gui/files-attrs.txt** (new; 8 shots a depth): View > Columns (Size and Type hidden, the attributes shown, all
+  put back at the end); in a folder made for it, a copy of README.TXT: F2, Tab to its date (2001-06-15 typed) and time
+  (12:30), Tab on to R, H ticked, Shift+Tab, R ticked; a press on nothing (the name dimmed); the date refused
+  (read-only); Properties (Modified 2001-06-15 12:30, Attributes Read-only Hidden Archive); both cleared by their
+  boxes; the folder deleted for good.
+- **Changed:** files.txt (New Folder in place, NEWDIR then BACKUP; the rename in the icon view in place; its expect
+  lines), files-zip.txt (a ZIP's new folder NEWDIR then EXTRA; its two renames in place), files-img.txt (the image's
+  new folder NEWDIR then MORE; OLD.TXT's rename in place), tests/loopa/jobs.py's filesnet case (another computer's
+  newfolder named made in place, then renamed by F2: its said lines and the listings' counts).
+- **Loop A on FAT** (owed to the gate: this step ran no Loop A): files-rename.txt and files-attrs.txt in the native
+  suite (loopa-native: FILES is among NATIVE_APPS) rename, make, delete, date and set attributes on the FAT disk, read
+  back by their `said` and `expect` lines and Properties' picture; files.txt, files-zip.txt and files-img.txt there
+  too; sshc's filesnet for another computer's folder.
+
+**Pictures** (against shlib-s3's, made the same night in a second worktree on /srv/bulk; 2,712 there, 2,769 here):
+2,586 byte for byte the same; 57 new (files-rename.txt 33, files-attrs.txt 24); 126 different, 42 a depth, all Files':
+- **The details' typed columns** (34 a depth: files-address 4, files-arc 5, files-big 2, files-bin 2, files-browse 2,
+  files-clash 2, files-end 5, files-find 1, files-lzh 6, grip's grip-files, and files-img's img and after, files-zip's
+  made and after): Size right-aligned and empty for a folder (it said "Folder"), Type, Modified and Time apart (the
+  date and the time were one text), the Name column 112 pixels (130: a long name is cut sooner). Every difference is
+  from x 267 on and from the header's top (y 72) down: the icons, the names' starts and the rows are where they were;
+  the masks of x 371 on still cover the dates (Modified from x 395).
+- **A row renamed or made in place stays chosen** (files.txt's fm-changed: NOTES.TXT; files-img's changed: NEW.TXT;
+  files-zip's less, pasted and renamed: the file, EXTRA, NOTES), its status line "1 of N chosen": the rename dialog's
+  listing chose by the old name, which was gone, so nothing was chosen. files.txt's fm-details: the folder's own
+  window's details now have the grid's header and columns (one column with no header before).
+- **files-props' props-file:** Kind "Text" (the Type column's name; "TXT file" before). Its Attributes line, which
+  says DOS's now (Archive here), is under the picture's mask.
+- **grip.txt's grip-dialog** differs by its files' times alone, as ever.
+Every other script's pictures are the same: vlist.txt, views.txt, files-thumbs.txt (and files-view-kept, Loop A's
+alone), controls-grid.txt's and controls-binding.txt's grids among them.
+
+**The cost:** FILES.EXE 1,123,253 to 1,159,236 bytes as built (882,688 to 916,480 shipped, shipstrip.py): grid.o, which
+it didn't link before (gui_list), and folder.c's 526 lines more. GUI.SHL's code 524,944 to 529,296 bytes (+4,352),
+its bss 16 more, 553 slots (549) and 107 imports (106). A list with no
+grid pays what it paid in G1-G3 (one test in vl_draw, one in vl_event; vl_draw's icon views one more for `l->grid`);
+a grid's detail view pays a test of the drop place a draw. Not measured (no Loop A; Files' details now draw through
+grid.c, which S1's and G1-G3's measure of its details covered as a list's).
+
+**What the plan got wrong or left open:**
+- **"Type: the kind's name from ASSOC"**: ASSOC ([open], API 2.0's SHELL ASSOC) says which program opens a kind, not a
+  kind's name. Type is Files' own kinds (icons.c's: Folder, Text, Picture, Sound, Program, Batch file, Archive, else
+  "XYZ file"), and Properties' Kind says the same now.
+- **"Modified: date and time"** is two columns, Modified and Time: the grid has a date kind and a time kind and no kind
+  of both. View > Columns shows and hides them together.
+- **Rows kept by id** weren't in the plan: the plan's "rows change one at a time" needed ids that last through a
+  listing, which `gui_list` made anew at each fill. Files' ids follow names (a rename moves its id to the new name).
+  After a change in place Files lists the folder again (the disk's word on what it now has) rather than patch a row.
+- **F2:** the grid's F2 edits the current column, which without GUI_GRID_CELLS is the column pressed last and can't be
+  seen: Files' F2 is its Rename (`gui_keys`), the name whatever was pressed. **The keyboard's way to the dates and
+  attributes** wasn't in the plan: Tab on from the name's edit (above).
+- **"Rename in place"** in the icon views wasn't said; the dialog went for every view, so the grid edits column 0 over
+  an icon's name (vlist.c says where). **"A folder's own window (one column)"** has the browser's columns: the grid
+  always has its header, and one column under it gained nothing.
+- **The slow second press** is the grid's (GUI_GRID_SLOW, any app's grid), not Files'; it edits the cell pressed, so a
+  slow second press on Modified edits the date (Explorer edits only names; the plan made Modified editable).
+- **"Editing Modified sets the file's date"**: not a folder's (DOS opens a file to set its time: locked), nor a
+  read-only file's (refused, said).
+- **`gui_set_attr` "in the app's own DOS: INT 21h 4301h"** is DJGPP's `_chmod`, which passes the path through the
+  transfer buffer: libglos wraps it and GUI.SHL imports it. **"The host shim keeps attributes in a table":** the
+  toolkit's files.c keeps it, since the host's file calls are there, not the shim's. And attributes were never read
+  (`attr` unset): Properties said None for every file.
+- **New Folder's "New folder":** a DOS name can't be that without long names (the host has none, and the scripts must
+  match on both): NEWDIR, as the dialog offered; newfolder on another computer, as it offered there.
+- **"Cost: Files about 500 changed":** folder.c 809 lines in, 283 out (the models, the rename and stamp code, the
+  columns' menu and FOLDERS.CFG's line); grid.c 255 in; vlist.c 40.
+- **Left as it was:** a folder deleted in the list stays in the browser's tree until the tree is read again (it reads a
+  folder's folders once, as it opens: files-rename.txt's end picture shows WORK there still); Help's FILES.MD (its keys
+  are right; a sentence on renaming in place and on View > Columns waits for the Help pages after UAT); hidden files
+  are shown, as before, dimmed now.
+- **No Loop A** was run (the task's rule): files-rename.txt, files-attrs.txt, the three changed scripts and filesnet
+  are owed to the gate.
+
+## As built (V4, 2026-12-16)
+
+Step V4 on branch checks-v4 (from gate6: main with S4, G4 and the tree's refresh), two commits for the toolkit (the
+checks; checks.c split, below) and one for each app: the Control Panel (apps/control/control.c), the Terminal's Sessions dialog (apps/term/term.c), Chat's
+settings (apps/chat/chat.c) and Files' Connect to a Computer (apps/files/folder.c); docs/gui.md,
+docs/v1/apps/control-panel.md.
+
+**The toolkit** (as small as the apps needed; exports.list 1.0 by `mkshlib.py --append-exports`, no structure grew,
+abi.txt as it was; `mkshlib.py --check` PASS: 557 functions):
+
+| Call or change | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_check_server(w, text, why, room, ctx)`: a computer to connect to, its name (parts of letters, digits and hyphens between dots, none beginning or ending with a hyphen, 63 a part, 253 in all: irc.libera.chat) or, all its parts numbers, an IPv4 address (four numbers from 0 to 255); no port, no user. NULL wanted, GUI_CHECK_OPTIONAL as the others | (new function) |
+| `gui_check_setting`: a setting of lines (CFG_ENV, an editor's) checked line by line, CRs and empty lines left out as SET is given them (the binding's rule, B2); "checked as one line" before, which refused any two lines | the same slot and meaning (as SET checks it), gui.h's line corrected |
+| check.c's value: an editor's lines (`gui_editor_get`, 1 KB as the binding's); it was `w->text`, which an editor doesn't keep: its check was given "" | the toolkit's own |
+| field.c: a field's text no longer kept scrolled when the whole of it fits again (a mark's glyph gone, or the text made shorter: a narrow field's "2222" showed as "222" after its mark of "99999" went) | the toolkit's own |
+| checks.c split: the checks of names and numbers (`gui_check_port`, `_dosname`, `_path`, `_server`; its IPv4 address its own four numbers) in checkname.c (new, 156 lines), checks.c keeping the settings' (`gui_check_setting`, `_host`, `_hostport`, `_ipv4`) | the toolkit's own: below |
+
+**The Control Panel:**
+- **Every setting's field checked as SET checks it:** each of the 51 fields and the profile's Environment (an editor)
+  by `gui_check_setting(w, section, key)` (a profile's by "program"): marked as the keyboard leaves it changed; OK (the
+  default button) and Apply (GUI_CHECKS now) refuse while any is wrong, on any page, and reveal the first (its page
+  chosen, scrolled to, the keyboard given it), its reason on the status bar. The seven numbers with no words
+  (repeat rate, double click, axis range, volume, ask again, environment size, tab width) take digits alone
+  (`gui_field_allow`); those with words (off, auto, none) take any text, their check says what is right.
+- **"Not Applied" is gone.** Apply's own check of every change stays for the values no field shows: another program's
+  profile than the one chosen, a kind of file ([open], set through Add and Change). Such a value refused has its
+  profile chosen and its field revealed and marked (`gui_error`: the reason cfg's, begun with a capital), or the kinds'
+  list marked (".DOC: Not a DOS path"); "CONTROL refused [...]" is still said for it. A value GLOS refuses as it is set
+  is marked the same way, "GLOS refused it: why" ("CONTROL not set [...]" said); before, both were message boxes.
+- **A value shown by code takes its mark away** (`ctl_load`: another program chosen, a mode gone back): the mark was
+  about the value shown before. The wrong one stays in the profile's values, and Apply finds it (above).
+- **No templates:** no setting of the schema has one fixed shape alone. Those with a shape take a word too (the
+  display card's auto or 01:00.0, the desktop colour's theme or 204060, the upper memory page's off, auto or D800),
+  the addresses are free-form (dhcp, a size, a mask, a list), and there is no MAC address or time of day among the
+  settings (the clock is set in a time field already).
+- **Nothing laid out again:** no row, label or letter changed (the control suite's Alt+letters, control.txt's masks).
+
+**The Terminal's Sessions dialog:** a check on each field (the Terminal's own `gui_check_fn`s, the text taken without
+the blanks at its ends, as the session is read): Name a word that `session_name_ok` takes (optional: Open needs
+none); Host by the kind, a serial session's COM1 to COM4 (`session_com`), any other's `gui_check_server` (wanted);
+Port, Keep alive, Lines kept, the Serial page's Speed (a serial session's alone) and the tunnel's port: digits alone
+and their ranges, empty none; User a word; Key file and Log file `gui_check_path` (optional); Command one line; the
+tunnel's Goes to a host and its port. Open (the default) and Save (GUI_CHECKS) check the whole dialog, Add (GUI_CHECKS)
+the Tunnels page. Save with no name marks Name itself (`gui_error`, "A session kept wants a name"; "TERM session
+wrong" said), as does Add without a port or an end; "four tunnels at most", "no room for one more session" and a file
+not written stay message boxes (no field is wrong). `sess_read` no longer checks: the toolkit has. A session shown
+(New, a saved one chosen) and a file browsed take the marks away.
+
+**Chat's settings:** Server by `gui_check_server` (wanted); Nick and Other nick by IRC's rule (Chat's own: a letter or
+one of [ ] \ ` _ ^ { | } first, then those, digits and hyphens, 30 at most; empty right, Chat's glos); Account a word;
+Channels #names (or &names) between commas or spaces, 50 at most each, no colon. OK is held back while one is wrong.
+
+**Files' Connect to a Computer:** its line (a combo box) checked: one of the saved sessions its list holds, or an
+address as for ssh, `[user@]computer[:port][/folder]` (sftp:// before it or not, `site_parse`'s), the port 1 to 65535
+(its own reason), the user a word, the computer by `gui_check_server`; empty is wrong. Enter in the line was its own
+action (`cn_line_on`, GUI_ON_ACTIVATE: V3's warning) and skipped the check: the line has no `on` now, so Enter is OK's,
+checked first.
+
+**The three dialogs gained a status bar** (`gui_status`), where V3 says a mark's reason while the field has the
+keyboard: without one the reason was the tooltip alone, which the keyboard never shows. The Sessions dialog and the
+Connect dialog are a status bar's height taller (`gui_font->height + 5`, gui_status's, so the forms keep their room);
+Chat's is laid out to fit.
+
+**Tests:**
+- **tests/gui/control-errors.txt** (new; 9 shots a depth): on the Network page an address with 300 in it left marked,
+  its reason on the status bar back in it; on the Date and Time page 4x8 typed as 48, a time server's :0 left marked;
+  Apply refused, the Network page revealed; put right as it is typed; Apply again reveals the server; put right; a
+  profile's memory typed 99x and DOOM.EXE chosen (the form DOOM's, unmarked); Apply reveals FWHEEL.EXE's memory,
+  marked, its profile chosen again ("CONTROL refused" said); put right, all four applied.
+- **control.txt:** cp-refused is the Programs page with the memory's mark and the status bar's reason (was the "Not
+  Applied" box). **control-reveal.txt:** the same flow with no message box; its "CONTROL refused" line is gone (the
+  toolkit refuses before Apply is told).
+- **term-sess.txt:** Add with no port (sess-notunnel), Save refused for the 99999 port (sess-refused; its message box
+  and Enter before), the serial session saved first without a name (sess-noname, "TERM session wrong" from it now).
+- **tests/gui/chat-settings.txt** (new; 3 shots a depth): CHAT -network Checks, a server with a space, a nick from a
+  digit and a channel without # each marked as left; OK by Enter refused, the server given the keyboard; the nick's
+  reason; all put right, kept.
+- **tests/gui/files-connect.txt** (new; 4 shots a depth, there was no script of the dialog): a computer's name with a
+  space refused at Enter, the reason on the status bar; typed over, unmarked; a port past 65535 refused with the port's
+  reason; a digit less, unmarked as it is typed; Cancel.
+- **tests/host/check_test.c:** `gui_check_server`'s right and wrong values; an editor's lines as [program] env (CRs,
+  an empty line), the second line wrong.
+
+**Pictures** (against gate6's, made the same day in this tree before the change): of 2,829, 2,793 are byte for byte the
+same.
+- 18 are term-sess.txt's six Sessions shots: the dialog is 19 rows taller at the normal text size, its status bar; the
+  rows above it are the same picture as before. 3 are chat-again.txt's settings: the same, its status bar.
+- 3 are control.txt's cp-refused (the Control Panel's Programs page, marked, for the message box) and 3
+  control-reveal.txt's revealed (the watchdog's mark and the status bar's reason).
+- 9 are the files' times, as ever: grip.txt's six and files.txt's fm-details (G4's Time column shows when the drives
+  were copied).
+- New: 57 (control-errors 27, term-sess 9, chat-settings 9, files-connect 12).
+
+**The cost** (DJGPP, against gate6's built in a second worktree the same day): GUI.SHL's code 537,936 to 538,912 bytes
+(+976: `gui_check_server`, the editor's value, the lines' check, the field's scroll), its data and bss the same; 557
+to 558 slots. The apps still link libgui.a: CONTROL.EXE 845,944 to 847,374 (+1,430), TERM.EXE 981,620 to 985,365
+(+3,745), CHAT.EXE 889,895 to 892,921 (+3,026), FILES.EXE 1,169,266 to 1,172,165 (+2,899). Before the split above,
+the Terminal, Chat and Files each linked checks.o, and with it libglos's cfg.o and tz.o (the schema, its labels and
+descriptions, the time zones: about 38 KB each; V3's warning): checkname.c needs neither. A widget with no record pays
+nothing more; a field's drawing measures its whole text once more while it is scrolled.
+
+**What the plan got wrong or left open:**
+
+- **"Host by `gui_check_host`"** (the Sessions dialog, Chat's Server): the toolkit's host check is cfg's host class, a
+  PC's own name, with no dots: it refuses 127.0.0.1 and irc.libera.chat, and `gui_check_hostport` takes a :port the
+  form has a field for. `gui_check_server` (new) is a connection's host.
+- **"Files' site form (site_parse, site.c:35-63) has the same fields":** Files has no form of fields. Connect to a
+  Computer has one line, an address as for ssh or a saved session's name, which `site_parse` takes apart: the line is
+  checked as a whole, its host and port each by their rule.
+- **"Templates where a class has one fixed shape (PCI addresses; MAC addresses where a setting has one)":** none has
+  one shape alone (above), and none is a MAC address: the Control Panel has no template.
+- **The dialogs' reasons:** V3's "on the window's status bar" assumed one. A dialog without one showed only the
+  tooltip, the mouse's; each form here gained a status bar, which changed their pictures.
+- **`gui_check_setting` on a setting of lines,** and any check on an editor: V3 checked an editor's `w->text` (empty)
+  and a setting of lines as one line. Both mended in the toolkit (above).
+- **"Apply refuses with marks; the first wrong field revealed on its page":** the fields shown, yes, by the toolkit
+  before Apply is told; but the Control Panel shows one profile at a time and the kinds of file in a list, so Apply's
+  own check stays for the values no field shows, and marks where it shows them.
+- **"User, Key file and Log file: no spaces":** the files by `gui_check_path` (a DOS path, as SSH.EXE takes one), the
+  user a word.
+- **"OK marks every wrong field":** the window's checks mark each; the app's own marks (Save's name, a tunnel's port)
+  come after them, from its handler.
+- **Left as they were:** the Control Panel's New Program and Add (a kind of file) ask through `gui_ask`, which has no
+  check: their message boxes stay (a `gui_ask` with a check would be a new function); Custom Resolutions' refusals are
+  of a timing, not a field's; the Secrets page's Allow a Program dialog is GLOS's refusal after it closes. Controls has
+  no field with `gui_check_server` (its masks page's pictures and counts would change for it).
+- **No Loop A** was run (the task's rule): the control suite's sweep (its values all pass SET's checks, so its
+  fields' too; its numbers are digits), control-errors.txt, chat-settings.txt, files-connect.txt and the changed
+  scripts natively are owed to the gate.
+
+## As built (M2, 2026-12-16)
+
+Step M2 on branch mdi-m2 (from gate6: main with S4, G4 and the tree's refresh), a commit for the toolkit and one for
+Controls. sdk/gui/mdi.c (new, 1,581 lines: the area, its children, their frames, the pointer, the keys, the states,
+the Window menu, saving), core.c (a child's way at each place it talks to GLOS for a window, below), menu.c (the menu
+bar's room for a maximised child's icon and boxes), guiint.h (`struct gui_mdi_ops`, core.c's entry points for mdi.c);
+kernel/wm/frame.c and theme.c linked into the toolkit unchanged; include/glos/gui.h's "MDI"; docs/gui.md's widgets;
+Controls' MDI page.
+
+**The API** (each function new, exports.list 1.0 by `mkshlib.py --append-exports`; abi.txt by `--write-abi`;
+`mkshlib.py --check` PASS: 569 functions, 107 imports, 50 structures):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `GUI_W_CHILD` (64): an MDI child's window flag | (a macro; gui_window's flags) |
+| `gui_window`'s `mdi` (`struct gui_mdi *`), at its end: an MDI child's record, or an MDI parent's area's | (toolkit's) grow-at-end: 1156 to 1160 bytes |
+| `struct gui_mdi` | (opaque) abi.txt's `struct gui_mdi opaque` |
+| `gui_mdi(parent)`: the area (NULL in a child, or in a window that has one) | (new function) |
+| `gui_mdi_child(area, title, w, h)` | (new function) |
+| `gui_mdi_active(area)`, `gui_mdi_activate(child)` | (new function) each |
+| `gui_mdi_arrange(area, how)`: `GUI_MDI_CASCADE`, `_TILE_ACROSS`, `_TILE_DOWN`, `_ICONS` (macros) | (new function) |
+| `gui_mdi_state(child, state)`, `gui_mdi_get_state(child)`: `GLOS_WS_NORMAL`, `_MIN`, `_MAX` | (new function) each |
+| `gui_mdi_menu(area, menu)` | (new function) |
+| `gui_mdi_count(area)`, `gui_mdi_at(area, i)` | (new function) each |
+| `gui_mdi_close_all(area)` | (new function) |
+| `gui_mdi_save(area, buf, room)`, `gui_mdi_load(area, text)` | (new function) each |
+| `struct gui_mdi_ops` (guiint.h), `gui_win_paint`, `gui_win_key`, `gui_win_mouse`, `gui_win_wheel`, `gui_win_leave`, `gui_win_handle`, `gui_win_cursor`, `gui_menu_open_now` | the toolkit's own |
+
+**How the toolkit reaches it:** only through `gui_mdi_ops`, which `gui_mdi` sets, and only for a window whose `mdi` is
+set: core.c and menu.c name the pointer alone, so a program with no area links none of mdi.c, frame.c or theme.c
+(FILES.EXE, CONTROL.EXE, NOTEPAD.EXE and PAINT.EXE are 1,910 bytes larger than gate6's: core.c's and menu.c's paths).
+
+**core.c's paths that talk to GLOS for a window, and a child's way through its area** (each in tests/host/mdi_test.c,
+and in controls-mdi.txt with a child holding a widget of each kind):
+
+| Path | A GLOS window | An MDI child (id 0) |
+|---|---|---|
+| present (`redraw`) | drawn into its back buffer, copied into its pixels, `glos_present` | `redraw` is a GLOS window's alone. Its parent's drawing (`paint`, split out of `redraw`) asks `children` first: each shown child's damage drawn into its back buffer by `gui_win_paint` (made at its client size in the parent's format, all of it damaged then), the area damaged where it shows; the area's drawing copies the buffer in under the frames |
+| made (`gui_win_realize`) | `glos_window`, `glos_pixels` | none: refused; shown in its area |
+| shown and hidden (`gui_show`, `gui_close_later`) | `glos_show` | `child_show`: fitted if it has no size, placed (below and right of the one made before it, once the area has a size), made the active one, its first focus told it has the keyboard, the area given the parent's; hidden: another made active |
+| title (`gui_title`) | `glos_set_text` | its frame drawn again, the Window menu made again, the parent's joined title if it is maximised; a parent's own title joined to its maximised child's (`GLOS_PROP_WIN_TITLE` only when it changes; again at `gui_win_realize`) |
+| icon (`gui_window_icon`, icons.c) | `glos_set_data` | its frame's icon (the same ARGB pixels), drawn again |
+| origin (`gui_origin`; dialogs placed, pop-ups, tooltips, GUI_TRACE) | `GLOS_PROP_WIN_X`, `_Y` | the parent's origin, the area's place, its client area's in that; -1 while minimised or hidden |
+| size (`gui_resize`, `gui_fit`) | `glos_resize`, `glos_pixels` | its size kept as its normal one, shown at once if normal (its buffer made again at the next drawing); `on_resize` when the user, an arrangement or a state changes it |
+| close (`gui_close`) | `glos_close` | out of its area first (another active, `GUI_ON_SELECT`; the last: `GUI_ON_CLOSE`), `closing` set before so that the area's events may close the parent; a parent closing: its children close first (their `owner`), the area told nothing |
+| pointer: presses, moves, the wheel (`mouse`, the wheel's loop) | GLOS's events | the parent's events to the area, which hit-tests the children from the front and gives a client's to `gui_win_mouse` (core.c's `mouse` on the child, its own coordinates, capture, focus, double clicks and context menus) and `gui_win_wheel`; `gui_win_leave` as the pointer leaves it |
+| pointer's shape (the grip's; view.c's `gui_cview_cursor`) | `GLOS_PROP_WIN_CURSOR` | `gui_win_cursor`: the parent's window's; the area's own over a frame's edges (the window manager's shapes) |
+| drag (`glos_drag`: the size grip) | GLOS moves and sizes | no grip in a child (`grip_state`); its frame moved and sized by the area, live |
+| focus (`glos_focus`: menu.c's, find.c's, tour.c's return to the owner) | the owner's window | `gui_win_handle`: the parent's |
+| the keyboard (`key`) | GLOS's key events | `key_in` (`key` split): a child's keys from its area (`gui_win_key`), its own widgets', Tab, Enter, Esc, letters and `on_key`; the parent's menu bar keys and F1 left to the parent; GLOS's focus event (`active`) followed by the children's `active` |
+| `gui_window_of(0)` | | NULL: no GLOS window's (an unshown window matched before) |
+| events for a closed pop-up of a child's (`popup_owner`, Alt+F4 with its menu open) | its owner | the child's parent |
+| `gui_reveal` | | the child restored, made active, its area given the parent's keyboard |
+
+**The area** (`mdi`, GUI_C_FOCUS: Tab reaches it, a press in a child gives it the parent's keyboard):
+- **Drawn:** its ground (GUI_SHADE; a style's picture or transparency leaves it, as any widget's ground), then each
+  child from the back: its frame (`frame_draw`) and its back buffer copied in, clipped to the area and the piece.
+- **Frames:** `frame_sizes`, `frame_client`, `frame_part`, `frame_box`, `frame_draw` and `frame_icon` (the maximised
+  child's icon in the menu bar); the look as GLOS said: `wm_look_default`, then `frame_look` with `theme_look` of
+  `theme_find(name)` (the base theme's name, `gui_theme_base`: a style's scope changes no frame), its box's side
+  `glos_theme.box` (2.31) when GLOS says one (the shim says it now, as kernel/app/api2set.c does). A theme this toolkit
+  doesn't know: its look from GLOS_THEME's fields, as theme_look maps a theme's. frame.c needed nothing more than
+  GLOS_THEME gives, and wasn't changed (nor theme.c): libgui.a compiles both with `-Ikernel/include` as `wm_frame.o`
+  and `wm_theme.o`, GUI.SHL as `wm/frame.o` and `wm/theme.o`, and the shim includes frame.c beside theme.c.
+- **Effects' corners and shadows** aren't drawn: `frame_draw` doesn't draw them (the window manager's composer does).
+- **A child's frame flags:** none (its border sizes it, the three boxes), `WF_FIXED` for a `GUI_W_FIXED` child;
+  minimised `WF_MAX | WF_NOMIN` (restore and close boxes); maximised under no menu bar `WF_MAX` (its frame at
+  -border, -border: the title bar alone shows). Its frame is "the focus's" while it is the active child and the parent
+  has the keyboard, as Windows draws an MDI child's.
+- **Hit-testing:** from the front, `frame_part` with WM_GRAB pixels round a frame that sizes; a title bar or a border
+  is the area's, a client area the child's. **Moving and sizing:** live (the window manager drags an outline: the plan
+  said live), the client area at least 80 by 40 (the window manager's least), the top edge not above the area; the
+  boxes act as they are let go of on the box pressed (as the window manager's); a double click on a title maximises (a
+  minimised or maximised one: restored); the right button on a title opens the child's menu.
+- **A title bar stays reachable:** where a frame shows, and where it is moved to, its title bar's height is inside
+  the area and 48 pixels of it across; the place kept is the child's own, so a shrunk area grown again shows it where
+  it was.
+- **A child's place:** its frame's corner and its client area's size, so a theme's frame sizes grow and shrink the
+  frame round a client area of the same size at the same corner (the window manager keeps the client area's corner:
+  in an area a grown border would push frames out of it, and a theme there and back would move every child).
+- **The keyboard:** the area's key goes to the active child first (`gui_win_key`, in a base scope: the child's own
+  look, not the area's style), then: Ctrl+F6 and Ctrl+Tab the next shown child in the order made (with Shift the
+  one before; a minimised one stays so, unless they are maximised); Ctrl+F4 asks the active child's `on_close` (none:
+  it closes); Alt+minus opens its menu (Restore, Minimise, Maximise, Close, Next) under its icon or title bar; Enter
+  restores a minimised active one. Keys don't go to a minimised child.
+- **States:** maximised fills the area with no frame under a menu bar; the parent's title "Base - [Child]"; the menu
+  bar's titles start `LEAD` (22) pixels further right for the child's icon (its own, else the parent's, else "file"),
+  which opens its menu; its boxes at the bar's right end drawn by `frame_draw` clipped to them, with the look's title
+  height and box side cut to the bar's room (17 and 10 in Classic), acting on release. Another child made active is
+  maximised too, a minimised one as well. Minimised: its title bar 160 pixels wide in a slot along the area's foot,
+  left to right then rows up; moved by its title, it keeps its place until Arrange Icons. Minimising the active child
+  makes the front-most other one active.
+- **Arranging:** the shown children not minimised, in the order made: Cascade 3/4 of the area each, a title bar and
+  a border apart (wrapping to the corner), the active one last and in front; Tile Vertically (`_TILE_ACROSS`) side by
+  side, Tile Horizontally (`_TILE_DOWN`) one under another, past three in a grid (rows across, columns down), the
+  minimised ones' rows left clear; a maximised child restored first.
+- **The Window menu:** the app's menu filled and kept (`gui_menu_to` the area: no shortcuts, so the menu bar's keys
+  don't bypass it): Cascade, Tile Horizontally, Tile Vertically, Arrange Icons, then `&1 Title` to `&9` (the active
+  one ticked; a title's own "&" doubled), "More Windows..." past nine (a "Select Window" dialog over the parent: a
+  list, OK, Cancel). Made again as children come, go, are renamed and made active, unless it shows
+  (`gui_menu_open_now`: then at the next drawing). Choosing a child restores it if minimised.
+- **Events:** the area's `GUI_ON_SELECT` whenever the active child changes (to none too, as the last goes), then
+  `GUI_ON_CLOSE` when the last has gone. None while the area or its window goes.
+- **`gui_mdi_close_all`:** the front one first, each `on_close` (none: closed); -1 at the first still there (not
+  closing), the rest not asked.
+- **Saving:** `mdi1 ACTIVE MAXED`, then a child at a time in the order made, `;X Y W H S Z` (its frame's corner,
+  its client area's size, n or m, its place from the back) and a minimised one's slot (or -1 X Y); `gui_mdi_load`
+  sets them child by child (one it doesn't name, or nonsense, left), the order, the active one, maximised.
+- **Memory:** the parent's surface, and each child's back buffer at its client size (a maximised one's the area's); a
+  minimised one keeps its buffer, drawn again only when it shows; a child closed frees it.
+
+**Toolkit gaps M2 found, fixed in the toolkit:**
+1. **A choice dropped its list at Ctrl+F4** (any F4): F4 alone now, as a combo box's and a date field's (menu.c); the
+   MDI page's Ctrl+F4 with the keyboard on a child's choice opened its list instead of closing the child.
+2. **`gui_window_of(0)`** matched a window not yet shown (no GLOS window): NULL now.
+3. **Tabs took Ctrl+Tab with the keyboard elsewhere** (the window's first tabs): in an MDI child or parent they take
+   it only while the keyboard is in them (`tabs_key`'s fallback kept for other windows: their pictures unchanged).
+
+**Controls' MDI page** (apps/controls/mdi.c, `/* CONTROLS: mdi */`, the 20th page; PAGES 24): a button opens
+Documents, a window of its own: File (New Child Ctrl+N, Close, Close All, Places Ctrl+P, Save Places, Load Places,
+Exit), the Window menu (`gui_mdi_menu`), the area, a status bar naming the active child; its children Widgets (a
+field, a combo box, a choice, a check box, a spin box, a date field, a slider, tabs of two pages, a default button
+that says the name), Letter (an editor whose `on_close` asks to save its changes, over the child), Picture (a canvas
+that says where it was pressed). Places says each child's client area in the area (`gui_origin` of the child less the
+parent's and the area's) and its state. Controls has 20 pages and 140 widgets (controls-buttons', -styles', -masks'
+and -binding's start lines).
+
+**Tests:**
+- **tests/host/mdi_test.c** (make host-test, at 8, 16 and 32 bits; kernel/wm/wm.c linked beside the shim's frame.c
+  and theme.c): two children, one active with an icon, drawn into their parent, and two windows framed by the window
+  manager itself at the same sizes, every pixel of each frame the same in Classic, Terminal, Synthwave and
+  Ninety-Eight (checked that it can fail: a child's frame never the focus's differs by 2,500 pixels a theme); the
+  child's client area where its pixels are; `gui_origin`; a second area refused, one in a child refused; the states
+  (maximised with no menu bar keeping its title bar, the next maximised too, Alpha back to its size, minimised with no
+  origin, restored), a bad state; tiles filling the area both ways, the cascade; saved, arranged, loaded and saved
+  again the same; nonsense refused, a short room; Ctrl+F6, Ctrl+Shift+Tab, Ctrl+Tab outside a child's tabs (the next
+  child) and inside them (its next page); Tab within a child; a focus moved in an inactive child (gui_focus,
+  gui_enable's) leaving it inactive, `gui_reveal` restoring and activating a minimised one; Tab and F1 in a child with
+  nothing to take them not taken (the parent's); Ctrl+F4 asking `on_close`; Close All stopped by a child that stays,
+  the front one first; the last gone: `GUI_ON_CLOSE`, `GUI_ON_SELECT`; `gui_window_of(0)` NULL.
+- **tests/gui/controls-mdi.txt** (8, 16 and 32 bits; 26 shots a depth): the page; Documents made (three children
+  cascaded as made); Cascade, Tile Horizontally, Tile Vertically, each child's place said; Ctrl+F6, Ctrl+Tab,
+  Ctrl+Shift+F6; Tab into Widgets' tabs, Ctrl+Tab and Ctrl+Shift+Tab its pages, Shift+Tab out and Ctrl+Tab the next
+  child; Enter the child's default button; Alt+N its letter, typed; its choice's list (a pop-up of a child's) and an
+  item chosen; a press in Picture's canvas (its own 26, 20); Letter's title dragged, Widgets' right edge and foot
+  dragged; Picture's minimise box; Letter minimised from its menu; Picture's icon dragged up; Arrange Icons; Picture
+  restored from the Window menu and maximised from its menu (the joined title, the icon and boxes in the menu bar);
+  Ctrl+F6 twice (maximised still, the minimised Letter too); the icon's menu; the bar's restore box; Ctrl+F4; nine new
+  children, the Window menu's nine and More Windows...; the letter typed in, Save Places, Tile Vertically, Load
+  Places (`same`); Terminal, Synthwave, Ninety-Eight and Classic again (`same`); Close All with Letter's question
+  Cancelled (-1, nothing closed); Alt+F4 answered No: every child gone, the front first, the window closed. The
+  places' `expect` lines are the rectangles the toolkit gave.
+
+**Pictures** (against gate6's, built in a second worktree on /srv/bulk the same morning; 2,829 there, 2,907 here):
+2,442 byte for byte the same; 375 of Controls' main-window shots in the 19 other Controls scripts differ only inside
+the page list's strip (x 13 to 230: its twentieth entry, MDI, or its scroll bar's thumb); 3 more (controls-styles.txt's
+`small`, 8, 16 and 32 bits) in the list alone too (x 12 to 162: at the small text size it scrolls a row to show the
+chosen page); grip.txt's 6 differ by their files' times, as ever, and files.txt's `fm-details` 3 likewise (the Time
+column G4 gave the details: 05:22 in gate6's run, 06:04 in this one); 78 are new (controls-mdi.txt, 26 a depth).
+Every Controls shot of another window (dialogs, the Menus page's window, pop-ups) and every other script's picture is
+the same.
+
+**The cost for unaffected code:** a window with no area pays a pointer's test in `paint` (its children), `gui_title`,
+`gui_close`, GLOS's focus event and `gui_win_realize`, a flag's in `gui_show`, `gui_origin`, `gui_resize`, `gui_fit`,
+`gui_reveal` and `dispatch`, and the menu bar one in `title_x` and its drawing and events; nothing new in
+`draw_tree`, `hit`, the boxes' layout or any class's drawing (the area's code is mdi.c's, apart). FILES.EXE,
+CONTROL.EXE, NOTEPAD.EXE and PAINT.EXE are 1,910 bytes larger than gate6's (none links mdi.o, wm_frame.o or
+wm_theme.o: `gui_mdi_ops`); CONTROLS.EXE 1,055,110 to 1,103,383. **Measured** as before (the host, the dev container
+pinned to one CPU, Files at 16 bits on C:\BIG, 3,040 files in the details view, its window 540 by 330; the user and
+system CPU of the whole run, seven runs, the two builds taken in turn; build/cost's scripts, not committed: 1,000
+`theme classic` events, 1,000 End and Home):
+
+| 1,000 times | gate6: least (median) | M2: least (median) |
+|---|---|---|
+| drawn whole (a theme event: laid out and drawn again) | 0.666 s (0.676 s) | 0.669 s (0.674 s) |
+| End and Home (each a whole list drawn again) | 1.290 s (1.299 s) | 1.296 s (1.299 s) |
+
+Starting and listing alone: 0.048 s, each. The 0.5% of the least is within the layouts' own spread (4 to 6%, As built
+(G1-G3)); the medians are the same or less, and nothing M2 added runs in Files' window but the tests above. Loop A's
+measure (`glos desk bench`'s way) wasn't taken: this step ran no Loop A.
+
+**What the plan got wrong or left open:**
+
+- **"Moving and sizing: live, as the window manager does it":** the window manager drags an outline and moves or sizes
+  the window as the button is let go; the toolkit's children are moved and sized live, as the plan wanted (their
+  pixels are copied from their buffers; a size lays the child out again at each move).
+- **"A child keeps at least its title bar inside":** its title bar's height inside the area and 48 pixels of it
+  across, where it shows; the child's own place kept (a frame may be larger than the area).
+- **Where a child is:** its frame's corner, not its client area's (the window manager's), so that a theme's larger
+  border keeps frames in the area and a theme there and back is the same picture.
+- **frame.h's "pressed or not":** `struct frame` has no pressed box, and the window manager draws none: nor do the
+  children.
+- **"Its boxes at the menu bar's right end":** frame.c's boxes, in a look whose title height is the bar's room: the
+  same drawing, smaller than a window's in Ninety-Eight (the bar 20 pixels, its title bar 20).
+- **A minimised child's boxes** are restore and close (frame.c draws the restore box on the maximise box's place:
+  `WF_MAX | WF_NOMIN`); Windows shows three.
+- **"Maximised: no frame":** with a menu bar. With none, its title bar stays (its border out of sight), so that its
+  boxes and title are somewhere.
+- **Keys not in the plan:** Alt+minus, a child's menu (Windows'; the keyboard's way to Restore, Minimise, Maximise
+  without the pointer); Enter restoring a minimised active child. Tab stays within the active child (Windows MDI's),
+  out to the parent only from a child with nothing to take the keyboard. Ctrl+F6's order is the order made (Windows
+  steps the z-order).
+- **`gui_focus` doesn't make a child active:** a child's focus is its own window's (`gui_enable` moving it in an
+  inactive child mustn't bring that child forward); `gui_mdi_activate` and `gui_reveal` do.
+- **`GUI_ON_SELECT` with no child active:** told as the last one goes, before `GUI_ON_CLOSE`.
+- **Left out for children** (each a GLOS window's thing): GLOS's DND targets (dnd.c registers a GLOS window's: a
+  child's widgets take no drops; M3's Paint may want them), the preview surface (WIN EMBED needs a GLOS window),
+  window steps (`gui_window_steps`, kept, not applied), `on_key_up` (the parent's), the size grip (its frame's corner
+  sizes it), `gui_modal` of a child, a slow PC's key for a child's opening menu (`gui_menu_popup_of` finds menus by
+  their GLOS owner).
+- **The plan's 1,800 lines (22 KB):** mdi.c 1,581 lines; GUI.SHL's code 28,096 bytes more (537,936 to 566,032:
+  mdi.o 20,332, frame.o 4,656, theme.o 416 and its 824 of themes' data, core.c 1,432), its data 16 more; 570 slots
+  (557).
+- **No Loop A** was run (the task's rule): the native suite's controls-mdi.txt, and the plan's Loop A parts (a title
+  dragged by `glos mouse`, the hand-off) are owed to the gate and to M6.
+
+## As built (M3, M6, 2026-12-16)
+
+Steps M3 and M6 on branch paint-m3 (from gate7: main with S4, G4, the tree's refresh, V4 and M2), in commits: the
+toolkit's three new functions and the host shim's `open`; two toolkit gaps Paint found; Paint as MDI; the hand-off
+(Paint's, Images', Files'); this section. GLOS's 2.31 (GLOS_PROP_WIN_OPENS, GLOS_EV_OPEN, OPEN's `window`) was there
+already (the GLOS session's, dc5b7d1e): M6 needed nothing more of the kernel.
+
+**The toolkit** (exports.list 1.0 by `mkshlib.py --append-exports`; no structure grew, abi.txt as it was;
+`mkshlib.py --check` PASS: 573 functions, 574 slots):
+
+| Call or change | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_mdi_style(area, style)`, `GUI_MDI_DOC_TITLE` (1): the parent's title with a child maximised joined in GLOS's apps' order, "house.bmp - Paint" (M2's Windows' "Paint - [house.bmp]" stays the default: controls-mdi.txt waits for it) | (new function); a macro |
+| `gui_undo_list_set(list, u)`: the history list shows another history (the active document's), or none (NULL). A history a list shows is freed only once the list shows another (gui.h says so: the list may have gone first, and has no word of its going) | (new function) |
+| `gui_on_open(fn)`: GLOS_PROP_WIN_OPENS on the app's first window (the oldest that is no dialog, pop-up, tool window or MDI child: set at once, or when GLOS makes it), GLOS_EV_OPEN told to fn (the path, the verb); one that comes while a modal dialog is up (`gui_modal`, `gui_modal_on`) is kept, eight at most, and told before the loop next waits with none up; NULL clears the property. Its keeping is allocated by the first call: a program that takes no documents pays core.c's code alone | (new function) |
+| mdi.c: a child shown before its area had a size (Paint's first picture, maximised and shown before Paint's window) was placed at the area's first layout but not fitted: its back buffer stayed its normal size and the area drew its face there until something arranged the children. `area_layout` fits a child it has just placed | the toolkit's own (a gap) |
+| undo.c, vlist.c: a virtual list keeps a copy of its model, so changing the model gui_undo_list made it from changed nothing; `gui_vlist_set_ctx` (guiint.h) sets the copy's ctx and tells the rows again | the toolkit's own (a gap) |
+
+**Paint (M3)** (apps/paint/paint.c: 557 lines in, 260 out, most of them the statics' names):
+- **A picture** (`struct pic`, its child window's `user`): what were the file's statics for the one document, the
+  document, its undo, its file, "changed", its selection, its view (so its zoom and scroll). Paint's own: the tools,
+  the colours and palette, the tip and tolerance, what was copied, the History panel's being shown, Keep Session. `P`
+  is the active picture, NULL with none open (the commands that act on one then do nothing; Save and the zoom
+  buttons are greyed, Undo and the History panel show an empty history).
+- **The area** where the picture's view was, the layers beside it; `GUI_MDI_DOC_TITLE`. The picture Paint starts with
+  is maximised: one picture is Paint's window as before, with the Window menu and the picture's icon and boxes in its
+  menu bar (M2's maximised look).
+- **The area's `GUI_ON_SELECT`** (`point_at`): Undo and Redo (`gui_undo_commands`), the History panel
+  (`gui_undo_list_set`), the layers' list, Save and the zoom buttons and the status bar follow the active picture; a
+  stroke under way on the one left (Ctrl+F6 with the button held, a hand-off) is ended where it is, and so is one on
+  the untitled picture a document is about to replace (which then isn't replaced: it has changed). A press in a
+  picture's view is the tools' only on the active one (the area makes it so first); where the pointer is, over any.
+- **New, Open, Paste as New Picture** (Edit, Ctrl+Alt+V) and a file handed over each make a picture, maximised if it
+  is the only one, else as the others are; unless the active one is untitled and unchanged (the one Paint starts
+  with, or a New one not drawn on), which is replaced, as Word replaces its untouched Document1: so `PAINT FILE`
+  opens FILE in its place as before, and Open no longer asks to save first (nothing goes).
+- **Closing:** File > Close (Ctrl+F4), a picture's close box, its menu's Close, the Window menu: the picture made the
+  active one, its "Save the changes to NAME?", then gone; Exit and Alt+F4 ask each changed picture, the front one
+  first (`gui_mdi_close_all`), and stay at a Cancel.
+- **The Window menu** (`gui_mdi_menu`) between Tools and Help; Ctrl+F6, Ctrl+Tab, Alt+minus are the toolkit's.
+- **Keep Session** (View, as Notepad's): PAINT.CFG beside the program: "session 1", each picture's file in the order
+  made and, when every picture has a file, "places" and `gui_mdi_save`'s line; Paint started with no file opens them
+  again, and puts them back (`gui_mdi_load`) when every one opened. Written when it is turned on or off, and at
+  Exit before the questions.
+- **What it says:** "PAINT picture NAME N" (the active one, of how many), "PAINT closed NAME", "PAINT paste new WxH",
+  "PAINT handed PATH VERB", "PAINT session kept", "not kept", "N of M [placed]".
+- **No drops:** Paint takes no files dropped on it (it took none before M3), so the children's missing drop targets
+  (M2's list) cost it nothing. A file dropped on the area would be the area's own (a widget of the parent's), which
+  dnd.c handles today with no change to mdi.c.
+
+**The hand-off (M6), as built:**
+- **Paint** calls `gui_on_open` once its window is shown: GLOS marks it as taking documents. A file handed over is
+  `open_file`'s: a new picture (or the untitled one replaced), "PAINT handed PATH open" first.
+- **What GLOS hands over** (api2shell.c's `open_call`, the GLOS session's 2.31): SHELL's OPEN of a file with a program
+  alone (its kind's, or `with`; no arguments, no verb) when a running app of that program (its folder and name, any
+  case) has a window with OPENS: GLOS_EV_OPEN there, the window brought to the front (from minimised too), OPEN's
+  `job` 0 and `window` its id, "GLOS-SHELL handoff prog=... window=... path=..." in GLOS's log. JOB's RUN is never
+  handed over.
+- **Images' Edit in Paint** is SHELL's OPEN of the picture with `with` PAINT.EXE beside IMAGES.EXE (its full path;
+  past OPEN's 79 bytes, "PAINT.EXE", GLOS's folder's), not JOB's RUN: a running Paint gets it, else one is started
+  with it as before. It is also among the recent documents now (OPEN's way).
+- **Files' Open** of a file whose kind has a program ([open] in GLOS.CFG) is SHELL's OPEN of it by its kind
+  (`glos_open(path, NULL, NULL)`), not JOB's RUN of `PROGRAM FILE` in the file's folder: so a picture of a kind
+  whose program is PAINT.EXE goes to the running Paint. "FILES open PATH" (was "FILES run COMMAND"). The program is
+  GLOS's folder's when [open] names no folder (Files' own folder before: the same in every install), started with no
+  working folder of the file's, and the file joins the recent documents. Kinds with no [open] (pictures by default:
+  Images) are run as before.
+
+**Tests:**
+- **tests/host/mdi_test.c** (make host-test, 8, 16 and 32 bits): the joined title in both orders, again as the child
+  is renamed, the parent's alone once it is restored; OPENS 0, 1 after `gui_on_open`, 0 after `gui_on_open(NULL)`; a
+  child maximised and shown before its window (with a menu bar) is the area's size after the first step; a history
+  list pointed at another history, at none, and back.
+- **The host shim:** GLOS_PROP_WIN_OPENS kept per window (the last set has it), `glos_get` reads it; `glos_get_text`
+  of a window's title (mdi_test's); the script command **`open PATH [VERB]`**: GLOS_EV_OPEN at the window that takes
+  documents, which is brought to the front (fails with none). Host-only: natively GLOS hands files over itself.
+- **tests/gui/paint-mdi.txt** (11 shots a depth): A.PNG at the start (in the untitled one's place), B.JPG opened: two,
+  maximised; Ctrl+F6 to A, a part selected and copied; Ctrl+Tab to B and pasted (a layer); Window > Tile Vertically
+  (the window's own title); the History panel B's ("Paste"), then A's (none) and the layers' list with it; Paste as
+  New Picture (a third, placed below and right of the last); Cascade; the Window menu's list; B chosen from it and
+  closed by Ctrl+F4 with its question (No); A maximised from its menu (Alt+minus); Alt+F4: A closes, the untitled one
+  is asked about (No).
+- **tests/gui/paint-open.txt** (#host-only, 4 shots a depth): B.JPG handed over (the shim's `open`): a second
+  picture; C.BMP handed over while Image > Resize is up: the window still B.JPG's behind it (a shot of it), the
+  dialog cancelled, C.BMP a third picture; New, then D.GIF handed over in its place (the Window menu: four, none
+  untitled); Alt+F4.
+- **tests/gui/images-edit.txt** (#loopa-run-only, changed): Edit starts Paint with A.PNG (no Paint runs); Paint
+  minimised (Alt+Space, Minimise: the window manager's menu); PgDn to B.JPG and Edit again: `logged GLOS-SHELL
+  handoff prog=`, "B.JPG - Paint" and no "A.PNG - Paint" left (no second Paint); Paint closed, then Images.
+- **tests/gui/files-handoff.txt** (#loopa-run-only, new; Loop A's check of plan 5's "Files' Open of a second
+  picture goes to the running Paint"): `config open .BMP PAINT.EXE` and `.GIF` (unset at its end); the browser on
+  C:\GUI\IMG, C.BMP typed and opened: Paint started with it; Paint minimised; D.GIF opened: `logged GLOS-SHELL
+  handoff prog=`, "D.GIF - Paint" and no "C.BMP - Paint"; Paint closed, then Files. A GUI script, played by the native
+  suite as every other (jobs.py's native_case): nothing was needed in jobs.py.
+- **tests/gui/paint-session.txt** (#loopa-run-only, new): Keep Session on with A.PNG and B.JPG tiled; Paint closed and
+  started with no file: both again, placed ("PAINT session 2 of 2 placed", the window's own title); Keep Session off;
+  started again: one untitled picture.
+- **paint*.txt:** not one line changed; all pass on the host.
+
+**Pictures** (against gate7's, built in a second worktree on /srv/bulk the same morning; 2,964 there, 3,009 here):
+2,721 byte for byte the same; 45 new (paint-mdi.txt 33, paint-open.txt 12); 243 differ:
+- **Paint's window, 234 of the 258 Paint shots** (the 24 dialogs' are the same): 186 only in the menu bar's row (4,1
+  to 554,16: the Window menu's title, the maximised picture's icon at the left and its boxes at the right, the titles
+  22 pixels further right); 44 more at 8 bits inside a dithered picture as well, and 4 (paint-tools' gradient and
+  wand, 16 and 32 bits) in a selection's dashes: patterns fixed to a surface's own coordinates (gfx_image's 4x4
+  dither, the marching dashes) start at the child's corner, the area's, 46 rows down Paint's window, not at the
+  window's; the same pixels otherwise.
+- **files.txt's fm-details (3) and grip.txt's 6:** their files' times, as ever (M2's section says so).
+
+**The cost:** PAINT.EXE 928,599 to 984,589 bytes (its code 701,464 to 749,080: mdi.o 20,476, wm_frame.o 4,800 and
+wm_theme.o 1,232 of the toolkit it links now, and paint.c's own, about 4.4 KB). The other programs grow by core.c's
+`gui_on_open` and its tests in `gui_step` and `gui_win_realize`, and undo.c's and vlist.c's few lines (NOTEPAD.EXE
+764,212 to 765,484 bytes, its code 1,024 more; CONTROL.EXE and IMAGES.EXE 1,253 more, FILES.EXE 741; CALC.EXE, on
+GUI.SHL, 101). GUI.SHL's code 567,024 to 568,112, its bss 16 less (574 slots, 571 before). A window with no area
+pays nothing more than M2's tests; the area's `area_layout` fits each shown child once more per layout (a size it
+has already: nothing done).
+
+**What the plan got wrong or left open:**
+
+- **"paint.txt ... unchanged with one document (the child maximised at the start, so the window is the same
+  picture)":** the scripts are unchanged (not a line), their pictures aren't: the plan's own Window menu is in the bar,
+  M2's maximised child puts its icon and boxes there (the plan's 5: "its icon goes at the left end of the parent's menu
+  bar"), and patterns fixed to a surface's coordinates are drawn in the child's (above). And M2's joined title,
+  Windows' "Paint - [A.PNG]", would have changed every script's waits and every Loop A check of Paint's window:
+  `gui_mdi_style`'s GLOS order keeps "A.PNG - Paint". Four scripts (paint, paint-ora, paint-pcx, paint-reduce) make
+  a New picture and Open the one they saved, so they have two to four pictures now (the New one replaced by the
+  Open); their `same` checks hold because every picture is maximised, the bar the same.
+- **New and Open "each make a child":** but the untitled picture Paint starts with would be left behind empty by every
+  `PAINT FILE`; an untitled unchanged picture is replaced, as Word replaces its untouched Document1 (not in the plan).
+- **5.6's shape:** GLOS built `path[200]` (232 bytes of GLOS_EV_MAX's 256), not 260; SHELL's OPEN only (with the program
+  alone: no arguments, no verb), not JOB's RUN "with exactly one file argument" (never handed over); and Images'
+  Edit can't use "the verb edit": a verb is a program's registered label, and an OPEN with a verb is never handed
+  over. So Images' Edit is OPEN with `with` PAINT.EXE and no verb, and Files' Open, which ran the kind's program by
+  JOB's RUN, had to become SHELL's OPEN to reach a running Paint at all.
+- **"Files' Open of a second picture goes to the running Paint":** only for a kind whose program is Paint. Pictures
+  open in Images by default ([open] .PNG = IMAGES.EXE, or GLOS's own app for pictures); the Loop A check sets [open]
+  .BMP and .GIF to PAINT.EXE for its run.
+- **What a hand-off does while the app is busy** wasn't said: `gui_on_open` keeps one that comes under a modal dialog
+  until the dialog has gone (the code under it must find the document it began with), and Paint ends a stroke under
+  way before another picture is made active.
+- **"The code to move is mostly adopt":** the one document was used by nearly every function (199 places); each became
+  a field of the active picture, `P`, and adopt makes a picture.
+- **"Paint about 400 changed":** 557 in and 260 out, most of the 260 the statics' names.
+- **"The app points ... its undo commands (gui_undo_commands) and panes at it":** `gui_undo_commands` could already be
+  pointed (and taken away: NULL); the History panel couldn't (`gui_undo_list_set`, new), and a virtual list's copy of
+  its model had to be reachable (`gui_vlist_set_ctx`, the toolkit's own).
+- **Children's drop targets (M2's left-out list):** not needed: Paint takes no drops, and a drop on the area would be
+  the area's own.
+- **Help:** PAINT.MD doesn't say yet that Paint holds several pictures (the owner's rule: no manual before UAT).
+- **No Loop A** was run (the task's rule). Owed to the gate: the native suite's paint*.txt (paint-mdi.txt and
+  paint-session.txt among them; paint-open.txt is host-only), images-edit.txt and files-handoff.txt (GLOS's hand-off
+  itself: `logged GLOS-SHELL handoff`, no second Paint), controls-mdi.txt (M2's), and files*.txt and start*.txt for
+  Files' Open by OPEN (files-arc-open.txt's TOP.TXT goes by [open] .TXT, now through OPEN, and so joins the recent
+  documents the Start menu lists: no native script was seen to show them, but that is where a difference would come).
+
+## As built (R1, 2026-12-16)
+
+Step R1 on branch fonts-r1 (from gate8: main with V4, M2, M3, M6 and the shared toolkit's S4). The toolkit's scaled
+fonts, and its TrueType reader. sdk/gui/scaled.c (new, 629 lines: the fonts, the cache, the rasteriser), faces.c (56:
+PDFFONTS.DAT's faces), stylefont.c (29: `gui_style_font`, apart from style.c), ttf.c (moved from apps/shared, 351 to
+449 lines), fonts.c (scaled fonts in the slots, the smoothing lists' end), style.c, kernel/gfx/font.c (`gfx_text`
+asks `need`), include/glos/gfx.h, include/glos/ttf.h (moved from apps/shared); apps/pdf/pdf.c (its faces from the
+toolkit); docs/v1/toolkit-2.md, "Scaled fonts".
+
+**The API** (exports.list 1.0 by `mkshlib.py --append-exports`, 584 slots, was 574; abi.txt by `--write-abi`;
+`mkshlib.py --check` PASS; no new import):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_font_scaled(family, style, px)`: a face (`GUI_FAMILY_SANS`, `_SERIF`, `_MONO`; `GUI_FS_BOLD`, `GUI_FS_ITALIC` or 0) at 4 to 180 pixels to the em (`GUI_FONT_PX_MIN`, `_MAX`); NULL for what it can't have, without PDFFONTS.DAT or memory | (new function) |
+| `gui_font_budget(bytes)`: the glyph cache, 64 KB to 16 MB (256 KB unless said), before the first scaled font; after, no more than it was made with; 0 asks; -1 refused | (new function) |
+| `gui_font_face(family, style, &len)`: a face's TrueType bytes, read once and kept | (new function) |
+| `gui_style_font(s, face, size)`: a size in pixels and a scaled face now (-1 before for pixels) | (no new function: what it refused it takes) |
+| `struct gfx_font`: `need` at its end (32 to 36 bytes) | grow-at-end (abi.c's rule for it since S0) |
+| include/glos/ttf.h, an export header now (`mkshlib.py`'s HEADERS): `ttf_open`, `ttf_by_unicode`, `ttf_by_symbol`, `ttf_by_mac`, `ttf_next_code` (new), `ttf_advance`, `ttf_outline` | (new function), each |
+| `struct ttf` (grew `ascent`, `descent`, `gap`: hhea's), `struct ttf_sink` | frozen (the app's: it allocates them, the reader fills and reads them); in abi.c with the app's structures |
+| `struct gui_style` | (opaque) grew `fpx` |
+
+`GUI_FAMILY_` and `GUI_FS_` are macros chosen to be or'ed into a style's face (0x10, 0x20, 0x30; 0x100, 0x200: apart
+from `GUI_FONT_SANS`, `_BOLD`, `_MONO` and `GUI_FONT_THEME`).
+
+**How `gfx_font` kept its rule.** A scaled font has one thing to say that a `gfx_font` couldn't: a glyph's bitmap
+isn't made yet. `gfx_text` reads the glyph tables itself, and fonts.c's slots and the styles' saved states hold copies
+of fonts, so a glyph made late needs a call before the drawing, not a different table. One field at the end,
+`need(f, text, n)`, which `gfx_text` calls first when it isn't NULL; nothing else in the structure changed meaning (a
+glyph not made yet has its advance and width 0, which `gfx_text` already draws as nothing; `bits` is the cache's
+block, which never moves). Within 5.4: no app allocates a `gfx_font` (apps/ has none; the toolkit's are `gfx_font_ui`,
+`_bold`, `_mono`, whose rooms in GUI.SHL are 64 bytes each, FONTS.DAT's (static, zero), `gui_font_rom`'s (memset) and
+the slots); the kernel's four are mkfont.py's initialisers, which now end with the 0 (`-Wextra`'s missing
+initializer). An app built before reads the old fields only, and is handed only the toolkit's fonts. `gfx_text_width`
+needs no call (the advances are all there).
+
+**As built:**
+
+- **The faces:** faces.c reads PDFFONTS.DAT as the PDF Viewer did (its `a_face`, now `gui_font_face`), each face once,
+  under the C library's lock (the viewer's page drawn ahead in a task asks too). A file of its own: the PDF Viewer
+  links it without the scaled fonts.
+- **A font:** its characters from the face's Unicode map (`ttf_next_code` from 20h up to FFFFh: 246 in each face) in
+  runs, the first `gfx_font`'s own range, the rest its ranges, and the face's box (glyph 0) for the rest; advances
+  hmtx's rounded to whole pixels; ascent and height hhea's ascender and descender at the size rounded up (no glyph
+  of the faces reaches above the ascender; | ¦ ƒ ∏ ∑ ∫ in Sans bold and italic, ∫ in Serif and Serif bold's g go up
+  to 0.05 em below the descender and are cut there, as a line's height would cut them); its name "Serif Italic 13".
+  The same pointer for the same face and size for the program's life. GLOS's names, Sans, Serif and Mono: the faces
+  are changed Liberation fonts, and the OFL keeps its reserved names from changed fonts as presented to users.
+- **A glyph** is made by the font's `need` the first time a text using it is drawn: its outline (`ttf_outline`)
+  scaled to pixels, curves cut into lines by their length, and filled by pdfdraw.c's sums (its `edge` and `fill`,
+  the same arithmetic in the same order, bands of 64 rows). Coverage in fifteenths (0 to 15, `gfx_aa`'s), the 1-bit
+  bitmap the pixels at least half covered. Rows outside the font's height are cut; a bitmap's place and width are
+  bytes (kept within them; never reached by these faces up to 180 pixels). No hinting: the PDF Viewer's coverage,
+  which rtext_test checks pixel by pixel.
+- **The cache:** one block, made with the first scaled font at the budget then and never moved (every scaled font's
+  `bits` is it, and copies of fonts keep the pointer). A glyph is a record there (the `need` call that last used it,
+  its size, whose it is) and its bitmaps, 1 bit and, smoothed, 4. `need` first marks the glyphs of its text that are
+  there as used now, then makes those that aren't; when one doesn't fit, the records used least recently (never the
+  text's) are dropped until it and a quarter of the budget fit, and the rest packed down, their glyphs' places
+  moved. A glyph dropped is made again when next drawn; a text that needs more than the whole cache has the glyphs
+  that fit (the rest drawn as nothing, made again at its next drawing). Changing the smoothing, or a smaller budget,
+  drops every glyph.
+- **Smoothing:** every smoothing list fonts.c makes ends with `gui_aa_scaled` (its font NULL: never matched), after
+  which each scaled font's coverage is linked by the font's own address, so a scaled font a label or an app holds is
+  smoothed whatever list is in force. A scope's list has an entry for each slot holding a scaled font, by the slot's
+  address. With smoothing off the lists are NULL as before. A list with no font of the theme's matched costs
+  `gfx_text` one compare more (the end's).
+- **Styles:** `gui_style_font(s, face, px)` takes 4 to 180 pixels and the scaled faces; a scope then puts the face in
+  the UI's slot, its bold in the bold's, and Mono of the same style in mono's (bitmap styles put mono's mono:
+  scaled faces have a bold mono). `GUI_FONT_SANS`, `_BOLD` and `_MONO` in pixels are Sans, Sans bold and Mono;
+  `GUI_FONT_THEME` in pixels the theme's face (Mono under Terminal); a scaled face by a step the step's size in
+  pixels (9, 11 or 14: the bitmap sizes' ems). Without PDFFONTS.DAT, the nearest bitmap face (serif is sans, italic
+  is upright) at the nearest bitmap size.
+- **Linked only when used:** fonts.c calls scaled.c through `gui_scaled_ops`, which scaled.c sets when a program first
+  makes a scaled font or asks the budget, and stylefont.c's `gui_style_font` links it (so `gui_style_font` left
+  style.c, which every program has). A static program that uses none grows by 0.3 to 1.2 KB, not by the scaled
+  fonts' 14 KB (the first build linked them into every one through fonts.c: 16-17 KB each).
+- **ttf.c** moved into the toolkit (apps/shared/ttf.c and ttf.h to sdk/gui/ttf.c and include/glos/ttf.h): a simple
+  glyph's points are malloc'd for it (they were 40 KB of static arrays, which every program linking it would carry,
+  and two threads couldn't read outlines at once: the viewer's page drawn ahead and the window's glyphs); hhea's
+  metrics in `struct ttf`; `ttf_next_code`. The PDF Viewer uses it from libgui.a (listed again after its own sources:
+  pdffont.c needs it), pdfdraw_test, ttf_test and psfont_test from sdk/gui.
+- **Threads:** a scaled font is the window's thread's, as `gui_font` is (a task draws with `gui_font_get`'s);
+  `gui_font_face` is any thread's.
+
+**Memory:** the cache, 256 KB, made with a program's first scaled font (none in a program that makes none); a
+font's tables, 18 bytes a character, its ranges and its record (some 4.7 KB); a style in pixels makes three fonts (its face, the
+bold, mono) and reads up to three faces (30-45 KB each, kept); the rasteriser's own room, kept between glyphs: the
+outline's points (16 bytes each), a band of sums (the glyph's width and 2, times 64 rows of floats: 6 KB at 20
+pixels, 64 KB at 180) and the coverage grid (a byte a pixel: under 1 KB at 20 pixels, 52 KB at 180).
+
+**Rasterising** (measured: rtext_test, the dev container on the host, a Xeon E5-2690 v2 at 3 GHz, one thread, gcc -O1
+32-bit with x87 code as the DOS build has; Serif, the 95 printable ASCII characters made from an empty cache, smoothed,
+the mean of 0.2 s of such runs, 150 to 390 of them):
+
+| pixels | 11 | 13 | 20 | 32 |
+|---|---|---|---|---|
+| a glyph, the host | 5.8 us | 6.1 us | 8.7 us | 14.0 us |
+| a glyph, a 486DX2-66 (estimated) | 2-3 ms | 2-3 ms | 3-4.5 ms | 4-7 ms |
+
+The estimate is the host's times 300 to 500: x87 code at 66 MHz (FADD 8-20 clocks, FMUL 16, FST 7 on a 486) against
+some 1.5 instructions a clock at 3.3 GHz. Not measured: no Loop A or bench run in this step, and 86Box's speed is no
+measure. A dialog's first text in a new face and size (50 to 70 glyphs) would take 0.1 to 0.3 s once, then come from
+the cache. The plan's R3 measures on the 486 bench first; if a glyph is too slow there, a fixed-point filler is the
+remedy, at the price of the PDF Viewer's coverage exactly.
+
+**Sizes:** GUI.SHL's code 568,112 to 583,648 bytes (+15,536: scaled.o 8.1 KB, ttf.o 5.7 KB, faces.o 0.6 KB,
+fonts.c 0.75 KB more, stylefont.o, font.c's test), its data +16, its bss 39,984 to 41,504 (+1,520: the faces' table,
+the rasteriser's state); the file 570,752 to 586,304. PDF.EXE 958,808 to 961,708 bytes: its code +2,560 (faces.c, `ttf_next_code`,
+the points malloc'd; its own `a_face` gone), its bss 104,448 to 64,000 (ttf.c's static points gone). The static
+programs that use no scaled font: +0.3 to 1.2 KB (CALC.EXE and NOTEPAD.EXE, shared, +323 bytes); CONTROLS.EXE
+1,105,980 to 1,125,403 (its page and the scaled fonts linked).
+
+**Tests:**
+
+- **tests/host/rtext_test.c** (make host-test; PDFFONTS.DAT, FONTS.DAT and SMOOTH.DAT beside it, then again without
+  PDFFONTS.DAT), 240 checks and 4: the twelve faces are the files apps/pdf/fonts packs; fonts refused, the same
+  pointer twice; ascent and height the face's hhea rounded up, an advance hmtx's rounded; **the PDF Viewer's own
+  drawing:** a PDF page made in the test with seven letters (A, g, é, &, @, W, %) in a standard font each on a whole
+  pixel (Helvetica at 9, 13 and bold at 32, Times bold italic at 20 and roman at 11, Courier oblique at 13 and plain
+  at 24) drawn by pdfdraw.c, and the same letters drawn by `gfx_text` in the scaled fonts at the same places: every
+  pixel's coverage the viewer's to within a fifteenth smoothed, in 1 bit on the same side of half (but within 2/256
+  of it), no ink of the viewer's outside the font's rows, and each advance the viewer's step (from `pdf_text`)
+  rounded; the budget's bounds; a full cache dropping the least used (and those made again the same); glyphs moved
+  by packing drawn the same, smoothed and in 1 bit (the cache's free room scribbled on first); a text keeps the
+  glyphs it has while its new ones are made (the text before's dropped); a text larger than the cache drawn in
+  part, nothing broken; the smoothing off and on making every glyph again, the same; a scaled style's three slots,
+  the slot's copy drawing as the font, Sans bold at 32 and Serif a step up (14); `gui_style_font`'s faces and sizes;
+  without PDFFONTS.DAT no face, no font, a style falling back to the bitmap sans (large) and mono (small). It prints
+  the time a glyph takes. (Checked that it can fail: the 1-bit threshold at 9, the coverage rounded from 0.2 not 0.5,
+  the advances rounded down, nothing dropped, a moved glyph's place or coverage's place not told, the text's glyphs not marked
+  used first: each fails.)
+- **style_test:** pixels are no longer refused; a size outside 4 to 180, a face 3 and a style bit outside the two
+  are (its check changed with it).
+- **ttf_test, pdfdraw_test, psfont_test** from the reader's new place, unchanged.
+- **controls-styles.txt** (8, 16 and 32 bits): after S4's shots, Find "Panel in serif" (`scaled`: the page at its
+  foot: Serif at 20, Mono italic at 13 and Sans bold at 32 by styles, a label with its own font, Serif italic at 16
+  by `gui_font_scaled`, and a panel in Serif at 16 whose button and check box inherit it); Terminal (`scaled-terminal`:
+  they keep their faces, the rest of the page in mono); Classic (`scaled-again`, `same scaled scaled-again`). 37
+  pictures a depth (S4's 34).
+
+**Controls' Styles page** grows R1's part (apps/controls/styles.c, inside the page's marks, a `scaled` helper with
+the page's others): the labels and panel above. Four more widgets in Controls' list (144: the start lines of
+controls-buttons, -styles, -masks, -binding and -mdi), which took the Styles page past Controls' 32 widgets a page
+(WIDGETS, apps/controls/controls.c, now 40).
+
+**The cost** (condition 5, and As built (S3)'s rule): a program with no scaled font pays a test in `gfx_text` (`need`
+NULL) and, with smoothing on, a compare more for a font no list entry matches before the lists' end. **Measured** as
+S3 and S4 were (the host, the dev container pinned to one CPU, Files at 16 bits on C:\BIG, 3,040 files in the details
+view; the user and system CPU of the whole run, the least of seven, the two builds taken in turn; build/cost's
+scripts, not committed: 1,000 `theme classic` events, and 1,000 End and Home):
+
+| 1,000 times | gate8 | R1 |
+|---|---|---|
+| drawn whole (a theme event: laid out and drawn again) | 0.680 s | 0.662 s |
+| scrolled to the end and back (End, then Home) | 1.316 s | 1.285 s |
+
+Starting and listing alone: 0.047 s and 0.046 s. R1 is 2.6% and 2.4% faster with nothing of its own run in Files'
+window: the code's layout again (As built (S3)).
+
+**Pictures** (against gate8's, built in a second worktree on /srv/bulk; 3,009 there, 3,018 here): 2,898 byte for byte
+the same, all of pdf*.txt's among them (the PDF Viewer draws with the reader from its new place); grip.txt's 6 and
+files.txt's `fm-details` 3 differ by their files' times (the test drive's copy, made at each run: 10:31 in
+gate8's run, an hour later in this one); controls-styles.txt's
+102 older shots (34 a depth) differ only in the page's scroll bar (x 591 to 606: its thumb, the page being longer);
+its 9 new ones are R1's (`scaled`, `scaled-terminal`, `scaled-again`). No other Controls picture changed: only the
+start lines' count (140 to 144).
+
+
+**What the plan got wrong or left open:**
+
+- **"A glyph is rasterised on first use into a `struct gfx_font` ... So `gfx_text`, smoothing and every measuring call
+  treat it as any font":** `gfx_text` reads a font's tables and can't make a glyph unasked: `gfx_font` grew `need`
+  (within its rule, above). Measuring needed nothing.
+- **"Kept per face and size, the least used dropped past a budget":** glyphs are dropped, not fonts: a font's pointer
+  must stay good (a label keeps it, and the slots copy it), so its tables live as long as the program.
+- **`gui_font_budget`:** the cache is one block that can't move (the fonts' copies point into it): a budget is the
+  cache's size only before the first scaled font, and after that only less.
+- **"8 KB more in the toolkit (ttf.c's 4 KB leave the PDF Viewer)":** 15.5 KB in GUI.SHL (scaled.c 8.1 KB, ttf.c 5.7
+  KB with `ttf_next_code` and its points malloc'd). The PDF Viewer is a static program and links ttf.c from libgui.a
+  as before (its 4 KB leave it only once it is shared); it lost ttf.c's 40 KB of static points instead.
+- **"NULL when PDFFONTS.DAT isn't there":** also outside 4 to 180 pixels: a glyph's advance and the font's height
+  are bytes (the faces' widest glyph is 1.39 ems; 1.13 ems a line in Mono), and the family and style codes.
+- **The faces' names:** "Liberation Sans, Serif and Mono" in the plan are the faces' origin; the faces are changed
+  fonts and can't carry the reserved name Liberation to users (apps/pdf/fonts/OFL.txt), so the toolkit's names and
+  Controls' labels say Sans, Serif and Mono.
+- **Styles' faces:** the plan named serif and italic for styles' faces without saying how they are given:
+  `GUI_FAMILY_` and `GUI_FS_` or'ed into `gui_style_font`'s face. A step for a scaled face is the bitmap size's
+  pixels; the Calculator's "two steps larger" (S1's note) is a size in pixels now, for S7.
+- **1-bit text:** unhinted outlines at small sizes lose thin strokes in 1 bit (Serif's hairlines at 11 to 16 pixels
+  at 8 bits, or with smoothing off); smoothed at 16 and 32 bits they are the PDF Viewer's.
+- **"Text with characters a face lacks is drawn in the UI's face at the nearest size"** (the plan's risks): not built;
+  they are the face's box, for Write's steps to settle (the faces have no Greek or Cyrillic).
+- **The read-only view's italic** stays as it was (the plan's own choice).
+- **No Loop A** was run (the task's rule): owed to the gate, controls-styles.txt in the native suite (CONTROLS is in
+  NATIVE_APPS) and pdf*.txt.
+
+## As built (R2, 2026-12-16)
+
+Step R2 on branch rtext-r2 (from fonts-r1: main with gate8's work and R1). The rich-text document, its undo and its
+file; no widget, no layout (R3, R4). sdk/gui/rtext.c (new, 1,424 lines: the document, its changes and their undo),
+rtfile.c (new, 1,077: GRT and text), rtint.h (new, 120: the document's insides, for the two and for R3's layout);
+include/glos/gui.h's "rich-text document" part; Makefile (the headers as the toolkit's dependencies); docs/v1/grt.md
+(new: the file format); docs/v1/toolkit-2.md, "Rich text documents".
+
+**The API** (exports.list 1.0 by `mkshlib.py --append-exports`, 612 slots, was 584; abi.txt by `--write-abi`, 56
+structures, was 52; `mkshlib.py --check` PASS; no new import):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `struct gui_rtext` | (opaque) abi.txt's `struct gui_rtext opaque` |
+| `struct gui_rformat { size; set; family; px; flags; rgb; back; link; }`: `set` (`GUI_RF_`) names what is given; read, all; `link` reserved for R7 (`GUI_RF_LINK` refused until then) | (app's) frozen, its size first (less: refused) |
+| `struct gui_rpara { size; set; kind; list; depth; start; align; left, right, first; before, after; line; ntabs; tabs[GUI_RTABS]; }` (`GUI_RP_`, `GUI_RL_`, `GUI_RA_`, `GUI_RTABS` 32, `GUI_RLEN_MAX` 4000) | (app's) frozen, its size first |
+| `struct gui_rpic { size; type; data; len; w, h; show_w, show_h; px; }`: given, copied; read, the document's own (good until it next changes) | (app's) frozen, its size first |
+| `gui_rtext_new`, `_free`, `_length`, `_read`, `_text`, `_paras`, `_para_start`, `_para_of` | (new function) each |
+| `gui_rtext_insert(d, at, text, n, f)`, `_delete(d, from, to)`, `_picture(d, at, p)`, `_get_picture`, `_picture_size(d, at, w, h)` | (new function) each |
+| `gui_rtext_format(d, from, to, f)`, `_get_format(d, from, to, out, &mixed)`, `_para`, `_get_para`, `_run(d, at, &end, out)` | (new function) each |
+| `gui_rtext_copy(d, from, to)`, `_paste(d, at, src)` | (new function) each |
+| `gui_rtext_undo(d)` (its `gui_undo`), `_begin(d, name)`, `_end`, `_changes`, `_state`, `_watch(d, fn, ctx)` | (new function) each |
+| `gui_rtext_load(d, bytes, n, format, err, room)`, `_save(d, format, &n)`; `GUI_RT_GRT`, `GUI_RT_TEXT` (`GUI_RT_RTF` named for R5) | (new function) each |
+
+28 functions. Every change returns 0 or -1; a refusal (a range or value it can't have, no memory) leaves the
+document as it was: the change's record and every room it needs are made before anything moves. (Only when the
+history itself can't grow is a change kept without its step: gui_undo's own rule, and code.c's.)
+
+**The document** (rtint.h):
+- **The text** is a piece table (piece.h, unchanged); a paragraph is one of its lines. Offsets are bytes on
+  characters' boundaries; an offset inside a character, text that isn't UTF-8 (overlong forms and surrogates too) or
+  holds a NUL is refused.
+- **Formats are interned** in the document, counted: a run, a paragraph and an undo record hold a pointer, so two
+  formats are the same when the pointers are, and a run of the same format as its neighbour is joined at once.
+- **Runs** cover the text and one byte more: **the document's end**, a paragraph mark of its own (what is typed into
+  an empty last paragraph; an empty document's typing format). Every '\n' has a format too: Word's paragraph mark,
+  what is typed into the paragraph while it is empty. Runs are sorted by where they start (a binary search finds
+  one; an edit moves those after it).
+- **Typing's format:** the character before's, at a paragraph's start the one after's (an empty paragraph's: its
+  '\n''s), without a picture. `gui_rtext_insert`'s `f`, given, goes over it (R4's "what is typed next").
+- **Paragraphs** keep a format pointer each. Text with '\n's put in makes paragraphs in the format of the one it
+  lands in. A delete across paragraphs joins them in the first one's format, or the last one's when the first went
+  whole (deleting an empty paragraph before a heading leaves the heading). A paste keeps the pasted paragraphs'
+  formats but for the first (only at a paragraph's start) and the last (which joins the paragraph it lands in).
+- **Pictures** are counted records (type, bytes, size, size shown, pixels if given; the bytes and pixels counted blobs
+  that a picture shown at another size shares) named by a U+FFFC's format. A picture lives while a format names it:
+  in the text, in the undo, in another document it was pasted into.
+- **`gui_rtext_watch`** says after each change, undone and redone ones too, which paragraphs were remade (`para`,
+  `gone`, `made`): R3's incremental layout lays those out again.
+
+**The undo** (the toolkit's `gui_undo` fitted; nothing of the document's own):
+- **A change is an operation** of three kinds, each done and undone by the same primitives: a splice (bytes put in or
+  taken out: the bytes, their runs, the formats of the paragraphs they touch while they are there and the one
+  paragraph's format while they aren't), runs (a range's old and new runs: formats, the end's included, and a
+  picture's size) and paragraphs (old and new formats). A step of the history is a list of operations.
+- **Typing a word is one step:** a character typed is pushed with a merge key; gui_undo folds it into the step before
+  when that step's key is the same within its second, and the document's merge folds it when it goes on where the
+  last splice stopped, unless a word begins after a space (so "hello world" is "hello " and "world"). '\n' is a space
+  there. Backspace and Delete fold their characters alike, without the word rule (code.c's way). A pause longer than
+  gui_undo's second begins a new step even inside a word.
+- **`gui_rtext_begin(d, name)` and `_end`** gather the changes between into one step (nested: the outer one's name). A
+  group whose last change is a character typed takes typing's key, so typing over a choice (the delete and the
+  character) and the typing after it are one step.
+- **`gui_rtext_state`:** each change is given a new number; undo gives back the step's state before, redo its state
+  after. Modified is `state != saved` (R4's `_modified` and `_saved`). `gui_rtext_changes` counts every change.
+- A load clears the history (a new start, as `gui_undo_clear` says).
+
+**GRT** (docs/v1/grt.md): `GRT 1`, a comment, `base` (the format the marks are told against: the one the file had
+while text still has it, else the one most bytes have, so the base, and the lines, don't change with an edit), the lines
+a later version wrote, a line a paragraph (`p`, its format's attributes as `key=value` where not the default, `|`, its
+text with `{...}` marks where the format changes, `{}` the base again, `{{` and `{#n}` escapes; the format at the line's
+end is the paragraph's end's), then the pictures (`picture N type= size= shown= bytes=` and base64 lines, numbered as
+the text first names them, one block for a picture named twice). Colours by the role's name or `#rrggbb`. What a later
+version adds is kept (an attribute with its format, paragraph or picture; a line with its continuation lines) and
+written back; a value out of this version's ranges, another major version, a picture named and not given, a picture's
+format on anything but U+FFFC or on a paragraph's end: the file is refused whole with the line and the reason, the
+document as it was. Saved, loaded and saved again: the same bytes.
+
+**Tests** (tests/host/rtext_test.c, in `make host-test`; `rtext_test doc` runs the document's part alone):
+- **Fixed cases:** an empty document; inserts and deletes across runs and paragraphs; formats split, joined, a format
+  already there (no change, no step); typing's format by a bold '\n'; raised and lowered; `get_format`'s mixed bits
+  ('\n's not counted); paragraphs touched by a range; the join's two rules and their undo; the first line held to the
+  left edge; 25 refusals (a character cut, not UTF-8, a NUL, surrogates, overlong, ranges, each field out of range, a
+  size too small, a link); a word typed one step, a burst broken by a pause, Backspace and Delete folded, a nested
+  group typed into, an empty group; Delete and Backspace over empty paragraphs of five formats, undone and redone;
+  pictures (read, shown smaller, deleted and back, typed after); copy and paste (at a paragraph's start, inside one,
+  into the same document: one picture named twice in GRT); GRT exactly (an empty document byte for byte, every format
+  and paragraph attribute, Unicode to four bytes, each escape); a later version's GRT (a byte order mark, CR LF, a
+  base with a highlight and a flag, attributes and a line and its continuation kept, a quoted value with `|` and `}`, a
+  jpeg picture renumbered, written back and loaded again the same); 26 wrong files, each refused with its line and
+  reason, the document unchanged; text in and out.
+- **The fuzz:** 12 seeds of 400 operations (typing at the last place or anywhere, a few characters, with a format;
+  deletes, Backspace and Delete; formats; paragraph formats; pictures; pictures shown at other sizes; a copy of a
+  range pasted; groups of two or three; pauses; undo bursts with some redone), each checked against a reference model
+  that shares nothing with rtext.c (a byte array with a format a byte, a paragraph array, the rules written again
+  from the header): the text, every byte's format and the end's, every picture, every paragraph's start and format,
+  the runs sorted and joined. Each undo and redo must land on a state of the model's history (by `gui_rtext_state`)
+  and be that state; all undone is the empty document, all redone the last; a GRT round trip every 37 operations and
+  at the end (the model's again, and the same bytes saved again); at the end, with the history cleared, every
+  format's count is the runs' and paragraphs' that hold it.
+- **8,503 checks** (rtext_test's 8,743 with R1's; the document's part 0.07 s on the host), clean under AddressSanitizer
+  (32 bits, the test's own build) and, built 64-bit, under LeakSanitizer (which 32-bit libasan doesn't run: a leak
+  planted in a picture's bytes was caught there, 594 allocations).
+- **What the tests found:** the fixed cases found that a Backspace burst folded across a '\n' kept its last
+  character's paragraph (undo then wrote paragraphs past the array's end: AddressSanitizer's negative memmove); fixed
+  (the joined splice takes the first's paragraph). The fuzz found nothing in the code as it then was. Checked that the
+  tests bite, each change below put in and the tests run: runs not joined, a join always in the first's format, no
+  word rule, a paste's first paragraph always the target's, the Delete fold keeping its first format, GRT's base
+  always the default, a trailing space not escaped, typing always the character before's, a copy's end the last
+  byte's format: each fails. The fuzz alone caught the paste's and typing's (the fixed cases then grew a check of
+  typing's); the Delete fold's was caught by neither until the fixed case over empty paragraphs was added.
+
+**Sizes** (against fonts-r1's build in /srv/bulk/wt-glos-r1): GUI.SHL's code 583,648 to 622,096 bytes (+38,448:
+rtext.o 18.4 KB, rtfile.o 19.4 KB, of which some 3.4 KB are their messages and names; built -O2 as every file of the
+toolkit is, -Os would make them 13.7 and 13.4 KB), its data 2,592 to 2,624, its bss 41,504 unchanged; the file 586,304
+to 624,784 (+38,480). No app uses the document yet, so no static program links rtext.o or rtfile.o.
+
+**Pictures** (`make gui-goldens`, against fonts-r1's run in /srv/bulk/wt-glos-r1; 3,018 each): 3,009 byte for byte the
+same; files.txt's `fm-details` 3 and grip.txt's 6 differ by their files' times (as R1's did). R2 has no widget: no
+picture changed.
+
+**What the plan got wrong or left open:**
+
+- **"Family, size in points (6-72)":** pixels to the em, 4 to 180, as R1 made styles' sizes; so are indents and
+  spacing (pixels at 100%), not points.
+- **The paragraph's `kind`:** the plan's had gui_rdoc's BULLET and NUMBER among the kinds. A list is `list`
+  (`GUI_RL_`: bullet, 1. a. A. i. I.) beside the kind, so a heading can be numbered, with `start` (a number to begin
+  at: RTF's `\pnstart` in R5); the kind is PARA, HEAD1-3, QUOTE or CODE.
+- **"Line spacing (1, 1.5, 2)":** per cent, 50 to 500.
+- **Tab stops:** the plan's `gui_rpara` had none; 32 (RichEdit's most), left stops only.
+- **"A picture ... with its pixels and its shown size in a side table" and GRT's "pictures as base64 PNG":** the
+  toolkit has no decoder or encoder (picture.c's header: stb_image is the apps', picfile.c). A picture is its file's
+  bytes and their type (what GRT and RTF's `\pngblip`/`\jpegblip` carry), its size and its size shown, and its pixels
+  only if the app gives them; GRT keeps any type. Who decodes a loaded picture for drawing (an app's hook, or a PNG
+  reader in the toolkit over loader/inflate.c) and who encodes a pasted bitmap (`gui_richedit_picture(w, px, pw, ph)`
+  in the plan needs one) is R7's question.
+- **The undo's record:** the plan's "(offset, the bytes taken with their runs, the bytes put)" also needs the
+  paragraphs' formats (a join loses one, and Enter's split must come back the same), and format, paragraph and picture
+  size changes are records of their own. gui_undo fitted as it is: its key and merge for typing, its second for a
+  burst; the word rule is the merge's.
+- **Added to the plan's calls:** `gui_rtext_copy` and `_paste` (the clipboard's path, R4, and what the undo needed
+  anyway: a range with its formats), `_begin` and `_end` (R4's typing over a choice, paste over one, Enter on an empty
+  list item), `_state` (Modified gone when undone back to the save), `_watch` (R3: which paragraphs to lay out again,
+  undo's too), `_run`, `_para_start`, `_para_of`, `_read` and `_text` (R3's layout and the tests'), `_get_picture`
+  and `_picture_size`. `GUI_RT_TEXT` is here (UTF-8; the DOS code page is R6's); RTF stays R5's.
+- **What an empty paragraph types in:** the plan didn't say; each '\n' and the document's end have a format (above).
+- **Enter at a paragraph's end** puts a '\n' in typing's format, and the paragraph after it keeps the old '\n''s:
+  typing on there takes that one's (Word copies the format to the new mark). R4's editor keeps the format typed before
+  Enter for what is typed next.
+- **Cost:** the plan's "1,800 lines, 22 KB" for the document, its undo and GRT: 2,621 lines, 37.8 KB (above).
+- **Not measured on a 486** (no bench or Loop A in this step): finding an offset's paragraph (`pt_line_of`) reads the
+  piece it is in from that piece's start, and a loaded document is one piece, so an edit near the end of a 300 KB
+  document reads up to 300 KB to find its paragraph (milliseconds on a 486DX2). R3 measures typing on the 486 bench
+  first; cutting a loaded text into pieces of a few KB (piece.c) or keeping the paragraphs' offsets bounds it.
+- **No Loop A** was run (the task's rule): R2 has no widget and no app uses it yet.
+
+## As built (B4, 2026-12-16)
+
+Step B4 on branch bind-b4 (from gate8: main with S4, G4, V4, M2, M3, M6 and the shared toolkit's S4), a commit each for
+the toolkit, the Control Panel, the Terminal's Sessions dialog with Chat's settings, and this section.
+
+**The toolkit** (what the Control Panel needed; exports.list 1.0 by `mkshlib.py --append-exports`, abi.txt by
+`--write-abi`; `mkshlib.py --check` PASS: 574 functions, 575 slots):
+
+| Call or change | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_window.on_focus(win, to)`: told each time the keyboard moves (gui_focus: Tab, a press, a letter, `gui_focus`, `gui_reveal`), in the theme's look as `on` is. The Control Panel's line under its pages (what the setting with the keyboard does, when a change takes effect) followed it by polling the focus every 100 ms | (toolkit's) a field at its end: 1,160 to 1,164 bytes |
+| `gui_bind_touch(b)`: the user changed something the app keeps for b's window in no bound widget (the kinds of file, a profile removed): b dirty and its Apply button usable until a `gui_bind_apply` that writes everything, or `gui_bind_revert`. Without it the binder greyed Apply again at its next change | (new function) |
+| `gui_bind_apply` writes the values in the order they were first bound (the sources were kept newest first): the Control Panel binds the screen's mode and rate last, to be written after every other setting and then tried | the same slot, gui.h's line says the order |
+| Past GLOS_WATCH_MAX sections (eight a program) the binder watches every section (`glos_setting_watch("")`, GLOS's "all"); a ninth wasn't followed (B2), and the Control Panel binds twenty-two and the profiles' | the toolkit's own |
+| An empty setting of lines (an environment with none) is right: the binder's check gave cfg_check "" as a line, and refused every profile's empty Environment at Apply ("NAME=VALUE") | the toolkit's own (B2's) |
+| An Apply button that `gui_bind_enable` greys while it has the keyboard (pressed: written, nothing changed now) gives the keyboard to the window's default button that shows (OK), as Windows' property sheets do; it went round to the window's first field (the Control Panel's Find) | the toolkit's own |
+| bind.c split: `gui_bind_setting` into bindset.c (cfg_find, cfg_check: sdk/config's cfg.o and tz.o) and `gui_bind_grid` into bindgrid.c (grid.c), bind.c reaching them through `gui_bind_cfg_check` and `gui_bind_setting_k`, `gui_bind_grid_with` (guiint.h). With bind.c whole the Terminal and Chat, binding their own values alone, linked the schema, the time zones and the grid: 92 KB each (V4 had split checks.c to keep cfg.o out of them) | the toolkit's own |
+
+**The Control Panel** (apps/control):
+- **Bound:** each page's widget by `gui_bind_setting` (the choices the card and the monitor take as before: a choice
+  with items keeps them, and the binder lists a word GLOS.CFG has that they left out, which was the Control Panel's
+  "held" choice); `struct val`, `ctl_load`, `ctl_save`, `save_all` and `load_page` are gone, and Apply's own check
+  with them but for what no field shows (below). OK and Apply write through `gui_bind_apply`; Apply is greyed while
+  nothing is changed (`gui_bind_enable`); Cancel gives up what was changed (`gui_bind_revert`) and closes, as it did.
+  A setting changed elsewhere (`glos config set`, another app) shows at once where the user hasn't changed it; where
+  the user has, the status bar says so.
+- **The screen's mode and rate** are values of the Control Panel's own (`gui_bind_value`; their value the item the
+  list shows, a mode's label), bound after every other setting so that the binder writes them last; their set writes
+  the setting and keeps what it was; the fifteen seconds' question comes after `gui_bind_apply`, once for both, and
+  Back writes them back and shows them (`gui_bind_changed`). A change of either made elsewhere: `gui_bind_refresh`.
+  Custom Resolutions' new list keeps the mode chosen by telling the binder as the user would (`gui_send`).
+- **The profiles:** a form each, made when the profile is first shown, its widgets bound to `[program NAME.EXT]`; one
+  shown at a time, the others hidden with what the user changed in them, all written by the same Apply. (Binding the
+  one form again to another program's section, as the plan had it, gave up what was typed in the first: a widget
+  bound anew leaves its source, and a source no widget shows goes.) With no program, a form of the defaults, greyed.
+  A profile not shown that the user changed is checked at Apply (the toolkit checks only what shows: V4's rule kept),
+  its form shown and the field marked. Remove takes the form away and the profile out of the file at Apply
+  (`gui_bind_touch`); New of a removed name gives it back.
+- **The kinds of file** ([open]) stay the Control Panel's list (no widget shows one kind's value), written after the
+  binder's, Add, Change and Remove telling it (`gui_bind_touch`); they follow [open] changed elsewhere too.
+- **"CONTROL set" lines** (the suites': Loop A's sweep expects one for each setting): the binder writes silently, so
+  Apply notes each bound setting's value first and says each one that changed.
+- **Nothing of a setting is polled:** `help_poll` (every 100 ms: the focus, the desktop's picture, the services' list,
+  the time zone's place, the saver, the chosen device's lines) is gone. The line under the pages follows the keyboard
+  (`on_focus`); the picture, the list, the place, the saver and the device's lines follow their setting's widget as
+  it changes (its `on`, after the binder has the value), as the binder shows it changed elsewhere (GLOS_EV_SETTING,
+  after the binder's), after Apply, and the saver as the page changes (the tabs' GUI_ON_SELECT); the picture is made
+  again once typing stops for 200 ms (a one-shot timer, "two looks" of the poll before). What they write into the
+  setting's widget (a place chosen, a service added or removed, a picture chosen, a colour picked, Startup's OK,
+  "Map by pressing"'s OK, Turn off) goes through the binder as the user's change (`gui_send(w, GUI_ON_CHANGE)`).
+  A timer stays for the machine's own state, none of it a setting: the pads (ten times a second), the network (once
+  a second), the card and the devices (every two), the clock, the secrets store, a test sound's end.
+
+**The Terminal's Sessions dialog:** its fields bound to `cur`, a session (texts and numbers through two kinds of
+`gui_value`: a text read without the blanks at its ends, a number of none shown empty; the kind, colours, text size,
+flow and SFTP tick by `gui_bind_int`; the characters and a serial line's frame as the lists' places). `sess_show` puts
+a session in `cur` and shows every field again (`gui_bind_revert`: the marks gone, V4's rule); `sess_read` is
+`gui_bind_apply` and the session made of `cur`. Browse's file tells the binder as typed (`gui_send`).
+
+**Chat's settings:** bound to `cfg` (`gui_bind_text`, `gui_bind_int`; the port an int now), OK is `gui_bind_apply`;
+the password stays unbound (GLOS's secrets, never `cfg`).
+
+**Tests:**
+- **tests/host/bind_test.c** (B4): values written in the order bound; `gui_bind_touch` dirty, Apply usable, reverted;
+  Apply greyed with the keyboard giving it to OK; `on_focus` told; an empty environment right; every section watched
+  past the eighth.
+- **tests/gui/control-apply.txt** (new; 9 shots a depth): Apply greyed at the start, usable after a change, greyed when
+  it is typed back; the script's `set` of the time zone shown at once and its place following (Apply still greyed);
+  the time server changed by the user and by `set`, the user's kept and the status bar saying so; a kind of file added
+  with a program SET refuses (EDIT?.EXE): Apply usable, Apply refuses it ("CONTROL refused [open] .XYZ: not a DOS
+  path"), the list marked and revealed; [open] .TXT changed by `set`, the list following; put right and applied (both
+  changes said), Apply greyed and the keyboard on OK; a change and Cancel.
+- **Loop A's sweep, rehearsed on the host** (not committed): tests/loopa/jobs.py's `control_script` played by the host's
+  CONTROL on an empty GLOS.CFG, and again by gate8's: the same 122 "CONTROL set" lines (every setting, the kind of
+  file, the new profile's every key; .DOC's line now after the profile's, the order no expect needs), and "CONTROL
+  mode kept" and "back" (the host's shim ends that run before "CONTROL end" with either).
+
+**Pictures** (against gate8's, made the same day in this tree before the change; 3,009 there, 3,036 here): 2,916 byte for
+byte the same.
+- 81 differ only in the Apply button's word, greyed (x 540 to 571, y 397 to 408): every Control Panel shot taken while
+  nothing is changed, the plan's "Apply enabled only while something changed": control.txt's cp-display to
+  cp-programs (18 a depth; cp-refused, cp-new, cp-secrets and cp-edit have a change and are the same),
+  control-devices' tree, net, usb and settings (4), control-find's found, next and none (3), control-grants' two.
+- 3 are control-errors.txt's applied: Apply greyed once it has written, and the keyboard on OK (it was on Apply).
+- 9 are the files' times, as ever: grip.txt's six and files.txt's fm-details.
+- New: 27 (control-apply).
+- What the pages show is the same: the Programs page's form is now one of several in its scrolling area, the others
+  hidden, and lays out as before.
+
+**The cost** (DJGPP, against gate8's built the same day): CONTROL.EXE 850,537 to 882,696 bytes (+32,159: bind.o and
+bindset.o, the schema it linked already), TERM.EXE 988,528 to 1,016,387 (+27,859) and CHAT.EXE 896,084 to 922,948
+(+26,864): bind.o alone, as the apps still link libgui.a (with bind.c whole, before the split above, TERM.EXE and
+CHAT.EXE had grown 92 KB each, the schema, the time zones and the grid with it; CONTROL.EXE 59 KB, the grid). CONTROLS.EXE
+1,105,980 to 1,107,134; FILES.EXE the same size. GUI.SHL's code 568,112 to 568,704 bytes (+592), its bss 16 more, 574 to
+575 slots. An unbound widget pays nothing more; a focus move one test (`on_focus`).
+
+**What the plan got wrong or left open:**
+
+- **"About 300 lines less" (the Control Panel), "about 150 less" (the Terminal):** control.c is 1,104 to 1,460 lines, the
+  Terminal 1,798 to 1,837, Chat 1,473 to 1,466. The binder holds what widgets show; what no widget shows stays the
+  app's: the kinds of file, the profiles not shown (a form each), the ones removed, the screen's trial, and the suites'
+  "CONTROL set" lines (the binder writes silently). The Terminal's fields need their shapes (a text trimmed, a number
+  of none empty, a frame of three lists) as values of its own.
+- **"The polls that mirror a setting become second widgets bound to the same setting":** they follow their setting's
+  widget without polling, but not as bindings: the desktop's picture is a canvas, the services' list a list, the saver
+  a preview (none a value widget of the binder's shapes), and the place a choice whose items aren't the setting's
+  words. A second binding with its own format and parse (WinForms' Binding.Format and Parse) would be a new function
+  and a widget shape the binder doesn't have; the events (the widget's `on`, GLOS_EV_SETTING after the binder, Apply)
+  reach every change of the setting's widget, and what the mirrors write goes through the binder.
+- **"Nothing polls":** nothing of a setting does; the machine's state does (no event for a pad, the network's
+  figures, the card, the clock).
+- **"The startup list"** was no poll: the Startup dialog reads the two fields as it opens and writes them at OK
+  (through the binder now).
+- **"The line saying when a change takes effect"** under the Control Panel's pages followed the keyboard by polling:
+  the window's `on_focus` (new).
+- **"Cancel `gui_bind_revert`":** and it closes, as before (control.txt and the sweep end on it).
+- **Each profile's widget "bound by `gui_bind_setting`":** one form bound again to another section gives up what the
+  user changed in the first (above): a form a profile.
+- **"Apply enabled only while something changed":** the kinds of file and the profiles removed are no bound widget's:
+  `gui_bind_touch` (new).
+- **"The screen mode's trial stays the Control Panel's own, as its value's set":** its set writes, and the trial waits
+  until every other setting is written: the order of writing had to be the binding's (a guarantee now).
+- **"The Terminal's Sessions dialog: the list bound to the sessions, and the form's fields to the chosen one's
+  members (master-detail)":** the form is a session being edited, not the chosen one: Open opens what the fields say,
+  saved or not, and Save keeps it under the name typed, a new session or another's. B3's master-detail would write
+  the fields into the chosen session when another is chosen. The form is bound to a record of its own, `cur`, which
+  a session chosen fills.
+- **The settings the binder follows** were eight sections (GLOS_WATCH_MAX): every section past them (above).
+- **The binder in programs that bind values alone** linked the schema and the grid: bind.c split (above).
+- **Values typed back to a setting's default** are written as they are (`memory = auto`); the Control Panel took such
+  a value out of the file before. `glos config get` and the file agree either way; Remove still takes a profile out.
+- **No Loop A** was run (the task's rule). Owed to the gate: the control case's sweep (every setting by Alt and its
+  letter, a kind of file, a new profile, the mode kept and let go back: its "CONTROL set" lines now come from the
+  values written), control-apply.txt and the changed control*.txt natively, and the GLOS_EV_SETTING path with a
+  `glos config set` over SSH while a page is open; term-sess.txt, chat-settings.txt and chat-again.txt natively.
