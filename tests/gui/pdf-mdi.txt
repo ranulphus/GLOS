@@ -1,0 +1,64 @@
+#host-only (the shim's `open` and `dropfiles`: natively GLOS hands files over itself; and the pages are drawn with floating-point sums, as pdf.txt's)
+# The PDF Viewer's files (apps/pdf; toolkit-parity-plan.md 5, M4: the toolkit's MDI): GUIDE.PDF opened at the start
+# (maximised: the viewer's window as before), LINKS.PDF opened by Open: a second file, maximised as the first is, the
+# window's title still "PDF Viewer" (the status bar names the file), the Window menu's title and the file's boxes in the
+# menu bar. LINKS.PDF to its second page; Ctrl+F6 to GUIDE.PDF: its own page, its outline pane. Window > Tile
+# Vertically: side by side, each page fitted again to its own width; GUIDE.PDF at its actual size, LINKS.PDF still
+# fitted on its second page; Ctrl+Tab to LINKS.PDF (the status bar its). OPENLOCK.PDF handed over (GLOS's OPEN of a
+# PDF while the viewer runs: the shim's `open`): a third file; GUIDE.PDF dropped on the window: open already, so shown.
+# Window > Cascade; the Window menu's list. Ctrl+F4 three times: the files closed, the front one first, and the
+# window left empty ("No file is open"). Alt+F4.
+run PDF.EXE C:\GLOS\GUIDE.PDF
+wait "PDF Viewer"
+said PDF opened GUIDE.PDF pages=2
+said PDF page 1 of 2 423x547 at 69%
+said PDF ahead page 2
+key ctrl+o
+wait "Open"
+type C:\\GLOS\\LINKS.PDF\n
+gone "Open"
+said PDF opened LINKS.PDF pages=2
+said PDF file LINKS.PDF 2
+said PDF ahead page 2
+shot two "PDF Viewer"
+key ctrl+pgdn
+said PDF cached 2
+key ctrl+f6
+said PDF file GUIDE.PDF 2
+shot guide "PDF Viewer"
+key alt+w v
+said PDF page 1 of 2 153x198 at 25%
+said PDF page 2 of 2 153x198 at 25%
+key f9
+pause 500
+shot tiled "PDF Viewer"
+key ctrl+1
+said PDF page 1 of 2 612x792 at 100%
+shot zoomed "PDF Viewer"
+key ctrl+tab
+said PDF file LINKS.PDF 2
+shot links "PDF Viewer"
+open C:\GLOS\OPENLOCK.PDF
+said PDF handed C:\GLOS\OPENLOCK.PDF open
+said PDF opened OPENLOCK.PDF pages=2
+said PDF file OPENLOCK.PDF 3
+dropfiles "PDF Viewer" 300 200 C:\GLOS\GUIDE.PDF
+said PDF dropped C:\GLOS\GUIDE.PDF
+said PDF shown GUIDE.PDF
+key alt+w c
+shot cascade "PDF Viewer"
+key alt+w
+shot window-menu ""
+key esc
+key ctrl+f4
+said PDF closed GUIDE.PDF
+key ctrl+f4
+key ctrl+f4
+said PDF file none 0
+shot empty "PDF Viewer"
+key alt+f4
+gone "PDF Viewer"
+expect PDF closed GUIDE.PDF
+expect PDF closed OPENLOCK.PDF
+expect PDF closed LINKS.PDF
+expect PDF end

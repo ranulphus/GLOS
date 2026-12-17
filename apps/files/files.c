@@ -222,7 +222,14 @@ int files_open(const char *path)
         run_app("IMAGES.EXE", path);
         return 0;
     }
-    if (ext_in(path, "PDF")) {                  /* (phase F) */
+    if (ext_in(path, "PDF")) {                  /* (phase F; parity plan M4) SHELL's OPEN by its kind too, GLOS's own
+                                                   app for it (API 2.24: the PDF Viewer), so that one running is handed
+                                                   the file as a child of its own (API 2.31); started as before if GLOS
+                                                   refuses */
+        if (glos_open(path, NULL, NULL) >= 0) {
+            say("open", path);
+            return 0;
+        }
         run_app("PDF.EXE", path);
         return 0;
     }

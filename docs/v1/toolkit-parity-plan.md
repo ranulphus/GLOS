@@ -3566,3 +3566,129 @@ CHAT.EXE had grown 92 KB each, the schema, the time zones and the grid with it; 
   letter, a kind of file, a new profile, the mode kept and let go back: its "CONTROL set" lines now come from the
   values written), control-apply.txt and the changed control*.txt natively, and the GLOS_EV_SETTING path with a
   `glos config set` over SSH while a page is open; term-sess.txt, chat-settings.txt and chat-again.txt natively.
+
+## As built (M4, 2026-12-17)
+
+Step M4 on branch mdi-m45 (from gate10), one commit: the PDF Viewer as MDI, the toolkit's one flag it needed, Files'
+Open of a PDF by SHELL's OPEN, the tests. apps/pdf/pdf.c (the file's statics into a structure: 861 lines in, 523
+out, most of them the statics' names), sdk/gui/mdi.c and include/glos/gui.h (`GUI_MDI_OWN_TITLE`), apps/files/files.c,
+tests/host/mdi_test.c, docs/gui.md, tests/gui/pdf-mdi.txt, pdf-handoff.txt and pdf-session.txt (new).
+
+**The toolkit:** one macro, nothing else; `mkshlib.py --check` PASS (612 functions, 56 structures), exports.list and
+abi.txt as they were.
+
+| Call or change | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `GUI_MDI_OWN_TITLE` (2), `gui_mdi_style`'s: the parent's title stays its own with a child maximised (mdi.c's `title_join`) | a flag of a function that takes flags (no new function); an app built with it on an older GUI.SHL gets M2's joined title (PDF.EXE links libgui.a: none today) |
+
+The PDF Viewer's title has always been "PDF Viewer" (the status bar names the file); M3's `GUI_MDI_DOC_TITLE` would
+make it "GUIDE.PDF - PDF Viewer", and every pdf*.txt (and Loop A's pdf-run.txt and pdf-weblink.txt) waits for the
+window by its title. mdi_test.c: the parent's own title with a child maximised and renamed under the flag, joined
+again without it.
+
+**The PDF Viewer (M4):**
+- **A file** (`struct pdoc`, its child window's `user`): what were the file's statics: the file and its reader, the
+  page, zoom and fit, Continuous and Two Pages, the composed picture, the outline and its pane (the split, its tree
+  and the page's view are the child's), the page's letters, what was found or chosen and its marks, the links, a
+  double click's time. The viewer's own: the area, the toolbar, the menus and the status bar, what was last looked
+  for (F3 in another file looks for it), Select Text (a tool: every file's view follows it), the way of showing pages
+  last chosen (a file opened is shown so, as the one file was before), Keep Session. `P` is the active file, NULL with
+  none (the commands that act on one do nothing, greyed by `update` as with no file before).
+- **The area** where the split was, in the window's root: a maximised file's client area is the split's old place to
+  the pixel. `GUI_MDI_OWN_TITLE`. The first file is maximised (one file is the viewer's window as before); the
+  Window menu after Go; File gains Close (Ctrl+F4), View Keep Session.
+- **Opening:** Open, a file dropped on the window (a drop target on its root, so anywhere on it: GLOS_CLIP_FILES, each
+  file; a folder skipped), a file handed over (`gui_on_open`, once the window is shown), `PDF FILE` and the session
+  each make a child, maximised as the others are (a normal one 3/4 of the area); a file open already (its path, any
+  case) is made the active one instead ("PDF shown NAME"). Nothing is replaced: a viewer has no untitled document.
+- **The page fitted to its child's width:** `view_width` reads the child's client width (the split fills it), so a new
+  child's first page is fitted before the child is laid out. A child's size changed (the viewer resized, the files
+  arranged, maximised, restored) fits its page again once the sizes settle (an idle pass: an arrangement restores a
+  maximised file, then places it, two sizes and one drawing); a file behind a maximised one when it is next the
+  active one. (Before M4 nothing fitted the page again when the window was resized.)
+- **The cache** (the plan's: one for all the files): by the file's serial, page and zoom; CACHE_FREE (3) pages besides
+  each file's page shown, which never goes, and the 4.5 M pixels as before: with one file open, the four pages it
+  always had. A page about to be shown is kept even past the pixels (only pages shown take it past them). Fixed on the
+  way: with no room, `cache_put` freed the page it was given while `draw_page` went on to show it (and `compose` its
+  next page): it says now whether it kept it.
+- **Reading ahead:** the active file's alone, one task at a time as before; the job names its file by serial, looked up
+  under the reader's lock (one that has closed is dropped, not drawn). The reader's lock is still one for every file;
+  each `pdf_open` is under it, no longer across the password dialog.
+- **The active file changing** (the area's `GUI_ON_SELECT`): the one left lets go of what the reader loaded for it
+  (`pdf_trim(doc, 0)`: up to KEEP, 2 MB, a file; read again when wanted); its page shown stays.
+- **Closing:** File's Close (Ctrl+F4), a file's close box, its menu's Close, the Window menu: nothing to ask, the file
+  closed and let go. Exit and Alt+F4 close every file, the front one first (`gui_mdi_close_all`), then end. The last one
+  closed leaves the window empty: the area's ground, "No file is open. File, Open...", the commands greyed.
+- **Keep Session** (View, as Paint's): PDF.CFG beside the program: "session 1", each file ("file PATH", in the order
+  opened) and "places" (`gui_mdi_save`); started with no file, the viewer opens them again and places them
+  (`gui_mdi_load`) when every one opened. Written when it is turned on or off, and at Exit.
+- **What it says** (every line before M4 the same): "PDF file NAME N" (the active file, of how many), "PDF shown NAME",
+  "PDF closed NAME", "PDF handed PATH VERB", "PDF dropped PATH", "PDF refused NAME full", "PDF session ...".
+- **Files' Open of a PDF** (no [open] for .PDF: GLOS's own app, API 2.24) is SHELL's OPEN by its kind, as M6 made it
+  for kinds with [open], so a viewer that runs is handed it: "FILES open PATH" (was "FILES run ..."), the file among the
+  recent documents; started as before (JOB's RUN) if GLOS refuses.
+
+**Memory (a 486 with 8 MB; the viewer's floor is a Pentium, but it refuses none):** a cap on the files open, from the
+PC's memory: one for each 4 MB GLOS has (`GLOS_STAT_MEMORY`'s total, rounded), 2 to 16 (8 MB 2, 16 MB 4, 32 MB 8,
+64 MB and more 16); past it Open, a drop or a hand-off says "N files are open, as many as this PC's memory allows.
+Close one to open NAME." (one open already is still shown). A file costs its page shown (4 bytes a pixel: 0.9 MB at
+the fit width in a 620 by 440 window, 1.9 MB at 100%), its child's back buffer (the area's size at the desktop's
+depth when maximised: 230 KB at 8 bits, 0.9 MB at 32), the reader's tables and the composed picture in continuous
+pages. **Why a cap and not "free what isn't shown":** the toolkit keeps every child's back buffer, and nothing tells
+an app that a child has come back into sight (a minimised child restored isn't made active; its buffer is shown as it
+was): a page let go while out of sight would come back as an empty view. So what can be made again is let go where
+that is safe (an inactive file's reader objects; the pages besides those shown, by the cache's budget), and the cap
+bounds the rest.
+
+**Tests:**
+- **pdf*.txt:** not one line changed; all pass on the host (pdf-links.txt's Tab past the last link, and its click,
+  through a maximised child).
+- **tests/gui/pdf-mdi.txt** (#host-only: the shim's `open` and `dropfiles`, and the pages' floating-point sums; 8
+  shots a depth): GUIDE.PDF at the start; LINKS.PDF opened (maximised, "PDF Viewer" still); LINKS.PDF to its second
+  page from the cache; Ctrl+F6 to GUIDE.PDF; Window > Tile Vertically (both fitted again to their tiles: 25% beside
+  their outlines); F9 folds GUIDE.PDF's (46%); Ctrl+1 on it (100%, LINKS.PDF still fitted on its second page);
+  Ctrl+Tab; OPENLOCK.PDF handed over (`open`); GUIDE.PDF dropped (`dropfiles`): open already, shown; Cascade; the
+  Window menu; Ctrl+F4 three times, the window empty; Alt+F4.
+- **tests/gui/pdf-handoff.txt** (#loopa-run-only #pentium, new): Files' Open of GUIDE.PDF starts the viewer; it is
+  minimised; LINKS.PDF opened: `logged GLOS-SHELL handoff prog=`, and one Alt+F4 leaves no "PDF Viewer" (no second
+  viewer).
+- **tests/gui/pdf-session.txt** (#loopa-run-only #pentium, new): Keep Session with two files tiled; started bare: "PDF
+  session 2 of 2 placed"; off again. On the host by hand (the shim gives a program a folder when its `run` line names
+  one: `run C:\GLOS\PDF.EXE`): the files back in their tiles, PDF.CFG "session 0" after.
+- **mdi_test.c** (above). The cap on the host by hand for Images (M5's images-open.txt has it); the viewer's is the
+  same code.
+
+**Pictures** (against gate10's goldens, built from an export of gate10's tree on /srv/bulk the same evening; 3,213
+there): every PDF Viewer picture of pdf.txt, pdf-cont.txt and pdf-select.txt differs (33; its dialogs aren't shot),
+nothing else of M4's (grip.txt's 6 by their files' times, as ever); 24 new (pdf-mdi.txt). Why:
+- **The menu bar's row** (x 4 to 614, y 1 to 16), in all 33: the Window menu's title, the maximised file's icon at
+  the left (the viewer's own: a file has none) and its boxes at the right, the titles 22 pixels further right. The
+  plan's design (5: "its icon goes at the left end of the parent's menu bar"), as in M3's Paint; the 16 and 32 bit
+  pictures (22) differ only there.
+- **At 8 bits, inside the page** (11): gfx_image's 4x4 ordered dither is fixed to a surface's own coordinates, and the
+  page is drawn into the child's back buffer, whose corner is 45 rows down the window (1 mod 4): the same pixels
+  shifted in the pattern (the box of the differences is the page's, the mean colour the same). M3's Paint found the
+  same; a dither origin in `gfx_surface` would be a structure change (5.4), not worth it for this.
+- **pdf.txt's `empty`** (3): no file open is no child, so the window shows the area's ground (GUI_SHADE) where it
+  showed the folded outline's bar and the page view's dark ground. Wanted: it is the empty parent the plan's MDI has
+  after the last child closes, and the viewer starting empty now looks the same as one whose files were all closed.
+
+**The cost:** PDF.EXE 962,875 to 1,002,337 bytes, its code 710,680 to 747,032: the toolkit's mdi.o (20,492),
+wm_frame.o (4,800) and wm_theme.o (1,232) it links now, and pdf.c's own, about 9.8 KB. Its bss the same (64,000).
+FILES.EXE (a PDF by OPEN), PAINT.EXE and CONTROLS.EXE (mdi.o 20,476 to 20,492) the same sizes, their bytes more within
+their code's padding; GUI.SHL's code 623,520 to 623,536 bytes (`title_join`'s test), its file 626,208 to 626,224.
+
+**What the plan got wrong or left open:**
+- **"pdf*.txt unchanged":** not a line of them changed; their pictures did (above), as M3's Paint's: the plan's own
+  Window menu and the maximised child's icon and boxes are in the menu bar.
+- **"One shared reader lock and page cache, its budget shared among the children":** shared, with a floor: each
+  file's page shown is kept, and three more pages are the files' together; with one file, as before.
+- **The title:** the plan didn't say whose; `GUI_MDI_OWN_TITLE` (the toolkit's one change) keeps "PDF Viewer".
+- **"The read-ahead task (its generation per child)":** a serial per file, the active file's alone read ahead.
+- **Memory per child:** a cap from the PC's memory, not freeing what isn't shown (above).
+- **The outline per child:** each file's pane is in its child; tiled side by side, a file's outline takes 170 pixels
+  of its tile (F9 folds it).
+- **Files' Open of a PDF** went by JOB's RUN (kinds with no [open]), never handed over: SHELL's OPEN now.
+- **Help:** PDF.MD doesn't say yet that the viewer holds several files (the owner's rule: no manual before UAT).
+- **No Loop A** was run (the task's rule). Owed to the gate: pdf-run.txt, pdf-weblink.txt and the native suite's
+  pdf*.txt, pdf-handoff.txt and pdf-session.txt (new, not yet run anywhere), files*.txt for Files' Open by OPEN.

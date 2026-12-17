@@ -1,0 +1,36 @@
+#loopa-run-only #pentium (PDF.CFG is kept beside the program, and the viewer is started again: the host plays one program a script; the PDF Viewer's floor is a Pentium)
+# The PDF Viewer's session (apps/pdf; toolkit-parity-plan.md 5, M4, as Paint's): View's Keep Session on with GUIDE.PDF
+# and LINKS.PDF open, tiled side by side; the viewer closed. Started with no file it opens both again and puts them
+# back in their places (gui_mdi_load). Keep Session off; closed and started with no file again: nothing open, as the
+# viewer has always started.
+run PDF.EXE C:\GLOS\GUIDE.PDF
+wait "PDF Viewer"
+said PDF opened GUIDE.PDF pages=2
+key ctrl+o
+wait "Open"
+type C:\\GLOS\\LINKS.PDF\n
+said PDF opened LINKS.PDF pages=2
+key alt+w v
+pause 1000
+key alt+v k
+said PDF session kept
+key alt+f4
+gone "PDF Viewer"
+pause 1500
+run PDF.EXE
+wait "PDF Viewer"
+said PDF session 2 of 2 placed
+key alt+v k
+said PDF session not kept
+key alt+f4
+gone "PDF Viewer"
+pause 1500
+run PDF.EXE
+wait "PDF Viewer"
+pause 1000
+key alt+f4
+gone "PDF Viewer"
+expect PDF session kept
+expect PDF session 2 of 2 placed
+expect PDF session not kept
+expect PDF end

@@ -9,7 +9,8 @@
  * its parent; Ctrl+F4 asking a child's on_close; Close All stopped by a child that stays; the places saved and loaded
  * back; a child closed, another active; the last gone (GUI_ON_CLOSE); gui_window_of(0) no child's. M3 and M6: the
  * parent's title joined in GLOS's apps' order (gui_mdi_style), the window taking documents (gui_on_open), a child
- * maximised before its window was shown filling the area, a history list pointed at another history. */
+ * maximised before its window was shown filling the area, a history list pointed at another history. M4: the
+ * parent's title kept its own (GUI_MDI_OWN_TITLE). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -198,6 +199,15 @@ int main(int argc, char **argv)
     gui_title(a, "Alpha 3");
     glos_get_text(win->id, GLOS_PROP_WIN_TITLE, line, sizeof line);
     CHECK(!strcmp(line, "Alpha 3 - parent"), "joined title, the child renamed: %s", line);
+    gui_mdi_style(area, GUI_MDI_OWN_TITLE);     /* (M4: the PDF Viewer's) */
+    glos_get_text(win->id, GLOS_PROP_WIN_TITLE, line, sizeof line);
+    CHECK(!strcmp(line, "parent"), "the parent's own title, a child maximised (GUI_MDI_OWN_TITLE): %s", line);
+    gui_title(a, "Alpha 4");
+    glos_get_text(win->id, GLOS_PROP_WIN_TITLE, line, sizeof line);
+    CHECK(!strcmp(line, "parent"), "the parent's own title, the child renamed: %s", line);
+    gui_mdi_style(area, GUI_MDI_DOC_TITLE);
+    glos_get_text(win->id, GLOS_PROP_WIN_TITLE, line, sizeof line);
+    CHECK(!strcmp(line, "Alpha 4 - parent"), "joined again without GUI_MDI_OWN_TITLE: %s", line);
     gui_mdi_state(a, GLOS_WS_NORMAL);
     glos_get_text(win->id, GLOS_PROP_WIN_TITLE, line, sizeof line);
     CHECK(!strcmp(line, "parent"), "the parent's title, the child restored: %s", line);

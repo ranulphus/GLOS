@@ -561,6 +561,8 @@ void gui_tabs_style(struct gui_widget *tabs, int style);       /* titles that do
 #define GUI_MDI_DOC_TITLE   1           /* (gui_mdi_style; parity plan M3) the parent's title with a child maximised is
                                            the child's first, as GLOS's apps title a document ("house.bmp - Paint");
                                            without it, Windows' order ("Paint - [house.bmp]") */
+#define GUI_MDI_OWN_TITLE   2           /* (gui_mdi_style; parity plan M4) the parent's title stays its own with a child
+                                           maximised ("PDF Viewer": the app names the document elsewhere) */
 struct gui_widget *gui_mdi(struct gui_widget *parent); /* (new function) the area (grow it: gui_grow); NULL in a child,
                                            or in a window that has one */
 struct gui_window *gui_mdi_child(struct gui_widget *area, const char *title, int w, int h);     /* (new function) a

@@ -267,7 +267,9 @@ static void title_join(struct mdi_area *a)     /* the parent's title, joined to 
     char t[160];
     if (!p || !p->id)
         return;
-    if (a->maxed && a->active && a->active->win->shown && a->style & GUI_MDI_DOC_TITLE)
+    if (a->style & GUI_MDI_OWN_TITLE)           /* (M4: the parent's own, whatever is maximised) */
+        snprintf(t, sizeof t, "%s", p->gw.title);
+    else if (a->maxed && a->active && a->active->win->shown && a->style & GUI_MDI_DOC_TITLE)
         snprintf(t, sizeof t, "%s - %s", a->active->win->gw.title, p->gw.title);        /* (GLOS's apps' order) */
     else if (a->maxed && a->active && a->active->win->shown)
         snprintf(t, sizeof t, "%s - [%s]", p->gw.title, a->active->win->gw.title);

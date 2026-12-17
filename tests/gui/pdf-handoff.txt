@@ -1,0 +1,32 @@
+#loopa-run-only #pentium (Files' Open starts programs, which only GLOS runs; the PDF Viewer's floor is a Pentium)
+# Files' Open of a PDF into the running PDF Viewer (apps/files, apps/pdf; toolkit-parity-plan.md 5, M4 with 5.6's
+# hand-off): with no [open] setting for its kind, Files' Open of a PDF is SHELL's OPEN by its kind, GLOS's own app for
+# it (API 2.24: the PDF Viewer): GUIDE.PDF starts the viewer with it. The viewer minimised (Alt+Space and Minimise, the
+# window menu's), Files has the keyboard again; LINKS.PDF opened: the viewer that runs takes documents (gui_on_open),
+# so GLOS hands it the file (its log says so) and brings it back to the front, a second file in it. Alt+F4 closes it,
+# and no "PDF Viewer" is left (no second viewer). Then Files.
+run FILES.EXE -browse C:\GLOS
+wait "C:\GLOS - Files"
+type guide.pdf
+key enter
+said FILES open C:\GLOS\GUIDE.PDF
+wait "PDF Viewer"
+pause 1000
+key alt+space
+pause 500
+key n
+pause 1000
+type links.pdf
+key enter
+said FILES open C:\GLOS\LINKS.PDF
+logged GLOS-SHELL handoff prog=
+wait "PDF Viewer"
+pause 1000
+key alt+f4
+gone "PDF Viewer"
+pause 1000
+key alt+f4
+gone "C:\GLOS - Files"
+expect FILES open C:\GLOS\GUIDE.PDF
+expect FILES open C:\GLOS\LINKS.PDF
+expect FILES end
