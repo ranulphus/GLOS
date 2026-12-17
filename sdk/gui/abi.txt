@@ -159,12 +159,13 @@ struct gui_wclass grow-at-end 16
     nprops                   8     4
     make                    12     4
 
-struct gui_wprop grow-at-end 20
+struct gui_wprop grow-at-end 24
     name                     0     4
     kind                     4     4
     def                      8     4
     get                     12     4
     set                     16     4
+    items                   20     4
 
 struct glos_theme grow-at-end 248
     size                     0     4

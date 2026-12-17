@@ -638,3 +638,8 @@ gui_end_ask                     function    1.0
 gui_owner_draw                  function    1.0
 gui_menu_owner_draw             function    1.0
 gui_item_default                function    1.0
+gui_prop_refuse                 function    1.0
+gui_wprop_error                 function    1.0
+gui_res_picture                 function    1.0
+gui_style_name                  function    1.0
+gui_style_named                 function    1.0

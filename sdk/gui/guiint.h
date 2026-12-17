@@ -74,6 +74,10 @@ struct gui_ext {
     struct gui_binder *bind;            /* (B1) the binder w is bound in (bind.c: its bindings there are w's), or NULL */
     struct gui_binder *binders;         /* (B1, a window's root's) its window's binders, freed with it */
     struct gui_owner *own;              /* (S5) its items drawn by the app (gui_owner_draw), or NULL */
+    struct gui_style **styles;          /* (S6, a window's root's) the style sections of the resource it was made from
+                                           (named, each counted once here: gui_style_named finds them, gui_save writes
+                                           them), let go of with it */
+    int nstyles;
 };
 struct gui_ext *gui_ext_of(struct gui_widget *w);       /* w's record, made if it has none (NULL: no memory) */
 /* ---- check.c (V3): checks and their marks */
@@ -255,6 +259,42 @@ extern struct gfx_aa gui_aa_scaled;             /* (fonts.c) every smoothing lis
                                                    it */
 int gui_fonts_smoothing(void);                  /* (fonts.c) [display] font_smoothing as last read */
 int gui_style_font_set(struct gui_style *s, int face, int step, int px);   /* (style.c) stylefont.c's, checked */
+/* (S6) What resource files and the property grid read of a style (style.c): its parts as they are (gui_style_parts:
+   a NULL style overrides nothing), its name (a resource's style section: NULL none) and its counts. */
+struct gui_style_parts {
+    unsigned mask;                              /* the roles it sets ... */
+    unsigned colour[GLOS_ROLES];                /* ... to a colour, or GUI_STYLE_ROLE(r) */
+    int font, face, step, px;                   /* font 1: face (GUI_FONT_THEME, _SANS ... or GUI_FAMILY_ | GUI_FS_),
+                                                   a step, or px pixels (0: by the step) */
+    int border, clear;                          /* GUI_BORDER_; transparent */
+    unsigned char pad[4], margin[4];            /* left, top, right, bottom */
+    const unsigned *pic;                        /* its background picture (NULL: none), its size and layout (GUI_PIC_;
+                                                   kept without a picture: gui_style_layout_keep) */
+    int pw, ph, layout;
+    int bevel;                                  /* GLOS_BEVEL_, or GUI_BEVEL_THEME */
+    int look, shape, place;                     /* a button's: GUI_BTN_, GUI_SHAPE_, GUI_PLACE_ */
+    const unsigned *bpic[4];                    /* its pictures: normal (NULL: none), pointed at, pressed, off */
+    int bpw, bph;
+};
+void gui_style_parts(const struct gui_style *s, struct gui_style_parts *p);
+const char *gui_style_name_of(const struct gui_style *s);
+int gui_style_name_ok(const char *name);       /* a letter, then letters, digits and _ (31 at most) */
+unsigned gui_style_refs(const struct gui_style *s);
+void gui_style_layout_keep(struct gui_style *s, int layout);   /* a picture's layout kept with no picture */
+/* (S6, resstyle.c) The style properties every widget has in resource files and the property grid (after the common
+   ones: Style, Font, Border ... ButtonPictures, then Colour.Face to Colour.Good), and the same on a style (a resource's
+   style section; gui_res_style_get's out the property's text; gui_res_style_set 0, or -1 with gui_res_why's reason). */
+#define GUI_SP_STYLE   0                        /* (the widget's alone: a style section's name) */
+#define GUI_SP_COLOUR  13                       /* Colour.Face; GUI_SP_COLOUR + role */
+#define GUI_SP_COUNT   (GUI_SP_COLOUR + GLOS_ROLES)
+extern const struct gui_wprop gui_style_wprops[GUI_SP_COUNT];
+int gui_res_style_get(const struct gui_style *s, int i, char *out, int room);
+int gui_res_style_set(struct gui_style *s, int i, const char *v);
+int gui_res_style_find(const char *name);       /* a style property's place, or -1 */
+extern char gui_res_reason[200];               /* (res.c) why a property was refused (gui_wprop_error's): */
+#define gui_res_why(...) snprintf(gui_res_reason, sizeof gui_res_reason, __VA_ARGS__)  /* (snprintf: GUI.SHL's
+                                                   import already, where vsnprintf would be another) */
+void gui_prop_fold(struct gui_widget *grid);    /* (props.c) the group added last shown closed */
 
 /* ---- owner.c (parity plan S5): owner-drawn items. A widget's hooks are in its extension record (ext->own), a menu's
    in the menu (menu.c). */

@@ -1602,6 +1602,11 @@ int gui_prop_changed(struct gui_widget *w);
 void gui_prop_clear(struct gui_widget *w);      /* (new function; docs/v1/toolkit-parity-plan.md 7) every group and
                                            property gone (an edit under way not kept), to be filled again: another
                                            widget's properties (gui_props_fill) */
+void gui_prop_refuse(struct gui_widget *w, const char *why);   /* (new function; parity plan S6) in the grid's
+                                           GUI_ON_CHANGE: the change refused, why. The property is as it was; a value
+                                           typed is given back in its field, marked (V3's mark: its frame, the glyph,
+                                           why as its tooltip and on the status bar while it has the keyboard), to be
+                                           put right or left by Esc; any other kind marks the grid */
 /* (toolkit 2) A wizard: pages with Back, Next (Finish on the last) and Cancel; GUI_ON_CHANGE when the page shown
    changes, GUI_ON_ACTIVATE on Finish, GUI_ON_CLOSE on Cancel. Each page starts with Next usable. */
 #define GUI_WIZ_STEPS 1                 /* the pages' titles listed down the left */
@@ -1981,11 +1986,20 @@ void gui_set_name(struct gui_widget *w, const char *name);
 const char *gui_name(struct gui_widget *w);
 struct gui_widget *gui_named(struct gui_window *w, const char *name);  /* the widget of that name, or NULL */
 /* A window from a resource file's text (nested "object Name: Class" blocks of "Property = value" lines, as
-   Delphi's DFM text): made, not shown; NULL and err ("line 3: no such class") if it can't be. */
+   Delphi's DFM text): made, not shown; NULL and err ("line 3: no such class") if it can't be.
+   (Parity plan S6) Every widget's style is in it too (docs/v1/toolkit-2.md, "Styles in resource files"): after the
+   common properties, Style (a style section's name), Font ("Bold +1", "Scaled Serif Italic 16px"), Border, Padding,
+   Margin ("8" or "8 3 8 3"), Transparent, Picture (a name gui_res_picture gave), PictureLayout, Bevel, ButtonLook,
+   Shape, ButtonPlace, ButtonPictures (one to four names) and Colour.Face to Colour.Good (a role's name, "Mark", or
+   "#RRGGBB"). A style several widgets share is a section of the window's (style Accent ... end, before the widgets
+   that have it: Style = "Accent"), kept by the window as long as it is (gui_style_named); a widget's own style is its
+   own lines. A wrong value is refused with its line and why ("line 7: Colour.Face: Not a colour ..."). */
 struct gui_window *gui_load_text(const char *text, char *err, int errroom);
 struct gui_window *gui_load(const char *path, char *err, int errroom);
 int gui_save(struct gui_window *w, char *out, int room);       /* its text (each widget's properties that aren't
-                                           its class's defaults); its length */
+                                           its class's defaults; (S6) the styles: those that are named or shared as
+                                           sections, the others as the widget's own lines); its length. Loaded and
+                                           written again, it is the same text */
 enum { GUI_PK_TEXT, GUI_PK_NUMBER, GUI_PK_BOOL, GUI_PK_CHOICE, GUI_PK_COLOUR, GUI_PK_FONT, GUI_PK_COMMAND,
        GUI_PK_PICTURE };
 struct gui_wprop {                      /* a property: its name, kind and default, as text */
@@ -1994,6 +2008,7 @@ struct gui_wprop {                      /* a property: its name, kind and defaul
     const char *def;
     int (*get)(struct gui_widget *w, char *out, int room);
     int (*set)(struct gui_widget *w, const char *value);
+    const char *const *items;           /* (S6) GUI_PK_CHOICE's values, NULL-ended (NULL for the other kinds) */
 };
 struct gui_wclass {                     /* a class as resource files and the form designer know it */
     const char *name;
@@ -2009,11 +2024,31 @@ const struct gui_wclass *gui_wclass_of(struct gui_widget *w);  /* NULL: not one 
 int gui_wprop_count(const struct gui_wclass *c);
 const struct gui_wprop *gui_wprop_at(const struct gui_wclass *c, int i);
 int gui_wprop_get(struct gui_widget *w, const char *name, char *out, int room);        /* -1: no such property */
-int gui_wprop_set(struct gui_widget *w, const char *name, const char *value);
+int gui_wprop_set(struct gui_widget *w, const char *name, const char *value);  /* 0, or -1: refused (gui_wprop_error
+                                           says why). (S6) A style property set on a widget whose style others share
+                                           sets its own copy (gui_own_style's): the others keep theirs */
+const char *gui_wprop_error(void);      /* (new function; parity plan S6) why the last property refused was: by
+                                           gui_wprop_set, gui_props_apply or a resource's line ("" none) */
 void gui_props_fill(struct gui_widget *grid, struct gui_widget *w);   /* a widget's properties in a property grid
                                            (added to what it has: gui_prop_clear first for another widget's); a class
-                                           no resource file describes has the common ones alone */
-int gui_props_apply(struct gui_widget *grid, struct gui_widget *w);   /* (the grid's GUI_ON_CHANGE) to the widget */
+                                           no resource file describes has the common ones alone. (S6) Then its style's,
+                                           under Style, and its colours by role under Colours (closed) */
+int gui_props_apply(struct gui_widget *grid, struct gui_widget *w);   /* (the grid's GUI_ON_CHANGE) to the widget:
+                                           0, or -1 refused, the grid told (gui_prop_refuse: the value typed given back
+                                           marked with why) */
+/* (new function; parity plan S6) A picture resource files name (Picture = "sky", ButtonPictures = "play"): px, w by h
+   pixels (00RRGGBBh, the app's: kept, not copied) by name (letters, digits, _ . and -, 31 at most), for this program;
+   given before a resource naming it is loaded; px NULL forgets the name. A style's picture the app gave with no name
+   isn't written (gui_save says so in a comment). 0, or -1 for a name or a size (1 to 16384) it can't have. */
+int gui_res_picture(const char *name, const unsigned *px, int w, int h);
+/* (new function; parity plan S6) A style's name in resource files: a letter, then letters, digits and _ (31 at most);
+   NULL or "" none. Named, gui_save writes it as a section of the window's (as it does a style widgets share), and
+   gui_style_named finds it. 0, or -1 for a name it can't have. */
+int gui_style_name(struct gui_style *s, const char *name);
+/* (new function; parity plan S6) The style so named in w: a style section of the resource it was made from, or a
+   named style one of its widgets has; NULL none. The window's (not counted for the caller): changing it changes every
+   widget that has it. */
+struct gui_style *gui_style_named(struct gui_window *w, const char *name);
 void gui_image_view_set(struct gui_widget *w, const unsigned *rgb, int iw, int ih, int stride);
 int gui_folder_dialog(struct gui_window *owner, const char *title, char *path, int room);     /* (toolkit 2) a
                                            folder chosen in a tree of the drives' folders, or typed; New folder

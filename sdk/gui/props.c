@@ -29,6 +29,8 @@ struct pgrid {
     int drag;                           /* the line between the columns held */
     int editing;                        /* the field is over the current property's value */
     int changed;                        /* the property GUI_ON_CHANGE told of */
+    char *refused;                      /* (S6) why the app refused the change being told (gui_prop_refuse), or NULL */
+    unsigned filled;                    /* (S6) gui_prop_clear's count: the rows told of are gone when it changes */
     int last_group;
     struct gui_widget *edit;
     struct gui_sb sb;
@@ -218,14 +220,45 @@ static void pg_layout(struct gui_widget *w)    /* the field over the value being
     }
 }
 
-static void tell(struct pgrid *g, int row)
+/* The app told of row's change (GUI_ON_CHANGE). (S6) 0; or 1, refused: the row's value put back to `was` (its
+   text: was's own, taken), and why kept in g->refused for the caller to show; 2, the rows gone meanwhile. */
+static int tell(struct pgrid *g, int row, struct gui_prop *was)
 {
     int i, id = 0;
+    unsigned filled = g->filled;
     for (i = 0; i < row; i++)                   /* (a property's id: its place among the properties) */
         id += !g->row[i].is_group;
     g->changed = id;
+    free(g->refused);
+    g->refused = NULL;
     gui_damage(&g->w);
     gui_send(&g->w, GUI_ON_CHANGE);
+    if (filled != g->filled) {                  /* (the app filled the grid again: nothing of it to put back) */
+        free((char *)was->text);
+        return 2;
+    }
+    if (!g->refused) {
+        free((char *)was->text);
+        return 0;
+    }
+    free((char *)g->row[row].p.text);           /* (the value as it was) */
+    g->row[row].p = *was;
+    gui_damage(&g->w);
+    return 1;
+}
+
+static void keep_was(const struct prow *r, struct gui_prop *was)       /* a row's value, its text copied */
+{
+    *was = r->p;
+    was->text = r->p.text ? strdup(r->p.text) : NULL;
+}
+
+/* (S6) Refused, the grid itself marked (a yes-or-no or a choice, nothing typed to give back). */
+static void refused_here(struct pgrid *g)
+{
+    gui_error(&g->w, g->refused);
+    free(g->refused);
+    g->refused = NULL;
 }
 
 static void select_all(struct gui_widget *f)     /* (as Ctrl+A in it) */
@@ -236,11 +269,15 @@ static void select_all(struct gui_widget *f)     /* (as Ctrl+A in it) */
     gui_field_class.event(f, &e);
 }
 
-static void edit_end(struct pgrid *g, int keep)
+/* The edit ended: kept (the value typed told), or not (Esc). 0; or (S6) -1, the value typed refused by the app
+   (gui_prop_refuse): the field stays over the property with it, marked with why, and has the keyboard again unless
+   it was leaving (the keyboard gone elsewhere). */
+static int edit_end(struct pgrid *g, int keep, int leaving)
 {
-    int k = row_at(g, g->cur);
+    int k = row_at(g, g->cur), told = 0;
+    struct gui_prop was;
     if (!g->editing)
-        return;
+        return 0;
     g->editing = 0;
     g->edit->flags |= GUI_HIDDEN;
     pg_layout(&g->w);
@@ -254,16 +291,32 @@ static void edit_end(struct pgrid *g, int keep)
             if (end != t) {
                 v = v < p->min ? p->min : v > p->max ? p->max : v;
                 if (v != p->value) {
+                    keep_was(&g->row[k], &was);
                     p->value = (int)v;
-                    tell(g, k);
+                    told = tell(g, k, &was);
                 }
             }
         } else if (!p->text || strcmp(p->text, t)) {
+            keep_was(&g->row[k], &was);
             free((char *)p->text);
             p->text = strdup(t);
-            tell(g, k);
+            told = tell(g, k, &was);
         }
     }
+    if (told == 1) {                            /* (S6: given back, marked) */
+        g->editing = 1;
+        g->edit->flags &= ~GUI_HIDDEN;
+        pg_layout(&g->w);
+        gui_error(g->edit, g->refused);
+        free(g->refused);
+        g->refused = NULL;
+        if (!leaving)
+            gui_focus(g->edit);
+        return -1;
+    }
+    if (g->edit->ext && g->edit->ext->why)      /* (a refusal's mark gone with the edit) */
+        gui_error(g->edit, NULL);
+    return 0;
 }
 
 static void edit_begin(struct pgrid *g, const struct gui_ev *typed)
@@ -288,7 +341,7 @@ static void edit_begin(struct pgrid *g, const struct gui_ev *typed)
 static void act(struct pgrid *g, int back)      /* the current property acted on: Enter, a click on its value */
 {
     int k = row_at(g, g->cur), n = 0;
-    struct gui_prop *p;
+    struct gui_prop *p, was;
     if (k < 0)
         return;
     if (g->row[k].is_group) {
@@ -301,36 +354,46 @@ static void act(struct pgrid *g, int back)      /* the current property acted on
     case GUI_PROP_TEXT:
     case GUI_PROP_NUMBER:
         edit_begin(g, NULL);
-        break;
+        return;
     case GUI_PROP_BOOL:
+        keep_was(&g->row[k], &was);
         p->value = !p->value;
-        tell(g, k);
         break;
     case GUI_PROP_CHOICE:
         while (p->items && p->items[n])
             n++;
-        if (n) {
-            p->value = ((p->value + (back ? -1 : 1)) % n + n) % n;
-            tell(g, k);
-        }
+        if (!n)
+            return;
+        keep_was(&g->row[k], &was);
+        p->value = ((p->value + (back ? -1 : 1)) % n + n) % n;
         break;
     case GUI_PROP_COLOUR: {
         unsigned c = p->rgb;
-        if (gui_colour_dialog(g->w.win, g->row[k].name, &c) && c != p->rgb) {
-            p->rgb = c;
-            tell(g, k);
-        }
+        if (!gui_colour_dialog(g->w.win, g->row[k].name, &c) || c == p->rgb)
+            return;
+        k = row_at(g, g->cur);                  /* (the dialog's loop: the grid as it is now) */
+        if (k < 0 || g->row[k].is_group || g->row[k].p.kind != GUI_PROP_COLOUR)
+            return;
+        keep_was(&g->row[k], &was);
+        g->row[k].p.rgb = c;
         break;
     }
     case GUI_PROP_FONT: {
         struct gui_fontspec f = p->font;
-        if (gui_font_dialog(g->w.win, g->row[k].name, &f) && (f.face != p->font.face || f.size != p->font.size)) {
-            p->font = f;
-            tell(g, k);
-        }
+        if (!gui_font_dialog(g->w.win, g->row[k].name, &f) || (f.face == p->font.face && f.size == p->font.size))
+            return;
+        k = row_at(g, g->cur);
+        if (k < 0 || g->row[k].is_group || g->row[k].p.kind != GUI_PROP_FONT)
+            return;
+        keep_was(&g->row[k], &was);
+        g->row[k].p.font = f;
         break;
     }
+    default:
+        return;
     }
+    if (tell(g, k, &was) == 1)                  /* (S6: refused, nothing typed to give back: the grid marked) */
+        refused_here(g);
 }
 
 static void go(struct pgrid *g, int place_now)
@@ -352,13 +415,14 @@ static int pf_event(struct gui_widget *w, struct gui_ev *e)
     int k = row_at(g, g->cur);
     if (e->type == GUI_EV_BLUR && g->editing) {
         gui_field_class.event(w, e);
-        edit_end(g, 1);                         /* (the keyboard gone elsewhere: what was typed kept) */
+        edit_end(g, 1, 1);                      /* (the keyboard gone elsewhere: what was typed kept; refused, the
+                                                   field stays marked) */
         return 1;
     }
     if (e->type == GUI_EV_KEY && !(e->mods & (GLOS_MOD_CTRL | GLOS_MOD_ALT))) {
         if (e->key == GUI_K_ENTER || e->key == GUI_K_KPENTER || e->key == GUI_K_ESC) {
-            edit_end(g, e->key != GUI_K_ESC);
-            gui_focus(&g->w);
+            if (edit_end(g, e->key != GUI_K_ESC, 0) == 0)
+                gui_focus(&g->w);
             return 1;
         }
         if ((e->key == GUI_K_UP || e->key == GUI_K_DOWN) && k >= 0 && g->row[k].p.kind == GUI_PROP_NUMBER) {
@@ -371,7 +435,8 @@ static int pf_event(struct gui_widget *w, struct gui_ev *e)
             return 1;
         }
         if (e->key == GUI_K_UP || e->key == GUI_K_DOWN) {
-            edit_end(g, 1);
+            if (edit_end(g, 1, 0) != 0)
+                return 1;
             gui_focus(&g->w);
             go(g, g->cur + (e->key == GUI_K_UP ? -1 : 1));
             return 1;
@@ -388,7 +453,7 @@ static int pg_event(struct gui_widget *w, struct gui_ev *e)
     place(g);
     r = list_r(g);
     if (e->type != GUI_EV_KEY && gui_sb_event(w, &g->sb, e, 1)) {
-        edit_end(g, 1);
+        edit_end(g, 1, 0);                      /* (refused: the field follows its row) */
         g->top = g->sb.pos;
         gui_damage(w);
         return 1;
@@ -441,7 +506,8 @@ static int pg_event(struct gui_widget *w, struct gui_ev *e)
             g->drag = 1;
             return 1;
         }
-        edit_end(g, 1);
+        if (edit_end(g, 1, 0) != 0)             /* (refused: the field kept, the press not acted on) */
+            return 1;
         gui_focus(w);
         k = row_at(g, g->top + (e->y - r.y) / GUI_ROW_H);
         if (k < 0)
@@ -465,7 +531,7 @@ static int pg_event(struct gui_widget *w, struct gui_ev *e)
         g->drag = 0;
         return 1;
     case GUI_EV_WHEEL:
-        edit_end(g, 1);
+        edit_end(g, 1, 0);
         g->top -= e->wheel * 3;
         place(g);
         gui_damage(w);
@@ -490,6 +556,7 @@ static void pg_destroy(struct gui_widget *w)
             free((char *)g->row[i].p.text);
     }
     free(g->row);
+    free(g->refused);
 }
 
 static const struct gui_class pg_class = { "propgrid", GUI_C_FOCUS, pg_draw, pg_event, pg_measure, pg_layout,
@@ -587,9 +654,14 @@ void gui_prop_clear(struct gui_widget *w)
 {
     struct pgrid *g = PG(w);
     int i;
-    edit_end(g, 0);
+    edit_end(g, 0, 0);
     if (w->win && w->win->focus == g->edit)
         gui_focus(w);
+    g->filled++;                                /* (S6: a change being told is of rows gone) */
+    free(g->refused);
+    g->refused = NULL;
+    if (w->ext && w->ext->why)                  /* (another widget's properties: a refusal's mark gone) */
+        gui_error(w, NULL);
     for (i = 0; i < g->n; i++) {
         free(g->row[i].help);
         if (!g->row[i].is_group)
@@ -601,4 +673,25 @@ void gui_prop_clear(struct gui_widget *w)
     g->changed = 0;
     g->sb.pos = 0;
     gui_damage(w);
+}
+
+/* (new function; parity plan S6) In the grid's GUI_ON_CHANGE: the change refused, why. tell() puts the property back
+   as it was and gives a value typed back to its field, marked; a yes-or-no or a choice marks the grid. */
+void gui_prop_refuse(struct gui_widget *w, const char *why)
+{
+    struct pgrid *g = PG(w);
+    if (!w || w->cls != &pg_class)
+        return;
+    free(g->refused);
+    g->refused = strdup(why && *why ? why : GUI_T("Not taken"));
+}
+
+/* (S6, gui_props_fill's) the group added last shown closed (a style's 32 colours). */
+void gui_prop_fold(struct gui_widget *w)
+{
+    struct pgrid *g = PG(w);
+    if (g->last_group >= 0 && g->last_group < g->n) {
+        g->row[g->last_group].open = 0;
+        gui_damage(w);
+    }
 }

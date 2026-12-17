@@ -73,6 +73,8 @@ struct gui_style {
     unsigned char look, shape, place;   /* (S4) a button's: GUI_BTN_, GUI_SHAPE_, GUI_PLACE_ */
     const unsigned *bpic[4];            /* (S4) its pictures (the app's, kept): normal, pointed at, pressed, off */
     int bpw, bph;                       /* (S4) their size */
+    char *name;                         /* (S6) its name in resource files (a style section's: gui_style_name), or
+                                           NULL */
 };
 
 #define INHERITED ((1u << GLOS_ROLE_FACE) | (1u << GLOS_ROLE_FACE_TEXT) | (1u << GLOS_ROLE_DIM))
@@ -393,8 +395,10 @@ struct gui_style *gui_style_ref(struct gui_style *s)
 
 void gui_style_unref(struct gui_style *s)
 {
-    if (s && !--s->refs)
+    if (s && !--s->refs) {
+        free(s->name);
         free(s);
+    }
 }
 
 static void changed(struct gui_style *s, int layout)
@@ -695,6 +699,7 @@ struct gui_style *gui_own_style(struct gui_widget *w)
         unsigned refs = s->refs;
         *s = *e->style;
         s->refs = refs, s->gen = s->lgen = 0;
+        s->name = NULL;                         /* (S6: a copy is no resource's style section) */
     }
     gui_set_style(w, s);
     gui_style_unref(s);                         /* (the widget's alone) */
@@ -706,6 +711,14 @@ void gui_style_drop(struct gui_widget *w)
 {
     if (w->ext)
         gui_picture_forget(w);
+    if (w->ext && w->ext->styles) {             /* (S6, a window's root: its resource's style sections) */
+        int i;
+        for (i = 0; i < w->ext->nstyles; i++)
+            gui_style_unref(w->ext->styles[i]);
+        free(w->ext->styles);
+        w->ext->styles = NULL;
+        w->ext->nstyles = 0;
+    }
     if (w->ext && w->ext->style) {
         gui_style_unref(w->ext->style);
         w->ext->style = NULL;
@@ -750,4 +763,63 @@ void gui_style_sweep(struct gui_window *win)
     e->swept = gui_style_epoch;
     if (S.styled)
         sweep(win->root, win);
+}
+
+/* ---- (S6) resource files (res.c, resstyle.c): a style's name and its parts read back */
+
+/* A name: a letter, then letters, digits and _, 31 at most (a resource's `style Name`). */
+int gui_style_name_ok(const char *name)
+{
+    int n;
+    if (!name || !((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= 'a' && name[0] <= 'z')))
+        return 0;
+    for (n = 1; name[n]; n++)
+        if (n >= 31 || !((name[n] >= 'A' && name[n] <= 'Z') || (name[n] >= 'a' && name[n] <= 'z')
+                         || (name[n] >= '0' && name[n] <= '9') || name[n] == '_'))
+            return 0;
+    return 1;
+}
+
+int gui_style_name(struct gui_style *s, const char *name)
+{
+    char *n = NULL;
+    if (!s || (name && name[0] && !gui_style_name_ok(name)) || (name && name[0] && !(n = strdup(name))))
+        return -1;
+    free(s->name);
+    s->name = n;
+    return 0;
+}
+
+const char *gui_style_name_of(const struct gui_style *s) { return s && s->name ? s->name : NULL; }
+
+unsigned gui_style_refs(const struct gui_style *s) { return s ? s->refs : 0; }
+
+void gui_style_parts(const struct gui_style *s, struct gui_style_parts *p)
+{
+    int i;
+    memset(p, 0, sizeof *p);
+    p->face = GUI_FONT_THEME, p->bevel = GUI_BEVEL_THEME;
+    if (!s)
+        return;
+    p->mask = s->mask;
+    for (i = 0; i < GLOS_ROLES; i++)
+        p->colour[i] = s->colour[i];
+    p->font = s->font, p->face = s->face, p->step = s->step, p->px = s->fpx;
+    p->border = s->border, p->clear = s->clear;
+    for (i = 0; i < 4; i++)
+        p->pad[i] = s->pad[i], p->margin[i] = s->margin[i];
+    p->pic = s->px, p->pw = s->pw, p->ph = s->ph, p->layout = s->layout;
+    p->bevel = s->bevel;
+    p->look = s->look, p->shape = s->shape, p->place = s->place;
+    for (i = 0; i < 4; i++)
+        p->bpic[i] = s->bpic[i];
+    p->bpw = s->bpw, p->bph = s->bph;
+}
+
+/* A picture's layout kept with no picture (a resource's PictureLayout before its Picture, or its picture taken
+   away): the next picture given is laid out so. */
+void gui_style_layout_keep(struct gui_style *s, int layout)
+{
+    if (s && !s->px && layout >= GUI_PIC_TILE && layout <= GUI_PIC_COVER)
+        s->layout = layout;
 }
