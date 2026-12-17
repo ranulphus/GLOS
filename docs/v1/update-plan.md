@@ -129,7 +129,10 @@ what has gone wrong or about a particular device that we are trying to add suppo
 ## As built: the desktop's side (2026-12-17)
 
 Branch `reports` (the Desktop session's). What a crash report becomes on the PC's own screen, and a report sent by
-hand from the desktop; REPORT (apps/report, GLOS's) does every gathering and sending.
+hand from the desktop; REPORT (apps/report, GLOS's) does every gathering and sending. Each of REPORT's newer words
+(GLOS's branch uprep: `/LIST`, `/NOLOG` `/NODEVICES` `/NOSETTINGS`, `/PREVIEW`, `/DECLINE`) is used only when
+`REPORT /?`'s usage names it: main's REPORT names none, and would take an option it doesn't know for a hand report's
+note, and **send** it, so it is never run blind and keeps today's behaviour.
 
 - **The kernel's hook** (agreed with GLOS, the kernel's owner): `void (*crash_notice)(const char *path)`
   (kernel/include/crash.h), called by kernel/dbg/crash.c once a CRASHnnn.TXT is written and by panicsave.c's keep()
@@ -142,53 +145,60 @@ hand from the desktop; REPORT (apps/report, GLOS's) does every gathering and sen
   - `ask` (the default): `REPORTS.EXE /CRASH NAME ...` started as the desktop starts its other programs
     (api2_shell_start: the clock's CONTROL.EXE time), a crash file in GLOS's CRASH folder by its name alone, up to
     three to one dialog;
-  - `always`: `REPORT /QUIET /CRASH PATH` run as a job of the desktop's own with no window (agent_post_job, as
-    services.c and saver.c run theirs: an app, its words kept), one at a time, five minutes at most; its last line
-    read, and a notice: "A crash report was sent: R-...", or "A crash report wasn't sent (WHY): it is kept, and will
-    be sent later";
+  - `always`: `REPORT /QUIET /CRASH PATH` run at once as a job of the desktop's own with no window (agent_post_job,
+    as services.c and saver.c run theirs: an app, its words kept, which the notice needs), one at a time, five
+    minutes at most; its last line read, and a notice: "A crash report was sent: R-...", or "A crash report wasn't
+    sent (WHY): it is kept, and will be sent later". (UPDATE's half-hourly `REPORT /FLUSH` sweep, which also sends
+    crash reports with `always`, leaves crash files younger than two minutes alone, GLOS's of the same day: a fresh
+    crash is the desktop's send's, never sent twice.)
   - `never`: nothing.
 
   A line each: `GLOS-DESK crash ask|sent|never PATH` (sent with ` id=R-...`; a send REPORT failed is
   `GLOS-DESK crash kept PATH why=...`). A path is dealt with once while the desktop runs (told twice, or told and
   found at the start).
-- **At the desktop's start** (ten seconds after its first turn, its start list's programs first; nothing with
-  `send = never`): `REPORT /?` first. Its usage says whether this REPORT has `/LIST`: main's names none, and would
-  take `/LIST` for a hand report's note and **send** it, so it is never run blind. With `/LIST`, its "crash, not
-  sent" lines (the outbox's "crash, waiting" left out: the user's Send was given already); without, every
-  `CRASH\CRASH*.TXT` (not `CRASH\SENT`'s). Their dates are read by a thread of its own (the folder through the
-  native file system, kfile_volume and fsv_readdir: the desktop never waits on a disk), and the newest three are
-  dealt with as above (`GLOS-DESK crash look found=N offered=K`). GLOS's folder on the BIOS's disk: no dates, /LIST's
-  later names first; and without /LIST there, nothing is offered.
-- **REPORTS.EXE** (apps/reports, a toolkit app; in SHARED_APPS from its first build, as the plan's S8 grows it: no
-  static users to move, its own host goldens; no Loop A case yet, below). It runs REPORT as a line of GLOS's shell
-  (GLOS_RUN_SHELL, as the Control Panel runs CLOCK and the Monitor SERVICES), its words read every 150 ms, the
-  window never waiting: "Working: ..." and REPORT's own progress ("Gathering: glos cpu...", "Sending 7342 bytes to
-  GLOS's server...") while it runs, Send and the rest greyed.
+- **At the desktop's start** (ten seconds after its first turn, its start list's programs first), the crash reports
+  not sent from before a restart (a panic's among them), in crashwords.c's order (`crashw_look_next`): with `send =
+  never`, nothing. Otherwise GLOS's `CRASH\CRASH*.TXT` (not `CRASH\SENT`'s or `CRASH\KEPT`'s) listed with their dates
+  by a thread of its own (kfile_volume and fsv_readdir: the desktop never waits on a disk). **None, the usual start:
+  the end, no program run** (`GLOS-DESK crash look found=0`): a DOS program ten seconds after each start would cost a
+  486 and land in Loop A's timed cases (the coordinator's order, 2026-12-17). Some: `REPORT /?`, then, if it names
+  `/LIST`, `/LIST`, whose "crash, not sent" lines are kept (one waiting in the outbox goes: its Send was given
+  already); the newest three of those dealt with as above (`GLOS-DESK crash look found=N offered=K [list]`). GLOS's
+  folder on the BIOS's disk (not the file system's own, so unread): nothing offered at the start.
+- **REPORTS.EXE** (apps/reports, a toolkit app, linked static as the apps not yet moved: 666,771 bytes as built,
+  494,080 as shipped (stripped: tools/shipstrip.py), against 368,858 as built shared; it **joins SHARED_APPS with its own Loop A case**, the
+  shared toolkit plan's rule for an app moved, once GLOS's report receiver is usable in Loop A). It runs REPORT as a
+  line of GLOS's shell (GLOS_RUN_SHELL, as the Control Panel runs CLOCK and the Monitor SERVICES), its words read every
+  150 ms, the window never waiting: "Working: ..." and REPORT's own progress ("Gathering: glos cpu...", "Sending 7342
+  bytes to GLOS's server...") while it runs, Send and the rest greyed. `REPORT /?` first, for what it takes.
   - **`/CRASH FILE ...`** ("Crash Report"): "A program crashed" (or "GLOS stopped last time (a panic)"), the program
     named from the report's first line (`prog=`), what happened in words (`vec=0e`: "a page fault (exception 0Eh)";
-    a panic's own GLOS-PANIC line), which report (and "2 of 3"); the report's text read-only, monospaced, wrapped and
-    scrolled, as it goes (its first 32 KB), with a line saying what goes with it (the PC's processor and devices,
-    the log's end; never the user's files, the PC's name or addresses). **Send** (the default) and **Don't Send**
-    (Esc), and a check box **"Do the same next time, without asking"**: ticked with Send, `[report] send = always`;
-    with Don't Send, `never` (glos_setting_set, as the Control Panel's Updates page writes it). A check rather than
-    two more buttons: four buttons crowd the dialog and "Always" or "Never" alone don't say of what; the choice is
-    made with the action it repeats, and the Control Panel takes it back. Send shows the result: the id
-    (`R-20261217-0001`) in a field to choose and copy (and Copy), or "Not sent: WHY." and "It is kept, and will be
-    sent when the network answers" (uprep's outbox) or "It is kept in GLOS's REPORTS folder" (main's REPORT). Don't
-    Send leaves the file: REPORT's rules decide what becomes of it. Then Next (or Close).
+    a panic's own GLOS-PANIC line), which report (and "2 of 3"); the crash file's text at once, read-only,
+    monospaced, wrapped and scrolled (its first 32 KB), then with `/PREVIEW` the report **exactly as Send would send
+    it** in its place (`REPORT /QUIET /CRASH FILE /PREVIEW`: nothing kept or sent; the buttons greyed meanwhile; no
+    preview: the file stays, said). **Send** (the default) and **Don't Send** (Esc), and a check box **"Do the same
+    next time, without asking"**: ticked with Send, `[report] send = always`; with Don't Send, `never`
+    (glos_setting_set, as the Control Panel's Updates page writes it). A check rather than two more buttons: four
+    buttons crowd the dialog and "Always" or "Never" alone don't say of what; the choice is made with the action it
+    repeats, and the Control Panel takes it back. Send shows the result: the id (`R-20261217-0001`) in a field to
+    choose and copy (and Copy), or "Not sent: WHY." and "It is kept, and will be sent when the network answers" (the
+    outbox) or "It is kept in GLOS's REPORTS folder" (main's REPORT). Don't Send, with `/DECLINE`: `REPORT /DECLINE
+    FILE` (the file to `CRASH\KEPT`: neither /LIST, the sweep nor the desktop's start offers it again; with "do the
+    same", `never` as well); without, the file is left where it is. Then Next (or Close).
   - **No argument, or `/SEND`** ("Send a Report"): the user's note (many lines: one line in REPORT's header, in
     quotation marks, the shell's own signs `< > | & ^ %` and quotation marks made harmless), what goes with it as
     three ticks (GLOS's log and the crash reports not sent; the PC's devices; its settings, GLOS.CFG without
-    passwords or keys: REPORT's `/NOLOG`, `/NODEVICES`, `/NOSETTINGS`, GLOS's of the same day), a line that the
-    note, GLOS's version and a random number for the PC always go, never its name or addresses; **Send**
-    (`REPORT [/NO...] "NOTE"`), **Save Without Sending** (`REPORT /SAVE ...`: the kept file named), Close; the id
-    shown to copy. `REPORT /?` is asked first: a REPORT whose usage doesn't name the three options (main's, which
-    would take `/NOLOG` for the note's first word) has the ticks ticked and greyed, "This GLOS's REPORT sends all
-    three: it can't leave one out"; no usage at all (REPORT didn't run): the same, "REPORT didn't say what it can leave
-    out: all three go", and Send says why it fails if it does.
-  - Lines on stdout: `REPORTS start crash N` / `start send`, `REPORTS run ARGS`, `REPORTS sent ID`, `REPORTS saved
-    FILE`, `REPORTS failed ...`, `REPORTS dont-send NAME`, `REPORTS setting send = always|never`, `REPORTS parts
-    chosen|all`, `REPORTS end`.
+    passwords or keys: REPORT's `/NOLOG`, `/NODEVICES`, `/NOSETTINGS`), a line that the note, GLOS's version and a
+    random number for the PC always go, never its name or addresses; **Preview...** (with `/PREVIEW`: `REPORT
+    /QUIET /PREVIEW [/NO...] "NOTE"`, the report shown read-only in a window of its own), **Send** (`REPORT [/NO...]
+    "NOTE"`), **Save Without Sending** (`REPORT /SAVE ...`: the kept file named), Close; the id shown to copy. A
+    REPORT whose usage doesn't name the three options has the ticks ticked and greyed, "This GLOS's REPORT sends all
+    three: it can't leave one out"; no usage at all (REPORT didn't run): the same, "REPORT didn't say what it can
+    leave out: all three go", and Send says why it fails if it does.
+  - Lines on stdout: `REPORTS start crash N` / `start send`, `REPORTS run ARGS`, `REPORTS can preview decline parts`
+    (what `/?` named; `none`), `REPORTS preview BYTES`, `REPORTS sent ID`, `REPORTS saved FILE`, `REPORTS failed ...`,
+    `REPORTS declined NAME` (or `dont-send NAME` without /DECLINE), `REPORTS setting send = always|never`, `REPORTS
+    parts chosen|all`, `REPORTS end`. A close while a send (or a decline) runs asks first.
 - **Where "Send a Report..." is**: the Control Panel's Updates page, a button under the Crash reports heading (`CONTROL
   report` on stdout; `REPORTS.EXE /SEND`, detached); and the Start menu, "Send a Report" among GLOS's own programs
   (FILES' list). The toolkit has no shared Help menu (each app builds its own: gui_about is a dialog only), so it is
@@ -196,22 +206,24 @@ hand from the desktop; REPORT (apps/report, GLOS's) does every gathering and sen
 - **The host's shim** (tests/host/glosshim.c): a line of the shell whose program is REPORT is made up, never run
   (REPORT talks to GLOS's real server): `REPORT /?` answers the branch's usage (or main's), a send its progress at
   once and its last line a second and a half on (`REPORT sent id=R-20261217-0001 ...`, then 0002 ...), `/SAVE` a kept
-  file; `report ok|fail|old` in a script (before its run too): sent, refused as with the server unreachable (kept,
-  waiting), or main's REPORT (no options, kept without an outbox). `SHIM REPORT ARGS` on stdout for each.
+  file, `/PREVIEW` a report (a crash's with its file's lines, read from the drives; the parts left out said so),
+  `/DECLINE` the file moved to `CRASH\KEPT` in the drives; `report ok|fail|old` in a script (before its run too):
+  sent, refused as with the server unreachable (kept, waiting), or main's REPORT (none of the newer words, kept
+  without an outbox). `SHIM REPORT ARGS` on stdout for each.
 - **Tests**: tests/host/crashwords_test.c (host-test: the modes, crash files' names, REPORTS's argument, main's and
-  the branch's usage, /LIST's lines, a send's last line, the notices within a notice's 128 bytes, the newest three);
-  GUI scripts, host-only (REPORT made up): reports-crash.txt (three reports from tests/gui/mkcrash.py's fixture: a
-  page fault sent with "always", a panic kept while the server doesn't answer, an invalid instruction not sent with
-  "never"), reports-send.txt (a note with the shell's signs, two parts left out, sent, copied, saved),
-  reports-send-old.txt (main's REPORT: the ticks greyed, the failure kept), control-report.txt (the button).
-  Pictures changed: control-updates' nine (the Crash reports group's new row); the Start menu's (start, start-tiles,
-  files' launcher: the list's scroll bar, one entry more; nothing else moves).
+  the branch's usage, /LIST's lines and its filter, a send's last line, the notices within a notice's 128 bytes, the
+  newest three, and the start's look step by step: an empty CRASH folder ends it with no REPORT run, `never` at once,
+  the folder unread, main's REPORT without /LIST); GUI scripts, host-only (REPORT made up): reports-crash.txt (three
+  reports from tests/gui/mkcrash.py's fixture, each previewed: a page fault sent with "always", a panic kept while the
+  server doesn't answer, an invalid instruction declined with "never"), reports-crash-old.txt (main's REPORT: the
+  crash file shown, Don't Send leaves it), reports-send.txt (a note with the shell's signs, two parts left out,
+  previewed, sent, copied, saved), reports-send-old.txt (main's REPORT: the ticks greyed, no Preview..., the failure
+  kept), control-report.txt (the button). Pictures changed: control-updates' nine (the Crash reports group's new
+  row); the Start menu's (start, start-tiles, files' launcher: the list's scroll bar, one entry more; nothing else
+  moves).
 - **Owed**: a Loop A case (REPORTS's scripts on GLOS with REPORT's `/URL` at the suite's own receiver, as the apps
-  suite's report case does; the desktop's ask and always with CRASHME, its start's look after a panic: the plan's UP3
-  check); and the owner's word on Don't Send: the file stays, so the next start's look offers it again (with up to
-  two newer ones). A REPORT word for "declined" (moved to `CRASH\KEPT`, say, which /LIST and the look leave out) would
-  end that; so would a preview of the whole report as REPORT will send it (its gathered text printed, nothing kept or
-  sent), which the dialog would show in place of the crash file alone.
+  suite's report case does; the desktop's ask and always with CRASHME, its start's look after a panic and with an
+  empty CRASH folder (no REPORT run): the plan's UP3 check), with which REPORTS joins SHARED_APPS.
 
 ## 6. The server's program
 
