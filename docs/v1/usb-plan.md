@@ -184,13 +184,12 @@ the speed (KB/s each way). EHCI on by default once two PCs have shown it.
     removed while it was being written: some changes were lost."). Each piece of news it takes is a line in GLOS's
     log, `GLOS-DESK drive WHAT E:` (WHAT came, safe, went, pulled, pulled-lost, unclean; `-` for no letter), for
     usbtest.py to check the desktop's end by; its own eject, `GLOS-DESK eject E: done` (or `refused`).
-  - **What the desktop needs of the kernel's side (ROSS's):** `vdos_drive_records` and `vdos_open_records` (vdos.h,
-    907d0e41's; read on the desktop's thread, its manager let go, twice a second and at once after news: weak
-    stand-ins in deskdrv.c answer "no drives" until they land, and go then), and a call of `desk_drive_event(e)`
-    (desk.h) wherever the `"*:"` watches are told GLOS_EV_DRIVE (watch.c's): CAME (a disk attached and mounted, and
-    MOUNT n), SAFE (EJECT, UNMOUNT), WENT, UNCLEAN, PULLED. Without that call the icon and its menu work, the desk's
-    own eject's SAFE is said, but nothing else is. Wanted: DRIVES' `device` for fixed and floppy drives too (only USB
-    disks hang under their device now).
+  - **What the desktop takes from the kernel's side (ROSS's, API 2.35, main 4ab4f4d4):** `vdos_drive_records` and
+    `vdos_open_records` (vdos.h; read on the desktop's thread, its manager let go, twice a second and at once after
+    news), and each drive's news through watch.c's `watch_drive_notice`, which the desktop points at
+    `desk_drive_event` (desk.h) at its first turn: CAME (a disk attached and mounted, and MOUNT n), SAFE (EJECT,
+    UNMOUNT), WENT, UNCLEAN, PULLED. DRIVES' `device` names a USB disk's device, an IDE disk's controller (its PCI
+    id) and a floppy's `fdc`; a BIOS disk's is empty.
   - **Host tests:** the shim's made-up drives (A: floppy, C:, E: a stick that takes EJECT, F: a card reader's card
     Notepad holds a file open on, a stick unmounted in slot 2; their folders by `#fixture sticks`), FS DRIVE, and a
     script's `drive came|went|pulled|unclean`. files-eject.txt, files-desk-eject.txt, disks-eject.txt,

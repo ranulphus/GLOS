@@ -7,9 +7,9 @@
  * What it reads and is told (kernel/vm/vdos.c's, ROSS's side of U7):
  *   - vdos_drive_records, vdos_open_records: SYS STAT DRIVES' and OPEN_FILES' records (kernel/include/vdos.h),
  *     read on the desktop's thread with the manager's lock let go (deskdrv_poll), twice a second and at once after
- *     news. Weak stand-ins below (no drives: no icon) until vdos.c has them.
- *   - desk_drive_event (desk.h): each GLOS_EV_DRIVE vdos.c tells the "*:" watches, from any thread, interrupts on
- *     or off: queued here, said at the next turn, and logged a line each: "GLOS-DESK drive WHAT E:" (WHAT came,
+ *     news.
+ *   - desk_drive_event (desk.h): each GLOS_EV_DRIVE the "*:" watches are told (watch.c's watch_drive_notice, set
+ *     at the desktop's first turn; from any thread, interrupts on or off): queued here, said at the next turn, and logged a line each: "GLOS-DESK drive WHAT E:" (WHAT came,
  *     safe, went, pulled, pulled-lost, unclean; "-" for no letter), what usbtest.py looks for.
  *   - vdos_disk_unmount (vm.h): the eject itself, the shell's EJECT's own call, on a kernel thread of its own (the
  *     write-out and a stick's START STOP UNIT wait there, never the desktop). Its SAFE is said once, whether
@@ -24,14 +24,9 @@
 #include "popmenu.h"
 #include "sched.h"
 #include "timer.h"
+#include "vdos.h"
 #include "vm.h"
-
-/* vdos.c's (ROSS's; kernel/include/vdos.h): weak stand-ins until it lands, the strong ones taking their place then
-   (and these dropped: docs/v1/usb-plan.md, U7's desktop half). */
-u32 vdos_drive_records(struct glos_sys_drive *o, u32 max) __attribute__((weak));
-u32 vdos_open_records(struct glos_sys_open *o, u32 max) __attribute__((weak));
-u32 vdos_drive_records(struct glos_sys_drive *o, u32 max) { (void)o, (void)max; return 0; }
-u32 vdos_open_records(struct glos_sys_open *o, u32 max) { (void)o, (void)max; return 0; }
+#include "watch.h"
 
 #define KNOWN 32
 #define EVQ 8
@@ -105,6 +100,8 @@ void deskdrv_turn(struct wm *m, int started)
     char title[48], text[128];
     u32 n, i, f, now = timer_ticks();
     (void)m;
+    if (!watch_drive_notice)                    /* (2.35: watch.c tells the desktop each drive's news through it) */
+        watch_drive_notice = desk_drive_event;
     if (fresh)
         return;                                 /* (the drives are read first: deskdrv_poll, after this turn) */
     f = irq_save();
