@@ -1,0 +1,57 @@
+#host-only (GLOS's asking before it ends, API 2.39, is the shim's queryend and endcancel: the kernel's side isn't built yet)
+# Notepad as GLOS ends (docs/v1/end-session.md; docs/v1/toolkit-2.md, "Before GLOS ends"): it answers for its tabs
+# (gui_on_query_end). Nothing changed: yes at once. Typed into: its window marked modified (GLOS_PROP_WIN_MODIFIED),
+# and each asking "asking" at once, then the toolkit's question about the changed tab in the asking's words: called
+# off (another app said no), the question goes and nothing is answered; Cancel (Esc) says no; Don't Save says yes,
+# nothing written. A second tab, Untitled, typed into: an update's restart asks about QEND.TXT (Save: written) and
+# then the Untitled one (Save: Save As, a name given), and says yes, the mark gone; the next asking is yes at once.
+run NOTEPAD.EXE C:\GUI\QEND.TXT
+wait "QEND.TXT - Notepad"
+queryend restart
+said SHIM END ask=1 answer=YES
+type Words not saved yet
+pause 200
+said SHIM modified 1
+queryend restart
+said SHIM END ask=2 answer=ASKING
+wait "Notepad"
+shot restart "Notepad"
+endcancel
+nowindow "Notepad"
+queryend poweroff
+said SHIM END ask=3 answer=ASKING
+wait "Notepad"
+shot poweroff "Notepad"
+key esc
+said SHIM END ask=3 answer=NO
+nowindow "Notepad"
+queryend exit
+said SHIM END ask=4 answer=ASKING
+wait "Notepad"
+shot exit "Notepad"
+key alt+n
+said SHIM END ask=4 answer=YES
+nowindow "Notepad"
+key ctrl+n
+wait "Untitled - Notepad"
+type A second tab
+pause 200
+queryend update
+said SHIM END ask=5 answer=ASKING
+wait "Notepad"
+shot update "Notepad"
+key alt+s
+said NOTEPAD saved C:\GUI\QEND.TXT
+wait "Notepad"
+shot untitled "Notepad"
+key enter
+wait "Save As"
+type C:\\GUI\\QEND2.TXT\n
+said NOTEPAD saved C:\GUI\QEND2.TXT
+said SHIM END ask=5 answer=YES
+said SHIM modified 0
+file C:\GUI\QEND.TXT Words not saved yet
+file C:\GUI\QEND2.TXT A second tab
+shot saved "QEND2.TXT - Notepad"
+queryend restart
+said SHIM END ask=6 answer=YES

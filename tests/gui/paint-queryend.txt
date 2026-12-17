@@ -1,0 +1,51 @@
+#host-only (GLOS's asking before it ends, API 2.39, is the shim's queryend and endcancel: the kernel's side isn't built yet)
+# Paint's pictures as GLOS ends (docs/v1/end-session.md; docs/v1/toolkit-2.md, "Before GLOS ends"): each picture's MDI
+# child is marked modified as it is changed (Paint's window has GLOS_PROP_WIN_MODIFIED while one is), File's Save is
+# its save, and the toolkit answers: nothing changed, yes at once. A.PNG and B.JPG open, B drawn on, A the active one:
+# "asking" at once, B made the active one and asked about (A is not); called off, the question goes; Cancel says no;
+# Don't Save says yes; Save saves B (as JPEG), says yes, and the mark goes; the next asking is yes at once.
+run PAINT.EXE C:\GUI\IMG\A.PNG
+wait "A.PNG - Paint"
+said PAINT open C:\GUI\IMG\A.PNG 160x120 PNG
+queryend restart
+said SHIM END ask=1 answer=YES
+key ctrl+o
+wait "Open"
+type C:\\GUI\\IMG\\B.JPG\n
+gone "Open"
+wait "B.JPG - Paint"
+said PAINT picture B.JPG 2
+drag "B.JPG - Paint" 160 150 220 200
+said SHIM modified 1
+key ctrl+f6
+wait "A.PNG - Paint"
+said PAINT picture A.PNG 2
+queryend restart
+said SHIM END ask=2 answer=ASKING
+said PAINT picture B.JPG 2
+wait "Paint"
+shot ask "Paint"
+endcancel
+nowindow "Paint"
+queryend poweroff
+said SHIM END ask=3 answer=ASKING
+wait "Paint"
+key esc
+said SHIM END ask=3 answer=NO
+nowindow "Paint"
+queryend exit
+said SHIM END ask=4 answer=ASKING
+wait "Paint"
+key alt+n
+said SHIM END ask=4 answer=YES
+queryend update
+said SHIM END ask=5 answer=ASKING
+wait "Paint"
+shot update "Paint"
+key alt+s
+said PAINT saved C:\GUI\IMG\B.JPG 160x120
+said SHIM END ask=5 answer=YES
+said SHIM modified 0
+shot saved "B.JPG - Paint"
+queryend restart
+said SHIM END ask=6 answer=YES
