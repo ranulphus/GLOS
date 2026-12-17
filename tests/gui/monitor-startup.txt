@@ -9,15 +9,15 @@ run MONITOR.EXE
 wait "Monitor"
 key ctrl+shift+tab ctrl+shift+tab
 pause 500
-shot startup "Monitor" 0 342 560 18
+shot startup "Monitor" 0 342 620 18
 key tab tab space
 pause 500
-shot startup-off "Monitor" 0 342 560 18
+shot startup-off "Monitor" 0 342 620 18
 key space
 key space
 key ctrl+tab ctrl+shift+tab
 pause 500
-shot startup-kept "Monitor" 0 342 560 18
+shot startup-kept "Monitor" 0 342 620 18
 key alt+f4
 gone "Monitor"
 expect MONITOR start_off = PAINT.EXE

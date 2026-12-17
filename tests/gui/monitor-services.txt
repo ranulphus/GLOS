@@ -7,14 +7,14 @@ run MONITOR.EXE
 wait "Monitor"
 key ctrl+tab ctrl+tab ctrl+tab ctrl+tab
 pause 1500
-shot services-none "Monitor" 0 342 560 18
+shot services-none "Monitor" 0 342 620 18
 services 4
 pause 1500
-shot services "Monitor" 0 342 560 18
+shot services "Monitor" 0 342 620 18
 key tab
 key down down
 pause 2500
-shot services-chosen "Monitor" 0 342 560 18
+shot services-chosen "Monitor" 0 342 620 18
 key alt+f4
 gone "Monitor"
 expect MONITOR end

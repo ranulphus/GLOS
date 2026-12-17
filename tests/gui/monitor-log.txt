@@ -6,24 +6,24 @@ run MONITOR.EXE
 wait "Monitor"
 key ctrl+tab ctrl+tab ctrl+tab
 pause 500
-shot log "Monitor" 0 342 560 18
+shot log "Monitor" 0 342 620 18
 log GLOS-WARN mga-reset when=idle resets=1
 pause 500
-shot log-followed "Monitor" 0 342 560 18
+shot log-followed "Monitor" 0 342 620 18
 key ctrl+tab
 log GLOS-NET link up speed=100
 log GLOS-USB port=1 addr=5 is=keyboard
 key ctrl+shift+tab
 pause 500
-shot log-back "Monitor" 0 342 560 18
+shot log-back "Monitor" 0 342 620 18
 key alt+h
 key down
 pause 500
-shot log-warnings "Monitor" 0 342 560 18
+shot log-warnings "Monitor" 0 342 620 18
 key alt+l
 type usb
 pause 500
-shot log-usb "Monitor" 0 342 560 18
+shot log-usb "Monitor" 0 342 620 18
 key alt+h
 key up
 pause 500
@@ -33,7 +33,7 @@ wait "Find"
 type addr=
 key enter
 pause 500
-shot log-find "Monitor" 0 342 560 18
+shot log-find "Monitor" 0 342 620 18
 key esc
 gone "Find"
 key alt+f4

@@ -15,9 +15,16 @@
  *                 often it was started again and how it last ended; Stop and Start (the shell's SERVICES, run for it)
  *   Windows       the apps' windows, front to back: each one's program, its state and size; Go To puts one in
  *                 front, with the keyboard
+ *   Threads       (stat kinds stage two, API 2.38) GLOS's own threads in a grid: each one's kind and whose it is,
+ *                 class, state, share of the processor, switches a second, stack, what it waits on (monthr.c)
+ *   Sound         (2.38) each sound stream open: whose, its format, latency, periods a second, underruns (marked
+ *                 while they rise), volume and level (monsnd.c)
  *   Startup       the programs started with the desktop ([desktop] start), each ticked or not (monstart.c)
  *   Devices       every device GLOS lists, by kind, with its driver, keeper, interrupt and ports, a problem marked;
- *                 the parallel ports' printers (mondev.c)
+ *                 the parallel ports' printers; USB as a tree of its controllers, hubs and devices (2.36) (mondev.c)
+ *
+ * A page that isn't shown reads nothing of its own (the Threads, Sound and Devices pages, the Performance page's
+ * graphics card); SYSTEM and MEMORY are read each second for the status bar and the graphs.
  *
  * GLOS's records are read as API 2.33's rule says (monrec.c): stepped over by their own sizes.
  * "MONITOR ..." lines on stdout (the suite's). */
@@ -27,7 +34,7 @@
 
 #include "monitor.h"
 
-enum { T_PROGRAMS, T_PERFORMANCE, T_SYSTEM, T_LOG, T_SERVICES, T_WINDOWS, T_STARTUP, T_DEVICES };
+enum { T_PROGRAMS, T_PERFORMANCE, T_SYSTEM, T_LOG, T_SERVICES, T_WINDOWS, T_THREADS, T_SOUND, T_STARTUP, T_DEVICES };
 enum { C_SWITCH = 1, C_END, C_DETAILS };        /* (a program's context menu: the window's commands) */
 #define SERVICES 16
 
@@ -397,6 +404,8 @@ static void sample(void *arg)
     case T_PROGRAMS: fill_programs(); break;
     case T_SERVICES: fill_services(); break;
     case T_WINDOWS: fill_windows(); break;
+    case T_THREADS: threads_poll(); break;
+    case T_SOUND: sound_poll(&sys); break;
     case T_DEVICES: devices_poll(0); break;
     }
 }
@@ -528,6 +537,8 @@ static void tab_changed(struct gui_widget *w, int what)
     case T_LOG: log_shown(); break;
     case T_SERVICES: fill_services(); break;
     case T_WINDOWS: fill_windows(); break;
+    case T_THREADS: threads_poll(); break;
+    case T_SOUND: sound_poll(&sys); break;
     case T_STARTUP: startup_fill(); break;
     case T_DEVICES: devices_poll(1); break;
     }
@@ -564,7 +575,7 @@ int main(int argc, char **argv)
     memset(&ver, 0, sizeof ver);
     ver.size = sizeof ver;
     glos_version(&ver);
-    win = gui_window(GUI_T("Monitor"), 560, 360, 0);   /* (eight pages' titles in a row) */
+    win = gui_window(GUI_T("Monitor"), 620, 360, 0);   /* (ten pages' titles in a row) */
     gui_window_icon(win, "app-monitor");
     win->on_command = command;
     tabs = gui_tabs(gui_vbox(win->root, -1, 6));
@@ -614,6 +625,8 @@ int main(int argc, char **argv)
     gui_space(box, 0, 0);
     gui_button(box, GUI_T("&Go To"), win_go, 0);
 
+    threads_page(gui_tab(tabs, GUI_T("Threads")));
+    sound_page(gui_tab(tabs, GUI_T("Sound")));
     startup_page(win, gui_tab(tabs, GUI_T("Startup")));
     devices_page(gui_tab(tabs, GUI_T("Devices")));
 

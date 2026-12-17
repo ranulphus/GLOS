@@ -17,38 +17,38 @@ wait "Monitor"
 printers 2
 key ctrl+shift+tab
 pause 1000
-shot devices "Monitor" 0 342 560 18
+shot devices "Monitor" 0 342 620 18
 key tab
 key down
-shot device-kind "Monitor" 0 342 560 18
+shot device-kind "Monitor" 0 342 620 18
 key down
-shot device-vga "Monitor" 0 342 560 18
+shot device-vga "Monitor" 0 342 620 18
 key down down down down
-shot device-off "Monitor" 0 342 560 18
+shot device-off "Monitor" 0 342 620 18
 key down down
-shot device-quiet "Monitor" 0 342 560 18
+shot device-quiet "Monitor" 0 342 620 18
 key down down
-shot device-failed "Monitor" 0 342 560 18
+shot device-failed "Monitor" 0 342 620 18
 key end
-shot device-other "Monitor" 0 342 560 18
+shot device-other "Monitor" 0 342 620 18
 key up up up up up up up up up up up
-shot device-port "Monitor" 0 342 560 18
+shot device-port "Monitor" 0 342 620 18
 key home
 key down down down down down down down down down down down down down down down down down
-shot usb-controller "Monitor" 0 342 560 18
+shot usb-controller "Monitor" 0 342 620 18
 key down down down down down
-shot usb-pad "Monitor" 0 342 560 18
+shot usb-pad "Monitor" 0 342 620 18
 key down down down down down down
-shot usb-interface "Monitor" 0 342 560 18
+shot usb-interface "Monitor" 0 342 620 18
 key down down down
-shot usb-own "Monitor" 0 342 560 18
+shot usb-own "Monitor" 0 342 620 18
 key down
-shot usb-no-driver "Monitor" 0 342 560 18
+shot usb-no-driver "Monitor" 0 342 620 18
 key down
-shot usb-serial "Monitor" 0 342 560 18
+shot usb-serial "Monitor" 0 342 620 18
 nostat usb_list
 pause 2000
-shot usb-before "Monitor" 0 342 560 18
+shot usb-before "Monitor" 0 342 620 18
 key alt+f4
 gone "Monitor"
 expect MONITOR has kind Display

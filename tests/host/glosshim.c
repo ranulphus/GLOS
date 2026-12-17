@@ -2056,6 +2056,9 @@ static int notepad_ended;
 static int shim_printers;                       /* (2.25) the made-up parallel ports: `printers N` */
 static int shim_services;                       /* (2.33) the made-up background apps: `services N` */
 static unsigned shim_hung;                      /* (2.33) the made-up app not answering: `hung ID` (0: none) */
+static int shim_streams = 2;                    /* (2.38) the made-up sound streams: `streams N` */
+static unsigned shim_gpu_holder = 2, shim_gpu_since, shim_gpu_last = 0xFFFFFFFFu;    /* (2.38) `gpu WHO` */
+static unsigned shim_underrun_every = 1000, shim_underrun_from, shim_underruns = 4;  /* (2.38) `underruns N` */
 static unsigned shim_nostat;                    /* (stat kinds stage two) the kinds `nostat KIND` took away: a bit
                                                    each, as a GLOS before them (GLOS_E_ARGUMENT) */
 
@@ -2295,7 +2298,7 @@ static void shim_drive_cmd(char *what, char *arg, char *more)
     }
 }
 
-/* ---- (stat kinds stage two) USB_LIST, made up, the same each run.
+/* ---- (stat kinds stage two) USB_LIST, THREAD_LIST, STREAM_LIST and GPU, made up, the same each run.
    USB_LIST (2.36, 2.37's maker and name): the PIIX4's UHCI (00:02.2) with the hub and its keyboard, pad, sticks and
    card reader and the mouse that DEVICES and DEVICE_LIST have, each with its own words, and a wireless keyboard and
    mouse's receiver on the hub (its mouse an interface of its own, "usb0:1.7:1"); and an NEC card's OHCI
@@ -2345,6 +2348,75 @@ static int shim_usb_list(void *out, unsigned room, unsigned *length, unsigned *c
                 snprintf(r[i].drive, sizeof r[i].drive, "%c:", (char)sd[k].letter);
     }
     return shim_records(r, sizeof r[0], n, out, room, length, count);
+}
+
+/* The processor's time busy by now (SYSTEM's busy_ms: 40% to 100% and back, a second at a time). */
+static unsigned shim_busy(void)
+{
+    static const unsigned pct[7] = { 40, 55, 70, 85, 100, 70, 55 };
+    unsigned s = H.clock / 1000, k, b = 0;
+    for (k = 0; k < s; k++)
+        b += pct[k % 7] * 10;
+    return b + H.clock % 1000 * pct[s % 7] / 100;
+}
+
+/* THREAD_LIST (2.38): thirteen threads, as bf6's GLOS had them (ROSS's sys-stat-k2: threads=13): the idle thread,
+   the kernel's, the system VM's, the two apps' first threads (app1 Monitor, running: the one asking; app2 Notepad)
+   and Notepad's native machine's (machine 1). Each one's share of what SYSTEM says was busy (idle: the rest) and its
+   switches a second, the same each run; the console's stack near its top. Notepad's two go when it is ended. */
+static int shim_threads(void *out, unsigned room, unsigned *length, unsigned *count)
+{
+    static const struct { unsigned id; const char *name; unsigned kind, klass, state, share, switches, kb, used,
+                          app; } t[] = {
+        { 0, "idle", GLOS_THR_KERNEL, GLOS_THRC_IDLE, GLOS_THRS_READY, 0, 900, 4, 1, 0 },
+        { 1, "desk", GLOS_THR_KERNEL, GLOS_THRC_NORMAL, GLOS_THRS_WAITING, 15, 120, 16, 9, 0 },
+        { 2, "console", GLOS_THR_KERNEL, GLOS_THRC_NORMAL, GLOS_THRS_WAITING, 0, 5, 16, 14, 0 },
+        { 3, "net", GLOS_THR_KERNEL, GLOS_THRC_URGENT, GLOS_THRS_WAITING, 10, 300, 8, 3, 0 },
+        { 4, "usb", GLOS_THR_KERNEL, GLOS_THRC_NORMAL, GLOS_THRS_SLEEPING, 5, 20, 8, 2, 0 },
+        { 5, "vm", GLOS_THR_VM, GLOS_THRC_NORMAL, GLOS_THRS_READY, 30, 450, 16, 6, 0 },
+        { 6, "kmod", GLOS_THR_KERNEL, GLOS_THRC_NORMAL, GLOS_THRS_WAITING, 0, 2, 8, 2, 0 },
+        { 7, "services", GLOS_THR_KERNEL, GLOS_THRC_BULK, GLOS_THRS_SLEEPING, 0, 1, 8, 1, 0 },
+        { 8, "config", GLOS_THR_KERNEL, GLOS_THRC_BULK, GLOS_THRS_WAITING, 0, 0, 8, 1, 0 },
+        { 9, "softfm", GLOS_THR_KERNEL, GLOS_THRC_URGENT, GLOS_THRS_SLEEPING, 5, 86, 8, 3, 0 },
+        { 11, "app1", GLOS_THR_APP, GLOS_THRC_NORMAL, GLOS_THRS_RUNNING, 20, 60, 16, 5, 1 },
+        { 12, "app2", GLOS_THR_APP, GLOS_THRC_NORMAL, GLOS_THRS_WAITING, 5, 3, 16, 4, 2 },
+        { 13, "ndos", GLOS_THR_MACHINE, GLOS_THRC_NORMAL, GLOS_THRS_READY, 10, 200, 16, 7, 1 } };
+    struct glos_sys_thread r[sizeof t / sizeof t[0]];
+    unsigned busy = shim_busy(), i, n = 0;
+    for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+        struct glos_sys_thread *e = &r[n];
+        if (notepad_ended && (t[i].id == 12 || t[i].id == 13))
+            continue;
+        memset(e, 0, sizeof *e);
+        e->size = sizeof *e;
+        e->id = t[i].id;
+        snprintf(e->name, sizeof e->name, "%s", t[i].name);
+        e->kind = t[i].kind, e->klass = t[i].klass, e->state = t[i].state;
+        e->ms = 1000 * t[i].id + (t[i].id ? busy / 100 * t[i].share : H.clock - busy);
+        e->switches = 5000 * t[i].id + H.clock / 100 * t[i].switches / 10;
+        e->stack_kb = t[i].kb, e->stack_used_kb = t[i].used, e->app = t[i].app;
+        n++;
+    }
+    return shim_records(r, sizeof r[0], n, out, room, length, count);
+}
+
+/* STREAM_LIST (2.38): Monitor's own (app 1, 44100 Hz stereo, steady) and Notepad's in its machine 1 (22050 Hz mono,
+   underrunning: one more each `underruns` ms from the script's start, 1000 at first; `underruns 0` stops it), the
+   mixer at SYSTEM's 22050 Hz with its period of 256 frames; their peaks the same each run. `streams N`: the first N. */
+static int shim_stream_list(void *out, unsigned room, unsigned *length, unsigned *count)
+{
+    static const unsigned pk1[7] = { 90, 140, 200, 170, 120, 230, 180 }, pk2[7] = { 40, 60, 30, 80, 50, 20, 70 };
+    struct glos_sys_stream r[2];
+    unsigned s = H.clock / 1000, periods = (unsigned)((unsigned long long)H.clock * 22050 / 256 / 1000);
+    memset(r, 0, sizeof r);
+    r[0].size = r[1].size = sizeof r[0];
+    r[0].id = 1, r[0].app = 1, r[0].rate = 44100, r[0].channels = 2, r[0].periods = 2000 + periods;
+    r[0].volume = 256, r[0].peak = pk1[s % 7], r[0].period_frames = 256;
+    r[1].id = 3, r[1].app = 2, r[1].machine = 1, r[1].rate = 22050, r[1].channels = 1, r[1].periods = 500 + periods;
+    r[1].underruns = shim_underruns + (shim_underrun_every ? (H.clock - shim_underrun_from) / shim_underrun_every : 0);
+    r[1].volume = 192, r[1].peak = pk2[s % 7], r[1].period_frames = 256;
+    return shim_records(r, sizeof r[0], (unsigned)(notepad_ended && shim_streams > 1 ? 1 : shim_streams), out, room,
+                        length, count);
 }
 
 int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, unsigned *count)
@@ -2601,6 +2673,25 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         return GLOS_E_ARGUMENT;                 /* (`nostat`: as a GLOS before the kind) */
     if (kind == GLOS_STAT_USB_LIST)             /* (2.36, 2.37: the USB devices above, and a second controller's) */
         return shim_usb_list(out, room, length, count);
+    if (kind == GLOS_STAT_THREAD_LIST)          /* (2.38: thirteen threads, as bf6's GLOS has) */
+        return shim_threads(out, room, length, count);
+    if (kind == GLOS_STAT_STREAM_LIST)          /* (2.38: two streams, one underrunning) */
+        return shim_stream_list(out, room, length, count);
+    if (kind == GLOS_STAT_GPU) {                /* (2.38: the card held by an app) */
+        struct glos_sys_gpu g;
+        memset(&g, 0, sizeof g);
+        g.size = sizeof g;
+        g.holder = shim_gpu_holder == 2 && notepad_ended ? 0 : shim_gpu_holder;      /* (Notepad ended: its turn */
+        g.held_ms = g.holder ? H.clock - shim_gpu_since + (g.holder == 2 ? 1500 : 0) : 0;   /* gone, and it from last) */
+        g.last = shim_gpu_last == 2 && notepad_ended ? 0 : shim_gpu_last;
+        g.waiting = shim_gpu_holder == 2 && !notepad_ended ? 1 : 0;
+        {
+            static const unsigned turns[7] = { 30, 31, 29, 30, 12, 30, 31 };
+            g.turns = 18000 + shim_run(turns);
+        }
+        g.faults = 0, g.watchdogs = 1, g.hangs = 0, g.limit_ms = 2000, g.apps = notepad_ended ? 1 : 2;
+        return shim_records(&g, sizeof g, 1, out, room, length, count);
+    }
     if (kind == GLOS_STAT_SERVICES) {           /* (no background apps on the host: what glos services says then) */
         static const char none[] = "no services ([services] run)\n";
         unsigned n = sizeof none - 1 < room ? sizeof none - 1 : room;
@@ -2616,16 +2707,10 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         memset(&y, 0, sizeof y);
         y.size = sizeof y;
         y.uptime_ms = 3723000 + H.clock;
-        {                                       /* 40% to 100% and back, a second at a time */
-            static const unsigned pct[7] = { 40, 55, 70, 85, 100, 70, 55 };
-            unsigned k;
-            for (k = 0; k < s; k++)
-                y.busy_ms += pct[k % 7] * 10;
-            y.busy_ms += H.clock % 1000 * pct[s % 7] / 100;
-        }
+        y.busy_ms = shim_busy();                /* 40% to 100% and back, a second at a time */
         y.idle_ms = H.clock - y.busy_ms;
         y.cpu_family = 6;
-        y.threads = 9, y.apps = notepad_ended ? 1 : 2, y.windows = notepad_ended ? 1 : 2;
+        y.threads = notepad_ended ? 11 : 13, y.apps = notepad_ended ? 1 : 2, y.windows = notepad_ended ? 1 : 2;
         {                                       /* frames each way a second, in turn, the same each run */
             static const unsigned rx[7] = { 12, 30, 18, 45, 12, 6, 24 }, tx[7] = { 9, 14, 6, 20, 9, 3, 11 };
             unsigned k;
@@ -2636,7 +2721,7 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         y.ip[0] = 10, y.ip[1] = 0, y.ip[2] = 2, y.ip[3] = 15;
         y.screen_w = (unsigned)H.sw, y.screen_h = (unsigned)H.sh, y.screen_bpp = (unsigned)H.bpp;
         y.accel = 1;
-        y.mixer_rate = 22050, y.streams = 1;
+        y.mixer_rate = 22050, y.streams = (unsigned)(notepad_ended && shim_streams > 1 ? 1 : shim_streams);
         y.agent = 1;
         strcpy(y.card, "Matrox G200"), strcpy(y.nic, "NE2000 PCI"), strcpy(y.hostname, "glos");
         /* (2.21: the CPU, made up as bench-g400's; its rating as CPURATE might give it, the reference provisional) */
@@ -3668,9 +3753,29 @@ static int step(void)
             if (!word(&p, b, sizeof b) || (strcmp(b, "ok") && strcmp(b, "busy")))
                 fail("reboot: ok or busy");
             shim_reboot_busy = !strcmp(b, "busy");
+        } else if (!strcmp(cmd, "streams")) {   /* streams N (0-2): the sound streams from here on (2.38's STAT
+                                                   STREAM_LIST: Monitor's, Notepad's underrunning); two at first */
+            if (!word(&p, b, sizeof b) || atoi(b) < 0 || atoi(b) > 2)
+                fail("streams: 0, 1 or 2");
+            shim_streams = atoi(b);
+        } else if (!strcmp(cmd, "underruns")) { /* underruns MS: Notepad's stream runs short once each MS from now
+                                                   on (2.38); underruns 0: no more (its count kept) */
+            unsigned now;
+            if (!word(&p, b, sizeof b))
+                fail("underruns: every how many ms (0: none)?");
+            now = shim_underruns + (shim_underrun_every ? (H.clock - shim_underrun_from) / shim_underrun_every : 0);
+            shim_underruns = now, shim_underrun_every = (unsigned)atoi(b), shim_underrun_from = H.clock;
+        } else if (!strcmp(cmd, "gpu")) {       /* gpu WHO: who holds the card from now (2.38's STAT GPU): app (Notepad,
+                                                   at first), glos (the kernel's HAL), none; the one before it last */
+            unsigned was = shim_gpu_holder;
+            if (!word(&p, b, sizeof b) || (strcmp(b, "app") && strcmp(b, "glos") && strcmp(b, "none")))
+                fail("gpu: app, glos or none");
+            shim_gpu_holder = !strcmp(b, "app") ? 2 : !strcmp(b, "glos") ? 0xFFFFFFFFu : 0;
+            if (was && was != shim_gpu_holder)
+                shim_gpu_last = was;
+            shim_gpu_since = H.clock;
         } else if (!strcmp(cmd, "nostat")) {    /* nostat KIND: SYS STAT doesn't answer the kind from here on, as a
-                                                   GLOS before it (usb_list; and 2.38's thread_list, stream_list,
-                                                   gpu) */
+                                                   GLOS before it (usb_list, thread_list, stream_list, gpu) */
             if (!word(&p, b, sizeof b))
                 fail("nostat: which kind?");
             shim_nostat |= !strcmp(b, "usb_list") ? 1u << GLOS_STAT_USB_LIST

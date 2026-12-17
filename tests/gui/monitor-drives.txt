@@ -9,9 +9,9 @@ pause 1000
 key tab
 key down down down down down down down down down down down down down down down down down down down down down down
 key down
-shot drive-e "Monitor" 0 342 560 18
+shot drive-e "Monitor" 0 342 620 18
 key down down down down down
-shot drive-unmounted "Monitor" 0 342 560 18
+shot drive-unmounted "Monitor" 0 342 620 18
 key alt+f4
 gone "Monitor"
 expect MONITOR devices 38 pci=11 ports=0

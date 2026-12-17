@@ -73,3 +73,55 @@ void mon_ip(char *b, size_t room, unsigned ip)
 {
     snprintf(b, room, "%u.%u.%u.%u", ip & 255, ip >> 8 & 255, ip >> 16 & 255, ip >> 24);
 }
+
+/* ---- (stat kinds stage two) whose a thread, a stream or the card is: PROGRAMS' names, read again at most each half
+   second (the pages that want them ask as they are filled). */
+static struct glos_program names[96];
+static int nnames;
+static unsigned names_at;
+
+static void read_names(void)
+{
+    unsigned now = glos_ticks();
+    if (names_at && now - names_at < 500)
+        return;
+    names_at = now ? now : 1;
+    nnames = mon_records(MON_PROGRAMS, names, sizeof names[0], 96);
+}
+
+const char *mon_app_name(unsigned id)
+{
+    int i;
+    read_names();
+    for (i = 0; i < nnames; i++)
+        if (names[i].kind == GLOS_PROG_APP && names[i].id == id)
+            return names[i].name;
+    return NULL;
+}
+
+const char *mon_machine_name(unsigned machine)
+{
+    int i, app = -1;
+    read_names();
+    for (i = 0; machine && i < nnames; i++)
+        if (MON_HAS(struct glos_program, &names[i], machine) && names[i].machine == machine) {
+            if (names[i].kind == GLOS_PROG_JOB)
+                return names[i].name;           /* (a DOS program in it, before an app it runs) */
+            if (app < 0)
+                app = i;
+        }
+    return app >= 0 ? names[app].name : NULL;
+}
+
+void mon_whose(unsigned app, unsigned machine, char *b, size_t room)
+{
+    const char *a = app ? mon_app_name(app) : NULL, *m = machine ? mon_machine_name(machine) : NULL;
+    if (machine && (m || a))
+        snprintf(b, room, GUI_T("%s, in machine %u"), m ? m : a, machine);
+    else if (machine)
+        snprintf(b, room, GUI_T("Machine %u"), machine);
+    else if (a)
+        snprintf(b, room, "%s", a);
+    else
+        snprintf(b, room, GUI_T("App %u"), app);
+}

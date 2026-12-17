@@ -8,9 +8,9 @@ run MONITOR.EXE
 wait "Monitor"
 pause 2500
 click "Monitor" 213 45
-shot sorted-up "Monitor" 0 342 560 18
+shot sorted-up "Monitor" 0 342 620 18
 click "Monitor" 213 45
-shot sorted-down "Monitor" 0 342 560 18
+shot sorted-down "Monitor" 0 342 620 18
 click "Monitor" 60 63 right
 pause 500
 key d
@@ -28,7 +28,7 @@ key esc
 gone "Program Details"
 hung 2
 pause 1500
-shot not-answering "Monitor" 0 342 560 18
+shot not-answering "Monitor" 0 342 620 18
 click "Monitor" 60 63 right
 pause 500
 key d
@@ -44,7 +44,7 @@ shot end-hung "End Program"
 key alt+y
 gone "End Program"
 pause 1500
-shot ended "Monitor" 0 342 560 18
+shot ended "Monitor" 0 342 620 18
 key alt+f4
 gone "Monitor"
 expect MONITOR details NOTEPAD.EXE

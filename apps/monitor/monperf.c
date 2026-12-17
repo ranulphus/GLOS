@@ -10,9 +10,15 @@
  *   (a network   each one GLOS has (STAT NETIFS: the card, the cable link while it is up), by its name: its bytes
  *   interface)   a second in and out; what it is, its MAC, address, gateway and DNS, its link, what it received
  *                and sent (bytes, frames, errors, drops), its ports and line
+ *   Graphics     (stat kinds stage two, API 2.38's STAT GPU) the card's lock: who has the card now (an app, GLOS's
+ *   card         own drawing, nobody) and for how long, how many wait, its turns a second and in all, who had it
+ *                last, the watchdog's limit and what it found (faults, turns over the limit, resets), the apps that
+ *                asked for it. Its figures alone (no graph: it is read only while the page shows). Not listed on a
+ *                GLOS that doesn't answer GPU.
  *
  * Every graph is fed each second whichever part shows, so that each has its minute and its hour when chosen; an
- * interface keeps its graphs (by its name and kind) while it is away (the cable's link down), a line at 0.
+ * interface keeps its graphs (by its name and kind) while it is away (the cable's link down), a line at 0. The
+ * graphics card's lock is read only while the page shows (a 486's time matters).
  *
  * "MONITOR span ..." and "MONITOR part ..." lines on stdout (the suite's). */
 #include <stdio.h>
@@ -27,11 +33,13 @@
 #define NETS 4                          /* interfaces kept, each with its graphs */
 #define NET_ROWS 6
 
-enum { P_CPU = 1, P_MEM, P_DISK, P_NET };       /* a part's row (P_NET + n: the interface kept at n) */
-enum { K_CPU, K_MEM, K_DISK, K_NET };           /* the panels */
+enum { P_CPU = 1, P_MEM, P_DISK, P_NET, P_GPU = P_NET + NETS };   /* a part's row (P_NET + n: the interface kept at
+                                                                     n) */
+enum { K_CPU, K_MEM, K_DISK, K_NET, K_GPU, PANELS };   /* the panels */
+#define GPU_ROWS 7
 
 static struct gui_widget *parts, *span;
-static struct gui_widget *panel[4];
+static struct gui_widget *panel[PANELS], *gpu_val[GPU_ROWS];
 static struct gui_widget *cpu_graph[2], *mem_graph[2], *disk_graph[2], *net_graph[NETS][2];
 static struct gui_widget *cpu_val[2], *mem_text, *mem_view, *disk_val[3], *net_cap, *net_val[NET_ROWS];
 static int hour;                                /* Show: 1 the last hour */
@@ -54,6 +62,11 @@ static struct net {
 static int net_order[NETS], nlisted;            /* the interfaces listed now, in GLOS's order */
 
 static struct { unsigned at, busy, idle, hits, misses; int have; } hour0;
+
+static struct glos_sys_gpu gpu, gpu_was;        /* (2.38) the card's lock, as read now and at the look before */
+static int gpu_known;                           /* GPU answered at the last look */
+static unsigned gpu_at, gpu_was_at, gpu_holder_said = 0xFFFFFFFEu;      /* (the holder last said on stdout: FFFFFFFEh
+                                                   none yet) */
 
 static int per_second(unsigned d, unsigned ms)
 {
@@ -282,6 +295,95 @@ static void net_figures(int k)
         gui_set_text(net_cap, t[0]);
 }
 
+/* ---- (2.38) the graphics card's lock */
+
+/* A time in words: "15 ms", "2.5 s", "3 min 20 s". */
+static void ms_text(char *b, size_t room, unsigned ms)
+{
+    if (ms < 1000)
+        snprintf(b, room, GUI_T("%u ms"), ms);
+    else if (ms < 60000)
+        snprintf(b, room, GUI_T("%u.%u s"), ms / 1000, ms % 1000 / 100);
+    else
+        snprintf(b, room, GUI_T("%u min %u s"), ms / 60000, ms / 1000 % 60);
+}
+
+/* Whose a holder is: an app's name ("App 7" where PROGRAMS hasn't it), "GLOS" (FFFFFFFFh: the kernel's HAL),
+   "Nobody" (0). */
+static void holder_text(char *b, size_t room, unsigned who)
+{
+    const char *n;
+    if (!who)
+        snprintf(b, room, "%s", GUI_T("Nobody"));
+    else if (who == 0xFFFFFFFFu)
+        snprintf(b, room, "%s", GUI_T("GLOS"));
+    else if ((n = mon_app_name(who)) != NULL)
+        snprintf(b, room, "%s", n);
+    else
+        snprintf(b, room, GUI_T("App %u"), who);
+}
+
+/* The lock read again (the page shows): known or not; its turns a second from the look before. */
+static void gpu_read(void)
+{
+    unsigned now = glos_ticks();
+    if (gpu_at && now - gpu_at < 500)           /* (shown again within half a second of a look: as it was) */
+        return;
+    gpu_was = gpu, gpu_was_at = gpu_known ? gpu_at : 0;
+    gpu_known = mon_records(GLOS_STAT_GPU, &gpu, sizeof gpu, 1) == 1;
+    gpu_at = now ? now : 1;
+    if (gpu_known && gpu.holder != gpu_holder_said) {
+        char h[24];
+        holder_text(h, sizeof h, gpu.holder);
+        gpu_holder_said = gpu.holder;
+        printf("MONITOR gpu held by %s\n", h);
+        fflush(stdout);
+    }
+}
+
+static int gpu_rate(unsigned *turns)            /* its turns a second since the look before: 1, or 0 not known */
+{
+    unsigned dt = gpu_at - gpu_was_at;
+    if (!gpu_known || !gpu_was_at || !dt)
+        return 0;
+    *turns = (unsigned)((unsigned long long)(gpu.turns - gpu_was.turns) * 1000 / dt);
+    return 1;
+}
+
+static void gpu_figures(void)
+{
+    char t[GPU_ROWS][96], a[24], b[24];
+    unsigned turns;
+    int i;
+    holder_text(a, sizeof a, gpu.holder);
+    if (gpu.holder) {
+        ms_text(b, sizeof b, gpu.held_ms);
+        snprintf(t[0], sizeof t[0], gpu.holder == 0xFFFFFFFFu ? GUI_T("%s (its own drawing), for %s")
+                                                             : GUI_T("%s, for %s"), a, b);
+    } else {
+        snprintf(t[0], sizeof t[0], "%s", a);
+    }
+    snprintf(t[1], sizeof t[1], gpu.waiting == 0 ? GUI_T("No app") : gpu.waiting == 1 ? GUI_T("%u app")
+                                                                                     : GUI_T("%u apps"), gpu.waiting);
+    if (gpu_rate(&turns))
+        snprintf(t[2], sizeof t[2], GUI_T("%u a second; %u since GLOS started"), turns, gpu.turns);
+    else
+        snprintf(t[2], sizeof t[2], GUI_T("%u since GLOS started"), gpu.turns);
+    holder_text(t[3], sizeof t[3], gpu.last);
+    if (gpu.limit_ms)
+        snprintf(t[4], sizeof t[4], GUI_T("A turn %u.%u s at most"), gpu.limit_ms / 1000, gpu.limit_ms % 1000 / 100);
+    else
+        snprintf(t[4], sizeof t[4], "%s", GUI_T("Off: a turn may take as long as it likes"));
+    snprintf(t[5], sizeof t[5], GUI_T("%u %s, %u %s over the limit, %u %s"), gpu.faults,
+             gpu.faults == 1 ? GUI_T("fault") : GUI_T("faults"), gpu.watchdogs,
+             gpu.watchdogs == 1 ? GUI_T("turn") : GUI_T("turns"), gpu.hangs, gpu.hangs == 1 ? GUI_T("reset")
+                                                                                         : GUI_T("resets"));
+    snprintf(t[6], sizeof t[6], "%u", gpu.apps);
+    for (i = 0; i < GPU_ROWS; i++)
+        if (strcmp(gui_get_text(gpu_val[i]), t[i]))
+            gui_set_text(gpu_val[i], t[i]);
+}
+
 /* ---- the parts */
 
 static void show_graphs(void)
@@ -337,15 +439,17 @@ static void figures(void)
                 gui_set_text(disk_val[i], t[i]);
     } else if (shown_part >= P_NET && shown_part < P_NET + NETS) {
         net_figures(shown_part - P_NET);
+    } else if (shown_part == P_GPU && gpu_known) {
+        gpu_figures();
     }
 }
 
 /* The part chosen shown: its panel (an interface's graphs among the network's), its figures. */
 static void show_part(int p)
 {
-    int k = p >= P_NET ? K_NET : p - P_CPU, i;
+    int k = p == P_GPU ? K_GPU : p >= P_NET ? K_NET : p - P_CPU, i;
     shown_part = p;
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < PANELS; i++)
         gui_visible(panel[i], i == k);
     show_graphs();
     figures();
@@ -353,14 +457,14 @@ static void show_part(int p)
 
 /* The parts drawn as Windows 10's Task Manager has them (gui_owner_draw, the parity plan's S5): each in two lines, its
    name and its figure under it, beside a level meter of its share (the processor's use, the memory used, the cache's
-   reads found in it; an interface has none). Every row as tall, measured once. levels[]: each row's, 0 to 100 (-1:
-   none), as fill_parts last filled the list. */
-static int levels[3 + NETS];
+   reads found in it; an interface and the graphics card have none). Every row as tall, measured once. levels[]: each
+   row's, 0 to 100 (-1: none), as fill_parts last filled the list. */
+static int levels[4 + NETS];
 
 static int part_draw(struct gui_item *it)
 {
     const struct gui_vrow *r = it->row;
-    int level = it->index >= 0 && it->index < 3 + NETS ? levels[it->index] : -1, x = it->r.x + 4, y = it->r.y + 3;
+    int level = it->index >= 0 && it->index < 4 + NETS ? levels[it->index] : -1, x = it->r.x + 4, y = it->r.y + 3;
     int h = it->r.h - 6, tx = x + 16, line = (it->r.h - 2 * it->font->height) / 3;
     struct gfx_rect m = { x, y, 10, h };
     if (level >= 0) {                           /* (the meter: its share filled from the foot, in the accent) */
@@ -381,9 +485,10 @@ static void part_measure(struct gui_item *it) { it->height = 2 * it->font->heigh
 /* The list of parts, each with its figure now; filled again only when a figure changed, the one chosen kept. */
 static void fill_parts(void)
 {
-    char t[3 + NETS][2][24], sig[sizeof parts_sig];
+    char t[4 + NETS][2][24], sig[sizeof parts_sig];
     const char *cells[2];
-    int ids[3 + NETS], lv[3 + NETS] = { 0 }, n = 0, i, k, keep = -1;
+    int ids[4 + NETS], lv[4 + NETS] = { 0 }, n = 0, i, k, keep = -1;
+    unsigned turns;
     unsigned found, all;
     size_t m = 0;
     snprintf(t[0][0], 24, "%s", GUI_T("Processor")), snprintf(t[0][1], 24, "%d%%", pct_now);
@@ -406,6 +511,15 @@ static void fill_parts(void)
             snprintf(t[n][1], 24, "%s", GUI_T("down"));
         ids[n] = P_NET + k;
         lv[n] = -1;
+    }
+    if (gpu_known) {                            /* (2.38: the card's lock, its turns a second) */
+        snprintf(t[n][0], 24, "%s", GUI_T("Graphics card"));
+        if (gpu_rate(&turns))
+            snprintf(t[n][1], 24, GUI_T("%u/s"), turns);
+        else
+            snprintf(t[n][1], 24, "-");
+        lv[n] = -1;
+        ids[n++] = P_GPU;
     }
     for (i = 0; i < n; i++)
         m += (size_t)snprintf(sig + m, sizeof sig - m, "%d:%s:%s;", ids[i], t[i][0], t[i][1]);
@@ -529,6 +643,7 @@ int perf_sample(const struct glos_sys_system *s, const struct glos_sys_memory *m
     last = sys, mem_last = mem;
     have_last = 1;
     if (shown) {
+        gpu_read();                             /* (2.38: only while the page shows) */
         fill_parts();
         figures();
     }
@@ -537,6 +652,7 @@ int perf_sample(const struct glos_sys_system *s, const struct glos_sys_memory *m
 
 void perf_shown(void)
 {
+    gpu_read();
     fill_parts();
     show_part(shown_part);
 }
@@ -582,6 +698,8 @@ void perf_page(struct gui_widget *page)
     static const char *const net_n[2] = { GUI_N("In"), GUI_N("Out") };
     static const char *const net_rows[NET_ROWS] = { GUI_N("Kind:"), GUI_N("Address:"), GUI_N("Link:"),
         GUI_N("Received:"), GUI_N("Sent:"), GUI_N("Card:") };
+    static const char *const gpu_rows[GPU_ROWS] = { GUI_N("Held by:"), GUI_N("Waiting:"), GUI_N("Turns:"),
+        GUI_N("Last held by:"), GUI_N("Watchdog:"), GUI_N("It found:"), GUI_N("Apps using it:") };
     struct gui_widget *row, *right, *form, *p;
     unsigned green = 0x20A040u;
     int i, k;
@@ -631,6 +749,13 @@ void perf_page(struct gui_widget *page)
     form = gui_form(p);
     for (i = 0; i < NET_ROWS; i++)
         net_val[i] = gui_label(gui_row(form, GUI_T(net_rows[i]), NULL), "");
-    for (i = 1; i < 4; i++)
+
+    p = panel[K_GPU] = gui_vbox(right, 2, 0);   /* (2.38: figures alone) */
+    gui_grow(p, 1);
+    gui_label(p, GUI_T("The graphics card's lock: whose turn it is to draw on the card"));
+    form = gui_form(p);
+    for (i = 0; i < GPU_ROWS; i++)
+        gpu_val[i] = gui_label(gui_row(form, GUI_T(gpu_rows[i]), NULL), "");
+    for (i = 1; i < PANELS; i++)
         gui_visible(panel[i], 0);
 }

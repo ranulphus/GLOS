@@ -1,0 +1,39 @@
+#host-only (the host's made-up streams, shown whole: SYS STAT's STREAM_LIST is GLOS 2.38's, Loop A's are its PC's own)
+# Monitor's Sound page (apps/monitor/monsnd.c; docs/v1/apps/task-manager.md, stage two): each sound stream open, from
+# SYS STAT's STREAM_LIST (API 2.38): whose (Monitor's own; Notepad's in its native machine 1), its rate and channels,
+# its latency (the mixer's period of 256 frames at SYSTEM's 22050 Hz), its periods a second, its underruns (Notepad's
+# rising: in the error's colour with GLOS's warning), its volume, and its level in the period played last as a small
+# meter and in figures. Notepad's stream stops running short (`underruns 0`): five seconds on, its count is plain
+# again, as it was. One stream (`streams 1`); none: "Nothing is playing"; then a GLOS before 2.38 (`nostat
+# stream_list`): a line says so.
+run MONITOR.EXE
+wait "Monitor"
+key ctrl+shift+tab ctrl+shift+tab ctrl+shift+tab
+pause 1000
+pause 1000
+shot sound "Monitor" 0 342 620 18
+underruns 0
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+shot sound-steady "Monitor" 0 342 620 18
+streams 1
+pause 1000
+shot sound-one "Monitor" 0 342 620 18
+streams 0
+pause 1000
+shot sound-none "Monitor" 0 342 620 18
+nostat stream_list
+pause 1000
+shot sound-before "Monitor" 0 342 620 18
+key alt+f4
+gone "Monitor"
+expect MONITOR streams 2
+expect MONITOR stream 3 underrunning
+expect MONITOR stream 3 steady
+expect MONITOR streams 1
+expect MONITOR streams 0
+expect MONITOR end

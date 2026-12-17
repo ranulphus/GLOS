@@ -1,0 +1,31 @@
+#host-only (the host's made-up card lock, shown whole: SYS STAT's GPU is GLOS 2.38's, Loop A's is its PC's own)
+# The Performance page's graphics card (apps/monitor/monperf.c; docs/v1/apps/task-manager.md, stage two): the card's
+# lock from SYS STAT's GPU (API 2.38), a part after the network's: who has the card (Notepad) and for how long, how
+# many wait, its turns a second and in all, who had it last (GLOS), the watchdog's limit and what it found, the apps
+# that asked for it; its turns a second in the list of parts. Then GLOS's own drawing holds it (`gpu glos`), then
+# nobody (`gpu none`); then a GLOS before 2.38 (`nostat gpu`): the part goes, the processor shown again.
+run MONITOR.EXE
+wait "Monitor"
+key ctrl+tab
+pause 1000
+pause 1000
+key tab tab
+key end
+pause 1000
+shot gpu "Monitor" 0 342 620 18
+gpu glos
+pause 1000
+shot gpu-glos "Monitor" 0 342 620 18
+gpu none
+pause 1000
+shot gpu-none "Monitor" 0 342 620 18
+nostat gpu
+pause 1000
+shot gpu-gone "Monitor" 0 342 620 18
+key alt+f4
+gone "Monitor"
+expect MONITOR part Graphics card
+expect MONITOR gpu held by NOTEPAD.EXE
+expect MONITOR gpu held by GLOS
+expect MONITOR gpu held by Nobody
+expect MONITOR end

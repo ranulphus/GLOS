@@ -18,6 +18,12 @@ void mon_kb(char *b, size_t room, unsigned kb);
 void mon_bytes(char *b, size_t room, unsigned n);
 void mon_rate(char *b, size_t room, unsigned bytes_a_second);
 void mon_ip(char *b, size_t room, unsigned ip);
+/* (Stat kinds stage two) Names from PROGRAMS (read again at most each half second): an app's by its id, a native
+   machine's program by the machine's number (a DOS program in it, else an app), NULL not known; and whose a stream or a
+   thread is, in words: "NOTEPAD.EXE", "WP.EXE, in machine 3", "Machine 3", "App 7". */
+const char *mon_app_name(unsigned id);
+const char *mon_machine_name(unsigned machine);
+void mon_whose(unsigned app, unsigned machine, char *b, size_t room);
 
 /* The Performance page (monperf.c): the processor, memory, the disk cache and each network interface, each a part
    with its graphs over the last minute or hour. */
@@ -40,5 +46,13 @@ void startup_fill(void);                /* the setting read again (the page show
 /* The Devices page (mondev.c): every device GLOS lists, by kind, and the parallel ports' printers. */
 void devices_page(struct gui_widget *page);
 void devices_poll(int now);             /* each second while the page shows; now: read at once (just shown) */
+
+/* The Threads page (monthr.c, API 2.38's THREAD_LIST): GLOS's own threads in a grid. */
+void threads_page(struct gui_widget *page);
+void threads_poll(void);                /* each second while the page shows, and as it is shown */
+
+/* The Sound page (monsnd.c, API 2.38's STREAM_LIST): each sound stream open, its level. */
+void sound_page(struct gui_widget *page);
+void sound_poll(const struct glos_sys_system *sys);     /* each second while the page shows, and as it is shown */
 
 #endif

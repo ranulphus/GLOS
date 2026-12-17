@@ -1,0 +1,48 @@
+#host-only (the host's made-up threads, shown whole: SYS STAT's THREAD_LIST is GLOS 2.38's, Loop A's are its PC's own)
+# Monitor's Threads page (apps/monitor/monthr.c; docs/v1/apps/task-manager.md, stage two): GLOS's own threads from SYS
+# STAT's THREAD_LIST (API 2.38; the shim's thirteen, as bf6's GLOS has) in a grid: each one's name, id, kind and whose
+# (the kernel's, the system VM's, Monitor's and Notepad's apps, Notepad's native machine 1), class, state, its share of
+# the processor and its switches a second since the look before, its stack (the console's near its end: in the error's
+# colour) and what it waits on (nothing yet: GLOS's waits have no names). The machine's thread chosen; sorted by CPU
+# (the least first; again: the most first) and by Kind, the chosen row kept by the thread's id as the grid is read
+# again each second. Notepad ended from the Programs page: its two threads go. Then a GLOS before 2.38 (`nostat
+# thread_list`): a line says so.
+run MONITOR.EXE
+wait "Monitor"
+key ctrl+shift+tab ctrl+shift+tab ctrl+shift+tab ctrl+shift+tab
+pause 1000
+pause 1000
+shot threads "Monitor" 0 342 620 18
+click "Monitor" 150 254
+pause 1000
+click "Monitor" 368 44
+pause 1000
+click "Monitor" 368 44
+pause 2000
+shot threads-cpu "Monitor" 0 342 620 18
+click "Monitor" 170 44
+pause 2000
+shot threads-kind "Monitor" 0 342 620 18
+key ctrl+shift+tab ctrl+shift+tab ctrl+shift+tab ctrl+shift+tab ctrl+shift+tab ctrl+shift+tab
+key tab
+type N
+key alt+e
+wait "End Program"
+key alt+y
+gone "End Program"
+key ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab
+pause 1500
+shot threads-ended "Monitor" 0 342 620 18
+nostat thread_list
+pause 1500
+shot threads-before "Monitor" 0 342 620 18
+key alt+f4
+gone "Monitor"
+expect MONITOR threads 13
+expect MONITOR threads sorted cpu
+expect MONITOR threads sorted cpu down
+expect MONITOR threads sorted kind
+expect MONITOR ended NOTEPAD.EXE
+expect MONITOR threads 11
+expect MONITOR threads 0
+expect MONITOR end
