@@ -143,6 +143,14 @@ static void wait_ms(u32 ms)
 void usb_wait_ms(u32 ms) { wait_ms(ms); }
 
 static void port_write(struct hc *h, int p, u16 v) { outw((u16)(h->io + PORTSC(p)), v); }
+
+static void spin_us(u32 us)                     /* (a port read takes about a microsecond) */
+{
+    while (us--)
+        inb(0x80);
+}
+
+static int fail_td = -1;                        /* uhci_control's failed TD: 0 the setup, the last the status */
 static u16 port_read(struct hc *h, int p) { return inw((u16)(h->io + PORTSC(p))); }
 
 static int stop(struct hc *h)
@@ -229,6 +237,7 @@ static int uhci_control(struct hc *h, u32 addr, u32 maxp, int low, const u8 setu
             if (c & UHCI_TD_ERRORS) {
                 h->qh_ctrl->elem = UHCI_LP_T;
                 *status = c;
+                fail_td = (int)i;
                 return -1;
             }
             if (in && i > 0 && UHCI_TD_ACTLEN(c) < (((h->td[i].token >> 21) + 1) & 0x7FFu)) {
@@ -246,6 +255,7 @@ static int uhci_control(struct hc *h, u32 addr, u32 maxp, int low, const u8 setu
     h->qh_ctrl->elem = UHCI_LP_T;
     if (h->td[n - 1].ctrl & UHCI_TD_ERRORS) {
         *status = h->td[n - 1].ctrl;
+        fail_td = (int)(n - 1);
         return -1;
     }
     for (i = 1; i + 1 < n; i++)
@@ -1688,9 +1698,22 @@ static int enumerate(struct hc *h, int root, int parent, int hport, int low)
     d->parent = (u8)parent;
     d->hport = (u8)hport;
     d->low = (u8)low;
-    if (get_desc(h, 0, 8, low, 1, 0, 8, buf, &got, &status) != 0 || got < 8) {
-        fail(d, "device8", status);
-        return -1;
+    /* The device descriptor's first read, at address 0. A full-speed device is asked for 64 bytes in packets of 64,
+       as Windows asks, and the first packet it sends (8 bytes or more: its maxp0's worth, short of 64) ends the data
+       stage; an 8-byte request in packets of 8 is the fallback, and a low-speed device's only way (its maxp0 is 8).
+       The owner's ITE stick (048d:1167) answers 8 of 8 and then fails the transfer (status 00450007 on every try,
+       every reset recovery, 2026-12-17 on t42pro): many full-speed sticks want the 64 first. */
+    fail_td = -1;
+    if (low || get_desc(h, 0, 64, low, 1, 0, 64, buf, &got, &status) != 0 || got < 8) {
+        if (!low)       /* (td: UHCI's failed TD, 0 the setup stage's; -1 another controller's or none) */
+            kprintf("GLOS-USB port=%d first=64 got=%u status=%08x td=%d: 8 next\n", root + 1, got, status, fail_td);
+        got = 0;
+        fail_td = -1;
+        if (get_desc(h, 0, 8, low, 1, 0, 8, buf, &got, &status) != 0 || got < 8) {
+            kprintf("GLOS-USB port=%d first=8 td=%d\n", root + 1, fail_td);
+            fail(d, "device8", status);
+            return -1;
+        }
     }
     d->maxp0 = buf[7] ? buf[7] : 8;
     d->addr = next_addr;
@@ -1864,7 +1887,10 @@ static int uhci_port_reset(struct hc *h, int p, int *low)
     port_write(h, p, (u16)((v & PS_RW & ~PS_PE) | PS_PR));
     wait_ms(50);
     port_write(h, p, (u16)(port_read(h, p) & PS_RW & ~(PS_PR | PS_PE)));
-    wait_ms(1);
+    /* Enabled within microseconds of the reset's end, as Linux's uhci-hub.c (10 us): a disabled port carries no
+       SOFs, and a device that sees 3 ms of idle bus suspends. wait_ms(1) here was 2-3 ticks and more: the owner's
+       ITE stick (048d:1167) then never answered its first SETUP at full speed (2026-12-17, t42pro). */
+    spin_us(20);
     for (i = 0; i < 10; i++) {                  /* enabled, its change bits cleared */
         v = port_read(h, p);
         if (!(v & PS_CCS))
@@ -1872,7 +1898,10 @@ static int uhci_port_reset(struct hc *h, int p, int *low)
         if (v & PS_PE)
             break;
         port_write(h, p, (u16)((v & PS_RW) | PS_PE | PS_CSC | PS_PEC));
-        wait_ms(10);
+        if (i)
+            wait_ms(10);
+        else
+            spin_us(50);
     }
     if (!(port_read(h, p) & PS_PE)) {
         kprintf("GLOS-USB port=%d error=enable status=%08x\n", p + 1, port_read(h, p));
