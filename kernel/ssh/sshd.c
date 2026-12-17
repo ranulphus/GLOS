@@ -381,7 +381,34 @@ static const char *volatile ssh_in = "wait";
 /* The shell sessions that run a command for a client (ssh HOST COMMAND) and have not ended (any context): each
    ends when its command has, and its client is then told the exit status. GLOS's exit waits for them. */
 static volatile u32 commands;
-u32 sshd_commands(void) { return commands; }
+/* ... and those ended whose channel is not gone yet (its exit status, EOF and CLOSE queued, its client's CLOSE still
+   to come): counted from before the session is dropped until k_gone, so that GLOS's exit never sees none between
+   the session's end and its channel's close going out (2026-12-17: apps-486dx2's last spinner, its client never told:
+   the exit looked in that gap on the 486, every time; on the bf6 it had a turn's luck). */
+static struct ssh_chan *closing[16];
+static volatile u32 nclosing;
+u32 sshd_commands(void) { return commands + nclosing; }
+
+static void closing_add(struct ssh_chan *ch)
+{
+    u32 i;
+    for (i = 0; i < ARRAY_SIZE(closing); i++)
+        if (!closing[i]) {
+            closing[i] = ch;
+            nclosing++;
+            return;
+        }
+}
+
+static void closing_gone(struct ssh_chan *ch)
+{
+    u32 i;
+    for (i = 0; i < ARRAY_SIZE(closing); i++)
+        if (closing[i] == ch) {
+            closing[i] = 0;
+            nclosing--;
+        }
+}
 
 int sshd_unsent(void)
 {
@@ -5033,6 +5060,7 @@ static void shells_turn(void)
            that line when GLOS left just after: apishell's "ended", ROSS's S5 gate, 2026-12-04) */
         if (!wrote && shsess_ended(shells[i].s, &code) && !shsess_waiting(shells[i].s)) {  /* (its last words gone) */
             struct ssh_chan *ch = shells[i].ch;
+            closing_add(ch);                    /* (counted on until its channel is gone: sshd_commands) */
             shell_drop(ch);
             ssh_chan_exit(ch, (u32)code);
         }
@@ -5135,6 +5163,7 @@ static void k_eof(struct ssh_chan *ch)
 
 static void k_gone(struct ssh_chan *ch)
 {
+    closing_gone(ch);
     shell_drop(ch);
     vnc_gone(ch);
     if (ch == gdb_chan) {
