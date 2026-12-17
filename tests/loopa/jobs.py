@@ -1075,6 +1075,34 @@ def api_net_machine_case(profile, vcard, card):
     return api_net_case(profile, vcard, card, True)
 
 
+def larprobe_case(profile, card):
+    """LARPROBE (tests/dos/larprobe.c): LAR and LSL of every LDT selector, as DOS/4GW's start probes them, in a
+    machine and in the system VM: each past what the host gave says "not valid", never a fault (2026-12-17: a real
+    486, bench C, page-faulted in LAR of 1007h, the LDT window's unbacked page, until LDTR's limit was the backed
+    entries'; 86Box never did: this case keeps the semantics, bench C's LARPROBE the silicon)."""
+    tag = "%s-%s" % (profile, card)
+    agent = Agent("larprobe-" + tag, profile, card, ["--file", "build/dj/LARPROBE.EXE=/TEST/LARPROBE.EXE",
+                  "--cmd", "SERSAY HX-START larprobe", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            for where, cmd in (("machine", "C:\\TEST\\LARPROBE.EXE"), ("sysvm", "glos run C:\\TEST\\LARPROBE.EXE")):
+                rc, o, e = agent.ssh(cmd, timeout=300)
+                o = (o + e).replace("\r", "")
+                m = re.search(r"LARPROBE lar=(\d+) lsl=(\d+)", o)
+                checks[where] = rc == 0 and "LARPROBE ok" in o and bool(m) and 0 < int(m.group(1)) < 8192
+                info += " %s=%s" % (where, m.group(0) if m else repr(o[-120:]))
+            checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-CRASH" not in text and "GLOS-PANIC" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("larprobe-" + tag, "PASS" if not bad else "FAIL", info,
+                               " failed: " + " ".join(bad) if bad else ""), not bad
+
+
 def dos4g_case(profile, card):
     """(2026-12-10) A DOS/4GW program (tests/dos/d4ghi.c: Open Watcom's 32-bit C bound to DOS4GW.EXE's stub, as games
     that use DOS/4GW are) as a plain line, in a machine (natively), and by glos run (the system VM): its output and
@@ -23760,6 +23788,8 @@ def main():
         res += matrix(dpmi_hello, [(b,) for b in a.boot or BOOTS], a.jobs)
         res += matrix(dos4g_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
                                    if not a.profile or c[0] in a.profile], a.jobs)
+        res += matrix(larprobe_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
+                                      if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(vifdirect_case, [c for c in [("bf6", "ne2kpci", "machine"), ("bf6", "ne2kpci", "sysvm"),
                                                     ("bf6", "ne2kpci", "batch"), ("bf6", "ne2kpci", "mbatch"),
                                                     ("486dx2", "ne2k", "machine"), ("486dx2", "ne2k", "sysvm")]
