@@ -269,7 +269,7 @@ void dpmi_ctx_load(struct dpmi_ctx *c)
     dctx = c;
     native_loaded = 0;
     mm_space_enter(c ? c->cr3 : 0);
-    cpu_set_ldt(c ? c->ldt : 0, c ? LDT_ENTRIES * 8 - 1 : 0);
+    cpu_set_ldt(c ? c->ldt : 0, c && c->ldt_cap ? c->ldt_cap * 8 - 1 : 0);    /* (its backed entries: ldt.c's ldt_grow) */
     wp_load();
 }
 

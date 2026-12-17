@@ -1315,6 +1315,11 @@ build/dj/IFTEST.EXE: tests/dos/iftest.c
 	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
 survey-tools: build/dj/IFTEST.EXE
 # DPMICONF-32 (tests/dos/dpmiconf.c, its handlers in dpmiconf_h.S): the DPMI host's conformance checks, DJGPP (M4a, M4b).
+# LARPROBE (tests/dos/larprobe.c): every LDT selector probed by LAR and LSL, as DOS/4GW's start does (2026-12-17)
+build/dj/LARPROBE.EXE: tests/dos/larprobe.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
 build/dj/DPMICONF.EXE: tests/dos/dpmiconf.c tests/dos/dpmiconf_h.S
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $<"
