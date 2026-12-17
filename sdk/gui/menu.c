@@ -9,30 +9,7 @@
  * item closes the menu first; the window's on_command runs after. */
 #include <stdio.h>
 
-#include "guiint.h"
-
-struct item {
-    char *text;                         /* with "&" */
-    int id;
-    char *shortcut;
-    unsigned key, mods;                 /* the shortcut's */
-    int sep, off, checked;
-    unsigned mnemonic;
-    int bound;                          /* it shows the owner's command of its id (gui_menu_command): the rest is
-                                           the command's, looked up when the menu opens */
-    int radio;                          /* checked: a dot (one of a group) */
-    struct gui_menu *sub;               /* a submenu it opens (gui_menu_sub), or NULL */
-    const unsigned char *icon;          /* the command's (GUI_ICON_W), or NULL */
-};
-
-struct gui_menu {
-    char *title;
-    struct item *items;
-    int n, room;
-    unsigned mnemonic;
-    struct gui_widget *to;              /* a widget's own menu (gui_menu_to): the chosen id goes to its function */
-    void (*to_fn)(struct gui_widget *w, int id);
-};
+#include "menuint.h"
 
 void gui_menu_to(struct gui_menu *m, struct gui_widget *w, void (*fn)(struct gui_widget *w, int id))
 {
@@ -69,7 +46,6 @@ static struct under {
 } U[SUB_MAX];
 static int nunder;
 
-#define SEP_H 7
 
 /* ---- shortcuts */
 
@@ -205,6 +181,7 @@ void gui_menu_free(struct gui_menu *m)
     gui_menu_clear(m);
     free(m->items);
     free(m->title);
+    free(m->own);
     free(m);
 }
 
@@ -238,15 +215,6 @@ static void resolve(struct gui_window *owner, struct gui_menu *m)
         it->radio = (c->state & GUI_CS_RADIO) != 0;
         it->icon = c->icon;
     }
-}
-
-static int indent(const struct gui_menu *m)     /* where the items' text starts: past the ticks, or the icons */
-{
-    int i;
-    for (i = 0; i < m->n; i++)
-        if (m->items[i].icon)
-            return GUI_ICON_W + 8;
-    return 18;
 }
 
 static struct item *find_id(struct gui_menu *m, int id)
@@ -414,16 +382,6 @@ struct view {
     struct gui_widget w;
 };
 
-static int item_h(const struct item *it) { return it->sep ? SEP_H : GUI_ROW_H + 2; }
-
-static int item_y(struct gui_menu *m, int i)
-{
-    int y = 2, k;
-    for (k = 0; k < i; k++)
-        y += item_h(&m->items[k]);
-    return y;
-}
-
 static int item_at(struct gui_menu *m, int y)
 {
     int k, at = 2;
@@ -433,6 +391,25 @@ static int item_at(struct gui_menu *m, int y)
         at += item_h(&m->items[k]);
     }
     return -1;
+}
+
+/* ---- (parity plan S5) a menu's items drawn by the app (gui_menu_owner_draw: GUI_PART_MENU), or a choice's dropped
+   list's (its gui_owner_draw: GUI_PART_LIST): owner.c's, through gui_own_ops (a program with no hooks links none of
+   it), each item its own height and text's width as its measure said when the menu opened (`oh`, `ow`). */
+
+int gui_choice_value(struct gui_widget *w, int set, int value);
+
+static const struct gui_owner *own_of(struct gui_menu *m, struct gui_widget *choice)
+{
+    return choice ? GUI_OWNER(choice) : m->own;
+}
+
+static void unsized(struct gui_menu *m)         /* (its hooks gone) the toolkit's sizes again */
+{
+    int i;
+    for (i = 0; i < m->n; i++)
+        m->items[i].oh = m->items[i].ow = 0;
+    m->sized = 0;
 }
 
 /* The open menu a pop-up's view shows, and its hot item: the deepest (M), or one under it. */
@@ -461,6 +438,10 @@ static void view_draw(struct gui_widget *w, struct gfx_surface *s)
     gfx_frame(s, w->r.x, w->r.y, w->r.w, w->r.h, GUI_LINE);
     if (!m)
         return;
+    if (m->own || (w->win == M.popup && M.choice && GUI_OWNER(M.choice))) {
+        gui_own_ops->menu_view(w, s, m, hot_now, w->win == M.popup ? M.choice : NULL);       /* (S5: the app's) */
+        return;
+    }
     for (i = 0; i < m->n; i++)
         if (m->items[i].shortcut) {
             int k = gfx_text_width(gui_font, m->items[i].shortcut, -1);
@@ -570,8 +551,6 @@ int gui_menu_open_now(const struct gui_menu *m)
             return 1;
     return 0;
 }
-
-int gui_choice_value(struct gui_widget *w, int set, int value);
 
 static void choose(int i)
 {
@@ -765,11 +744,16 @@ static void open_level(struct gui_window *owner, struct gui_menu *m, int sx, int
 {
     struct gui_window *p;
     struct gui_widget *v;
+    const struct gui_owner *o = own_of(m, choice);
     int i, tw = 60, sc = 0, h = 4, sw, shh, subs = 0;
     if (owner && !choice)
         resolve(owner, m);
+    if (o && o->measure)
+        gui_own_ops->menu_sizes(m, choice, o);  /* (S5: each item's height and text's width, the app's measure's) */
+    else if (m->sized)
+        unsized(m);
     for (i = 0; i < m->n; i++) {
-        int k = gui_text_w(gui_font, m->items[i].text ? m->items[i].text : "");
+        int k = m->items[i].ow ? m->items[i].ow : gui_text_w(gui_font, m->items[i].text ? m->items[i].text : "");
         if (k > tw)
             tw = k;
         if (m->items[i].shortcut && (k = gfx_text_width(gui_font, m->items[i].shortcut, -1)) > sc)
@@ -886,6 +870,11 @@ static void choice_measure(struct gui_widget *w, int *pw, int *ph)
         if (k > mw)
             mw = k;
     }
+    if (GUI_OWNER(w) && GUI_OWNER(w)->measure) {
+        int k = gui_own_ops->menu_sizes(&c->menu, w, GUI_OWNER(w));   /* (S5: its items' widths, its measure's) */
+        if (k > mw)
+            mw = k;
+    }
     *pw = mw + 12 + GUI_SB;
     *ph = GUI_FIELD_H;
 }
@@ -897,6 +886,14 @@ static void choice_draw(struct gui_widget *w, struct gfx_surface *s)
     struct gfx_rect r = w->r;
     int mk = gui_marked(w) ? GUI_MARK_W : 0;    /* (V3: its item's text narrower by a mark's glyph) */
     gui_draw_box(s, &r, GUI_FACE, 0);
+    if (GUI_OWNER(w)) {                         /* (S5: the item the app's; its box, line and arrow the toolkit's) */
+        gui_own_ops->choice_box(w, s, &c->menu, c->value, mk);
+        gfx_fill(s, r.x + r.w - GUI_SB - 1, r.y + 3, 1, r.h - 6, GUI_DIM);
+        gui_draw_arrow(s, r.x + r.w - GUI_SB / 2 - 1, r.y + r.h / 2, 1, on ? GUI_TEXT : GUI_DIM);
+        if (mk)
+            gui_mark_draw(w, s, NULL, r.x + r.w - GUI_SB - 2);
+        return;
+    }
     if (c->value >= 0 && c->value < c->menu.n)
         gui_text_fit(s, r.x + 5, r.y + (r.h - gui_font->height) / 2, r.w - GUI_SB - 8 - mk, gui_font,
                      c->menu.items[c->value].text, on ? GUI_TEXT : GUI_DIM);

@@ -253,6 +253,11 @@ host-test-run: build/host/libpdfbr32.a
 	  -DGLOSSHIM_NO_MAIN \
 	  -o build/host/grid_test tests/host/grid_test.c tests/host/glosshim.c $(GUI_SRCS) \
 	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/grid_test
+	@# (owner-drawn items: docs/v1/toolkit-parity-plan.md 6, step S5)
+	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
+	  -DGLOSSHIM_NO_MAIN \
+	  -o build/host/owner_test tests/host/owner_test.c tests/host/glosshim.c $(GUI_SRCS) \
+	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/owner_test
 	@# (styles' scopes: docs/v1/toolkit-parity-plan.md 6, step S1; FONTS.DAT and SMOOTH.DAT beside it, as C:\GLOS's)
 	@rm -rf build/host/style-drives && mkdir -p build/host/style-drives/C/GLOS \
 	  && cp sdk/gui/fonts/FONTS.DAT sdk/gui/fonts/SMOOTH.DAT build/host/style-drives/C/GLOS/
@@ -439,7 +444,7 @@ GUI_WM_SRCS := kernel/wm/frame.c kernel/wm/theme.c
 GUI_WM_DEPS := $(GUI_WM_SRCS) kernel/include/frame.h kernel/include/wm.h kernel/include/theme.h kernel/include/gfx.h \
                kernel/include/types.h
 GUI_HOST := $(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude
-build/host/guitest: tests/dos/guitest.c $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h \
+build/host/guitest: tests/dos/guitest.c $(GUI_SRCS) sdk/gui/guiint.h sdk/gui/vlistint.h sdk/gui/menuint.h include/glos/gui.h include/glos/api.h include/glos/glos.h \
                     tests/host/glosshim.c kernel/include/keymap.h kernel/include/wmmenu.h $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h \
                     $(GUI_WM_DEPS) \
                     $(LIBGLOS_GFX) kernel/wm/theme.c kernel/include/theme.h
@@ -456,7 +461,7 @@ APP_MARK_term := --system               # (N6g.6b: the Terminal the system VM's:
 # shim runs the same interpreter and line editor for it: tests/host/shimshell.c.)
 APP_HOST_FLAGS := -Ithird_party/stb
 define app_host
-build/host/$(1): $$(wildcard apps/$(1)/*.c apps/$(1)/*.h) $$(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h tests/host/glosshim.c \
+build/host/$(1): $$(wildcard apps/$(1)/*.c apps/$(1)/*.h) $$(GUI_SRCS) sdk/gui/guiint.h sdk/gui/vlistint.h sdk/gui/menuint.h include/glos/gui.h include/glos/api.h include/glos/glos.h tests/host/glosshim.c \
                  $$(LIBGLOS_GFX) kernel/wm/theme.c kernel/include/theme.h $$(GUI_WM_DEPS) \
                  kernel/include/keymap.h $$(CFG_SRCS) $$(CP_SRCS) include/glos/config.h include/glos/tz.h sdk/config/assoc.c $$(APP_HOST_LIBS_$(1))
 	@mkdir -p build/host
@@ -1852,7 +1857,7 @@ loopa-floppy: all native-loader $(GLOS_SHIPPED) build/kernel/GLOSK.PAK build/app
 # The toolkit (sdk/gui, include/glos/gui.h; M9): build/sdk/libgui.a, linked before libglos.a.
 # (sdk/config's templates, mask.c: the toolkit's fields', parity plan V2; the host's builds have it in CFG_SRCS)
 GUI_CFG_SRCS := sdk/config/mask.c
-build/sdk/libgui.a: $(GUI_SRCS) $(GUI_CFG_SRCS) $(GUI_WM_DEPS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h \
+build/sdk/libgui.a: $(GUI_SRCS) $(GUI_CFG_SRCS) $(GUI_WM_DEPS) sdk/gui/guiint.h sdk/gui/vlistint.h sdk/gui/menuint.h include/glos/gui.h include/glos/api.h \
                     include/glos/glos.h include/glos/gfx.h include/glos/config.h include/glos/ttf.h sdk/gui/rtint.h sdk/gui/piece.h
 	@mkdir -p build/sdk/gui
 	$(Q)echo "  DJCC    sdk/gui"
@@ -1884,7 +1889,7 @@ SHLIB_OBJS := $(patsubst sdk/gui/%.c,$(SHLIB_DIR)/gui/%.o,$(GUI_SRCS)) \
               $(patsubst sdk/gui/fb/%.c,$(SHLIB_DIR)/fb/%.o,$(wildcard sdk/gui/fb/*.c)) \
               $(patsubst kernel/wm/%.c,$(SHLIB_DIR)/wm/%.o,$(GUI_WM_SRCS))
 shlib: build/sdk/GUI.SHL build/sdk/libguis.a build/sdk/gloswrap.opt    # (the opt: shlib_test links GUITEST with it)
-$(SHLIB_DIR)/gui/%.o: sdk/gui/%.c sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h include/glos/gfx.h \
+$(SHLIB_DIR)/gui/%.o: sdk/gui/%.c sdk/gui/guiint.h sdk/gui/vlistint.h sdk/gui/menuint.h include/glos/gui.h include/glos/api.h include/glos/glos.h include/glos/gfx.h \
                       include/glos/ttf.h
 	@mkdir -p $(dir $@)
 	$(Q)$(DJCC) -O2 -Wall -Werror -fdata-sections -Iinclude -c -o $@ $<

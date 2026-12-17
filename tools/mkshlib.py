@@ -117,8 +117,9 @@ LIBGLOS_MEMBERS = re.compile(r"(gfx_\w+|cp|cp_tables)\.o$")
 PRIVATE_MEMBERS = re.compile(r"(cfg|tz)\.o$")
 # What those objects are made from (as the Makefile's rules for them have it): one newer than its archive, the
 # objects are stale and not compared.
-GUI_SOURCES = ("sdk/gui/*.c", "sdk/gui/guiint.h", "include/glos/gui.h", "include/glos/gfx.h", "include/glos/glos.h",
-               "include/glos/api.h", "sdk/config/mask.c", "include/glos/config.h", "include/glos/ttf.h",
+GUI_SOURCES = ("sdk/gui/*.c", "sdk/gui/guiint.h", "sdk/gui/vlistint.h", "sdk/gui/menuint.h", "include/glos/gui.h",
+               "include/glos/gfx.h", "include/glos/glos.h", "include/glos/api.h", "sdk/config/mask.c",
+               "include/glos/config.h", "include/glos/ttf.h",
                # (the window manager's frames and themes, linked in for MDI children: the parity plan's M2)
                "kernel/wm/frame.c", "kernel/wm/theme.c", "kernel/include/frame.h", "kernel/include/wm.h",
                "kernel/include/theme.h")

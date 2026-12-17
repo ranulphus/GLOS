@@ -17,40 +17,7 @@
 
 #include "guiint.h"
 
-struct vlist {
-    struct gui_widget w;
-    struct gui_model m;
-    int cols;
-    char **heads;
-    int widths[GUI_VCOLS];              /* by the model's column (the last shown has what is left) */
-    int order[GUI_VCOLS];               /* the model's column shown at each place, left to right */
-    int hpress, hpress_x, hmoving, htarget;     /* a head pressed (its place; -1: none), and moved sideways to */
-    int top;                            /* the first row shown */
-    int cur;                            /* the current row (-1: none), kept in step with cur_id */
-    unsigned long cur_id, anchor_id;
-    int anchor;
-    unsigned long *chosen;              /* the ids chosen */
-    int nchosen, room;
-    int multi;
-    int sort_col, sort_down;            /* what the header last asked for (sort_col -1: nothing) */
-    int drag_col;                       /* the place whose right edge is dragged (-1: none) */
-    char typed[32];                     /* letters typed, a second apart at most: the row that begins so */
-    unsigned typed_at;
-    int view;                           /* GUI_VIEW_: DETAIL, or a grid (ICONS, SMALL, THUMBS) */
-    int dpress, dpx, dpy, defer;        /* (toolkit 2, C7) a press on a chosen row: a drag if it moves (dnd.c);
-                                           defer: the row to choose at the release if it didn't (-1: none) */
-    int drop_at;                        /* a drag over it: where a drop would go (-1: none) */
-    int band, bx0, by0, bx1, by1;       /* a grid's rubber band: held, and its corners (the window's
-                                           coordinates; by0 moves with the scrolling) */
-    struct gui_sb sb;
-    struct gui_grid *grid;              /* (parity plan G1) its detail view a grid's (grid.c), or NULL */
-    int foot;                           /* (G1) what its rows leave at its foot: a grid's bar across (pixels) */
-    void (*sort_hook)(struct gui_widget *w, int col, int down);       /* (gui_list's: it sorts its own rows) */
-    void (*drop_hook)(void *ctx);       /* (... and frees them with the widget) */
-    int at_end;                         /* (2026-12-15) End or Ctrl+End made the last row the current one, and no
-                                           key, press or wheel's turn has come to the list since: as rows come,
-                                           gui_vlist_follow_end keeps the last one current */
-};
+#include "vlistint.h"
 
 #define CELL_W  76                      /* a big icon's place in the grid (as gui_list's big icons) */
 #define SMALL_W 150                     /* a small icon's, its name beside it */
@@ -63,6 +30,9 @@ static int count(struct vlist *l) { int n = l->m.count ? l->m.count(l->m.ctx) : 
 static int head_h(struct vlist *l) { return l->heads ? GUI_ROW_H + 3 : 0; }      /* (a grid's: heads made) */
 
 static int icons(struct vlist *l) { return l->view != GUI_VIEW_DETAIL; }      /* a grid */
+/* (S5) Its rows the app's (the detail view of a list that isn't a grid): their heights the app's measure's, each placed
+   and drawn by owner.c (gui_own_ops, set by gui_owner_draw before any list is owned). */
+#define OWNED(l) ((l)->owned && !(l)->grid && (l)->view == GUI_VIEW_DETAIL)
 static int pic(struct vlist *l) { return l->view == GUI_VIEW_THUMBS ? GUI_THUMB : GUI_BIG_W; } /* its picture's side */
 static int cell_w(struct vlist *l) { return l->view == GUI_VIEW_SMALL ? SMALL_W : l->view == GUI_VIEW_THUMBS ? THUMB_W : CELL_W; }
 static int cell_h(struct vlist *l)
@@ -81,6 +51,8 @@ static int lines_of(struct vlist *l, int n) { return (n + per_line(l) - 1) / per
 static int shown(struct vlist *l)               /* lines of the screen */
 {
     int h = l->w.r.h - 2 - (icons(l) ? 0 : head_h(l)) - l->foot, unit = icons(l) ? cell_h(l) : GUI_ROW_H;
+    if (OWNED(l))
+        return gui_own_ops->vl_fit(&l->w, count(l));    /* (S5: the rows from the first shown that fit) */
     return h / unit > 1 ? h / unit : 1;
 }
 
@@ -118,6 +90,10 @@ static int place_at(struct vlist *l, int x)     /* the place a column's head at 
 static void place(struct vlist *l, int n)       /* (top is a line of the screen: a row, or a line of icons) */
 {
     int lines = lines_of(l, n);
+    if (OWNED(l)) {
+        gui_own_ops->vl_place(&l->w, n);
+        return;
+    }
     if (l->top > lines - shown(l))
         l->top = lines - shown(l);
     if (l->top < 0)
@@ -169,6 +145,10 @@ static void see(struct vlist *l, int row)
     int line = row / per_line(l);
     if (row < 0)
         return;
+    if (OWNED(l)) {
+        gui_own_ops->vl_see(&l->w, row);
+        return;
+    }
     if (line < l->top)
         l->top = line;
     if (line >= l->top + shown(l))
@@ -201,10 +181,12 @@ static void vl_measure(struct gui_widget *w, int *pw, int *ph)
         gui_grid_ops->measure(w, pw, ph);
         return;
     }
+    if (l->owned || GUI_OWNER(w))
+        gui_own_ops->vl_sync(w);                /* (S5: the hooks as they are now, the rows' height asked) */
     for (i = 0; i < l->cols; i++)
         tw += l->widths[i];
     *pw = (tw > 120 ? tw : 120) + GUI_SB + 2;
-    *ph = head_h(l) + 6 * GUI_ROW_H + 2;
+    *ph = head_h(l) + 6 * (l->rowh > 0 ? l->rowh : GUI_ROW_H) + 2;
 }
 
 static void grid_draw(struct gui_widget *w, struct gfx_surface *s);
@@ -321,6 +303,12 @@ static void vl_draw(struct gui_widget *w, struct gfx_surface *s)
     }
     gfx_rect_cut(&in, &clip);
     gfx_clip(s, &in);
+    if (OWNED(l) && GUI_OWNER(w)) {             /* (S5: the rows the app's, each its own height: out of line) */
+        gui_own_ops->vl_rows(w, s, y0, n, on, focus);
+        gfx_clip(s, &clip);
+        gui_sb_draw(s, &l->sb, on);
+        return;
+    }
     for (i = l->top; i < n && i < l->top + shown(l) + 1; i++) {        /* the rows on the screen, asked for now */
         struct gui_vrow r;
         int y = y0 + (i - l->top) * GUI_ROW_H, chosen;
@@ -369,6 +357,8 @@ static void trace_row(struct vlist *l, int row)
     if (icons(l)) {
         cell_at(l, row, &x, &y);
         y -= 2, w = cell_w(l), h = cell_h(l);
+    } else if (OWNED(l)) {                      /* (S5: each row its own height) */
+        y = l->w.r.y + 1 + head_h(l) + gui_own_ops->vl_y(&l->w, row), h = gui_own_ops->vl_h(&l->w, row);
     }
     snprintf(t, sizeof t, "row %d", row);
     gui_trace(l->w.win, t, x, y, w, h);
@@ -445,7 +435,8 @@ static int vl_event(struct gui_widget *w, struct gui_ev *e)
                 at = at < 0 ? n : at;
             } else {
                 int y = e->y - (w->r.y + 1 + head_h(l));
-                at = y < 0 ? l->top : l->top + (y + GUI_ROW_H / 2) / GUI_ROW_H;     /* (the nearer edge) */
+                at = OWNED(l) ? gui_own_ops->vl_at(w, y, n, 1)
+                     : y < 0 ? l->top : l->top + (y + GUI_ROW_H / 2) / GUI_ROW_H;     /* (the nearer edge) */
                 at = at > n ? n : at;
             }
         }
@@ -587,6 +578,7 @@ static int vl_event(struct gui_widget *w, struct gui_ev *e)
             return 1;
         }
         r = e->y < w->r.y + 1 + head_h(l) || e->x >= w->r.x + w->r.w - GUI_SB ? -1
+            : OWNED(l) ? gui_own_ops->vl_at(w, e->y - w->r.y - 1 - head_h(l), n, 0)   /* (S5: each row its height) */
             : (e->y - w->r.y - 1 - head_h(l)) / GUI_ROW_H + l->top;
         if (r < 0 || r >= n) {
             if (!ctrl && !shift && l->multi && l->nchosen) {    /* (a press on nothing: nothing chosen) */
@@ -978,4 +970,10 @@ int gui_vl_label(struct gui_widget *w, int row, struct gfx_rect *r)
 int gui_vl_row_at(struct gui_widget *w, int x, int y)
 {
     return icons(VL(w)) ? icon_row(VL(w), x, y, count(VL(w))) : -1;
+}
+
+int gui_vl_col(struct gui_widget *w, int p, int *x)    /* (S5, owner.c's) */
+{
+    *x = col_x(VL(w), p);
+    return col_w(VL(w), p);
 }

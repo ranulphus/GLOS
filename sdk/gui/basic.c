@@ -1092,11 +1092,35 @@ static const unsigned char *tab_icon(struct tabs *t, struct gui_widget *c)     /
 
 #define ICON_ROOM (GUI_ICON_W + 4)      /* an icon before a title */
 
+static int own_tab_w(struct tabs *t, struct gui_widget *c, int w);
+
 static int tab_w(struct tabs *t, struct gui_widget *c)  /* (room for the title in bold too, as the chosen tab has it) */
 {
     int plain = gui_text_w(gui_font, gui_get_text(c)) + 16, bold = gui_text_w(gui_bold, gui_get_text(c)) + 10;
-    return (plain > bold ? plain : bold) + (t->flags & GUI_TABS_CLOSE && t->style != GUI_TABS_LIST ? CLOSE_W : 0)
+    int w = plain > bold ? plain : bold;
+    if (t->w.ext && t->w.ext->own)
+        w = own_tab_w(t, c, w);                 /* (S5: its title's width as the app's measure says) */
+    return w + (t->flags & GUI_TABS_CLOSE && t->style != GUI_TABS_LIST ? CLOSE_W : 0)
            + (tab_icon(t, c) ? ICON_ROOM : 0);
+}
+
+/* ---- (parity plan S5) tabs' titles drawn by the app (gui_owner_draw: GUI_PART_TAB): owner.c's, through gui_own_ops (tabs
+   with no hooks link none of it). A title's shape in the strip (its face and line), its close box and the list's ground
+   are the toolkit's; the item is inside the shape. */
+
+static GUI_APART int own_tab_w(struct tabs *t, struct gui_widget *c, int w)    /* w: the toolkit's, its padding in it */
+{
+    struct gui_widget *k;
+    int i = 0;
+    for (k = t->w.first; k && k != c; k = k->next)
+        i++;
+    return gui_own_ops->tab_w(&t->w, c, i, tab_icon(t, c), t->at, w);
+}
+
+static GUI_APART void own_head(struct tabs *t, struct gfx_surface *s, struct gui_widget *c, int i,
+                               const struct gfx_rect *a, int moved)
+{
+    gui_own_ops->tab_head(&t->w, s, c, i, tab_icon(t, c), a, t->at, t->style == GUI_TABS_LIST, moved);
 }
 
 static int extras(struct tabs *t)               /* the "+" and the list button's room at the strip's right end */
@@ -1248,6 +1272,7 @@ static void tabs_draw(struct gui_widget *w, struct gfx_surface *s)
     struct gui_widget *c;
     int i = 0, room = tabs_geom(t, w->r.x, w->r.y, w->r.w, w->r.h, r), arrows = tabs_arrows(t, w->r.w), n = 0;
     int close = t->flags & GUI_TABS_CLOSE && t->style != GUI_TABS_LIST ? CLOSE_W : 0;
+    int own = GUI_OWNER(w) != NULL;             /* (S5: the titles the app's) */
     if (t->style == GUI_TABS_LIST) {
         struct gfx_rect l = { w->r.x, w->r.y, room - t->sb.r.w + (t->sb.r.w ? 1 : 0), w->r.h };
         int px = w->r.x + room + GUI_GAP;
@@ -1262,6 +1287,10 @@ static void tabs_draw(struct gui_widget *w, struct gfx_surface *s)
             struct gfx_rect a = { r[i].x + 1, r[i].y + 1, r[i].w - 2, TAB_LINE - 1 };
             if (!r[i].w)
                 continue;
+            if (own) {
+                own_head(t, s, c, i, &a, 0);
+                continue;
+            }
             if (on) {
                 gfx_fill(s, a.x, a.y, a.w, a.h, GUI_CHOSEN);
                 sel = a;
@@ -1293,7 +1322,10 @@ static void tabs_draw(struct gui_widget *w, struct gfx_surface *s)
         n = i;
         gfx_fill(s, r[i].x, y, r[i].w, r[i].y + TAB_H - y, t->moving && i == t->press ? GUI_SHADE : GUI_FACE);
         gfx_frame(s, r[i].x, y, r[i].w, r[i].y + TAB_H - y, GUI_LINE);
-        {
+        if (own) {                              /* (inside its shape, left of its close box) */
+            struct gfx_rect a = { r[i].x + 1, y + 1, r[i].w - 2 - close, r[i].y + TAB_H - y - 2 };
+            own_head(t, s, c, i, &a, t->moving && i == t->press);
+        } else {
             const unsigned char *ic = tab_icon(t, c);
             int tx = r[i].x + 8, iw = ic ? ICON_ROOM : 0;
             if (ic)
@@ -1343,7 +1375,7 @@ static void tabs_draw(struct gui_widget *w, struct gfx_surface *s)
         gui_draw_arrow(s, a.x + a.w / 2, a.y + a.h / 2, 2, t->first > 0 ? GUI_TEXT : GUI_DIM);
         gui_draw_arrow(s, b.x + b.w / 2, b.y + b.h / 2, 3, c || (n + 1 < TABS_MAX && n + 1 < i) ? GUI_TEXT : GUI_DIM);
     }
-    if (gui_is_focus(w) && sel.w) {
+    if (!own && gui_is_focus(w) && sel.w) {
         struct gfx_rect f = { sel.x + 3, sel.y + 3, sel.w - 6, TAB_H - 6 };
         gui_draw_focus(s, &f);
     }

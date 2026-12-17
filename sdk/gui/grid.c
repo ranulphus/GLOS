@@ -402,6 +402,9 @@ static const char *cell_why(struct gui_grid *g, unsigned long id, int c, const s
 
 #define CHECK_W 13                      /* gui_draw_check's box */
 
+static void own_cell(struct gui_grid *g, struct gfx_surface *s, int row, unsigned long id, int c, int x, int y, int cw,
+                     int chosen, int on, int current, const struct gui_cell *k);
+
 static void draw_cell(struct gui_grid *g, struct gfx_surface *s, int row, unsigned long id, int c, int x, int y,
                       int cw, int chosen, int on, int current)
 {
@@ -411,6 +414,10 @@ static void draw_cell(struct gui_grid *g, struct gfx_surface *s, int row, unsign
     unsigned fg;
     memset(&k, 0, sizeof k);
     g->m.cell(g->m.ctx, row, c, &k);
+    if ((g->col[c].flags & GUI_COL_OWN) && GUI_OWNER(g->w)) {
+        own_cell(g, s, row, id, c, x, y, cw, chosen, on, current, &k);        /* (S5: the app's, out of line) */
+        return;
+    }
     why = cell_why(g, id, c, &k);
     if (current) {                              /* (the current cell: on the field's ground, framed) */
         gfx_frame(s, x, y, cw, GUI_ROW_H, GUI_CHOSEN);
@@ -447,6 +454,20 @@ static void draw_cell(struct gui_grid *g, struct gfx_surface *s, int row, unsign
     }
     if (t[0] && cw > 0)
         gui_text_fit(s, x, y + 1, cw, gui_font, t, fg);
+}
+
+/* (parity plan S5) A cell of a column with GUI_COL_OWN: told to the grid's owner-draw hook by owner.c (through
+   gui_own_ops: a grid with no hooks links none of it), with what it shows, its state and its mark's reason. */
+static GUI_APART void own_cell(struct gui_grid *g, struct gfx_surface *s, int row, unsigned long id, int c, int x,
+                               int y, int cw, int chosen, int on, int current, const struct gui_cell *k)
+{
+    char buf[96];
+    struct gfx_rect r = { x, y, cw, GUI_ROW_H };
+    unsigned state = (chosen && !current ? GUI_IS_CHOSEN : 0) | (current ? GUI_IS_FOCUS : 0) | (on ? 0 : GUI_IS_DISABLED)
+                     | (g->col[c].kind == GUI_CELL_CHECK && k->on ? GUI_IS_CHECKED : 0);
+    unsigned fg = chosen && !current ? GUI_CHOSEN_TEXT : !on ? GUI_DIM : k->rgb ? colour_of(k->rgb) : GUI_FIELD_TEXT;
+    gui_own_ops->cell(g->w, s, row, id, c, g->col[c].kind, g->col[c].flags, &r, state, fg, k,
+                      cell_text(g, c, k, buf, sizeof buf), cell_why(g, id, c, k));
 }
 
 /* (G3) The new row: "*" at its start, its current cell framed, lines between. */

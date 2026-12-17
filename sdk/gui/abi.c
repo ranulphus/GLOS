@@ -45,6 +45,7 @@ ABI(filled_by_callback, gui_vrow);
 ABI(filled_by_callback, gui_tnode);
 ABI(filled_by_callback, gui_tile);
 ABI(filled_by_callback, gui_cell);      /* (parity plan G1) a grid's cell */
+ABI(filled_by_callback, gui_item);      /* (parity plan S5) an owner-drawn item, told to the app's draw and measure */
 
 /* The app's, read by the toolkit (5.4's third row). */
 ABI(frozen, gui_model);

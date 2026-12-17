@@ -939,6 +939,9 @@ void gui_vtree_changed(struct gui_widget *w, unsigned long id);        /* a node
 #define GUI_COL_SORT    0x04            /* a press on its head asks the app to sort by it (GUI_ON_SORT) */
 #define GUI_COL_HIDDEN  0x08            /* not shown */
 #define GUI_COL_SECONDS 0x10            /* a time's seconds shown */
+#define GUI_COL_OWN     0x20            /* (parity plan S5) its cells drawn by the grid's owner-draw hook
+                                           (gui_owner_draw: GUI_PART_CELL), still edited, sorted and copied as its
+                                           kind */
 /* (the app's: frozen; an array of them, stepped through by the first one's size, which is never less than this
    structure's) A column. What the toolkit keeps it copies, but for items, which it keeps the app's. */
 struct gui_column {
@@ -1021,6 +1024,95 @@ int gui_grid_edit(struct gui_widget *w, int row, int col);     /* (new function)
 void gui_grid_cell_error(struct gui_widget *w, unsigned long id, int col, const char *why);    /* (new function) the
                                            app's mark on a cell (its row's id, the model's column): framed in the error
                                            colour with the glyph, as a check's (V3), why its tooltip; NULL: none */
+
+/* ---- owner-drawn items (docs/v1/toolkit-parity-plan.md 6, step S5; WinForms' DrawMode, DrawItem and MeasureItem): the
+   app draws a widget's items itself:
+     - a list's rows (gui_list, gui_vlist: the detail view, each row whole; the icon views stay the toolkit's);
+     - a grid's cells in its columns with GUI_COL_OWN (the other columns the toolkit's): each still edited, sorted and
+       copied as its kind;
+     - a combo box's and a choice's dropped list's items, and a choice's closed box (its item now; a combo box's is the
+       field typed in, the toolkit's);
+     - tabs' titles (in a strip, or GUI_TABS_LIST's list);
+     - a menu's items (gui_menu_owner_draw: a menu bar's, a pop-up, a context menu; separators stay the toolkit's).
+   draw is told each item as it is drawn (struct gui_item: a surface clipped to the item, its rectangle, what it is,
+   its state, the colours and font the toolkit would draw it in). Unless GUI_OWN_ALL, the toolkit has drawn the item's
+   ground first (a chosen row's or a hot item's colour) and draws the focus's dots after, so the hook draws its
+   content, in it->fg on it->bg. With GUI_OWN_ALL the toolkit draws nothing of the item: the hook its ground and its
+   focus too. What isn't the item's stays the toolkit's either way: a tab's shape and close box, a choice's box and drop
+   arrow, a submenu's arrow, a grid's lines and its chosen row's colour, a check's mark. draw returns 1 if it drew the
+   item, 0 for the toolkit's own drawing of it; gui_item_default draws parts of the toolkit's for a hook that adds to
+   them.
+   measure (NULL: the toolkit's sizes) is told an item with it->height the toolkit's height for it and it->width its
+   text's width (the room the toolkit makes for it: what else it draws round it is added, a menu's tick and shortcut,
+   a tab's icon and close box, a choice's arrow), and may change them: with GUI_OWN_VARIABLE for each item (it->index
+   its place), else once for every item (it->index -1). A list's rows take their height (scrolling stays by rows: the
+   rows on the screen are measured, and the list's last screen's, where its scroll bar ends; never all of them), a
+   dropped list's items and a menu's their height (a menu's and a choice's items their width too: the widest sizes
+   the menu and the choice), tabs' titles their width (the strip's height is the toolkit's). A grid's cells and a
+   choice's closed box aren't measured: the grid's rows and the box keep the toolkit's height.
+   Both run in the widget's styled look (a style's font and colours in force, as for a canvas's draw), on the window's
+   thread, and change none of the widget's items. Keys, typing's search, what is chosen and what the widget tells the
+   app are as without a hook. */
+#define GUI_PART_ROW  1                 /* (a gui_item's part) a list's row */
+#define GUI_PART_CELL 2                 /* a grid's cell, in a column with GUI_COL_OWN */
+#define GUI_PART_LIST 3                 /* an item of a combo box's or a choice's dropped list */
+#define GUI_PART_BOX  4                 /* a choice's closed box: the item chosen */
+#define GUI_PART_TAB  5                 /* a page's title in tabs */
+#define GUI_PART_MENU 6                 /* a menu's item */
+#define GUI_IS_CHOSEN   0x01            /* (a gui_item's state) chosen: a list's row, a cell's row, the item a choice
+                                           or a combo box has, the tab whose page shows, a choice's box */
+#define GUI_IS_FOCUS    0x02            /* the keyboard's: a list's current row, a grid's current cell, the tab or the
+                                           choice, with the keyboard; the item the arrows are on in a dropped list or a
+                                           menu */
+#define GUI_IS_HOT      0x04            /* the item under the pointer or the arrows in a dropped list or a menu (its
+                                           ground the chosen colour) */
+#define GUI_IS_DISABLED 0x08            /* its widget disabled, a row dimmed (gui_vrow's dim), a menu's item off */
+#define GUI_IS_CHECKED  0x10            /* a menu's item ticked, a grid's check cell on */
+/* (the toolkit's, filled by it for the app's hook: cleared first, so new fields come at its end) An item to draw or
+   measure. */
+struct gui_item {
+    struct gfx_surface *s;              /* (draw) the surface, clipped to the item and to what is drawn again; (measure)
+                                           NULL */
+    struct gfx_rect r;                  /* (draw) the item's rectangle, in the window's coordinates */
+    struct gui_widget *w;               /* the list, grid, combo box, choice or tabs it is in; NULL: a menu's */
+    struct gui_menu *menu;              /* a menu's item: its menu; else NULL */
+    void *ctx;                          /* gui_owner_draw's (gui_menu_owner_draw's) ctx */
+    int part;                           /* GUI_PART_ */
+    int index;                          /* its place: the row's, the item's, the page's, the menu's item's; (measure)
+                                           -1: one size for every item */
+    int col;                            /* a cell's column (the model's); else 0 */
+    unsigned long id;                   /* a row's id, a menu's item's id; else 0 */
+    unsigned state;                     /* GUI_IS_ */
+    const char *text;                   /* its text as the toolkit shows it (a row's first cell, a cell's as shown, an
+                                           item's, a title, a menu's item's with its "&"), or NULL */
+    const unsigned char *icon;          /* its icon (a row's, a cell's, a title's, a menu's item's), or NULL */
+    const char *shortcut;               /* a menu's item's shortcut ("Ctrl+S"), or NULL */
+    const struct gui_vrow *row;         /* a list's row as its model gave it (its cells, icon, dim), or NULL */
+    const struct gui_cell *cell;        /* a grid's cell as its model gave it, or NULL */
+    unsigned fg, bg;                    /* (draw) the colours the toolkit would draw its text in and its ground in */
+    const struct gfx_font *font;        /* the font the toolkit would draw its text in (a chosen title's: gui_bold) */
+    int width, height;                  /* (measure) its text's width and its height, the toolkit's: the hook's to
+                                           change; (draw) r's */
+};
+#define GUI_OWN_ALL      0x01           /* (gui_owner_draw's flags) the hook draws each item whole: its ground and its
+                                           focus too */
+#define GUI_OWN_VARIABLE 0x02           /* measure is told each item (else once, for every item) */
+struct gui_menu;
+/* (new function) w's items drawn by draw and measured by measure (both NULL: the toolkit's again): w a list, a grid, a
+   combo box, a choice or tabs. 0, or -1 for another widget (or no memory). w is laid out and drawn again. */
+int gui_owner_draw(struct gui_widget *w, unsigned flags, int (*draw)(struct gui_item *it),
+                   void (*measure)(struct gui_item *it), void *ctx);
+/* (new function) m's items so, from the next time it opens (m a menu bar's, gui_menu_new's or a submenu: each menu its
+   own). 0, or -1 (no memory). */
+int gui_menu_owner_draw(struct gui_menu *m, unsigned flags, int (*draw)(struct gui_item *it),
+                        void (*measure)(struct gui_item *it), void *ctx);
+#define GUI_DRAW_GROUND  0x01           /* (gui_item_default's parts) the item's ground: a chosen row's or a hot item's
+                                           colour, the current cell's frame */
+#define GUI_DRAW_CONTENT 0x02           /* what the toolkit shows of it: its text, icon, cells, tick, shortcut */
+#define GUI_DRAW_FOCUS   0x04           /* the focus's dots, if it is the keyboard's */
+/* (new function) In draw: those parts of the item drawn as the toolkit draws them, in it->r with it->fg and it->font
+   (it: the item the hook was told, as it was told it). */
+void gui_item_default(struct gui_item *it, unsigned parts);
 
 /* ---- data binding (docs/v1/toolkit-parity-plan.md 4, steps B1-B3; WinForms' Binding and BindingSource): widgets
    bound to the app's values, so that no app copies them both ways by hand. A binder (opaque; its window's, gone with

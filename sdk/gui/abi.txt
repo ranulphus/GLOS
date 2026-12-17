@@ -238,6 +238,28 @@ struct gui_cell filled-by-callback 44
     flags                   36     4
     why                     40     4
 
+struct gui_item filled-by-callback 92
+    s                        0     4
+    r                        4    16
+    w                       20     4
+    menu                    24     4
+    ctx                     28     4
+    part                    32     4
+    index                   36     4
+    col                     40     4
+    id                      44     4
+    state                   48     4
+    text                    52     4
+    icon                    56     4
+    shortcut                60     4
+    row                     64     4
+    cell                    68     4
+    fg                      72     4
+    bg                      76     4
+    font                    80     4
+    width                   84     4
+    height                  88     4
+
 struct gui_model frozen 20
     count                    0     4
     row                      4     4

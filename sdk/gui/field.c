@@ -509,6 +509,8 @@ struct combo {
     struct gui_window *pop;             /* the list, while it is dropped */
     struct gui_widget *view;
     int match[64], nmatch, hot;         /* the items shown (their places), and the one Up and Down are on */
+    short *hs;                          /* (parity plan S5) the items' heights as dropped, its own drawn by the app
+                                           (gui_owner_draw), or NULL: the toolkit's */
 };
 
 #define CB(w) ((struct combo *)(w))
@@ -527,6 +529,8 @@ static int prefix(const char *item, const char *typed)
     return 1;
 }
 
+static void own_list(struct gui_widget *w, struct gfx_surface *s, struct combo *c);
+
 static void list_draw(struct gui_widget *w, struct gfx_surface *s)
 {
     struct combo *c = w->user;
@@ -535,6 +539,10 @@ static void list_draw(struct gui_widget *w, struct gfx_surface *s)
     gfx_frame(s, w->r.x, w->r.y, w->r.w, w->r.h, GUI_LINE);
     if (!c)
         return;
+    if (c->hs) {                                /* (S5: the app's items, out of line) */
+        own_list(w, s, c);
+        return;
+    }
     for (i = 0; i < c->nmatch; i++) {
         int y = w->r.y + 1 + i * GUI_ROW_H, on = i == c->hot;
         if (on)
@@ -542,6 +550,39 @@ static void list_draw(struct gui_widget *w, struct gfx_surface *s)
         gui_text_fit(s, w->r.x + 4, y + 1, w->r.w - 8, gui_font, c->items[c->match[i]],
                      on ? GUI_CHOSEN_TEXT : GUI_FIELD_TEXT);
     }
+}
+
+/* ---- (parity plan S5) a combo box's dropped list drawn by the app (gui_owner_draw: GUI_PART_LIST), each item its own
+   height (asked as it drops): owner.c's, through gui_own_ops (a combo box with no hooks links none of it). */
+
+static GUI_APART void own_list(struct gui_widget *w, struct gfx_surface *s, struct combo *c)
+{
+    gui_own_ops->combo_list(w, s, &c->f.w, c->items, c->match, c->nmatch, c->hot, c->hs);
+}
+
+static int list_at(struct combo *c, int y)      /* the item shown at y under the list's top edge, or -1 */
+{
+    int i, at = 0;
+    if (!c->hs)
+        return y / GUI_ROW_H;
+    for (i = 0; i < c->nmatch && y >= 0; at += c->hs[i], i++)
+        if (y >= at && y < at + c->hs[i])
+            return i;
+    return -1;
+}
+
+/* (combo_show's) the items' heights as they drop, the app's measure asked (once, or for each: GUI_OWN_VARIABLE); their
+   sum for as many as show (h). NULL hs: no hooks. */
+static GUI_APART void own_heights(struct combo *c, int shown, int *h)
+{
+    if (!GUI_OWNER(&c->f.w)) {
+        free(c->hs);
+        c->hs = NULL;
+        return;
+    }
+    if (!c->hs && !(c->hs = malloc(sizeof c->match / sizeof c->match[0] * sizeof *c->hs)))
+        return;
+    gui_own_ops->combo_heights(&c->f.w, c->items, c->match, c->nmatch, c->hs, shown, h);
 }
 
 static void combo_close(struct combo *c)
@@ -570,7 +611,7 @@ static int list_event(struct gui_widget *w, struct gui_ev *e)
     int i;
     if (!c)
         return 1;
-    i = (e->y - w->r.y - 1) / GUI_ROW_H;
+    i = list_at(c, e->y - w->r.y - 1);
     if (e->type == GUI_EV_MOVE && i >= 0 && i < c->nmatch && i != c->hot) {
         c->hot = i;
         gui_damage(w);
@@ -600,6 +641,8 @@ static void combo_show(struct combo *c, const char *typed)
     if (c->hot >= c->nmatch)
         c->hot = c->nmatch - 1;
     h = (c->nmatch < COMBO_ROWS ? c->nmatch : COMBO_ROWS) * GUI_ROW_H + 2;
+    if (c->hs || GUI_OWNER(w))
+        own_heights(c, COMBO_ROWS, &h);         /* (S5: the app's items, each its own height) */
     if (!c->pop) {
         c->pop = gui_window_at("", ox + w->r.x, oy + w->r.y + w->r.h, w->r.w, h, GUI_W_POPUP | GUI_W_BARE);
         c->pop->owner = w->win;
@@ -692,6 +735,7 @@ static void combo_destroy(struct gui_widget *w)
     for (i = 0; i < c->n; i++)
         free(c->items[i]);
     free(c->items);
+    free(c->hs);
 }
 
 const struct gui_class gui_combo_class = { "combo", GUI_C_FOCUS, combo_draw, combo_event, field_measure, NULL,

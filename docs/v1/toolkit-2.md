@@ -987,7 +987,7 @@ A window the user can size shows it at rest: the toolkit draws a size grip in th
 
 A style is a partial theme for a widget (docs/v1/toolkit-parity-plan.md 6). S1 has its colours and its font, S2 its
 border, padding, margins and transparency, S3 its background picture, S4 its bevel and a button's look, shape and
-pictures; owner-drawn items come with S5. The plan's R1 (item 1) gives its font sizes in pixels and the TrueType faces
+pictures; S5 owner-drawn items (below, "Owner-drawn items"). The plan's R1 (item 1) gives its font sizes in pixels and the TrueType faces
 ("Scaled fonts" below).
 
 - **A style** (`struct gui_style`, opaque; sdk/gui/style.c) holds only what it overrides:
@@ -1091,7 +1091,7 @@ pictures; owner-drawn items come with S5. The plan's R1 (item 1) gives its font 
   functions, a dialog's loop) and `gui_modal`: each sets the scope aside (a base entry: the theme's values written
   over every field a scope wrote) and the scope is in force again when it returns, so a class opening a dialog from
   its event (the colour button) gets it back. **Where the styled look holds:** a canvas's draw function and its
-  event function, and later owner-drawn items (S5): the app drawing a widget's content draws it as styled.
+  event function, and owner-drawn items' draw and measure (S5): the app drawing a widget's content draws it as styled.
 - **Threads:** `gui_theme` holds a scope's look while one is in force, so it is read on the window's thread only. A
   task (or any other thread) reads `gui_theme_base()`, the theme's look always (a whole read while the theme may
   change: under `glos_libc_lock()`, which the toolkit writes it under). Scopes are written under the toolkit's lock
@@ -1113,6 +1113,38 @@ pictures; owner-drawn items come with S5. The plan's R1 (item 1) gives its font 
   once; (S3) nothing more (the picture is the styled branch's); (S4) a button's measure and draw test `ext` once
   more, and a shaped widget is hit through S2's edged path (no new test in `hit`). Measured on the host (the parity
   plan's As built (S1), (S2), (S3) and (S4)).
+
+## Owner-drawn items (2026-12-17: the parity plan's item 6, step S5)
+
+An app draws a widget's items itself, as WinForms' DrawMode.OwnerDrawFixed and OwnerDrawVariable with DrawItem and
+MeasureItem (docs/v1/toolkit-parity-plan.md 6, "As built (S5)"; include/glos/gui.h's "owner-drawn items"):
+
+- **Which items:** a list's rows (`gui_list`, `gui_vlist`: the detail view, a row whole; the icon views stay the
+  toolkit's); a grid's cells in its columns with `GUI_COL_OWN` (still edited, sorted and copied as their kind); a
+  combo box's and a choice's dropped list's items and a choice's closed box (a combo box's field stays the toolkit's:
+  the user types in it); tabs' titles (a strip's and `GUI_TABS_LIST`'s); a menu's items (`gui_menu_owner_draw`: a
+  menu bar's, a pop-up, a context menu; separators stay the toolkit's).
+- **One shape for all:** `gui_owner_draw(w, flags, draw, measure, ctx)` (a menu: `gui_menu_owner_draw`). `draw` is
+  told a `struct gui_item` (the toolkit's, cleared and filled for each call): the surface clipped to the item, its
+  rectangle, the widget or the menu, its part (`GUI_PART_ROW`, `_CELL`, `_LIST`, `_BOX`, `_TAB`, `_MENU`), its
+  index, column and id, its state (`GUI_IS_CHOSEN`, `_FOCUS`, `_HOT`, `_DISABLED`, `_CHECKED`), its text, icon and
+  shortcut as the toolkit shows them, the model's row or cell, and the colours and font the toolkit would draw it
+  in. It returns 1 if it drew the item, 0 for the toolkit's own drawing.
+- **The order:** unless `GUI_OWN_ALL` the toolkit draws the item's ground first (a chosen row's or a hot item's colour,
+  the current cell's frame) and the focus's dots after, so the hook draws the content in `it->fg` on `it->bg`; with
+  it the hook draws everything of the item. What isn't the item's stays the toolkit's: a tab's shape and close box, a
+  choice's box and drop arrow, a submenu's arrow, a grid's lines and its chosen row's colour, a check's mark.
+  `gui_item_default(it, parts)` draws the toolkit's ground, content or focus for a hook that adds to them.
+- **Sizes:** `measure` is told the toolkit's height and the item's text's width, for each item with
+  `GUI_OWN_VARIABLE`, else once (index -1) for all: lists' rows and dropped lists' and menus' items their height, a
+  menu's and a choice's items their width too, tabs' titles their width. A list scrolls by rows as ever: only the rows
+  on the screen (and its last screen's, where the bar ends) are measured, never all of them. A grid's rows, the tabs'
+  strip and a choice's box keep the toolkit's height.
+- **Unchanged:** keys, typing's search (the row's text is still its own), what is chosen, the events; the hooks run
+  in the widget's styled look on the window's thread. A widget with no hooks draws as before: each class tests its
+  record (or a list its `owned`) where it would draw, measure or place an item, and the owner-drawn paths are
+  sdk/gui/owner.c's, reached through a pointer that `gui_owner_draw` and `gui_menu_owner_draw` set, so a program that
+  draws no item of its own links none of them (as a program with no grid links none of grid.c).
 
 ## Scaled fonts (2026-12-16: the parity plan's item 1, step R1)
 

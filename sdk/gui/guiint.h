@@ -73,6 +73,7 @@ struct gui_ext {
     void (*left)(struct gui_widget *w); /* (G2, a grid's editor) told as the keyboard leaves it (gui_check_left) */
     struct gui_binder *bind;            /* (B1) the binder w is bound in (bind.c: its bindings there are w's), or NULL */
     struct gui_binder *binders;         /* (B1, a window's root's) its window's binders, freed with it */
+    struct gui_owner *own;              /* (S5) its items drawn by the app (gui_owner_draw), or NULL */
 };
 struct gui_ext *gui_ext_of(struct gui_widget *w);       /* w's record, made if it has none (NULL: no memory) */
 /* ---- check.c (V3): checks and their marks */
@@ -254,6 +255,50 @@ extern struct gfx_aa gui_aa_scaled;             /* (fonts.c) every smoothing lis
                                                    it */
 int gui_fonts_smoothing(void);                  /* (fonts.c) [display] font_smoothing as last read */
 int gui_style_font_set(struct gui_style *s, int face, int step, int px);   /* (style.c) stylefont.c's, checked */
+
+/* ---- owner.c (parity plan S5): owner-drawn items. A widget's hooks are in its extension record (ext->own), a menu's
+   in the menu (menu.c). */
+struct gui_owner {
+    unsigned flags;                             /* GUI_OWN_ */
+    int (*draw)(struct gui_item *it);
+    void (*measure)(struct gui_item *it);
+    void *ctx;
+};
+#define GUI_OWNER(w) ((w)->ext ? (w)->ext->own : NULL)
+/* The classes' owner-drawn paths are owner.c's, reached through gui_own_ops, which gui_owner_draw and
+   gui_menu_owner_draw set (core.c has the pointer): a program that draws no item of its own links none of them, as a
+   program with no grid links none of grid.c. A class comes here only for a widget or a menu with hooks, so the pointer
+   is set by then. */
+struct gui_own_ops {
+    /* vlist.c's rows (the detail view of a list that isn't a grid; w the list) */
+    void (*vl_sync)(struct gui_widget *w);                              /* (its measure) owned or not, one height */
+    int (*vl_fit)(struct gui_widget *w, int n);                         /* the rows from the first shown that fit */
+    void (*vl_place)(struct gui_widget *w, int n);                      /* the first row shown kept in range; the bar */
+    void (*vl_see)(struct gui_widget *w, int row);                      /* row whole on the screen */
+    int (*vl_y)(struct gui_widget *w, int row);                         /* row's top under the first shown */
+    int (*vl_h)(struct gui_widget *w, int row);                         /* row's height */
+    int (*vl_at)(struct gui_widget *w, int y, int n, int edge);         /* the row at y (edge: a drop's nearer edge) */
+    void (*vl_rows)(struct gui_widget *w, struct gfx_surface *s, int y0, int n, int on, int focus);
+    /* grid.c's cells of a column with GUI_COL_OWN (r its rectangle, text as shown, why its mark's reason or NULL) */
+    void (*cell)(struct gui_widget *grid, struct gfx_surface *s, int row, unsigned long id, int col, int kind,
+                 unsigned flags, const struct gfx_rect *r, unsigned state, unsigned fg, const struct gui_cell *k,
+                 const char *text, const char *why);
+    /* field.c's combo box's dropped list: its items (their places in match), the hot one, their heights */
+    void (*combo_list)(struct gui_widget *view, struct gfx_surface *s, struct gui_widget *combo, char *const *items,
+                       const int *match, int nmatch, int hot, const short *hs);
+    void (*combo_heights)(struct gui_widget *combo, char *const *items, const int *match, int nmatch, short *hs,
+                          int shown, int *h);
+    /* menu.c's menus and choices: each item's size (the widest text's width), a level drawn, a choice's box */
+    int (*menu_sizes)(struct gui_menu *m, struct gui_widget *choice, const struct gui_owner *o);
+    void (*menu_view)(struct gui_widget *view, struct gfx_surface *s, struct gui_menu *m, int hot,
+                      struct gui_widget *choice);
+    void (*choice_box)(struct gui_widget *w, struct gfx_surface *s, const struct gui_menu *m, int value, int mark);
+    /* basic.c's tabs: a title's width (w the toolkit's, padding in it), a title drawn inside a */
+    int (*tab_w)(struct gui_widget *tabs, struct gui_widget *page, int i, const unsigned char *icon, int at, int w);
+    void (*tab_head)(struct gui_widget *tabs, struct gfx_surface *s, struct gui_widget *page, int i,
+                     const unsigned char *icon, const struct gfx_rect *a, int at, int list, int moved);
+};
+extern const struct gui_own_ops *gui_own_ops;
 
 /* ---- core.c */
 struct gui_widget *gui_hit(struct gui_widget *w, int x, int y);

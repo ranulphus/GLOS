@@ -635,3 +635,6 @@ gui_window_on_save              function    1.0
 gui_on_query_end                function    1.0
 gui_end_reply                   function    1.0
 gui_end_ask                     function    1.0
+gui_owner_draw                  function    1.0
+gui_menu_owner_draw             function    1.0
+gui_item_default                function    1.0

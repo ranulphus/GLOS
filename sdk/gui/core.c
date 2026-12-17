@@ -184,12 +184,15 @@ struct gui_ext *gui_ext_of(struct gui_widget *w)
     return w->ext;
 }
 
+const struct gui_own_ops *gui_own_ops;          /* (parity plan S5) owner.c's, once a hook is set */
+
 static void ext_free(struct gui_widget *w)
 {
     gui_style_drop(w);
     if (w->ext) {
         free(w->ext->tmpl);
         free(w->ext->allow);
+        free(w->ext->own);                      /* (S5: its owner-draw hooks) */
         gui_check_free(w->ext);
         if ((w->ext->bind || w->ext->binders) && gui_bind_ops)
             gui_bind_ops->forget(w);            /* (B1: its bindings gone; a root's, its window's binders) */
