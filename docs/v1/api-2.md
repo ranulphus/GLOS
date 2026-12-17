@@ -649,6 +649,13 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   drive and a serial adapter's COM number. The tree is the caller's to draw from parent and port. Every record fits
   the call's own room (8 controllers and 16 devices at most). Tests: APITEST's sys-usb-list (each record well
   formed, the controllers first, each device's parent in the list, GLOS_E_ROOM with the whole count).
+- **2.37 (2026-12-17): USB_LIST's maker and name** (Desktop's ask, for the Task Manager and the Control Panel where
+  USBIDS.DAT doesn't know a device: cheap sticks and pads). `struct glos_sys_usb` grows at its end: `maker[32]` and
+  `name[48]`, the device's own iManufacturer and iProduct strings (UTF-8, read once as it is enumerated, US English;
+  "" where it has none or doesn't answer: nothing retried or reset for them). A composite device's interfaces carry
+  its strings too. Tests: APITEST's sys-usb-list (the strings NUL ended); `APITEST usblist` (each record a line on
+  COM1) in tools/qemu/usbtest.py, whose usb-list check wants the stick's maker "QEMU" and a name on uhci, ohci and
+  ehci.
 
 ### 0Ch SETTINGS
 

@@ -1916,6 +1916,26 @@ static void services_case(void)
    parent one of the list's ids, a controller's id a PCI address and its hc and speed in range; a room for one
    record says GLOS_E_ROOM with the whole count. (Loop A's PCs have a UHCI and nothing plugged in, mostly: the case
    holds for any tree.) */
+/* (2.37) APITEST usblist: USB_LIST's records, a line each on COM1 (HX-USB kind= id= parent= is= vendor:product
+   maker="" name=""): tools/qemu/usbtest.py reads the stick's. */
+static int usblist_mode(void)
+{
+    static struct glos_sys_usb u[24];
+    char line[200];
+    unsigned len = 0, n = 0, k;
+    int r = glos_init("API test", "apitest", "Tests");
+    if (r == 0)
+        r = glos_sys_stat(GLOS_STAT_USB_LIST, u, sizeof u, &len, &n);
+    for (k = 0; r == 0 && k < n; k++) {
+        snprintf(line, sizeof line, "HX-USB kind=%u id=%s parent=%s is=%s id=%04x:%04x maker=\"%s\" name=\"%s\"\r\n",
+                 u[k].kind, u[k].id, u[k].parent, u[k].is, u[k].vendor, u[k].product, u[k].maker, u[k].name);
+        com1(line);
+    }
+    snprintf(line, sizeof line, "HX-USB done r=%d count=%u\r\n", r, n);
+    com1(line);
+    return r != 0;
+}
+
 static void usblist_case(void)
 {
     static struct glos_sys_usb u[24];
@@ -1926,7 +1946,8 @@ static void usblist_case(void)
         const struct glos_sys_usb *e = &u[k];
         int found = 0;
         if (e->size != sizeof *e || e->id[sizeof e->id - 1] || e->parent[sizeof e->parent - 1]
-            || e->is[sizeof e->is - 1] || e->drive[sizeof e->drive - 1] || e->hc < GLOS_USBHC_UHCI
+            || e->is[sizeof e->is - 1] || e->drive[sizeof e->drive - 1] || e->maker[sizeof e->maker - 1]
+            || e->name[sizeof e->name - 1] || e->hc < GLOS_USBHC_UHCI
             || e->hc > GLOS_USBHC_EHCI || e->speed < GLOS_USBSPEED_LOW || e->speed > GLOS_USBSPEED_HIGH)
             bad++;
         if (e->kind == GLOS_USBR_CONTROLLER) {
@@ -4672,6 +4693,8 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcmp(argv[1], "machine"))
         return machine_mode(argc > 2 && !strcmp(argv[2], "hold"));
+    if (argc > 1 && !strcmp(argv[1], "usblist"))         /* (2.37: usbtest.py's look at USB_LIST) */
+        return usblist_mode();
     if (argc > 1 && !strcmp(argv[1], "drivewatch"))      /* (2.35, U7: usbtest.py's watcher) */
         return drivewatch_mode(argc > 2 ? (unsigned)atoi(argv[2]) : 0);
     if (argc > 1 && !strcmp(argv[1], "mods")) {     /* (2.32, the shlib suite) MODULES' cases alone, before INIT:

@@ -56,7 +56,8 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 36           /* (2.36: SYS STAT's USB_LIST, the USB controllers and their devices as records (stat
+#define GLOS_MINOR 37           /* (2.37: USB_LIST's records grow a device's maker and name, its own strings.
+                                   2.36: SYS STAT's USB_LIST, the USB controllers and their devices as records (stat
                                    kinds stage two's first).
                                    2.35: the removable drives, U7's desktop half: SYS STAT's DRIVES and OPEN_FILES
                                    (each drive's bus, device, state and open files; every open file and its holder),
@@ -2877,6 +2878,9 @@ struct glos_sys_usb {
     unsigned reports, errors;   /* its interrupt pipe's (wrapping); 0 none */
     char drive[4];              /* a storage device's first drive "E:", else "" */
     unsigned com;               /* a serial adapter's COM number, 0 none */
+    /* (2.37) */
+    char maker[32];             /* a device's own words for its maker (its iManufacturer string), UTF-8; "" none */
+    char name[48];              /* ... and for itself (iProduct): what to show where USBIDS.DAT doesn't know it */
 };
 #define GLOS_USBR_CONTROLLER 1
 #define GLOS_USBR_DEVICE     2

@@ -265,6 +265,41 @@ static int get_desc(struct hc *h, u32 addr, u32 maxp, int low, u8 type, u8 index
     return control(h, addr, maxp, low, s, out, got, status);
 }
 
+/* (2.37) A string descriptor (index: the device descriptor's iManufacturer or iProduct), US English, as UTF-8 into
+   out (room bytes, NUL ended): "" for none, or where the device refuses or doesn't answer (cheap ones stall it; no
+   retry, nothing reset: a name is never worth a device). */
+static void get_string(struct hc *h, const struct usb_dev *d, u8 index, char *out, u32 room)
+{
+    u8 s[8] = { 0x80, 6, index, 3, 0x09, 0x04, 64, 0 }, b[64];
+    u32 got = 0, status, i, o = 0;
+
+    out[0] = 0;
+    if (!index || control(h, d->addr, d->maxp0, d->low, s, b, &got, &status) != 0 || got < 4 || b[1] != 3)
+        return;
+    if (b[0] < got)
+        got = b[0];
+    for (i = 2; i + 1 < got; i += 2) {
+        u32 c = b[i] | (u32)b[i + 1] << 8, k = c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
+        if (o + k + 1 > room)
+            break;
+        if (c < 0x20)
+            out[o++] = '?';
+        else if (k == 1)
+            out[o++] = (char)c;
+        else if (k == 2) {
+            out[o++] = (char)(0xC0 | c >> 6);
+            out[o++] = (char)(0x80 | (c & 0x3F));
+        } else {
+            out[o++] = (char)(0xE0 | c >> 12);
+            out[o++] = (char)(0x80 | ((c >> 6) & 0x3F));
+            out[o++] = (char)(0x80 | (c & 0x3F));
+        }
+    }
+    while (o && out[o - 1] == ' ')              /* (makers pad their strings with spaces) */
+        o--;
+    out[o] = 0;
+}
+
 /* ---- devices */
 
 static const char *what(const struct usb_dev *d)
@@ -1041,6 +1076,8 @@ static void more_interfaces(struct hc *h, int owner, const u8 *c, u32 len)
         e->hc_i = dev[owner].hc_i, e->port = dev[owner].port, e->parent = dev[owner].parent;
         e->hport = dev[owner].hport, e->low = dev[owner].low, e->addr = dev[owner].addr;
         e->maxp0 = dev[owner].maxp0, e->vendor = dev[owner].vendor, e->product = dev[owner].product;
+        memcpy(e->maker, dev[owner].maker, sizeof e->maker);    /* (2.37: the device's own strings, its interface's too) */
+        memcpy(e->name, dev[owner].name, sizeof e->name);
         e->owner = (u8)(owner + 1);
         parse_config(e, c, len, k);
         if (e->iclass != 0x03)
@@ -1673,6 +1710,13 @@ static int enumerate(struct hc *h, int root, int parent, int hport, int low)
     d->release = (u16)(buf[12] | buf[13] << 8);
     d->dclass = buf[4], d->dsub = buf[5], d->dproto = buf[6];
     nconf = buf[17];
+    {                                           /* (2.37, USB_LIST's maker and name: the Task Manager's and the Control
+                                                   Panel's words where USBIDS.DAT doesn't know the device) */
+        u8 im = buf[14], ip = buf[15];
+        d->low = (u8)low;
+        get_string(h, d, im, d->maker, sizeof d->maker);
+        get_string(h, d, ip, d->name, sizeof d->name);
+    }
     if (get_desc(h, d->addr, d->maxp0, low, 2, 0, 9, buf, &got, &status) != 0 || got < 9) {
         fail(d, "config9", status);
         return -1;
@@ -2351,6 +2395,8 @@ u32 usb_records(struct glos_sys_usb *r, u32 max)
         u->dclass = d->dclass, u->dsub = d->dsub, u->dproto = d->dproto;
         u->iclass = d->iclass, u->isub = d->isub, u->iproto = d->iproto;
         ksnprintf(u->is, sizeof u->is, "%s", is);
+        ksnprintf(u->maker, sizeof u->maker, "%s", d->maker);
+        ksnprintf(u->name, sizeof u->name, "%s", d->name);
         u->state = !strcmp(is, "other") ? GLOS_DEVS_NO_DRIVER : GLOS_DEVS_OK;
         u->reports = d->reports, u->errors = d->errors;
         if (d->store && stores[d->store - 1].letters && stores[d->store - 1].where[0])
