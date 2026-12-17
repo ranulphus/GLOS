@@ -679,6 +679,10 @@ static void streams_gone(struct ssh_chan *ch)
    turn on this thread alone. (Two static ones took 12 of the kernel image's 768 pages: its one page table; the
    diet, 2026-12-14.) */
 static u8 *shot_buf;
+/* A turn's encoding at most (ticks, ~100 ms): the rest at the next turns. A client that reads at once kept the
+   whole picture one turn's (bench C's 486, 2026-12-17: 1280x720x24 encoded in 29 s, every other connection held:
+   GLOS-WARN ssh-stuck in=streams). */
+#define SHOT_TURN 102u
 
 static u8 *shot_piece(void)
 {
@@ -706,7 +710,7 @@ static int shot_turn(struct ssh_chan *ch, void *arg)
     }
     {
         u32 t0 = timer_ticks();                 /* (a turn's encoding over a second: said, with why it may be) */
-        while (ssh_chan_pending(ch) < ROOM) {
+        while (ssh_chan_pending(ch) < ROOM && timer_ticks() - t0 < SHOT_TURN) {
             if (!(n = shot_read(sh, piece))) {
                 ssh_chan_exit(ch, 0);
                 break;
@@ -774,25 +778,32 @@ static int rec_turn(struct ssh_chan *ch, void *arg)
                 r->due = now + r->every;
                 break;
             }
-            while ((n = shot_read(r->sh, piece)) != 0) {
-                if (r->len + n > r->room) {
-                    u32 room = (r->len + n) * 2;
-                    u8 *p = kmalloc(room);
-                    if (!p) {
-                        shot_free(r->sh);
-                        r->sh = 0;
-                        say(ch, 1, "glos rec: no memory\n");
-                        ssh_chan_exit(ch, 1);
-                        return 1;
+            {
+                u32 t0 = timer_ticks();         /* (SHOT_TURN's bound: the frame goes on at the next turns) */
+                for (n = 1; n && timer_ticks() - t0 < SHOT_TURN;) {
+                    if (!(n = shot_read(r->sh, piece)))
+                        break;
+                    if (r->len + n > r->room) {
+                        u32 room = (r->len + n) * 2;
+                        u8 *p = kmalloc(room);
+                        if (!p) {
+                            shot_free(r->sh);
+                            r->sh = 0;
+                            say(ch, 1, "glos rec: no memory\n");
+                            ssh_chan_exit(ch, 1);
+                            return 1;
+                        }
+                        if (r->png) {
+                            memcpy(p, r->png, r->len);
+                            kfree(r->png);
+                        }
+                        r->png = p, r->room = room;
                     }
-                    if (r->png) {
-                        memcpy(p, r->png, r->len);
-                        kfree(r->png);
-                    }
-                    r->png = p, r->room = room;
+                    memcpy(r->png + r->len, piece, n);
+                    r->len += n;
                 }
-                memcpy(r->png + r->len, piece, n);
-                r->len += n;
+                if (n)
+                    return 0;
             }
             shot_free(r->sh);
             r->sh = 0;
