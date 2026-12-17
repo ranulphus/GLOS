@@ -5,6 +5,10 @@
  *   REPORT [/SAVE] [/URL URL] [/CERTS FILE] [/RESOLVE NAME:ADDRESS] [NOTE ...]
  *                                                           gather, keep a copy, send; the server's id said
  *   REPORT /SEND FILE                                       a kept report sent (again)
+ *   REPORT /CRASH FILE                                      a crash report (CRASH\CRASHnnn.TXT) sent: kind crash,
+ *                                                           that file, glos cpu and devices, the log; then moved to
+ *                                                           CRASH\SENT (docs/v1/update-plan.md 5: asked each time,
+ *                                                           the desktop's dialog runs this)
  *
  * It gathers, as text: the note; GLOS's log (SYS LOG); the shell's own words on the PC (glos cpu, mem, boot,
  * devices, pci and every function's configuration space, usb, audio, net, display, its modes and monitor, mtrr,
@@ -424,7 +428,7 @@ static int kept_name(const char *home, char *path, unsigned room)
 int main(int argc, char **argv)
 {
     static char buf[CMD_ROOM];
-    const char *url = getenv("GLOSREPORT"), *certs = getenv("GLOSCERTS"), *resend = 0;
+    const char *url = getenv("GLOSREPORT"), *certs = getenv("GLOSCERTS"), *resend = 0, *crash = 0;
     char note[400] = "", home[128], inst[33], path[200], id[24], why[200], own[160];
     struct glos_version v;
     int save_only = 0, i;
@@ -440,6 +444,8 @@ int main(int argc, char **argv)
             certs = argv[++i];
         else if (!strcasecmp(argv[i], "/RESOLVE") && i + 1 < argc)
             resolve = argv[++i];
+        else if (!strcasecmp(argv[i], "/CRASH") && i + 1 < argc)
+            crash = argv[++i];
         else if (!strcasecmp(argv[i], "/SEND") && i + 1 < argc)
             resend = argv[++i];
         else if (argv[i][0] == '/' && argv[i][1] && !argv[i][2]) {
@@ -479,8 +485,19 @@ int main(int argc, char **argv)
         memset(&v, 0, sizeof v);
         v.size = sizeof v;
         glos_version(&v);
-        addf("GLOS-REPORT 1\nkind: hand\ninstall: %s\nbuild: %s\napi: %u.%u\nnote: %s\n", inst,
-             v.build[0] ? v.build : "unknown", v.major, v.minor, note[0] ? note : "(none)");
+        if (crash && !note[0]) {                /* (a crash's own note: the file's name and its first line) */
+            FILE *cf = fopen(crash, "r");
+            char first[120] = "";
+            if (cf) {
+                if (!fgets(first, sizeof first, cf))
+                    first[0] = 0;
+                fclose(cf);
+            }
+            first[strcspn(first, "\r\n")] = 0;
+            snprintf(note, sizeof note, "%s: %s", strrchr(crash, '\\') ? strrchr(crash, '\\') + 1 : crash, first);
+        }
+        addf("GLOS-REPORT 1\nkind: %s\ninstall: %s\nbuild: %s\napi: %u.%u\nnote: %s\n", crash ? "crash" : "hand",
+             inst, v.build[0] ? v.build : "unknown", v.major, v.minor, note[0] ? note : "(none)");
         {
             time_t t = time(0);
             struct tm *tm = gmtime(&t);
@@ -491,15 +508,33 @@ int main(int argc, char **argv)
         static const char *const words[] = { "glos cpu", "glos mem", "glos boot", "glos devices", 0, "glos usb",
                                              "glos audio", "glos net", "glos display", "glos display modes",
                                              "glos display monitor", "glos mtrr", "glos irq", "glos pnp", "glos temp" };
-        for (i = 0; i < (int)(sizeof words / sizeof words[0]); i++)
-            if (words[i])
-                command(words[i], buf);
-            else
-                pci(buf);
-        cpuids();
-        config(buf);
-        crashes(home);
-        log_whole();                            /* (last: the log has the gathering's own lines too) */
+        if (crash) {                            /* a crash's report: the file, the PC's kind, the log */
+            FILE *cf = fopen(crash, "rb");
+            char b[4096];
+            size_t k;
+            if (!cf) {
+                printf("REPORT failed: %s can't be read\n", crash);
+                return 1;
+            }
+            section("crash report");
+            addf("--- %s\n", crash);
+            while ((k = fread(b, 1, sizeof b, cf)) > 0)
+                add_text(b, (unsigned)k);
+            fclose(cf);
+            command("glos cpu", buf);
+            command("glos devices", buf);
+            log_whole();
+        } else {
+            for (i = 0; i < (int)(sizeof words / sizeof words[0]); i++)
+                if (words[i])
+                    command(words[i], buf);
+                else
+                    pci(buf);
+            cpuids();
+            config(buf);
+            crashes(home);
+            log_whole();                        /* (last: the log has the gathering's own lines too) */
+        }
         {
             struct glos_sys_system sys;
             unsigned len = 0, count = 0;
@@ -535,6 +570,14 @@ int main(int argc, char **argv)
             fprintf(f, "%s %s %s\n", id, path, note[0] ? note : "-");
             fclose(f);
         }
+    }
+    if (crash) {                                /* (sent: not offered again; kept in CRASH\SENT) */
+        char dir[200], to[260];
+        snprintf(dir, sizeof dir, "%s\\CRASH\\SENT", home);
+        mkdir(dir, 0777);
+        snprintf(to, sizeof to, "%s\\%s", dir, strrchr(crash, '\\') ? strrchr(crash, '\\') + 1 : crash);
+        remove(to);
+        rename(crash, to);
     }
     printf("REPORT sent id=%s bytes=%u file=%s\n", id, rep_len, path);
     return 0;

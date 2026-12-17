@@ -342,7 +342,7 @@ int main(void)
     }
     dds(0x100, 0x5000, 0, 0);
     call(0x8103, 0, 0x100, 0);
-    CHECK(r.cf && (r.ax & 0xFF) == 0x03, "33rd lock: al=%x", r.ax & 0xFF);
+    CHECK(r.cf && (r.ax & 0xFF) == 0x03, "lock %d of %d: al=%x", VDS_LOCKS + 1, VDS_LOCKS, r.ax & 0xFF);
     for (k = 0; k < VDS_LOCKS; k++) {
         dds(0x100, 0x3000 + (unsigned)k * 0x10, 0, 0);
         call(0x8104, 0, 0x100, 0);

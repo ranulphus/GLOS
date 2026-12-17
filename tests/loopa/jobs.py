@@ -1431,12 +1431,10 @@ def net(profile, card):
                   or (profile == "486dx2" and "GLOS-CRYPTO kat=FAIL" not in serial),
     }
     kat = re.search(r"GLOS-CRYPTO kat=\S+ .*", serial)  # (its times said, not judged: 86Box's speed is no measure)
-    if card == "ne2k":                          # the Crynwr driver owns the ISA card: GLOS refuses it
-        st2, s2 = run("netpd-" + tag, ["--machine", profile, "--net", card, "--net-dos"] + GLOS_FILES + [
-            "--cmd", "SERSAY HX-START netpd", "--cmd", "NE2000 0x60 10 0x300",
-            "--cmd", "C:\\TEST\\GLOS.EXE /SELFTEST /RUN WAITSEC 1", "--cmd", "SERSAY HX-DONE 0"])
-        checks["pktdrv"] = st2 == "PASS" and "GLOS-NET refuse reason=packet-driver int=60" in s2 \
-            and "GLOS-EXIT code=0" in s2 and "GLOS-NET card=" not in s2
+    # (netpd, retired 2026-12-17: Crynwr's NE2000.COM on a DOS below GLOS, then GLOS-NET refuse reason=packet-driver.
+    # It was hosted-only and went with hosted mode on 12-13: natively no DOS runs before GLOS probes its card.
+    # kernel/drv/nic.c's packet_driver() stays as a guard, for a late probe (loadable drivers K3: kmod's thread)
+    # that could come after a packet driver loaded by GLOS's own AUTOEXEC; that order is racy, so not a case.)
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % ("net-" + tag, "PASS" if not bad else "FAIL", " (%s)" % kat.group(0) if kat else "",
                                "" if not bad else " failed: " + " ".join(bad)), not bad
@@ -1648,6 +1646,33 @@ def lazy_oom(profile, boot):
               "clean": "GLOS-PANIC" not in gl and "GLOS-CRASH" not in gl and "HX-DONE 0" in gl}
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % ("lazyoom-" + tag, "PASS" if not bad else "FAIL", " " + warns[0][9:] if warns else "",
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
+def lazy_fill(profile, boot):
+    """LAZYCHK FILL and GROW (2026-12-16, GLOS's REPORT: realloc's 64 MB on a PC with less, then a page fault at
+    57 MB): memory taken 1 MB at a time by malloc, then by a realloc that doubles, every byte written, until the C
+    library says NULL. Both end in NULL with memory still there, not in a page fault: no GLOS-WARN dpmi-no-memory,
+    the batch goes on, nothing panics. (The machine's 64 MB is less than the 64 MB cap with GLOS in it: the case
+    where only physical memory can say no.)"""
+    tag = "%s-%s" % (profile, boot)
+    out = {}
+    for mode in ("FILL", "GROW"):               # (a run each: natively GLOS starts once, its /RUN the one program)
+        out[mode] = run("lazy%s-%s" % (mode.lower(), tag), [
+            "--machine", profile, "--boot-cfg", boot, "--file", "build/dj/LAZYCHK.EXE=/TEST/LAZYCHK.EXE",
+            "--timeout", "300", "--cmd", "SERSAY HX-START lazy" + mode.lower()] + GLOS_FILES + [
+            "--cmd", "C:\\TEST\\GLOS.EXE /RUN C:\\TEST\\LAZYCHK.EXE " + mode, "--cmd", "SERSAY HX-DONE 0"])
+    st = "PASS" if out["FILL"][0] == "PASS" and out["GROW"][0] == "PASS" else "%s/%s" % (out["FILL"][0], out["GROW"][0])
+    gl = out["FILL"][1] + out["GROW"][1]
+    fill = re.search(r"HX-LAZY fill mb=(\d+) null=1", gl)
+    grow = re.search(r"HX-LAZY grow mb=(\d+) null=1", gl)
+    checks = {"status": st == "PASS", "fill": bool(fill) and int(fill.group(1)) >= 8,
+              "grow": bool(grow) and int(grow.group(1)) >= 8, "no-fault": "GLOS-WARN dpmi-no-memory" not in gl,
+              "said": all("GLOS-DPMI filled psp=" in out[m][1] for m in out),
+              "clean": "GLOS-PANIC" not in gl and "GLOS-CRASH" not in gl and all("HX-DONE 0" in out[m][1] for m in out)}
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("lazyfill-" + tag, "PASS" if not bad else "FAIL",
+                               " fill=%s grow=%s MB" % (fill.group(1) if fill else "-", grow.group(1) if grow else "-"),
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
@@ -2357,21 +2382,24 @@ class Agent:
             _srun0(self._base + ["-o", "ControlPath=" + self.cm, "-O", how, "glos@127.0.0.1"],
                    capture_output=True, timeout=10)
 
-    def listening(self, limit=240, after=None):
-        """GLOS up with its network and listening (after the line `after`, for a second start)."""
-        if after:
+    def listening(self, limit=240, after=None, since=None):
+        """GLOS up with its network and listening (after the line `after`, for a second start; or in the log from
+        offset `since` on, len(agent.log()) before a restart: a start whose own lines come after its network's)."""
+        if after or since is not None:
             self.mux_close()                    # (a second start: the first's connection is gone)
         if not self.queued and getattr(self.proc, "out", None):
             self.queued = True                  # (LOOPA-TIME: the first start's wait for an emulator's room)
             emu_up(self.proc.out, self.proc.since, self.proc)
         with _clock("boot"):
-            return self._listening(limit, after)
+            return self._listening(limit, after, since)
 
-    def _listening(self, limit, after):
+    def _listening(self, limit, after, since=None):
         import time
         t0 = time.time()
         while time.time() - t0 < limit:
             text = self.log()
+            if since is not None:
+                text = text[since:]
             if after:                           # (natively a RUN.BAT line, HX-..., comes after its own start's
                 k = text.rfind("GLOS-BOOT step=start", 0, text.index(after)) \
                     if after.startswith("HX-") and after in text else -1   # network and SSH: from that
@@ -2725,6 +2753,69 @@ def bootrescue_case(profile, card):
     return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)
                              + " boot=%r" % [b1.strip(), b2.strip(), b3.strip(), b4.strip()]), not bad
 
+
+def badnext_case(profile, card):
+    """A refused kernel other than the usual one (loader/main.c's native_main, 2026-12-16: an update's trial kernel
+    damaged on its way, UP2): the usual kernel instead, said, not a PC stopped at the refusal.
+    1. BOOTNEXT "glos normal GLOSK.NEW", GLOSK.NEW a copy of the kernel with bytes changed in its image: refused for
+       its sum (GLOS-REFUSE reason=bad-kernel), GLOSK.BIN instead (GLOS-BOOT kernel=GLOSK.NEW refused (bad-kernel):
+       GLOSK.BIN instead), up as the usual kernel (glos boot: kernel=GLOSK.BIN);
+    2. BOOTNEXT written over SSH, "glos normal GLOSK.BAD", GLOSK.BAD no kernel at all: refused (no-kernel), the usual
+       kernel again; and never GLOS-EXIT code=2 (a start the loader gave up on), glos exit's code=0 at the end."""
+    import time
+    tag = "%s-%s" % (profile, card)
+    name = "badnext-" + tag
+    k = open(os.path.join(ROOT, "build/kernel/GLOSK.BIN"), "rb").read()
+    bad = bytearray(k)
+    for i in range(4096, 4112):                 # (inside the image, past its header: the sum, or the stream, wrong)
+        bad[i] ^= 0x5A
+    newk = os.path.join(ROOT, "out", name + "-GLOSK.NEW")
+    junk = os.path.join(ROOT, "out", name + "-GLOSK.BAD")
+    os.makedirs(os.path.dirname(newk), exist_ok=True)
+    open(newk, "wb").write(bytes(bad))
+    open(junk, "wb").write(b"not a kernel\r\n" * 300)
+    nxt = batfile(name + "/BOOTNEXT", ["glos normal GLOSK.NEW"])
+    agent = Agent(name, profile, card, ["--file", newk + "=/TEST/GLOSK.NEW", "--file", junk + "=/TEST/GLOSK.BAD",
+                                        "--file", nxt + "=/TEST/BOOTNEXT",
+                                        "--cmd", "SERSAY HX-START badnext", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    b1 = b2 = ""
+
+    def up(count, limit=400):
+        t0 = time.time()
+        while time.time() - t0 < limit and agent.log().count("GLOS-SSH listen") < count:
+            time.sleep(1)
+        return agent.log().count("GLOS-SSH listen") >= count
+    try:
+        if agent.listening() and up(1):
+            _, b1, _ = agent.ssh("glos boot")
+            agent.ssh("ECHO glos normal GLOSK.BAD > C:\\TEST\\BOOTNEXT")
+            agent.ssh("glos reboot")
+            if up(2):
+                _, b2, _ = agent.ssh("glos boot")
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    text = agent.wait()
+    checks = {
+        "damaged": "GLOS-REFUSE reason=bad-kernel" in text
+                   and "GLOS-BOOT kernel=GLOSK.NEW refused (bad-kernel): GLOSK.BIN instead" in text
+                   and b1.strip().startswith("boot kernel=GLOSK.BIN"),
+        "missing": "GLOS-REFUSE reason=no-kernel" in text
+                   and "GLOS-BOOT kernel=GLOSK.BAD refused (no-kernel): GLOSK.BIN instead" in text
+                   and b2.strip().startswith("boot kernel=GLOSK.BIN"),
+        "no-exit": "GLOS-EXIT code=2" not in text and "GLOS-EXIT code=0" in text,     # (a refused start's 2,
+                                                                                      # never; glos exit's 0 at the end)
+        "clean": "GLOS-PANIC" not in text,
+    }
+    for f in (newk, junk):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    bad_ = [c for c, v in checks.items() if not v]
+    return "  %-22s %s%s" % (name, "PASS" if not bad_ else "FAIL", "" if not bad_ else " failed: " + " ".join(bad_)
+                             + " boot=%r" % [b1.strip(), b2.strip()]), not bad_
 
 def xmodem_send(sk, data, limit=120):
     """XMODEM-1K with CRC-16 to a receiver at the far end of socket sk (the loader's, loader/xmrecv.c): its 'C' waited
@@ -7241,8 +7332,70 @@ def panic_case(profile, card, how="asked"):
         [sys.executable, os.path.join(MGA, "tools/loopa/wavcheck.py"), wav_for_check(wav), "--tone", "880"],
         capture_output=True).returncode == 0
     checks["once"] = text.count("GLOS-PANIC why=") == 1 and "HX-DONE" not in text
+    # (UP3, 2026-12-17: the panic's report kept in PANIC.DAT for the next start, panic_kept_case's to read: armed at
+    # the start, every sector of it written by the IDE driver's polled commands)
+    saved = re.search(r"GLOS-PSAVE written=(\d+) of (\d+)", text)
+    checks["saved"] = "GLOS-PSAVE armed lba=" in text and bool(saved) and saved.group(1) == saved.group(2) != "0"
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % ("panic-" + tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
+def panic_kept_case(profile, card):
+    """A panic kept (docs/v1/update-plan.md 5, UP3; kernel/dbg/panicsave.c): panic_case's PANIC.DAT, its report
+    written at the panic, planted in a fresh disk's C:\\TEST\\CRASH. The start finds it and makes it CRASH000.TXT:
+    its first line GLOS-CRASH kind=panic build=, the panic's own lines in it, DOS's CR LF, and what is the PC's own
+    taken out (no MAC, no IP address); then PANIC.DAT marked afresh and the save armed for this start."""
+    import struct
+    tag = "%s-%s" % (profile, card)
+    src = os.path.join(ROOT, "out", "native-img", "panic-" + tag, "c.img")
+    work = os.path.join(ROOT, "out", "panickept-" + tag + "-work")
+    os.makedirs(work, exist_ok=True)
+    dat = os.path.join(work, "PANIC.DAT")
+
+    def part(img):
+        with open(img, "rb") as f:
+            return struct.unpack_from("<I", f.read(512), 446 + 8)[0] * 512
+
+    def mt(*cmd):
+        return subprocess.run(in_dev(["env", "MTOOLS_SKIP_CHECK=1"] + list(cmd)), cwd=ROOT, capture_output=True)
+
+    if not os.path.exists(src) or mt("mcopy", "-n", "-i", "%s@@%d" % (src, part(src)), "::/TEST/CRASH/PANIC.DAT",
+                                     dat).returncode != 0:
+        return "  %-22s FAIL failed: no PANIC.DAT from panic-%s (run it first)" % ("panickept-" + tag, tag), False
+    name = "panickept-" + tag
+    planted = {}
+
+    def plant(img):
+        at = "%s@@%d" % (img, part(img))
+        mt("mmd", "-i", at, "::/TEST/CRASH")
+        r = mt("mcopy", "-o", "-i", at, dat, "::/TEST/CRASH/PANIC.DAT")
+        planted["img"], planted["ok"] = img, r.returncode == 0
+    NATIVE_IMG_HOOK[name + os.environ.get("LOOPA_SUFFIX", "")] = plant
+    st, gl = run(name, ["--machine", profile, "--net", card] + GLOS_FILES + [
+        "--cmd", "SERSAY HX-START panickept", "--cmd", "C:\\TEST\\GLOS.EXE /SELFTEST /RUN WAITSEC 8",
+        "--cmd", "SERSAY HX-DONE 0"])
+    img = planted.get("img", "")
+    text = mt("mtype", "-i", "%s@@%d" % (img, part(img)), "::/TEST/CRASH/CRASH000.TXT").stdout.decode("latin-1") \
+        if img else ""
+    fresh = mt("mtype", "-i", "%s@@%d" % (img, part(img)), "::/TEST/CRASH/PANIC.DAT").stdout[:64].decode("latin-1") \
+        if img else ""
+    checks = {"planted": planted.get("ok", False), "status": st == "PASS",
+              "said": "GLOS-CRASH file=C:\\TEST\\CRASH\\CRASH000.TXT kind=panic" in gl,
+              "first": text.startswith("GLOS-CRASH kind=panic build="),
+              "panic": "GLOS-PANIC why=asked" in text and "GLOS-PANIC calls" in text,
+              "crlf": "\r\n" in text and "\n" not in text.replace("\r\n", ""),
+              # (MACs out; IPv4 addresses out but the private ranges, which REPORT's scrub keeps too: SLiRP's
+              # 10.0.2.15 stays, a public one would not)
+              "private": text != "" and not re.search(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", text, re.I)
+                         and "ip=10.0.2.15 " in text
+                         and not [a for a in re.findall(r"\b(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}\b", text)
+                                  if not (a[0] in ("10", "127") or (a[0], a[1]) == ("192", "168")
+                                          or (a[0] == "172" and 16 <= int(a[1]) <= 31))],
+              "marked": fresh.startswith("GLOS-PANIC-SLOT 000 id="),
+              "armed": "GLOS-PSAVE armed lba=" in gl,
+              "clean": "GLOS-PANIC why=" not in gl and "GLOS-WARN" not in gl.replace("GLOS-WARN ssh-hostkey-thin", "")}
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
 def sess_agent(profile, card):
@@ -10147,12 +10300,26 @@ def fmgame_case(profile, vcard, card, sound):
     wav = os.path.join(ROOT, "out", name + os.environ.get("LOOPA_SUFFIX", ""), "audio.wav")
     dur = wav_seconds(wav)
     music = wav_music(wav, [(a - (t_end - dur), b - (t_end - dur)) for w, a, b in spans]) if dur else []
-    for (what, a, b), r in zip(spans, music):  # (each run's stretch, by the wall's time from the recording's end)
-        checks[what + "-music"] = r[2] >= 100 and r[3] >= 6 and r[4] <= 0.5 and r[5] >= 0.5
+    whole = wav_music(wav) if dur else []
+
+    def tune(r):
+        return r[2] >= 100 and r[3] >= 6 and r[4] <= 0.5 and r[5] >= 0.5
+    # (2026-12-17: the wall's time counted back from the recording's end assumes 86Box at the wall's speed; with the
+    # game's 18 voices on the soft chip it runs well below it, and the earlier run's window drifts off its music: on
+    # Nulphlix the machine's run found none, 5 runs of 5 on K4 and on its base alike, its tune there in the recording
+    # each time. So: as many tunes in the whole recording as runs, in order, each run its own; else the windows.
+    # A run with no music leaves one tune fewer, and fails as before.)
+    tunes = [r for r in whole if tune(r)]
+    by_order = len(tunes) == len(spans)
+    for i, ((what, a, b), r) in enumerate(zip(spans, music)):  # (each run's stretch, by the wall's time from the
+        if not tune(r) and by_order:                              # recording's end; or by order)
+            r = tunes[i]
+            info += " %s-music-by-order" % what
+        checks[what + "-music"] = tune(r)
         info += " %s-music=%.0fs,%d notes,top %.2f,tonal %.2f" % (what, r[2] * 0.1, r[3], r[4], r[5])
     if len(music) != len(spans):
         checks["recorded"] = False
-    print("    %s recording: %.1f s, stretches %r" % (tag, dur, wav_music(wav) if dur else None))
+    print("    %s recording: %.1f s, stretches %r" % (tag, dur, whole if dur else None))
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info,
                                "" if not bad else " failed: " + " ".join(bad)), not bad
@@ -16099,8 +16266,14 @@ def ndos_dgl_case(profile, vcard, card):
     open(sysbat, "wb").write(b"@ECHO OFF\r\nC:\\TEST\\T01.EXE --noexit\r\nECHO HX-SYS-BACK\r\n")    # profile)
     glwbat = os.path.join(ROOT, "out", name + "-GLWRUN.BAT")     # (2026-12-10: unpinned, a DOS-GL program by its bare
     open(glwbat, "wb").write(b"@ECHO OFF\r\nT04.EXE --noexit\r\nECHO HX-GLW-BACK\r\n")    # name beside it)
+    cdbat = os.path.join(ROOT, "out", name + "-CDRUN.BAT")       # (2026-12-16, DOS-GL on t42pro: CD, then the program
+    open(cdbat, "wb").write(b"@ECHO OFF\r\nCD \\CDGL\r\nCDT04.EXE --noexit\r\nECHO HX-CD-BACK\r\n")   # by its bare
+    # name, in a folder neither beside the batch nor on PATH: found where the CD went, its mark read)
+    if "T04" in tests:
+        files += ["--file", "%s=/CDGL/CDT04.EXE" % os.path.join(src, "T04.EXE")]
     agent = Agent(name, profile, card, ["--card", vcard] + files + ["--file", bat + "=/TEST/RUN.BAT",
                   "--file", sysbat + "=/TEST/SYSVM.BAT", "--file", glwbat + "=/TEST/GLWRUN.BAT",
+                  "--file", cdbat + "=/TEST/CDRUN.BAT",
                   "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=2400)
     checks, info = {"tests": len(tests) == len(NDGL_TESTS), "listen": agent.listening()}, ""
     try:
@@ -16130,6 +16303,9 @@ def ndos_dgl_case(profile, vcard, card):
             # (the owner's of 2026-12-09: a DOS-GL program's line is the system VM's, desktop or not)
             rc, _, _ = agent.ssh("C:\\TEST\\T04.EXE --noexit", timeout=600)
             checks["glw-line-sysvm"] = rc == 0
+            # (2026-12-16: the batch's own CD followed, its DOS-GL program found there: the system VM's whole)
+            rc, out, _ = agent.ssh("C:\\TEST\\CDRUN.BAT", timeout=600)
+            checks["cd-bat"] = rc == 0 and "HX-CD-BACK" in out
             checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
@@ -16140,6 +16316,8 @@ def ndos_dgl_case(profile, vcard, card):
     checks["machine-bat"] = re.search(r"GLOS-NDOS start prog=COMMAND\.COM [^\n]*profile=RUN\.BAT", log) is not None
     checks["glw-bat-sysvm"] = re.search(r'GLOS-AGENT run seq=\d+ cmd="C:\\TEST\\GLWRUN\.BAT"', log) is not None \
         and not re.search(r"GLOS-NDOS start prog=COMMAND\.COM [^\n]*profile=GLWRUN\.BAT", log)
+    checks["cd-bat-sysvm"] = re.search(r'GLOS-AGENT run seq=\d+ cmd="C:\\TEST\\CDRUN\.BAT"', log) is not None \
+        and not re.search(r"GLOS-NDOS start prog=COMMAND\.COM [^\n]*profile=CDRUN\.BAT", log)
     checks["pinned-sysvm"] = re.search(r'GLOS-AGENT run seq=\d+ cmd="C:\\TEST\\SYSVM\.BAT"', log) is not None   # (the
     # system VM's job: its COMMAND.COM runs T01 as its child, no machine)
     checks["clean"] = not re.search(r"GLOS-NDOS fault|DGL-FAULT|GLOS-PANIC", log)
@@ -19485,6 +19663,265 @@ HTTPS_INTERNET = [("github", "https://raw.githubusercontent.com/curl/curl/curl-8
                   ("freedos", "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/base/mem.zip")]
 
 
+def upinstall_case(profile, card):
+    """UP2 (docs/v1/update-plan.md 3; kernel/core/update.c): what UPDATE staged installed at the next start.
+    1. A release of files (UPDTEST.TXT new, CHANGED.TXT changed): after a restart they are in place, the old
+       CHANGED.TXT in UPDATE\\PREVIOUS, PENDING.TXT gone (GLOS-UPDATE installed version=9.9-files files=2).
+    2. A release with a kernel of its own (the build's image, four zero bytes more, its sum and its pack's stamp made
+       again: tools/kernelsum.py, tools/mkpack.py) and a file: installed, the PC restarted into GLOSK.NEW (BOOTNEXT),
+       that kernel on trial, and up two minutes kept: GLOSK.BIN is it, the one before GLOSK.PRV.
+    3. A second such release (eight zero bytes more): its kernel restarted before its two minutes (as if it had died),
+       the next start, the usual kernel, puts the release back (its file gone again, FAILED.TXT, rolled back)."""
+    import http.server
+    import shutil
+    import struct
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "upinstall-" + tag
+    d = os.path.join(ROOT, "out", name + "-files")
+    shutil.rmtree(d, ignore_errors=True)
+    srv = os.path.join(d, "srv")
+    os.makedirs(srv)
+    run = lambda *a: subprocess.run([sys.executable] + list(a), check=True, stdout=subprocess.DEVNULL, cwd=ROOT)
+    run("tools/pkg/pkg.py", "keygen", os.path.join(d, "KEY"), "upinstall-test")
+    for n, text in (("UPDTEST.TXT", "a file new to the PC\r\n"), ("CHANGED1.TXT", "the PC's own copy, first\r\n"),
+                    ("CHANGED2.TXT", "the release's copy, second\r\n"), ("KFILE.TXT", "with the kernel\r\n"),
+                    ("BACKFILE.TXT", "with the kernel that died\r\n")):
+        open(os.path.join(d, n), "w", newline="").write(text)
+
+    def kernel_of(extra, out):                  # the build's kernel, a stamp of its own, its pack stamped again
+        raw = bytearray(open(os.path.join(ROOT, "build/kernel/GLOSK.IMG"), "rb").read()) + bytearray(extra)
+        struct.pack_into("<I", raw, 8, len(raw))
+        img = out + ".IMG"
+        open(img, "wb").write(raw)
+        run("tools/kernelsum.py", img)
+        shutil.copy(img, out)
+        run("tools/mkpack.py", "append", out, os.path.join(ROOT, "build/kernel/kpack.bin"), img)
+    kernel_of(4, os.path.join(d, "NEWK.BIN"))
+    kernel_of(8, os.path.join(d, "NEWK2.BIN"))
+    key = os.path.join(d, "KEY")
+    for v, files in (("9.9-files", [("UPDTEST.TXT", "UPDTEST.TXT"), ("CHANGED2.TXT", "CHANGED.TXT")]),
+                     ("9.9-kernel", [("NEWK.BIN", "GLOSK.BIN"), ("KFILE.TXT", "KFILE.TXT")]),
+                     ("9.9-died", [("NEWK2.BIN", "GLOSK.BIN"), ("BACKFILE.TXT", "BACKFILE.TXT")])):
+        run("tools/update/release.py", "make", srv, v, key, "--only",
+            *[os.path.join(d, a) + "=" + b for a, b in files])
+        run("tools/update/release.py", "latest", srv, v.split("-")[1], v, key)
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=srv, **k)
+
+        def log_message(self, *a):
+            pass
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    url = "http://10.0.2.2:%d/" % httpd.server_address[1]
+    agent = Agent(name, profile, card, ["--file", "build/apps/UPDATE.EXE=/TEST/UPDATE.EXE",
+                  "--file", os.path.join(d, "CHANGED1.TXT") + "=/TEST/CHANGED.TXT",
+                  "--file", os.path.join(d, "KEY.PUB") + "=/TEST/KEYS/PKG/UPDTEST.PUB",
+                  "--cmd", "SERSAY HX-START upinstall", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=2400)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def up(args):
+        rc, o, e = agent.ssh("C:\\TEST\\UPDATE.EXE %s /URL %s" % (args, url), timeout=600)
+        return rc, (o + e).replace("\r", "")
+
+    def typed(path):
+        return agent.ssh("type C:\\TEST\\" + path)[1].replace("\r", "")
+
+    def wait_line(word, limit=600):
+        t0 = time.time()
+        while time.time() - t0 < limit and word not in agent.log():
+            time.sleep(2)
+        return word in agent.log()
+
+    def restart(line, limit=600):
+        """glos reboot, the next start up (its network and SSH: by the log from before the reboot on, as the install's
+        own line comes after them, the config's writer's) and its line said."""
+        at = len(agent.log())
+        agent.ssh("glos reboot --force", timeout=30)
+        return agent.listening(limit=limit, since=at) and wait_line(line, 300)
+    try:
+        if checks["listen"]:
+            # 1. files
+            rc, o = up("DOWNLOAD /CHANNEL files")
+            checks["files-staged"] = rc == 0 and "UPDATE downloaded version=9.9-files files=2" in o
+            ok = restart("GLOS-UPDATE installed version=9.9-files files=2")
+            checks["files-installed"] = ok and "the release's copy, second" in typed("CHANGED.TXT") \
+                and "a file new to the PC" in typed("UPDTEST.TXT") \
+                and "the PC's own copy, first" in typed("UPDATE\\PREVIOUS\\CHANGED.TXT")
+            rc, o = up("STATUS")
+            checks["files-done"] = "PENDING.TXT" not in o
+            # 2. a kernel kept
+            rc, o = up("DOWNLOAD /CHANNEL kernel")
+            checks["kernel-staged"] = rc == 0 and "UPDATE downloaded version=9.9-kernel files=2" in o
+            at = len(agent.log())
+            agent.ssh("glos reboot --force", timeout=30)
+            checks["kernel-next"] = wait_line("GLOS-UPDATE installed version=9.9-kernel files=2 kernel=next")
+            at = len(agent.log())               # (the install's start restarts at once, into the trial kernel)
+            checks["kernel-trial"] = agent.listening(limit=600, since=at) and \
+                wait_line("GLOS-UPDATE kernel on trial version=9.9-kernel", 300)
+            checks["kernel-kept"] = wait_line("GLOS-UPDATE kept version=9.9-kernel", 400)
+            b = agent.ssh("glos boot")[1]
+            sizes = agent.ssh("dir C:\\TEST\\GLOSK.BIN")[1]
+            newk = os.path.getsize(os.path.join(d, "NEWK.BIN"))
+            checks["kernel-is-bin"] = b.startswith("boot kernel=other") and ("{:,}".format(newk) in sizes
+                                                                               or str(newk) in sizes)
+            checks["kernel-file"] = "with the kernel" in typed("KFILE.TXT")
+            if not checks["kernel-is-bin"]:
+                info += " boot=%r dir=%r newk=%d" % (b.strip(), sizes[-160:], newk)
+            # 3. a kernel that died before its two minutes: put back
+            rc, o = up("DOWNLOAD /CHANNEL died")
+            checks["died-staged"] = rc == 0 and "UPDATE downloaded version=9.9-died files=2" in o
+            at = len(agent.log())
+            agent.ssh("glos reboot --force", timeout=30)
+            wait_line("GLOS-UPDATE installed version=9.9-died files=2 kernel=next")
+            at = len(agent.log())
+            checks["died-trial"] = agent.listening(limit=600, since=at) and \
+                wait_line("GLOS-UPDATE kernel on trial version=9.9-died", 300)
+            checks["rolled-back"] = restart("GLOS-UPDATE rolled back version=9.9-died")   # (before two minutes: as
+            # if it had died)
+            checks["died-file-gone"] = "with the kernel that died" not in typed("BACKFILE.TXT")
+            checks["failed-note"] = "GLOS-FAILED 1" in typed("UPDATE\\FAILED.TXT")
+            checks["kept-kernel-still"] = "with the kernel" in typed("KFILE.TXT")
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        httpd.shutdown()
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, " failed: " + " ".join(bad) if bad else ""), \
+        not bad
+
+
+def update_case(profile, card):
+    """UPDATE (docs/v1/update-plan.md 2-3, UP1): a release made by tools/update/release.py with a test key (the
+    guest's KEYS\\PKG has its public half), served over plain HTTP from the host (10.0.2.2; TLS is the https suite's):
+    three files, UPDTEST.TXT new, CHANGED.TXT changed and REPORT.EXE the same as the guest's. CHECK names the two that
+    differ alone; DOWNLOAD stages them in UPDATE\\<version>, checked, with the manifest, its signature and STAGED.TXT;
+    STATUS says so. Refused: a channel whose LATEST another key signed, a file the server changed after the release
+    was signed (nothing of it staged), and a manifest that names the PC's own (KEYS\\HOSTKEY), signed or not."""
+    import http.server
+    import shutil
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "update-" + tag
+    d = os.path.join(ROOT, "out", name + "-files")
+    shutil.rmtree(d, ignore_errors=True)
+    srv_dir = os.path.join(d, "srv")
+    os.makedirs(srv_dir)
+    run = lambda *a: subprocess.run([sys.executable] + list(a), check=True, stdout=subprocess.DEVNULL, cwd=ROOT)
+    run("tools/pkg/pkg.py", "keygen", os.path.join(d, "KEY"), "update-test")
+    run("tools/pkg/pkg.py", "keygen", os.path.join(d, "OTHER"), "a-stranger")
+    for n, text in (("UPDTEST.TXT", "a file new to the PC\r\n"), ("CHANGED1.TXT", "the PC's own copy, first\r\n"),
+                    ("CHANGED2.TXT", "the release's copy, second\r\n")):
+        open(os.path.join(d, n), "w", newline="").write(text)
+    rel = ["--only", os.path.join(d, "UPDTEST.TXT") + "=UPDTEST.TXT", os.path.join(d, "CHANGED2.TXT") + "=CHANGED.TXT",
+           os.path.join(ROOT, "build/apps/REPORT.EXE") + "=REPORT.EXE"]
+    run("tools/update/release.py", "make", srv_dir, "9.9-test", os.path.join(d, "KEY"), "--notes", "Loop A's", *rel)
+    run("tools/update/release.py", "latest", srv_dir, "testing", "9.9-test", os.path.join(d, "KEY"))
+    run("tools/update/release.py", "latest", srv_dir, "stranger", "9.9-test", os.path.join(d, "OTHER"))
+    run("tools/update/release.py", "make", srv_dir, "9.8-tampered", os.path.join(d, "KEY"),
+        "--only", os.path.join(d, "UPDTEST.TXT") + "=UPDTEST.TXT")
+    run("tools/update/release.py", "latest", srv_dir, "tampered", "9.8-tampered", os.path.join(d, "KEY"))
+    open(os.path.join(srv_dir, "releases", "9.8-tampered", "files", "UPDTEST.TXT"), "a").write("changed on the server")
+    # (a manifest that names the PC's host key, signed all the same: release.py refuses to make one, so by hand)
+    sys.path.insert(0, os.path.join(ROOT, "tools", "update"))
+    import release
+    own_dir = os.path.join(srv_dir, "releases", "9.7-own")
+    os.makedirs(own_dir)
+    text = ("GLOS-RELEASE 1\nversion: 9.7-own\nbuild: x\napi: 2.34\nloader: 1\nnotes: n\n\n"
+            "KEYS/HOSTKEY\t5\t%s\tdata\n" % ("0" * 64)).encode()
+    open(os.path.join(own_dir, "MANIFEST.TXT"), "wb").write(text)
+    open(os.path.join(own_dir, "MANIFEST.SIG"), "w").write(release.sign(text, os.path.join(d, "KEY")))
+    os.makedirs(os.path.join(srv_dir, "own"))
+    lt = b"GLOS-LATEST 1\nversion: 9.7-own\nfolder: releases/9.7-own/\n"
+    open(os.path.join(srv_dir, "own", "LATEST.TXT"), "wb").write(lt)
+    open(os.path.join(srv_dir, "own", "LATEST.SIG"), "w").write(release.sign(lt, os.path.join(d, "KEY")))
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=srv_dir, **k)
+
+        def log_message(self, *a):
+            pass
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    url = "http://10.0.2.2:%d/" % httpd.server_address[1]
+    agent = Agent(name, profile, card, ["--file", "build/apps/UPDATE.EXE=/TEST/UPDATE.EXE",
+                  "--file", "build/apps/REPORT.EXE=/TEST/REPORT.EXE",
+                  "--file", os.path.join(d, "CHANGED1.TXT") + "=/TEST/CHANGED.TXT",
+                  "--file", os.path.join(d, "KEY.PUB") + "=/TEST/KEYS/PKG/UPDTEST.PUB",
+                  "--cmd", "SERSAY HX-START update", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=1500)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def up(args):
+        rc, o, e = agent.ssh("C:\\TEST\\UPDATE.EXE %s /URL %s" % (args, url), timeout=600)
+        return rc, (o + e).replace("\r", "")
+    try:
+        if checks["listen"]:
+            rc, o = up("CHECK /CHANNEL testing")
+            checks["check"] = (rc == 0 and "UPDATE file UPDTEST.TXT " in o and "UPDATE file CHANGED.TXT " in o
+                               and "REPORT.EXE" not in o and "UPDATE available version=9.9-test" in o
+                               and " files=2 " in o)
+            if not checks["check"]:
+                info += " check=%r" % o[-300:]
+            rc, o = up("DOWNLOAD /CHANNEL testing")
+            checks["download"] = rc == 0 and "UPDATE downloaded version=9.9-test files=2 " in o
+            if not checks["download"]:
+                info += " download=%r" % o[-300:]
+            o2 = agent.ssh("type C:\\TEST\\UPDATE\\9.9-test\\CHANGED.TXT")[1]
+            o3 = agent.ssh("type C:\\TEST\\UPDATE\\9.9-test\\STAGED.TXT")[1]
+            o4 = agent.ssh("dir /b C:\\TEST\\UPDATE\\9.9-test")[1].upper()
+            checks["staged"] = ("the release's copy, second" in o2 and "UPDTEST.TXT\t" in o3 and "CHANGED.TXT\t" in o3
+                                and "REPORT.EXE" not in o3 and "MANIFEST.SIG" in o4 and "MANIFEST.TXT" in o4)
+            o5 = agent.ssh("type C:\\TEST\\CHANGED.TXT")[1]
+            checks["not-installed"] = "the PC's own copy, first" in o5     # (UP1 stages; the start installs: UP2)
+            rc, o = up("STATUS")
+            checks["status"] = rc == 0 and "UPDATE staged version=9.9-test files=2" in o
+            rc, o = up("CHECK /CHANNEL stranger")
+            checks["other-key"] = rc == 1 and "isn't signed by a key" in o
+            rc, o = up("DOWNLOAD /CHANNEL tampered")
+            checks["tampered"] = rc == 1 and "isn't the manifest's" in o
+            checks["tampered-gone"] = "UPDTEST.TXT" not in agent.ssh("dir /b C:\\TEST\\UPDATE\\9.8-tampered")[1].upper()
+            rc, o = up("CHECK /CHANNEL own")
+            checks["own-refused"] = rc == 1 and "no release may change" in o
+            # (UP4) the service: checked at once, 9.9-test pending already, so not downloaded again; the user told
+            svc = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\UPDATE.EXE SERVICE /FIRST 0 /URL %s "
+                                   "/CHANNEL testing" % url], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            got, t0 = b"", time.time()
+            import select
+            while time.time() - t0 < 300 and b"UPDATE service ready" not in got:
+                r, _, _ = select.select([svc.stdout], [], [], 2)
+                if r:
+                    chunk = os.read(svc.stdout.fileno(), 4096)
+                    if not chunk:
+                        break
+                    got += chunk
+            svc.kill()
+            g = got.decode("latin-1")
+            checks["service"] = ("UPDATE service ready version=9.9-test: the user told" in g
+                                 and "UPDATE service downloaded" not in g)
+            if not checks["service"]:
+                info += " service=%r" % g[-300:]
+            if not (checks["other-key"] and checks["tampered"] and checks["own-refused"]):
+                info += " refusals=%r" % o[-200:]
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        httpd.shutdown()
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, " failed: " + " ".join(bad) if bad else ""), \
+        not bad
+
+
 def report_case(profile, card):
     """REPORT (docs/v1/update-plan.md 5: a report sent by hand): the update server's receiver
     (tools/server/glos_reportd.py) on the host, reached by the guest as 10.0.2.2 over plain HTTP (TLS is the https
@@ -19509,8 +19946,9 @@ def report_case(profile, card):
     live = ["--file", "build/glos/CERTS.DAT=/TEST/CERTS.DAT"] if os.environ.get("REPORT_LIVE") else []
     cfg = batfile("report-%s/GLOS.CFG" % tag, ["; jobs.py apps, REPORT: a name of the PC's own, scrubbed", "[net]",
                                               "hostname = rtestpc"])
+    crashf = batfile("report-%s/CRASH001.TXT" % tag, ["GLOS-CRASH kind=test prog=NOTHING.EXE", "a test crash's lines"])
     agent = Agent("report-" + tag, profile, card, ["--file", "build/apps/REPORT.EXE=/TEST/REPORT.EXE",
-                  "--file", cfg + "=/TEST/GLOS.CFG"] + live + [
+                  "--file", cfg + "=/TEST/GLOS.CFG", "--file", crashf + "=/TEST/CRASH/CRASH001.TXT"] + live + [
                   "--cmd", "SERSAY HX-START report", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
                   timeout=1800)
     checks, info = {"listen": agent.listening()}, ""
@@ -19557,9 +19995,19 @@ def report_case(profile, card):
                     re.search(r"(?i)\b[0-9a-f]{2}(:[0-9a-f]{2}){2}(:xx){3}\b", text) is not None
             rc2, o2, e2 = agent.ssh("type C:\\TEST\\REPORTS\\SENT.TXT")
             checks["sent-list"] = rc2 == 0 and bool(m) and m.group(1) in o2
+            rc6, o6, e6 = agent.ssh("C:\\TEST\\REPORT.EXE /QUIET /URL %s /CRASH C:\\TEST\\CRASH\\CRASH001.TXT" % url,
+                                    timeout=900)
+            m6 = re.search(r"REPORT sent id=(R-\d{8}-\d{4})", (o6 + e6).replace("\r", ""))
+            got6 = kept().get(m6.group(1)) if m6 else None
+            checks["crash"] = (rc6 == 0 and bool(got6) and got6[0].get("kind") == "crash"
+                               and got6[0].get("note", "").startswith("CRASH001.TXT: GLOS-CRASH kind=test")
+                               and "=== crash report" in got6[1] and "a test crash's lines" in got6[1])
+            checks["crash-moved"] = "a test crash's lines" in agent.ssh("type C:\\TEST\\CRASH\\SENT\\CRASH001.TXT")[1] \
+                and agent.ssh("type C:\\TEST\\CRASH\\CRASH001.TXT")[0] != 0
+            before = len(kept())
             rc3, o3, e3 = agent.ssh("C:\\TEST\\REPORT.EXE /QUIET /SAVE kept, not sent", timeout=900)
             m3 = re.search(r"REPORT saved bytes=\d+ file=(\S+)", (o3 + e3).replace("\r", ""))
-            checks["saved"] = rc3 == 0 and bool(m3) and len(kept()) == 1
+            checks["saved"] = rc3 == 0 and bool(m3) and len(kept()) == before
             if m3:
                 rc4, o4, e4 = agent.ssh("C:\\TEST\\REPORT.EXE /QUIET /URL %s /SEND %s" % (url, m3.group(1)))
                 m4 = re.search(r"REPORT sent id=(R-\d{8}-\d{4})", (o4 + e4).replace("\r", ""))
@@ -22950,6 +23398,7 @@ def main():
             return 0 if all(r[1] for r in res) else 1
         if os.environ.get("SSH_ONLY") == "bootrescue":  # (SSH_ONLY=bootrescue: the native rescue's loader half)
             return 0 if all(r[1] for r in matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
+                            + matrix(badnext_case, [("bf6", "ne2kpci")], a.jobs)
                             + matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
                             + matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)
                             + matrix(netrescue_case, [("bf6", "ne2kpci")], a.jobs)) else 1
@@ -22993,6 +23442,7 @@ def main():
             res += matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(softno_case, [("bf6", "ne2kpci")], a.jobs)      # (refused: not GLOS's own boot code)
             res += matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
+            res += matrix(badnext_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(netrescue_case, [("bf6", "ne2kpci")], a.jobs)     # (K3's safety net: NETRESC.TXT)
@@ -23093,7 +23543,18 @@ def main():
         return 0 if all(r[1] for r in matrix(vnc_case, cases, a.jobs)) else 1
     if a.suite == "pkg":
         cases = [c for c in PKG_CASES if not a.profile or c[0] in a.profile]
-        return 0 if all(r[1] for r in matrix(pkg_case, cases, a.jobs)) else 1
+        # (an update's release is signed as a package is, by tools/pkg/pkg.py with the cryptography module: the host's
+        # Python, not the dev container's, so this suite runs here even in a remote gate: merge-gate.sh HERE_SUITES)
+        reps = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
+        only = os.environ.get("PKG_ONLY", "")   # (PKG_ONLY=pkg, update or upinstall: that part alone)
+        res = []
+        if only in ("", "pkg"):
+            res += matrix(pkg_case, cases, a.jobs)
+        if only in ("", "update"):              # an update checked, downloaded, and the service (UP1, UP4)
+            res += matrix(update_case, reps, a.jobs)
+        if only in ("", "upinstall"):           # ... and installed at the start, a kernel kept or rolled back (UP2)
+            res += matrix(upinstall_case, [c for c in reps if c[0] == "bf6"], a.jobs)
+        return 0 if all(r[1] for r in res) else 1
     if a.suite == "sshc":
         cases = [c for c in SSHC_CASES if not a.profile or c[0] in a.profile]
         progs = [c for c in (("bf6", "ne2kpci"), ("486dx2", "ne2k")) if not a.profile or c[0] in a.profile]
@@ -23287,13 +23748,14 @@ def main():
         res += matrix(sess_kill, combos, a.jobs)
         res += matrix(sess_agent, [c for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(panic_case, [c for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
+        res += matrix(panic_kept_case, [c for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(panic_case, [c + ("stuck",) for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(panic_case, [c + ("fault",) for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(rtcstall_case, [c for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "dpmi":
         res = matrix(dpmi, combos, a.jobs) + matrix(dpmiconf, combos, a.jobs) + matrix(lazy, combos, a.jobs)
-        res += matrix(lazy_oom, combos, a.jobs)
+        res += matrix(lazy_oom, combos, a.jobs) + matrix(lazy_fill, combos, a.jobs)
         res += matrix(cachewc, combos, a.jobs) + matrix(rmdeep, combos, a.jobs)
         res += matrix(dpmi_hello, [(b,) for b in a.boot or BOOTS], a.jobs)
         res += matrix(dos4g_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]

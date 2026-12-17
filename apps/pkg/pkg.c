@@ -37,6 +37,7 @@
 #include <glos/tls.h>
 
 #include "pkg.h"
+#include "sigcheck.h"
 
 #define MAX_DOWNLOAD (16L << 20)
 #define MAX_PKGS 512
@@ -173,49 +174,12 @@ static void load_sources(void)
     nsrc = 3;
 }
 
-/* INDEX.SIG against the keys in KEYS\PKG: the key's comment into who, 0; or -1. */
+/* INDEX.SIG against the keys in KEYS\PKG: the key's comment into who, 0; or -1 (apps/shared/sigcheck.c). */
 static int check_signature(const unsigned char *text, size_t n, const char *sigline, char *who, size_t room)
 {
-    char kdir[300], path[400], line[300];
-    unsigned char sig[64], pk[40], *sm, *m;
-    unsigned long long mlen;
-    DIR *d;
-    struct dirent *de;
-    int ok = -1;
-    const char *b = strchr(sigline, ' ');
-    if (strncmp(sigline, "glos-pkg-ed25519 ", 17) || !b
-        || b64_decode(sig, sizeof sig, b + 1, (uint32_t)strcspn(b + 1, " \r\n")) != 64)
-        return -1;
+    char kdir[300];
     snprintf(kdir, sizeof kdir, "%s\\KEYS\\PKG", base);
-    if (!(d = opendir(kdir)))
-        return -1;
-    sm = malloc(n + 64);
-    m = malloc(n + 64);
-    while (sm && m && ok != 0 && (de = readdir(d)) != NULL) {
-        FILE *f;
-        size_t l = strlen(de->d_name);
-        if (l < 5 || strcasecmp(de->d_name + l - 4, ".PUB"))
-            continue;
-        snprintf(path, sizeof path, "%s\\%s", kdir, de->d_name);
-        if (!(f = fopen(path, "r")))
-            continue;
-        if (fgets(line, sizeof line, f) && !strncmp(line, "glos-pkg-ed25519 ", 17)) {
-            const char *k = line + 17, *c = strchr(k, ' ');
-            if (b64_decode(pk, sizeof pk, k, (uint32_t)strcspn(k, " \r\n")) == 32) {
-                memcpy(sm, sig, 64);
-                memcpy(sm + 64, text, n);
-                if (crypto_sign_ed25519_open(m, &mlen, sm, n + 64, pk) == 0) {
-                    ok = 0;
-                    snprintf(who, room, "%.*s", c ? (int)strcspn(c + 1, "\r\n") : 0, c ? c + 1 : "");
-                }
-            }
-        }
-        fclose(f);
-    }
-    closedir(d);
-    free(sm);
-    free(m);
-    return ok;
+    return sig_check(kdir, text, n, sigline, who, room);
 }
 
 static void add_glos(struct src *s, char *text)

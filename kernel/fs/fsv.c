@@ -3,6 +3,9 @@
 
 #include "fsv.h"
 
+void (*fsv_opened)(struct fsv_file *f, const char *path);
+void (*fsv_closed)(struct fsv_file *f);
+
 static void lock(struct fsv_vol *v)
 {
     if (v->lk.lock)
@@ -258,6 +261,8 @@ int fsv_open(struct fsv_vol *v, const char *path, int access, int share, struct 
     if (!r)
         r = attach(v, &e, access, share, f);
     unlock(v);
+    if (!r && fsv_opened)
+        fsv_opened(f, path);
     return r;
 }
 
@@ -301,6 +306,8 @@ int fsv_create(struct fsv_vol *v, const char *path, unsigned char attr, int repl
         }
     }
     unlock(v);
+    if (!r && fsv_opened)
+        fsv_opened(f, path);
     return r;
 }
 
@@ -382,6 +389,8 @@ int fsv_close(struct fsv_file *f)
 
     if (!n)
         return FSV_EBADF;
+    if (fsv_closed)
+        fsv_closed(f);
     lock(f->v);
     r = node_out(f->v, n);                      /* (what its writes left for now: DOS's close) */
     n->readers -= (unsigned)reads(f->access);

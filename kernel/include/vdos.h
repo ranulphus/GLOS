@@ -15,6 +15,10 @@ int vdos_current_folder(char *out, u32 room);   /* (N6g.5) the system VM's drive
 int vdos_drives_up(void);               /* 1 once its drives are mounted (its first DOS call): kfile.c */
 void vdos_idle_flush(void);               /* (U7) the VM at its idle: volumes' writes left for later out when due
                                          (a removable drive's a second after its last write) */
+struct glos_sys_drive;
+struct glos_sys_open;
+u32 vdos_drive_records(struct glos_sys_drive *o, u32 max);  /* (U7, API 2.35) SYS STAT's DRIVES */
+u32 vdos_open_records(struct glos_sys_open *o, u32 max);    /* ... and OPEN_FILES */
 /* INT n (20h, 21h): ret the program's return address, at the INT's own (a call made again after a wait),
    via_arpl when it came through the vector (a far call). */
 void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl);
@@ -36,6 +40,9 @@ int vdos_on_vm(int (*fn)(void *arg), void *arg);        /* (N6g.2) fn on the sys
                                                    isn't it; it may run inside a call of that thread's): its answer */
 /* The volume of a full DOS path's drive ("C:\..."), one of those, and the drive (0 A:): 0 if none. */
 struct fsv_vol *vdos_machine_volume(const char *path, int *drive);
+struct ata_dev;
+int vdos_file_sectors(const char *path, struct ata_dev **dev, u32 *lba, u32 max);  /* (panics kept) a file's LBAs */
+int vdos_path_ide(const char *path);    /* 1: path's drive a fixed one GLOS's own IDE driver reads */
 /* (memory for DOS programs, 2026-12-08) A program file's kind, by exe.c's dos_exe_glos_kind: 1 a GLOS app, 2 a
    DOS-GL program, 0 neither, -1 not read. vdos_file_kind: a path on a volume ("\GAMES\X.EXE"); vdos_exe_kind: a
    name as the system VM's program gives it to EXEC (from the system VM's thread, its drives mounted; else -1). */

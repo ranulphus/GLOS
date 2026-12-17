@@ -207,10 +207,15 @@ int  vdos_cd_list(char *out, unsigned room);    /* the CD drives, a line each */
 int  vdos_disk_attach(int (*read)(void *ctx, unsigned long lba, unsigned char *buf, unsigned count),
                       int (*write)(void *ctx, unsigned long lba, const unsigned char *buf, unsigned count), void *ctx,
                       unsigned long sectors, char *msg, unsigned room);
+enum { VDOS_DISK_NONE = -1, VDOS_DISK_BUSY = -2, VDOS_DISK_REFUSED = -3 };   /* (U7, 2.35) unmount's and mount's
+                                                   refusals: no such drive or slot, a file open, not removable */
 int  vdos_disk_detach(void *ctx, char *msg, unsigned room);
-void vdos_disk_set_eject(void *ctx, void (*fn)(void *ctx));    /* (U7) the device told it may go, at EJECT */
+void vdos_disk_set_eject(void *ctx, void (*fn)(void *ctx, int load)); /* (U7) the device told it may go, at EJECT
+                                                   (load 0); its medium loaded again before MOUNT n (load 1) */
+void vdos_disk_set_device(void *ctx, const char *id);   /* (U7, API 2.35) the device it is on, as DEVICE_LIST names it */
 int  vdos_disk_unmount(int letter, int eject, char *msg, unsigned room);   /* (U7) UNMOUNT X:, EJECT X:: 0, or -1 */
 int  vdos_disk_mount(const char *arg, char *msg, unsigned room);   /* (U7) MOUNT: the list; MOUNT n: mounted again */
+int  vdos_disk_mount_slot(int slot, u32 *letters);    /* (U7, 2.35) FS DRIVE's MOUNT: 0 and its letters, or VDOS_DISK_ */
 void vdos_disk_gone(void *ctx);
 void vdos_disk_breathe(void);
 int  vdos_testdisk(const char *how, char *msg, unsigned room);    /* glos testdisk */
