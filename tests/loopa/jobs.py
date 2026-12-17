@@ -23273,10 +23273,13 @@ GUI_CASES = [("bf6", "vbe", "ne2kpci", 8), ("bf6", "g200", "ne2kpci", 16), ("bf6
              ("486dx2", "vbe", "ne2k", 8)]
 
 
-def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="gui", appdir="C:\\TEST\\", part=None):
+def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="gui", appdir="C:\\TEST\\", part=None,
+             before=None, after=None):
     """The toolkit (M9 step A): GUITEST's gallery, dialogs and clipboard driven by the scripts in tests/gui on a
     640x480 desktop, each shot equal to the host's (make gui-goldens); its output lines as expected; then two
-    GUITESTs copying and pasting between them through the clipboard, and glos clip."""
+    GUITESTs copying and pasting between them through the clipboard, and glos clip. (The shared toolkit's S5: a case
+    of other scripts may do its own before them, before(agent, checks, notes), once GLOS listens and before the
+    desktop; and look at GLOS's whole log after, after(text, checks, notes), its words added to the case's line.)"""
     import time
     # (the shared toolkit's S3, docs/v1/shared-toolkit-plan.md) GUI_SHARED=1: GUITESTS.EXE, the same program linked
     # with the stub (build/sdk/libguis.a: the toolkit GLOS's GUI.SHL, mapped at its start), on the disk under
@@ -23306,6 +23309,8 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
     checks, info, notes = {"listen": agent.listening()}, "", []
     try:
         checks["ver"] = agent.ssh("glos ver")[0] == 0
+        if before and checks["listen"]:
+            before(agent, checks, notes)
         for kv in filter(None, os.environ.get("GUI_CFG", "").split(";")):  # (N6g.6b: e.g. GUI_CFG="dos apps_in_machines
             checks["cfg"] = checks.get("cfg", True) and agent.ssh("glos config set " + kv)[0] == 0   # on": the
                                                 # scripts' programs in machines)
@@ -23411,6 +23416,8 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
         maps = len(re.findall(r"GLOS-SHLIB map psp=", text))    # never refused, as GUITESTS in the gui suite)
         checks["shlib-refuse"] = "GLOS-SHLIB refuse" not in text
         info += " (GUI.SHL mapped %d times)" % maps if maps else ""
+    if after:
+        info += after(text, checks, notes) or ""
     for n in notes:
         print("    %s-%s %s" % (tag_prefix, tag, n))
     bad = [k for k, v in checks.items() if not v]
@@ -23647,7 +23654,7 @@ def shlib_case(profile, card):
 
 def shl_stat(agent):
     """glos stat's figures for shared libraries: (its line; the copies in memory, [(name, ver, stamp, pages, users)];
-    the apps by program, {"CALC.EXE": {"held": KB, "lib": (name, shared_kb, own_kb) or None}}; mem's free_kb and
+    the apps by program, {"CALC.EXE": {"held": KB, "lib": (name, shared_kb, own_kb, ver) or None}}; mem's free_kb and
     heap_kb). None for a part the line hasn't got (glos stat's line is cut at 4 KB)."""
     out = agent.ssh("glos stat", timeout=60)[1]
     m = re.search(r'"shlib":(\[.*?\])', out)
@@ -23655,16 +23662,19 @@ def shl_stat(agent):
         r'\{"name":"(\w+)","ver":"([\d.]+)","stamp":"(\w+)","pages":(\d+),"users":(\d+)\}', m.group(1))] if m else None
     apps = {}
     for a in re.finditer(r'\{"id":\d+,"program":"([^"]+)",[^{}]*?"held_kb":(\d+)[^{}]*?(?:,"lib":\{"name":"(\w+)",'
-                         r'"ver":"[\d.]+","shared_kb":(\d+),"own_kb":(\d+)\})?\}', out):
+                         r'"ver":"([\d.]+)","shared_kb":(\d+),"own_kb":(\d+)\})?\}', out):
         apps[re.split(r"[\\/:]", a.group(1))[-1].upper()] = {
-            "held": int(a.group(2)), "lib": (a.group(3), int(a.group(4)), int(a.group(5))) if a.group(3) else None}
+            "held": int(a.group(2)),
+            "lib": (a.group(3), int(a.group(5)), int(a.group(6)), a.group(4)) if a.group(3) else None}
     mem = re.search(r'"mem":\{"total_kb":\d+,"free_kb":(\d+),"heap_kb":(\d+)', out)
     return out, copies, apps, int(mem.group(1)) if mem else None, int(mem.group(2)) if mem else None
 
 
 def shlib_suite(kind, *case):
-    """The shlib suite's cases in one matrix: S2's (shlib_case) and S4's (shlib_two_case)."""
-    return (shlib_case if kind == "s2" else shlib_two_case)(*case)
+    """The shlib suite's cases in one matrix: S2's (shlib_case), S4's (shlib_two_case) and S5's (shlib_old_case,
+    shlib_refuse_case, shlib_update_case)."""
+    return {"s2": shlib_case, "two": shlib_two_case, "old": shlib_old_case, "refuse": shlib_refuse_case,
+            "update": shlib_update_case}[kind](*case)
 
 
 # The shared toolkit's S4 (shlib-two): a desktop as the native suite's (bf6's G200 at 16 bits, the 486's VBE at 8),
@@ -23816,6 +23826,335 @@ def shlib_two_case(profile, vcard, card, bits):
             notes.append("copy: %d pages (%d KB); own at most %d KB; machines started: shared %s, static %s" % (
                 copy_kb // 4, copy_kb, own_max, figs.get("shared", {}).get("machines"),
                 figs.get("static", {}).get("machines")))
+        checks["exit"] = agent.ssh("glos exit", timeout=300)[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "kernel-ro-write" not in text
+    checks["done"] = hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    for n in notes:
+        print("    %s %s" % (name, n))
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
+# ---- the shared toolkit's S5: versions (docs/v1/shared-toolkit-plan.md 5.3, 10). The test library 1.(n+1) (make
+# shlib-next: the toolkit's objects, one export more and one import more with its fallback; tests/dos/shlib) is on each
+# case's disk as C:\TEST\GUINEXT.SHL, beside GLOS's own GUI.SHL (1.n): a case copies it over GUI.SHL when it wants it
+# in GLOS's folder. The desktops are shlib-two's (SHLIB_TWO_CASES: the native suite's bf6 G200 at 16 bits and the 486's
+# VBE at 8, where CALC's goldens are run).
+SHLIB_NEXT = "build/sdk/next/GUI.SHL"
+SHLIB_S5 = ("old", "refuse", "update")
+
+
+def shlib_typed(agent, cmd, want, key, checks, notes, said, limit=300):
+    """(S5) A program typed over SSH: its code 0 and a line that starts with `want` (checks[key]); its own SHLTEST
+    lines kept in `said`, for the record; its output."""
+    rc, out, err = agent.ssh(cmd, timeout=limit)
+    out = out.replace("\r", "")
+    checks[key] = rc == 0 and any(l.startswith(want) for l in out.split("\n"))
+    if not checks[key]:
+        notes.append("%s: rc=%d, no line %r: %r %r" % (key, rc, want, out[-500:], err[-200:]))
+    said.extend("%s: %s" % (key, l) for l in out.split("\n") if re.match(r"SHLTEST (?!check=|start )", l))
+    return out
+
+
+def shlib_desktop(agent, bits, checks):
+    """(S5) The desktop on at 640x480 and bits, as shlib-two has it: glos display's line"""
+    checks["on"] = agent.ssh("glos display on 640x480x%d" % bits)[0] == 0
+    t0, line = time.time(), ""
+    while time.time() - t0 < 60 and not line.startswith("display on mode="):
+        line = agent.ssh("glos display")[1]
+        time.sleep(0.5)
+    checks["mode"] = (" 640x480x%d " % bits) in line
+    return line
+
+
+def shlib_old_case(profile, vcard, card, bits):
+    """S5's shlib-old: an app built for 1.n runs on 1.(n+1). The test library is put in GUI.SHL's place (COPY over SSH,
+    before any program has mapped GUI.SHL), then, typed over SSH (each in a machine of its own, as a person's program):
+    - SHLTEST, built for 1.n: map (gui_init through the library, its exports, its code the file's byte for byte, the
+      version 1.(n+1)); next (the new export called by its slot's address, the first past SHLTEST's own: the export's
+      new import reaches the library's own fallback, as the stub of 1.n left that slot to it, and answers as the app's
+      own glos_version does);
+    - SHLNEXT, built for 1.(n+1): next (the export by its symbol; the import's slot its own glos_version);
+    then CALC as built (a SHARED_APP, of 1.n) through every one of its scripts (tests/gui/calc*.txt) on the desktop as
+    the native suite runs them (gui_case: the same files and settings): every shot its golden, unchanged.
+    GLOS's log: every load the test library's (its version and stamp), every map its copy, none refused."""
+    hdr, nxt = shl_header(), shl_header(os.path.join(ROOT, SHLIB_NEXT))
+    gui = os.path.join(ROOT, "tests", "gui")
+    scripts = sorted(f for f in os.listdir(gui) if re.match(r"calc(-[\w-]+)?\.txt$", f)
+                     and re.search(r"^run CALC\.EXE\b", open(os.path.join(gui, f)).read(), re.M)
+                     and not open(os.path.join(gui, f)).read().startswith("#host-only"))
+    if profile.startswith("486"):               # (as native_case: a script marked #pentium is not the 486's)
+        scripts = [f for f in scripts if "#pentium" not in open(os.path.join(gui, f)).readline()]
+    if not scripts:                             # (gui_case would take GUITEST's scripts for none)
+        return "  %-22s FAIL no CALC script in tests/gui" % ("shlib-old-%s-%s-%d" % (profile, vcard, bits)), False
+    said = []
+
+    def before(agent, checks, notes):
+        checks["old-none-before"] = shl_stat(agent)[1] == []
+        checks["old-replaced"] = agent.ssh("COPY /Y C:\\TEST\\GUINEXT.SHL C:\\TEST\\GUI.SHL", timeout=300)[0] == 0
+        shlib_typed(agent, "C:\\TEST\\SHLTEST.EXE map", "SHLTEST map ok lib=GUI ver=%s at=7f400000 theme=" % nxt["ver"],
+                    "old-map", checks, notes, said)
+        shlib_typed(agent, "C:\\TEST\\SHLTEST.EXE next", "SHLTEST next ok lib=%s app=%s import=fallback api=" % (
+            nxt["ver"], hdr["ver"]), "old-fallback", checks, notes, said)
+        shlib_typed(agent, "C:\\TEST\\SHLNEXT.EXE next", "SHLTEST next ok lib=%s app=%s import=own api=" % (
+            nxt["ver"], nxt["ver"]), "next-own", checks, notes, said)
+
+    def after(text, checks, notes):
+        loads = re.findall(r"GLOS-SHLIB load name=GUI ver=([\d.]+) stamp=(\w+)", text)
+        maps = re.findall(r"GLOS-SHLIB map psp=\w+ base=\w+ copy=(\w+)", text)
+        checks["old-loads-next"] = bool(loads) and all(l == (nxt["ver"], nxt["stamp"]) for l in loads)
+        checks["old-maps-next"] = len(maps) >= 3 + len(scripts) and all(m == nxt["stamp"] for m in maps)
+        checks["old-no-refuse"] = "GLOS-SHLIB refuse" not in text
+        if not (checks["old-loads-next"] and checks["old-maps-next"] and checks["old-no-refuse"]):
+            notes.append("GLOS-SHLIB (want ver=%s stamp=%s, the test library's, and %d maps at least; GLOS's own is %s "
+                         "stamp=%s): %r" % (nxt["ver"], nxt["stamp"], 3 + len(scripts), hdr["ver"], hdr["stamp"],
+                                            [l for l in text.split("\n") if "GLOS-SHLIB" in l][:12]))
+        notes.extend(said)
+        return " (GUI.SHL %s: %d load%s, %d maps; CALC's %d scripts)" % (
+            nxt["ver"], len(loads), "" if len(loads) == 1 else "s", len(maps), len(scripts))
+
+    return gui_case(profile, vcard, card, bits, scripts=scripts, tag_prefix="shlib-old", before=before, after=after,
+                    files=["build/apps/CALC.EXE=/TEST/CALC.EXE", "build/dj/SHLTEST.EXE=/TEST/SHLTEST.EXE",
+                           "build/dj/SHLNEXT.EXE=/TEST/SHLNEXT.EXE", SHLIB_NEXT + "=/TEST/GUINEXT.SHL",
+                           "tests/gui/drives/C/GLOS/GLOS.CFG=/TEST/GLOS.CFG"])
+
+
+def shlib_refuse_case(profile, vcard, card, bits):
+    """S5's shlib-refuse: an app needing 1.(n+1) on GLOS's GUI.SHL, 1.n. SHLNEXT (SHLTEST built with the test library's
+    stub) started over SSH as a person's program is (in a machine of its own) with the desktop on, in its refuse mode:
+    - its line on its output, the stub's: "SHLNEXT needs GLOS's toolkit 1.(n+1) or later; this GLOS has 1.n. Update
+      GLOS." (the name is argv[0]'s, as DJGPP's C library gives it: matched in any case);
+    - the same as a notification: the stub made the program an app and posted the line; SHLNEXT goes on until GLOS says
+      what became of it (GLOS_EV_NOTIFY 4: its time ran out on the screen), and meanwhile its window is seen at the
+      screen's right edge (glos desk: the desktop's own small window; its picture kept, out/CASE/note-BITS.png, the
+      line's words for a person to read; tests/host/shlib_stub_test.c holds the text the stub posts);
+    - its exit code, 3: gui_init -1, then the program's own end (no fault, no hang);
+    - GLOS's log: `GLOS-SHLIB refuse psp= why=version need=GUI-1.(n+1) have=1.n`; nothing loaded or mapped (the file's
+      header alone read), no copy in memory after."""
+    tag = "%s-%s-%d" % (profile, vcard, bits)
+    name = "shlib-refuse-" + tag
+    hdr, nxt = shl_header(), shl_header(os.path.join(ROOT, SHLIB_NEXT))
+    out = os.path.join(ROOT, "out", name)
+    os.makedirs(out, exist_ok=True)
+    agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/dj/SHLNEXT.EXE=/TEST/SHLNEXT.EXE",
+                                        "--cmd", "SERSAY HX-START shlib-refuse", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
+                   "-o", "ControlPersist=600"]
+    checks, notes, said, proc = {"listen": agent.listening()}, [], [], None
+
+    def edge_notes(g):                          # (the desktop's own small windows at the screen's right edge)
+        return [w for w in g.desk()["win"] if w["shown"] and w["kind"] == "bare" and w["x"] + w["w"] >= 640 - 8]
+
+    try:
+        if checks["listen"]:
+            shlib_desktop(agent, bits, checks)
+            g = GuiDriver(agent, out, bits, False)
+            g.park()                            # (the pointer on the task bar's corner, out of the way)
+            checks["none-before"] = shl_stat(agent)[1] == []
+            was = {w["id"] for w in edge_notes(g)}
+            mark = len(agent.log())
+            proc = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\SHLNEXT.EXE refuse"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            note, t0 = None, time.time()
+            while note is None and proc.poll() is None and time.time() - t0 < 90:
+                new = [w for w in edge_notes(g) if w["id"] not in was]
+                if new:
+                    note = new[0]
+                else:
+                    time.sleep(0.3)
+            if note:                            # (a picture of it, for a person: not compared)
+                p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+                if p.returncode == 0 and p.stdout:
+                    open(os.path.join(out, "note-%d.png" % bits), "wb").write(p.stdout)
+            try:
+                o, e = proc.communicate(timeout=180)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                o, e = proc.communicate()
+                checks["ended"] = False
+            text, rc = o.decode("latin-1").replace("\r", ""), proc.returncode
+            t = agent.log()[mark:]
+            want = r"%s needs GLOS's toolkit %s or later; this GLOS has %s\. Update GLOS\." % (
+                "shlnext", re.escape(nxt["ver"]), re.escape(hdr["ver"]))
+            checks["line"] = re.search(r"(?im)^" + want + r"$", text) is not None
+            checks["notified"] = re.search(r"^SHLTEST refuse gui_init=-1 app=1 notify=4 waited=\d+$", text, re.M) \
+                is not None
+            checks["note-shown"] = note is not None
+            t0 = time.time()                    # (its time out: gone from the screen, the desktop's next turn)
+            while [w for w in edge_notes(g) if w["id"] not in was] and time.time() - t0 < 15:
+                time.sleep(0.5)
+            checks["note-gone"] = not [w for w in edge_notes(g) if w["id"] not in was]
+            checks["exit-code"] = rc == 3
+            checks["log-refuse"] = re.search(r"GLOS-SHLIB refuse psp=\w+ why=version need=GUI-%s have=%s\b" % (
+                re.escape(nxt["ver"]), re.escape(hdr["ver"])), t) is not None
+            checks["nothing-mapped"] = "GLOS-SHLIB load" not in t and "GLOS-SHLIB map " not in t
+            checks["none-after"] = shl_stat(agent)[1] == []
+            said.extend("SHLNEXT: " + l for l in text.split("\n") if re.match(r"(?i)(SHLTEST (?!check=)|shlnext )", l))
+            if note:
+                notes.append("the notification: %dx%d at %d,%d" % (note["w"], note["h"], note["x"], note["y"]))
+            if not all(checks.get(k) for k in ("line", "notified", "exit-code", "log-refuse", "nothing-mapped")):
+                notes.append("SHLNEXT refuse: rc=%s %r %r; GLOS's log: %r" % (
+                    rc, text[-600:], e.decode("latin-1")[-200:], [l for l in t.split("\n") if "GLOS-SHLIB" in l
+                                                                  or "GLOS-CRASH" in l][:8]))
+        checks["exit"] = agent.ssh("glos exit", timeout=300)[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        if proc and proc.poll() is None:
+            proc.kill()
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "kernel-ro-write" not in text
+    checks["done"] = hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    for n in notes + said:
+        print("    %s %s" % (name, n))
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
+SHLIB_UPDATE_SCRIPTS = {                        # (GuiDriver's words, as SHLIB_TWO_SCRIPTS)
+    "calc": ['run CALC.EXE -n', 'wait "Calculator"'],
+    # (the new copy's toolkit at work: Notepad's Find and Replace dialog)
+    "notepad": ['run NOTEPAD.EXE', 'wait "Untitled - Notepad"', 'key ctrl+h', 'wait "Find and replace"', 'key esc',
+                'gone "Find and replace"'],
+    # (... and the old copy's, after the file was replaced: a sum in the calculator)
+    "use": ['key alt+tab', 'pause 1500', 'type 12+7*3=', 'expect CALC = 57'],
+    "close-calc": ['key alt+f4', 'gone "Calculator"', 'expect CALC end'],
+    "close-notepad": ['wait "Untitled - Notepad"', 'key alt+f4', 'gone "Untitled - Notepad"', 'expect NOTEPAD end'],
+}
+
+
+def shlib_update_case(profile, vcard, card, bits):
+    """S5's shlib-update: GUI.SHL replaced while an app runs (an update). On a desktop, with `glos shlib linger 0` (a
+    copy freed at its last user's end: S2's side keeps one 30 s by default), CALC and NOTEPAD as built (both of 1.n)
+    started as the gui scripts start apps (each in a machine of its own):
+    - CALC started: GLOS's GUI.SHL (1.n) loaded and mapped;
+    - the file replaced by the test library while CALC runs (COPY /Y over SSH; md5sum says the file is the test
+      library's): nothing loaded or freed by that;
+    - NOTEPAD started then: a second copy loaded, the new file's (1.(n+1), its stamp), and mapped by NOTEPAD; glos stat:
+      two copies, one user each; CALC's lib the old version, NOTEPAD's the new, each with its own copy's code pages;
+      NOTEPAD's Find and Replace dialog drawn by the new copy, a sum in CALC by the old (`CALC = 57`);
+    - CALC closed: the old copy freed (`GLOS-SHLIB free name=GUI ver=1.n`), the new one kept (one copy, one user);
+    - NOTEPAD closed: the new copy freed; no copy left. Two loads, two maps, two frees, no refuse in all."""
+    tag = "%s-%s-%d" % (profile, vcard, bits)
+    name = "shlib-update-" + tag
+    old, new = shl_header(), shl_header(os.path.join(ROOT, SHLIB_NEXT))
+    out = os.path.join(ROOT, "out", name)
+    os.makedirs(out, exist_ok=True)
+    extra = ["--file", "build/apps/CALC.EXE=/TEST/CALC.EXE", "--file", "build/apps/NOTEPAD.EXE=/TEST/NOTEPAD.EXE",
+             "--file", SHLIB_NEXT + "=/TEST/GUINEXT.SHL"]
+    for f in ("SMOOTH.DAT", "FONTS.DAT", "ICONS.DAT"):      # (beside the programs: fonts.c, icons.c)
+        extra += ["--file", "sdk/gui/fonts/%s=/TEST/%s" % (f, f)]
+    agent = Agent(name, profile, card, ["--card", vcard] + extra + [
+        "--cmd", "SERSAY HX-START shlib-update", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+        timeout=2400)
+    agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
+                   "-o", "ControlPersist=600"]
+    checks, notes = {"listen": agent.listening()}, []
+
+    def since(mark):
+        return agent.log()[mark:]
+
+    def lines(text, word):
+        return [l for l in text.split("\n") if word in l]
+
+    def play(g, part):
+        path = os.path.join(out, "%s.txt" % part)
+        open(path, "w").write("\n".join(SHLIB_UPDATE_SCRIPTS[part]) + "\n")
+        g.play(os.path.relpath(path, ROOT))
+        checks["play-" + part] = not g.bad
+        if g.bad:
+            notes.append("%s: %s %s" % (part, " ".join(g.bad), " ".join(g.notes)))
+            del g.bad[:]
+
+    def until(pred, limit=60):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if pred():
+                return True
+            time.sleep(0.5)
+        return pred()
+
+    def copies_now(key):                        # (glos stat's copies, by (ver, stamp): their pages and users)
+        st, copies, apps, _, _ = shl_stat(agent)
+        if copies is None:
+            notes.append("%s: no shlib in glos stat: %r" % (key, st[-300:]))
+        return {(c[1], c[2]): (c[3], c[4]) for c in copies or []}, apps
+
+    try:
+        if checks["listen"]:
+            checks["linger-0"] = agent.ssh("glos shlib linger 0")[1].strip() == "shlib linger=0"
+            shlib_desktop(agent, bits, checks)
+            want_old, want_new = (old["ver"], old["stamp"]), (new["ver"], new["stamp"])
+            pages_old, pages_new = old["ncode"] + old["ninit"], new["ncode"] + new["ninit"]
+            checks["none-before"] = copies_now("none-before")[0] == {}
+            mark0 = len(agent.log())
+            g = GuiDriver(agent, out, bits, False, "C:\\TEST\\")
+            # CALC on GLOS's GUI.SHL, 1.n.
+            play(g, "calc")
+            t = since(mark0)
+            checks["calc-loads-old"] = re.findall(r"GLOS-SHLIB load name=GUI ver=([\d.]+) stamp=(\w+)", t) == [want_old] \
+                and re.findall(r"GLOS-SHLIB map psp=\w+ base=\w+ copy=(\w+)", t) == [old["stamp"]]
+            # The file replaced while CALC runs.
+            mark = len(agent.log())
+            checks["replaced"] = agent.ssh("COPY /Y C:\\TEST\\GUINEXT.SHL C:\\TEST\\GUI.SHL", timeout=300)[0] == 0
+            import hashlib
+            rc, o, _ = agent.ssh("md5sum C:\\TEST\\GUI.SHL", timeout=300)
+            checks["replaced-file"] = rc == 0 and o.split()[:1] == [hashlib.md5(open(os.path.join(ROOT, SHLIB_NEXT),
+                                                                                       "rb").read()).hexdigest()]
+            checks["replaced-quiet"] = "GLOS-SHLIB" not in since(mark)
+            cs, _ = copies_now("replaced")
+            checks["replaced-old-held"] = cs == {want_old: (pages_old, 1)}
+            # NOTEPAD started now: the new file's copy, a second one.
+            mark = len(agent.log())
+            play(g, "notepad")
+            t = since(mark)
+            checks["notepad-loads-new"] = re.findall(r"GLOS-SHLIB load name=GUI ver=([\d.]+) stamp=(\w+)", t) \
+                == [want_new] and re.findall(r"GLOS-SHLIB map psp=\w+ base=\w+ copy=(\w+)", t) == [new["stamp"]] \
+                and "GLOS-SHLIB free" not in t
+            if not checks["notepad-loads-new"]:
+                notes.append("notepad: want a load of %s stamp=%s and its map (the old is %s stamp=%s): %r" % (
+                    new["ver"], new["stamp"], old["ver"], old["stamp"], lines(t, "GLOS-SHLIB")))
+            cs, apps = copies_now("both")
+            c, n = apps.get("CALC.EXE"), apps.get("NOTEPAD.EXE")
+            checks["two-copies"] = cs == {want_old: (pages_old, 1), want_new: (pages_new, 1)}
+            checks["calc-keeps-old"] = bool(c and c["lib"]) and c["lib"][3] == old["ver"] \
+                and c["lib"][1] == old["ncode"] * 4
+            checks["notepad-has-new"] = bool(n and n["lib"]) and n["lib"][3] == new["ver"] \
+                and n["lib"][1] == new["ncode"] * 4
+            notes.append("both running: copies %r; CALC %r, NOTEPAD %r" % (cs, c and c["lib"], n and n["lib"]))
+            play(g, "use")
+            # CALC ends: the old copy goes, the new one stays.
+            mark = len(agent.log())
+            play(g, "close-calc")
+            checks["old-freed"] = until(lambda: "GLOS-SHLIB free name=GUI ver=%s" % old["ver"] in since(mark))
+            t = since(mark)
+            checks["old-freed-alone"] = re.findall(r"GLOS-SHLIB free name=GUI ver=([\d.]+)", t) == [old["ver"]]
+            cs, _ = copies_now("calc-ended")
+            checks["new-kept"] = cs == {want_new: (pages_new, 1)}
+            if not (checks["old-freed"] and checks["old-freed-alone"] and checks["new-kept"]):
+                notes.append("CALC ended: copies %r; %r" % (cs, lines(t, "GLOS-SHLIB")))
+            # NOTEPAD ends: none left.
+            mark = len(agent.log())
+            play(g, "close-notepad")
+            ended = g.finish(limit=180)
+            checks["apps-ended"] = not g.bad
+            if g.bad:
+                notes.append("the apps' ends: %s %s %r" % (" ".join(g.bad), " ".join(g.notes), ended[-300:]))
+            checks["new-freed"] = until(lambda: "GLOS-SHLIB free name=GUI ver=%s" % new["ver"] in since(mark))
+            checks["none-after"] = copies_now("none-after")[0] == {}
+            t = since(mark0)
+            loads = re.findall(r"GLOS-SHLIB load name=GUI ver=([\d.]+) stamp=(\w+)", t)
+            maps = re.findall(r"GLOS-SHLIB map psp=\w+ base=\w+ copy=(\w+)", t)
+            frees = re.findall(r"GLOS-SHLIB free name=GUI ver=([\d.]+)", t)
+            checks["totals"] = loads == [want_old, want_new] and maps == [old["stamp"], new["stamp"]] \
+                and frees == [old["ver"], new["ver"]] and "GLOS-SHLIB refuse" not in t
+            notes.append("GLOS-SHLIB: %r" % lines(t, "GLOS-SHLIB"))
         checks["exit"] = agent.ssh("glos exit", timeout=300)[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
@@ -24303,10 +24642,16 @@ def main():
         cases = [b for b in ([a.boot] if a.boot else ["default"])]
         return 0 if all(r[1] for r in matrix(lambda b: fmsynth_case(b), [(b,) for b in cases], a.jobs)) else 1
     if a.suite == "shlib":                      # (the shared toolkit's S2: SHLTEST, APITEST's MODULES; S4: shlib-two,
-        # CALC and NOTEPAD at once, shared and static; bf6 and the 486. SHLIB_ONLY=two or s2: those cases alone)
-        only = os.environ.get("SHLIB_ONLY", "")
-        cases = [("s2",) + c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if only != "two"] \
-            + [("two",) + c for c in SHLIB_TWO_CASES if only != "s2"]
+        # CALC and NOTEPAD at once, shared and static; S5: shlib-old, -refuse and -update, the test library 1.(n+1);
+        # bf6 and the 486. SHLIB_ONLY=KIND[,KIND]: s2, two, old, refuse, update; s4 for two, s5 for S5's three)
+        only = {k for w in os.environ.get("SHLIB_ONLY", "").split(",") if w
+                for k in {"s4": ("two",), "s5": SHLIB_S5}.get(w, (w,))}
+        if only - {"s2", "two"} - set(SHLIB_S5):
+            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update; s4, s5)" % ",".join(sorted(only)))
+            return 2
+        cases = [("s2",) + c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]] \
+            + [(k,) + c for k in ("two",) + SHLIB_S5 for c in SHLIB_TWO_CASES]
+        cases = [c for c in cases if not only or c[0] in only]
         cases = [c for c in cases if not a.profile or c[1] in a.profile]
         return 0 if all(r[1] for r in matrix(shlib_suite, cases, a.jobs)) else 1
     if a.suite == "api":                        # (API 2.0: bf6 raw, the 486 with HIMEMX)

@@ -1174,8 +1174,11 @@ loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE dosl
 # The shared toolkit's step S2 (docs/v1/shared-toolkit-plan.md): GUI.SHL in GLOS's folder, SHLTEST (linked with the
 # stub) and APITEST's MODULES cases over SSH, in the system VM and in a machine: one copy mapped by many. S4's
 # shlib-two: CALC and NOTEPAD at once on a desktop, shared and then static (build/apps/static, below), their frames
-# counted (SHLIB_ONLY=two or s2 with jobs.py shlib run directly: those cases alone).
-loopa-shlib: all build/dj/SHLTEST.EXE build/dj/APITEST.EXE build/apps/CALC.EXE build/apps/NOTEPAD.EXE check-deps
+# counted. S5's versions, with the test library 1.(n+1) (make shlib-next) and SHLNEXT: shlib-old (CALC as built, on
+# 1.(n+1), against its goldens), shlib-refuse (SHLNEXT on 1.n), shlib-update (GUI.SHL replaced while CALC runs).
+# SHLIB_ONLY=s2, two, old, refuse, update (s4: two; s5: the three), with jobs.py shlib run directly: those alone.
+loopa-shlib: all build/dj/SHLTEST.EXE build/dj/SHLNEXT.EXE build/dj/APITEST.EXE build/apps/CALC.EXE build/apps/NOTEPAD.EXE \
+             build/sdk/next/GUI.SHL gui-goldens check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py shlib -j $(JOBS)
 # An app's own threads (phase B step 4): THRTEST through the agent.
 loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE build/dj/VESALFB.EXE build/dj/VDSTEST.EXE \
