@@ -1448,6 +1448,8 @@ int main(int argc, char **argv)
             devices_add(win, page, devoff->w, argv[0]); /* (every device, what serves it; Turn off: devices.c) */
         if (saver)
             status_add_saver(tabs, p, page, saver->w, saver->choice, argv[0]);  /* (the saver chosen, running small) */
+        if (!strcmp(sec, "report") && form)
+            status_add_report(form->parent);    /* (Send a Report..., in the Crash reports group: REPORTS.EXE) */
     }
     if (side && wall && style)
         look_add(side, win, wall->w, style->w, style->choice, begin ? begin->w : NULL, begin_off ? begin_off->w : NULL,

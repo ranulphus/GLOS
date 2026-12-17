@@ -45,7 +45,8 @@ static struct item items[ITEMS];
 static int nitems, chosen = -1, dragging = -1, drag_dx, drag_dy, moved;
 
 /* GLOS's own programs: all in the Start menu; `desk`: on the desktop too, when it is first laid out (phase F's
-   come to the menu alone: the desktop is for what is used every day). */
+   come to the menu alone: the desktop is for what is used every day). Send a Report (REPORTS.EXE, 2026-12-17: a
+   report sent by hand, docs/v1/update-plan.md 5) is here as no app's Help menu is the toolkit's to add it to. */
 static const struct { const char *title, *exe; int kind, desk; } apps[] = {
     { "Files", "FILES.EXE -browse", IC_FILES, 1 }, { "Terminal", "TERM.EXE", IC_TERMINAL, 1 },
     { "Notepad", "NOTEPAD.EXE", IC_NOTEPAD, 1 }, { "Calculator", "CALC.EXE", IC_CALC, 1 },
@@ -55,7 +56,8 @@ static const struct { const char *title, *exe; int kind, desk; } apps[] = {
     { "Player", "PLAYER.EXE", IC_SOUND, 0 }, { "MIDI Studio", "STUDIO.EXE", IC_SOUND, 0 },
     { "PDF Viewer", "PDF.EXE", IC_IMAGES, 0 }, { "Games", "GAMES.EXE", IC_GAME, 0 }, { "Chat", "CHAT.EXE", IC_NETWORK, 0 },
     { "Web Reader", "WEB.EXE", IC_NETWORK, 0 }, { "Disk Tools", "DISKS.EXE", IC_TOOL, 0 },
-    { "Help", "HELP.EXE", IC_TEXT, 0 }, { "Fall Line", "SKI.EXE", IC_GAME, 0 },
+    { "Help", "HELP.EXE", IC_TEXT, 0 }, { "Send a Report", "REPORTS.EXE", IC_TOOL, 0 },
+    { "Fall Line", "SKI.EXE", IC_GAME, 0 },
     { "Cushion", "HVCRAFT.EXE", IC_GAME, 0 }, { "GLOS Bench", "BENCH.EXE", IC_MONITOR, 0 },
     { "Controls (toolkit reference)", "CONTROLS.EXE", IC_TOOL, 0 } };      /* (the parity plan's P1: the SDK's
                                            reference, every widget on show; one letter from the Control Panel's) */

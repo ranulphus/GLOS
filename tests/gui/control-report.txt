@@ -1,0 +1,10 @@
+#host-only (the button starts REPORTS, whose REPORT sends to GLOS's server)
+# The Control Panel's Updates page (2026-12-17): Send a Report..., under the Crash reports heading, starts REPORTS.EXE
+# /SEND (the shim takes the detached start as made).
+run CONTROL.EXE report
+wait "Control Panel"
+key alt+r
+shot started "Control Panel"
+key esc
+gone "Control Panel"
+expect CONTROL report

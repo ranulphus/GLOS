@@ -419,6 +419,30 @@ static void clock_ask(struct gui_widget *b, int what)
     clock_seen = 0;
 }
 
+/* ---- the Updates page's Crash reports group: a report sent by hand (docs/v1/update-plan.md 5) */
+
+static void report_go(struct gui_widget *b, int ev)
+{
+    const char *home = glos_home();
+    char cmd[200];
+    (void)ev;
+    snprintf(cmd, sizeof cmd, "%s%sREPORTS.EXE /SEND", home, home[0] && home[strlen(home) - 1] == '\\' ? "" : "\\");
+    glos_job_run(cmd, home, NULL, GLOS_RUN_HIDDEN, GLOS_RUNF_DETACH, NULL);
+    if (glos_error() != 0) {
+        gui_message(b->win, GUI_T("Send a Report"), GUI_T("GLOS couldn't start it."), GUI_MB_OK);
+        return;
+    }
+    printf("CONTROL report\n");
+    fflush(stdout);
+}
+
+void status_add_report(struct gui_widget *group)
+{
+    struct gui_widget *row = gui_hbox(group, 8, 0);
+    gui_label(row, GUI_T("Something wrong, or a new card?"));
+    gui_button(row, GUI_T("Send a &Report..."), report_go, 0);
+}
+
 /* The Date and Time page's clock, under its settings. */
 void status_add_time(struct gui_widget *page)
 {
