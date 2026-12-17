@@ -1,0 +1,96 @@
+GLOS shell 1.0. HELP lists its commands.
+
+[[C:\>]]
+sha256sum abc.txt
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  abc.txt
+[[C:\>]]
+sha1sum abc.txt
+a9993e364706816aba3e25717850c26c9cd0d89d  abc.txt
+[[C:\>]]
+md5sum abc.txt
+900150983cd24fb0d6963f7d28e17f72  abc.txt
+[[C:\>]]
+sha256sum --tag abc.txt
+SHA256 (abc.txt) = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+[[C:\>]]
+sha256sum *.txt
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  ABC.TXT
+140eeaa0223494102ae8f7a5fe2df425c49d226ad50b98e52989a049f624780e  TWO.TXT
+[[C:\>]]
+sha256sum abc.txt two.txt > sums.lst
+[[C:\>]]
+sha256sum -c sums.lst
+abc.txt: OK
+two.txt: OK
+[[C:\>]]
+echo %errorlevel%
+0
+[[C:\>]]
+sha256sum -c sums.lst
+abc.txt: OK
+two.txt: FAILED
+<<sha256sum: WARNING: 1 computed checksum did NOT match
+>>[[C:\>]]
+echo %errorlevel%
+1
+[[C:\>]]
+sha256sum --quiet -c sums.lst
+two.txt: FAILED
+<<sha256sum: WARNING: 1 computed checksum did NOT match
+>>[[C:\>]]
+sha256sum --status -c sums.lst
+[[C:\>]]
+echo %errorlevel%
+1
+[[C:\>]]
+sha256sum -c bad.lst
+<<sha256sum: gone.txt: No such file or directory
+>>gone.txt: FAILED open or read
+abc.txt: OK
+<<sha256sum: WARNING: 1 line is improperly formatted
+>><<sha256sum: WARNING: 1 listed file could not be read
+>>[[C:\>]]
+echo %errorlevel%
+1
+[[C:\>]]
+md5sum --tag abc.txt > md5.lst
+[[C:\>]]
+md5sum -c md5.lst
+abc.txt: OK
+[[C:\>]]
+sha1sum -c md5.lst
+<<sha1sum: md5.lst: no properly formatted checksum lines found
+>>[[C:\>]]
+echo %errorlevel%
+1
+[[C:\>]]
+sha256sum < abc.txt
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -
+[[C:\>]]
+type abc.txt | md5sum
+900150983cd24fb0d6963f7d28e17f72  -
+[[C:\>]]
+sha256sum nosuch.txt
+<<sha256sum: nosuch.txt: No such file or directory
+>>[[C:\>]]
+echo %errorlevel%
+1
+[[C:\>]]
+sha256sum d
+<<sha256sum: d: Is a directory
+>>[[C:\>]]
+sha256sum -x abc.txt
+<<sha256sum: invalid option -- 'x'
+Try 'sha256sum --help' for more information.
+>>[[C:\>]]
+(CTRL+C)
+sha256sum abc.txt two.txt
+[[C:\>]]
+echo %errorlevel%
+1
+[[C:\>]]
+sum
+900150983cd24fb0d6963f7d28e17f72  abc.txt
+after
+[[C:\>]]
+

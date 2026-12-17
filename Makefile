@@ -351,7 +351,9 @@ host-test-run: build/host/libpdfbr32.a
 	  && tests/host/disk_test.sh build/host/disk_test build/host/disk
 	@$(MAKE) -s fat-test-run
 	@$(MAKE) -s softopl-test-run
-	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/shell_test tests/host/shell_test.c sdk/shell/shell.c \
+	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -o build/host/digest_test tests/host/digest_test.c sdk/shell/digest.c \
+	  && build/host/digest_test
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/shell_test tests/host/shell_test.c sdk/shell/shell.c sdk/shell/digest.c \
 	  kernel/fs/fat.c kernel/fs/fatchk.c $(CP_SRCS) \
 	  && tests/host/shell_test.sh build/host/shell_test build/host/shell
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/edit_test tests/host/edit_test.c sdk/shell/edit.c \
@@ -428,7 +430,7 @@ build/host/$(1): $$(wildcard apps/$(1)/*.c apps/$(1)/*.h) $$(GUI_SRCS) sdk/gui/g
 	  tests/host/glosshim.c $$(GUI_SRCS) $$(LIBGLOS_GFX) kernel/lib/png.c $$(CFG_SRCS) $$(CP_SRCS) sdk/config/assoc.c $$(APP_HOST_LIBS_$(1)) -lm
 endef
 # The terminal's ssh (M10): the client for the host too, 32-bit as the rest, its crypto without -Werror.
-APP_HOST_LIBS_term = tests/host/shimshell.c sdk/shell/shell.c sdk/shell/edit.c apps/shared/sessions.c \
+APP_HOST_LIBS_term = tests/host/shimshell.c sdk/shell/shell.c sdk/shell/digest.c sdk/shell/edit.c apps/shared/sessions.c \
   apps/shared/termsig.c apps/shared/rpane.c tests/host/remoteshim.c $(ARC_SRCS) sdk/vga/vgapix.c build/host/libsshc32.a
 APP_LIBS_term = apps/shared/sessions.c apps/shared/termsig.c apps/shared/rpane.c apps/shared/remote.c $(ARC_SRCS) \
   build/sdk/libsshc.a build/sdk/libgui.a      # (= not :=: ARC_SRCS is below; libgui again: the pane's tasks)
@@ -897,7 +899,8 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/wm/saver.c kernel/wm/deskshell.c kernel/wm/deskpass.c kernel/wm/desk.c kernel/wm/deskin.c \
          kernel/wm/deskapp.c kernel/wm/vnc.c kernel/wm/pstate.c kernel/wm/present.c
 KOBJS := $(patsubst kernel/%,build/kernel/%.o,$(KSRCS)) build/kernel/kexports.o build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/kernel/sdk_cp.o build/kernel/sdk_cp_tables.o build/kernel/sdk_assoc.o build/kernel/sdk_sched.o \
-         build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/gui_vt.o build/kernel/sdk_vgapix.o
+         build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/sdk_shell_digest.o build/kernel/gui_vt.o \
+         build/kernel/sdk_vgapix.o
 # The toolkit's xterm screen (sdk/gui/vt.c, the terminal widget's; toolkit 2, C8) for the prompt on the PC's own text screen (kernel/shell/lcon.c,
 # S2d), at a text screen's sizes: 132 by 60 cells at most (two screens of them: about 127 KB, taken when the prompt
 # starts).
@@ -914,7 +917,8 @@ build/kernel/sdk_vgapix.o: sdk/vga/vgapix.c include/glos/vgapix.h
 	$(Q)$(HOST_CC) $(KCFLAGS) -MMD -MP -c -o $@ $<
 # GLOS's shell and its line editor (sdk/shell; docs/v1/shell.md): the same code the Terminal app and the host's
 # tests have.
-build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o: build/kernel/sdk_shell_%.o: sdk/shell/%.c sdk/shell/shell.h sdk/shell/edit.h
+build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/sdk_shell_digest.o: build/kernel/sdk_shell_%.o: sdk/shell/%.c \
+    sdk/shell/shell.h sdk/shell/edit.h sdk/shell/digest.h
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KCC     $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -MMD -MP -c -o $@ $<

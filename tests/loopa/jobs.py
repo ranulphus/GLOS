@@ -3447,6 +3447,25 @@ def cli_case(profile, card):
         checks["find"] = rc == 0 and re.search(r"F1\.TXT: 1", out.upper()) is not None
         rc, out = run("fc c:\\test\\f1.txt c:\\test\\f2.txt")
         checks["fc"] = "Comparing files" in out and "*****" in out
+        # (2026-12-17) sha256sum, sha1sum, md5sum: the kernel file (megabytes, the host's own copy: hashlib's
+        # digests), a list written and checked with -c, a file changed and caught
+        import hashlib
+        with open(os.path.join(ROOT, "build", "kernel", "GLOSK.BIN"), "rb") as f:
+            kb = f.read()
+        for algo in ("sha256", "sha1", "md5"):
+            t0 = time.time()
+            rc, out = run("%ssum c:\\test\\glosk.bin" % algo)
+            took = time.time() - t0
+            checks["sum-" + algo] = rc == 0 and out.split()[:1] == [hashlib.new(algo, kb).hexdigest()]
+            said.append("(%ssum of %d bytes: %.1f s over SSH)" % (algo, len(kb), took))
+        rc, out = run("sha256sum c:\\test\\f1.txt c:\\test\\glosk.bin > c:\\test\\sums.lst")
+        rc, out = run("sha256sum -c c:\\test\\sums.lst")
+        checks["sum-check"] = rc == 0 and out.count(": OK") == 2
+        run("echo plum>> c:\\test\\f1.txt")
+        rc, out = run("sha256sum -c c:\\test\\sums.lst")
+        checks["sum-failed"] = rc == 1 and "f1.txt: FAILED" in out and "did NOT match" in out
+        rc, out = run("type c:\\test\\f2.txt | md5sum")
+        checks["sum-pipe"] = rc == 0 and out.split()[:2] == [hashlib.md5(b"pear\r\n").hexdigest(), "-"]
         rc, out = run("disk c:")
         checks["disk-letter"] = rc == 0 and "partition" in out.lower()
         rc, out = run("format c:")

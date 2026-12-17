@@ -73,7 +73,7 @@ tools with the Linux flags and output people type from habit. Either way a Linux
 | df, du, free, uptime, uname, hostname | DF, DU, SYSMEM, STAT, VER | free, uptime, uname -a, hostname as names on those |
 | env, export, alias, history, man | SET, -, -, HISTORY, HELP | env, alias (= DOSKEY macros), man = HELP's pages |
 | date, sleep, watch, clear | DATE, -, -, CLS | sleep N, watch -n N cmd, clear |
-| sha256sum, md5sum, hexdump/xxd | - | sha256sum, md5sum, xxd |
+| sha256sum, md5sum, hexdump/xxd | sha256sum, sha1sum, md5sum (2026-12-17) | xxd |
 | tar, zip, unzip, gzip, gunzip | PKG reads ZIPs | ZIP/UNZIP (deflate already here), gzip/gunzip, tar (-c -x -t -z) |
 | nano, vi | Notepad (desktop) | the editor (section 3); vi: no |
 | curl, wget | FETCH | wget and curl -o as faces of FETCH (GET; curl -I, -X POST later) |
@@ -298,7 +298,10 @@ again answered.
 2. **C2, the editor** (EDIT).
 3. **C3, the network tools** (IPCONFIG with live changes, PING, TRACERT, NSLOOKUP, NETSTAT, ROUTE, ARP, HOSTNAME,
    nc).
-4. **C4, archives and checks**: ZIP/UNZIP, gzip, tar, sha256sum/md5sum, xxd, EXPAND.
+4. **C4, archives and checks**: ZIP/UNZIP, gzip, tar, sha256sum/md5sum, xxd, EXPAND. (sha256sum, sha1sum and
+   md5sum came first, 2026-12-17, the owner's ask: shell built-ins, sdk/shell/digest.c, with GNU coreutils'
+   output and flags: FILE..., -c LIST, --tag, --quiet, --status; tests/shell/sum.txt, tests/host/digest_test.c,
+   Loop A's cli case against the host's hashlib.)
 5. **C5, the Linux set** (as question 1 decides): ls, cat, grep, head/tail, wc, less, diff, find, top, ... and
    wget/curl, scp.
 
