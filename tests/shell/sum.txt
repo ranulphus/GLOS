@@ -1,0 +1,48 @@
+# md5sum, sha1sum, sha256sum (sdk/shell/shell.c and digest.c; the owner, 2026-12-17): GNU coreutils' output and
+# flags. "abc" is the standards' own example: MD5 900150983cd24fb0d6963f7d28e17f72, SHA-1 a9993e36...c9cd0d89d,
+# SHA-256 ba7816bf...f20015ad.
+bytes C:\ABC.TXT abc
+bytes C:\TWO.TXT two\r\n
+mkdir C:\D
+# each, and the three digests of the same file
+> sha256sum abc.txt
+> sha1sum abc.txt
+> md5sum abc.txt
+> sha256sum --tag abc.txt
+# wildcards (the shell's), a list written and checked
+> sha256sum *.txt
+> sha256sum abc.txt two.txt > sums.lst
+> sha256sum -c sums.lst
+> echo %errorlevel%
+# a file changed: FAILED, GNU's warning, exit code 1; --quiet leaves the OKs out; --status says nothing
+bytes C:\TWO.TXT 2\r\n
+> sha256sum -c sums.lst
+> echo %errorlevel%
+> sha256sum --quiet -c sums.lst
+> sha256sum --status -c sums.lst
+> echo %errorlevel%
+# a listed file not there, a line not understood
+bytes C:\BAD.LST ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  gone.txt\r\nnot a checksum line\r\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad *abc.txt\r\n
+> sha256sum -c bad.lst
+> echo %errorlevel%
+# --tag's lines checked too; another algorithm's list is not one
+> md5sum --tag abc.txt > md5.lst
+> md5sum -c md5.lst
+> sha1sum -c md5.lst
+> echo %errorlevel%
+# the input: < FILE and a pipe ("-")
+> sha256sum < abc.txt
+> type abc.txt | md5sum
+# not there, a folder, an unknown option
+> sha256sum nosuch.txt
+> echo %errorlevel%
+> sha256sum d
+> sha256sum -x abc.txt
+# Ctrl+C while it reads: the rest not done (no output), exit code 1; a batch file after it is not stopped by it
+stop
+> sha256sum abc.txt two.txt
+> echo %errorlevel%
+line C:\SUM.BAT @echo off
+line C:\SUM.BAT md5sum abc.txt
+line C:\SUM.BAT echo after
+> sum
