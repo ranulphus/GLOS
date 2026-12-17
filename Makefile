@@ -1604,14 +1604,28 @@ build/dj/THRTEST.EXE: tests/api/thrtest.c build/sdk/libglos.a build/sdk/gloswrap
 # SHLTEST (tests/dos/shltest.c; docs/v1/shared-toolkit-plan.md step S2's tests): linked as an app of the shared
 # toolkit is (plan 7, SHARED_APPS's way): build/sdk/libguis.a, the stub, in place of libgui.a, libglos's lock
 # (@build/sdk/gloswrap.opt) and its map checked, libglos.a after them.
-build/dj/SHLTEST.EXE: tests/dos/shltest.c build/sdk/libguis.a build/sdk/libglos.a build/sdk/gloswrap.opt tools/glosmark.py \
-                      tools/wrapcheck.py
+# (S5: with the stub's guishl.h, its minor and its slots, for `SHLTEST next`, which calls the test library's new export
+# by the address of the first slot past its own)
+build/dj/SHLTEST.EXE: tests/dos/shltest.c tests/dos/shlib/next.h build/sdk/libguis.a build/sdk/libglos.a build/sdk/gloswrap.opt \
+                      tools/glosmark.py tools/wrapcheck.py
 	@mkdir -p build/dj
 	$(Q)echo "  DJCC    $<"
-	$(Q)$(DJCC) -O1 -Wall -Wextra -Werror -Iinclude -o $@ $< build/sdk/libguis.a build/sdk/libglos.a \
-	  @build/sdk/gloswrap.opt -Wl,-Map,build/dj/SHLTEST.map -Wl,--cref
+	$(Q)$(DJCC) -O1 -Wall -Wextra -Werror -Iinclude -I$(SHLIB_DIR) -Itests/dos/shlib -o $@ $< build/sdk/libguis.a \
+	  build/sdk/libglos.a @build/sdk/gloswrap.opt -Wl,-Map,build/dj/SHLTEST.map -Wl,--cref
 	$(Q)python3 tools/wrapcheck.py sdk/libglos/wrap.list build/dj/SHLTEST.map
 	$(Q)python3 tools/glosmark.py $@
+# SHLNEXT (S5): SHLTEST built needing the test library 1.(n+1) (SHLTEST_NEXT; build/sdk/next's stub, its guishl.h):
+# refused on the toolkit's GUI.SHL (shlib-refuse), and the test library's new export called by its symbol on it
+# (shlib-old).
+build/dj/SHLNEXT.EXE: tests/dos/shltest.c tests/dos/shlib/next.h build/sdk/next/libguis.a build/sdk/libglos.a \
+                      build/sdk/gloswrap.opt tools/glosmark.py tools/wrapcheck.py
+	@mkdir -p build/dj
+	$(Q)echo "  DJCC    $< (SHLNEXT: the test library 1.(n+1)'s)"
+	$(Q)$(DJCC) -O1 -Wall -Wextra -Werror -DSHLTEST_NEXT -Iinclude -I$(SHLNEXT_DIR)/shlib -Itests/dos/shlib -o $@ $< \
+	  $(SHLNEXT_DIR)/libguis.a build/sdk/libglos.a @build/sdk/gloswrap.opt -Wl,-Map,build/dj/SHLNEXT.map -Wl,--cref
+	$(Q)python3 tools/wrapcheck.py sdk/libglos/wrap.list build/dj/SHLNEXT.map
+	$(Q)python3 tools/glosmark.py $@
+dos-tests: build/dj/SHLTEST.EXE build/dj/SHLNEXT.EXE
 # BearSSL 0.6 (third_party/bearssl, MIT; THIRD_PARTY.md; M10 step C): build/sdk/libbearssl.a for DJGPP. Its own
 # guesses at the platform are set aside: no SSE2, AES-NI or RDRAND (a 486 has none, and a Pentium no SSE2), no
 # /dev/urandom or Unix time (the TLS layer seeds it from GLOS_FN_RANDOM and gives it GLOS_FN_TIME's time).
@@ -1935,6 +1949,38 @@ build/sdk/libguis.a: sdk/gui/stub.c $(SHLIB_DIR)/gen.stamp build/sdk/GUI.SHL inc
 	$(Q)$(DJCC) -O2 -Wall -Wextra -Werror -Iinclude -I$(SHLIB_DIR) -c -o $(SHLIB_DIR)/stub.o sdk/gui/stub.c
 	$(Q)rm -f $@
 	$(Q)$(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-ar rcs $@ $(SHLIB_DIR)/abs.o $(SHLIB_DIR)/stub.o
+# The shared toolkit's step S5 (versions): a test library 1.(n+1), build/sdk/next/GUI.SHL (with GUI.COF and GUI.map),
+# one minor past the toolkit's lists whatever they are: the same objects as GUI.SHL's plus one export
+# (tests/dos/shlib/next.c: gui_next_probe) and one import with its fallback (glos_version, libglos's: the library's own
+# tests/dos/shlib/fb_glos_version.c over glos_call), its lists the tree's with tests/dos/shlib/next.list's lines
+# appended at 1.(n+1) (tests/dos/shlib/mknext.py, into build/sdk/next/lists; tools/mkshlib.py --lists links from
+# them). Its stub, build/sdk/next/libguis.a, is SHLNEXT's: SHLTEST built needing 1.(n+1). Never installed: the shlib
+# suite's shlib-old, shlib-refuse and shlib-update put it on the disk as GUINEXT.SHL. `make shlib-next` (host-test-run
+# builds it; SHLNEXT.EXE wants it).
+SHLNEXT_DIR := build/sdk/next
+SHLNEXT_OBJS := $(SHLNEXT_DIR)/obj/next.o $(SHLNEXT_DIR)/obj/fb_glos_version.o
+.PHONY: shlib-next
+shlib-next: $(SHLNEXT_DIR)/GUI.SHL $(SHLNEXT_DIR)/libguis.a
+$(SHLNEXT_DIR)/lists/exports.list: sdk/gui/exports.list sdk/gui/imports.list tests/dos/shlib/next.list tests/dos/shlib/mknext.py \
+                                   tools/mkshlib.py
+	$(Q)python3 tests/dos/shlib/mknext.py $(SHLNEXT_DIR)/lists > /dev/null
+	$(Q)touch $@ $(SHLNEXT_DIR)/lists/imports.list
+$(SHLNEXT_DIR)/lists/imports.list: $(SHLNEXT_DIR)/lists/exports.list ;
+$(SHLNEXT_DIR)/obj/%.o: tests/dos/shlib/%.c tests/dos/shlib/next.h include/glos/glos.h include/glos/api.h
+	@mkdir -p $(dir $@)
+	$(Q)$(DJCC) -O2 -Wall -Wextra -Werror -fdata-sections -Iinclude -Itests/dos/shlib -c -o $@ $<
+$(SHLNEXT_DIR)/GUI.SHL: $(SHLIB_OBJS) $(SHLNEXT_OBJS) $(SHLNEXT_DIR)/lists/exports.list $(SHLNEXT_DIR)/lists/imports.list \
+                        sdk/gui/shlib.ld include/glos/shlib.h tools/mkshlib.py
+	$(Q)python3 tools/mkshlib.py --lists $(SHLNEXT_DIR)/lists --link --out $(SHLNEXT_DIR)/shlib --work $(SHLNEXT_DIR)/work \
+	  --shl $@ $(SHLIB_OBJS) $(SHLNEXT_OBJS) > $(SHLNEXT_DIR)/link.log || { cat $(SHLNEXT_DIR)/link.log; exit 1; }
+$(SHLNEXT_DIR)/GUI.COF: $(SHLNEXT_DIR)/GUI.SHL ;
+$(SHLNEXT_DIR)/libguis.a: sdk/gui/stub.c $(SHLNEXT_DIR)/GUI.SHL include/glos/gui.h include/glos/glos.h include/glos/api.h \
+                          include/glos/gfx.h include/glos/shlib.h
+	$(Q)echo "  DJCC    sdk/gui/stub.c (the test library 1.(n+1)'s)"
+	$(Q)$(DJCC) -c -o $(SHLNEXT_DIR)/shlib/abs.o $(SHLNEXT_DIR)/shlib/abs.s
+	$(Q)$(DJCC) -O2 -Wall -Wextra -Werror -Iinclude -I$(SHLNEXT_DIR)/shlib -c -o $(SHLNEXT_DIR)/shlib/stub.o sdk/gui/stub.c
+	$(Q)rm -f $@
+	$(Q)$(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-ar rcs $@ $(SHLNEXT_DIR)/shlib/abs.o $(SHLNEXT_DIR)/shlib/stub.o
 build/dj/PMVGA.EXE: tests/dos/pmvga.c
 	@mkdir -p build/dj
 	$(Q)echo "  DJCC    $<"

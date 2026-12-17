@@ -25,9 +25,24 @@
  *   SHLTEST refused    gui_init must say -1 (the library not mapped: a nested child, no GUI.SHL), the stub's line
  *                      before it: `SHLTEST refused gui_init=-1`, code 0
  *
- * Every mode first says what MODULES' INFO says (`SHLTEST start ...`), and every one but stop and refused checks that
- * the library is there (its first page read at GLOS_MOD_AT, a fault caught): one whose constructor couldn't map it
- * says `SHLTEST MODE FAIL not-mapped`, code 1. */
+ * Step S5's (versions; the test library 1.(n+1), tests/dos/shlib, and SHLNEXT, this program built with its stub:
+ * SHLTEST_NEXT):
+ *   SHLTEST next       the test library's new export, gui_next_probe, called: SHLNEXT by its symbol, SHLTEST (built
+ *                      for 1.n) by its slot's address, the first past its own (guishl.h's GUI_SHL_SLOTS), once INFO
+ *                      says the library has more slots than it knows. The export calls the library's new import,
+ *                      glos_version, through its slot: SHLNEXT's own function, SHLTEST's the library's fallback (its
+ *                      stub's import table ends before it). `SHLTEST next ok lib=1.N app=1.M import=own|fallback
+ *                      api=2.K`; code 0. On a library without the export: `SHLTEST next none`, code 1
+ *   SHLTEST refuse     (SHLNEXT on 1.n) gui_init must say -1: the stub has written its line ("SHLNEXT needs GLOS's
+ *                      toolkit 1.N or later; this GLOS has 1.M. Update GLOS.") and made the program an app for the same
+ *                      line as a notification. The program goes on, as an app, until GLOS says what became of that
+ *                      notification (GLOS_EV_NOTIFY: 4, its time ran out on the screen), 60 s at most:
+ *                      `SHLTEST refuse gui_init=-1 app=1 notify=4 waited=MS`, code 3 (a refused toolkit's own: 1 is a
+ *                      check's failure, here gui_init 0)
+ *
+ * Every mode first says what MODULES' INFO says (`SHLTEST start ...`), and every one but stop, refused and refuse
+ * checks that the library is there (its first page read at GLOS_MOD_AT, a fault caught): one whose constructor couldn't
+ * map it says `SHLTEST MODE FAIL not-mapped`, code 1. */
 #include <dpmi.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -41,6 +56,10 @@
 #include <glos/glos.h>
 #include <glos/gui.h>
 #include <glos/shlib.h>
+
+#include "guishl.h"             /* (the stub's, build/sdk/shlib or the test library's build/sdk/next/shlib: this program's
+                                   minor and the slots it knows, GUI_SHL_MINOR, GUI_SHL_SLOTS) */
+#include "next.h"               /* (tests/dos/shlib: the test library's new export) */
 
 #define STOP_FILE "SHLSTOP.TXT"
 #define OWN2_VALUE 0x0BADF00Du
@@ -345,6 +364,79 @@ static int nested_mode(const char *self)
     return fails != 0;
 }
 
+/* ---- step S5: versions */
+
+int __gui_slot_lib_start(const void *const *imports, unsigned count, unsigned need);  /* (abs.s) slot 0: the jump table */
+
+static int next_mode(void)
+{
+    struct gui_next_probe p;
+    struct glos_version v, mine;
+    struct glos_mod_info in;
+    int (*probe)(struct gui_next_probe *, struct glos_version *);
+    int r = mod_info(&in), fallback;
+
+#ifdef SHLTEST_NEXT
+    probe = gui_next_probe;                     /* (its stub's abs.s: the slot's address, by name) */
+#else
+    /* An app built before the export came doesn't know it: the first slot past its own, 8 bytes each (plan 5.2),
+       there when the library says it has more slots than the app's stub was made with. */
+    if (r != 0 || in.exports <= GUI_SHL_SLOTS) {
+        printf("SHLTEST next none info=%d exports=%u mine=%u\n", r, in.exports, GUI_SHL_SLOTS);
+        return 1;
+    }
+    probe = (int (*)(struct gui_next_probe *, struct glos_version *))((char *)__gui_slot_lib_start + 8 * GUI_SHL_SLOTS);
+#endif
+    memset(&p, 0, sizeof p);
+    p.size = sizeof p;
+    memset(&v, 0, sizeof v);
+    v.size = sizeof v;
+    memset(&mine, 0, sizeof mine);
+    mine.size = sizeof mine;
+    r = probe(&p, &v);
+    /* (an app built for a minor before the import's gets the fallback: the import is the test library's latest) */
+    fallback = GUI_SHL_MINOR < p.lib_minor;
+    check("probe", r == 0, "r=%d", r);
+    check("lib", p.lib_minor == in.minor && p.lib_minor > 0, "lib=%u info=%u", p.lib_minor, in.minor);
+    check("app", p.app_minor == GUI_SHL_MINOR, "app=%u mine=%u", p.app_minor, GUI_SHL_MINOR);
+    check("slot", (int)p.fallback == fallback, "fallback=%u want=%d", p.fallback, fallback);
+    /* (the slot's function: the app's own glos_version, or the library's own code, in its read-only part) */
+    check("import", fallback ? p.import >= GLOS_MOD_AT && p.import < GLOS_MOD_DATA_AT
+          : p.import == (unsigned)&glos_version, "import=%x own=%x", p.import, (unsigned)&glos_version);
+    check("version", p.result == 0 && glos_version(&mine) == 0 && v.major == mine.major && v.minor == mine.minor
+          && !memcmp(v.build, mine.build, sizeof v.build) && v.major == GLOS_MAJOR, "r=%d api=%u.%u mine=%u.%u",
+          p.result, v.major, v.minor, mine.major, mine.minor);
+    if (fails)
+        printf("SHLTEST next FAIL lib=1.%u app=1.%u fallback=%u\n", p.lib_minor, p.app_minor, p.fallback);
+    else
+        printf("SHLTEST next ok lib=1.%u app=1.%u import=%s api=%u.%u\n", p.lib_minor, p.app_minor,
+               p.fallback ? "fallback" : "own", v.major, v.minor);
+    return fails != 0;
+}
+
+static int refuse_mode(int argc, char **argv)
+{
+    static unsigned char ev[512];
+    unsigned what = 0, t0, app;
+    int r = gui_init(argc, argv), n;
+
+    if (r != -1) {
+        printf("SHLTEST refuse FAIL gui_init=%d\n", r);
+        return 1;
+    }
+    app = glos_app();                           /* (the stub's glos_init, for its notification) */
+    t0 = glos_ticks();
+    while (app && !what && glos_ticks() - t0 < 60000) {
+        n = glos_event(ev, sizeof ev, 1000, 0);
+        if (n < 0)
+            break;
+        if (n > 0 && ((struct glos_ev *)ev)->kind == GLOS_EV_NOTIFY)
+            what = ((struct glos_ev_notify *)ev)->what;
+    }
+    printf("SHLTEST refuse gui_init=-1 app=%d notify=%u waited=%u\n", app != 0, what, glos_ticks() - t0);
+    return 3;
+}
+
 int main(int argc, char **argv)
 {
     struct glos_mod_info in;
@@ -357,6 +449,8 @@ int main(int argc, char **argv)
            r, in.flags, in.major, in.minor, in.users, in.copies, home);
     if (argc > 1 && !strcmp(argv[1], "refused"))
         return refused_mode(argc, argv);
+    if (argc > 1 && !strcmp(argv[1], "refuse"))
+        return refuse_mode(argc, argv);
     if (argc > 1 && strcmp(argv[1], "stop") && !mapped()) {
         printf("SHLTEST %s FAIL not-mapped\n", argv[1]);
         return 1;
@@ -375,6 +469,8 @@ int main(int argc, char **argv)
         return guard_mode();
     if (argc > 1 && !strcmp(argv[1], "nested"))
         return nested_mode(argv[0]);
-    printf("SHLTEST: map | own V | own2 | stop | wcode | guard | nested | refused\n");
+    if (argc > 1 && !strcmp(argv[1], "next"))
+        return next_mode();
+    printf("SHLTEST: map | own V | own2 | stop | wcode | guard | nested | refused | next | refuse\n");
     return 2;
 }

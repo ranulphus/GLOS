@@ -1,0 +1,8 @@
+# The test library 1.(n+1) (docs/v1/shared-toolkit-plan.md, step S5): what it has more than the toolkit's GUI.SHL,
+# which is 1.n (sdk/gui/exports.list's and imports.list's latest minor). tests/dos/shlib/mknext.py writes the tree's
+# lists with these lines appended, each at 1.(n+1), into build/sdk/next/lists; make shlib-next links the library from
+# them: the toolkit's objects as GUI.SHL's, next.c (the export) and fb_glos_version.c (the import's fallback).
+#   export NAME function        a function the library exports from here on (its slot the first after 1.n's)
+#   import NAME FALLBACK        a function it calls from here on, with its fallback (libc or libglos, plan 4.3)
+export gui_next_probe function
+import glos_version libglos

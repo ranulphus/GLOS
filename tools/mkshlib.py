@@ -39,6 +39,8 @@ Options:
   --work DIR         scratch files (default ROOT/build/shlib)
   --out DIR          (--generate, --link) the generated files (default ROOT/build/sdk/shlib)
   --shl FILE         (--link) the library (default ROOT/build/sdk/GUI.SHL; FILE's .COF and .map beside it)
+  --lists DIR        (--generate, --link) exports.list and imports.list from DIR, not ROOT/sdk/gui: another library
+                     of the same objects (step S5's test library 1.(n+1): tests/dos/shlib/mknext.py writes its lists)
 
 What --check holds the tree to:
   exports  every function gui.h, gfx.h, cp.h and ttf.h declare (gcc -aux-info) and every variable they declare
@@ -871,12 +873,15 @@ class Layout:
         return self.jtab + SLOT * i
 
 
-def layout(dj, root, rep=None):
+def layout(dj, root, rep=None, lists=None):
+    """the library's Layout from the tree's lists (sdk/gui), or another library's in the folder `lists` (--lists)"""
     rep = rep or Report()
-    exports = read_list(os.path.join(root, "sdk/gui/exports.list"), False, rep, "exports.list")
-    imports = read_list(os.path.join(root, "sdk/gui/imports.list"), True, rep, "imports.list")
+    d = os.path.abspath(lists) if lists else os.path.join(root, "sdk/gui")
+    exports = read_list(os.path.join(d, "exports.list"), False, rep, "exports.list")
+    imports = read_list(os.path.join(d, "imports.list"), True, rep, "imports.list")
     if exports is None or imports is None or rep.problems:
-        raise Stop("sdk/gui/exports.list and imports.list must be there and readable (tools/mkshlib.py --check)")
+        raise Stop("%s/exports.list and imports.list must be there and readable (tools/mkshlib.py --check)"
+                   % os.path.relpath(d, root))
     return Layout(exports, imports, shl_constants(dj, root))
 
 
@@ -1166,7 +1171,7 @@ def fallbacks(dj, root, lay, gen, exported, objects, rep):
 
 
 def cmd_generate(args, dj, root, work):
-    lay = layout(dj, root)
+    lay = layout(dj, root, lists=args.lists)
     gen = os.path.abspath(args.out or os.path.join(root, "build/sdk/shlib"))
     n = write_generated(lay, gen)
     print("mkshlib --generate: %s: %d of %d files written (%d slots, %d variables, %d imports; %d.%d)" % (
@@ -1177,7 +1182,7 @@ def cmd_generate(args, dj, root, work):
 
 def cmd_link(args, dj, root, work):
     rep = Report()
-    lay = layout(dj, root)
+    lay = layout(dj, root, lists=args.lists)
     shl = os.path.abspath(args.shl or os.path.join(root, "build/sdk/GUI.SHL"))
     base = os.path.splitext(shl)[0]
     cof, mapfile = base + ".COF", base + ".map"
@@ -1461,6 +1466,7 @@ def main():
     ap.add_argument("objects", nargs="*")
     ap.add_argument("--out")
     ap.add_argument("--shl")
+    ap.add_argument("--lists")
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ap.add_argument("--djgpp", default=os.environ.get("DJGPP_PREFIX") or os.path.expanduser(
         "~/.local/opt/djgpp-gcc1220"))
@@ -1479,6 +1485,8 @@ def main():
         dj = Djgpp(args.djgpp)
         if args.objects and args.cmd != "link":
             raise Stop("objects are --link's alone")
+        if args.lists and args.cmd not in ("generate", "link"):
+            raise Stop("--lists is --generate's and --link's alone (--check holds the tree's own lists)")
         return {"check": cmd_check, "append-exports": cmd_append_exports, "append-imports": cmd_append_imports,
                 "write-abi": cmd_write_abi, "generate": cmd_generate, "link": cmd_link}[args.cmd](args, dj, root,
                                                                                                     work)
