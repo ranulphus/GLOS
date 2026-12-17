@@ -32,6 +32,11 @@ static u32 tip_id, tip_since, tip_win;  /* the icon under the pointer, since whe
 static u32 press_id, press_at;          /* the last icon pressed, and when: twice soon is a double click */
 
 static struct notes notes;
+static struct {                         /* GLOS's own notices with a button (deskshell_note_act): its press's work */
+    u32 id;
+    void (*act)(struct wm *m, u32 arg);
+    u32 arg;
+} own_acts[4];
 static u32 note_win;                    /* the window of the one shown */
 static u8 quiet, show_now;              /* [desktop] quiet: held back, counted on the bar; the count pressed: shown */
 static u32 more_win;                    /* the tray's icons behind its ^, in a pop-up of their own (0: not up) */
@@ -337,6 +342,19 @@ void desk_notify_app_gone(struct app *a)
     desk_unlock();
 }
 
+/* One has gone from the screen: one of GLOS's own with a button (owner 0) has its work done if the button was
+   pressed. (An app's is told by the API: api2_note_event.) */
+static void own_news(struct wm *m, const struct note_news *news)
+{
+    u32 k;
+    for (k = 0; news->id && !news->owner && k < ARRAY_SIZE(own_acts); k++)
+        if (own_acts[k].id == news->id) {
+            own_acts[k].id = 0;
+            if (news->what == NOTE_ACTION1)
+                own_acts[k].act(m, own_acts[k].arg);
+        }
+}
+
 static void note_hide(struct wm *m)
 {
     struct wm_window *w = note_win ? wm_find(m, note_win) : 0;
@@ -430,6 +448,7 @@ u32 deskshell_turn(struct wm *m, int screen)
     }
     if (news.id)
         api2_note_event(&news);
+    own_news(m, &news);                         /* (one of GLOS's own with a button, its time up: forgotten) */
     tip = screen ? tip_turn(m, now) : 0;
     due = notes_due(&notes);
     if (over && due)
@@ -451,6 +470,7 @@ int deskshell_press(struct wm *m, u32 bit)
         if (bit == 1 && notes_click(&notes, note_part(&note_l, m->px - w->frame.x, m->py - w->frame.y), &news)) {
             note_hide(m);
             api2_note_event(&news);
+            own_news(m, &news);         /* (one of GLOS's own: its button's work) */
             desk_kick();                /* (the next one, if one waits) */
         }
         return 1;
@@ -542,13 +562,32 @@ int deskshell_wheel(struct wm *m, int notches)
 
 /* One of GLOS's own notifications (a pad plugged in, the network up): with the manager locked; and from any
    other thread. */
-u32 deskshell_note(const char *title, const char *text)
+u32 deskshell_note(const char *title, const char *text) { return deskshell_note_act(title, text, 0, 0, 0, 0); }
+
+/* ... with one button (action: its words; NULL none), whose press calls act(m, arg) on the desktop's thread (the
+   manager locked); life in seconds (0: the usual). With the manager locked. Its id, or 0. */
+u32 deskshell_note_act(const char *title, const char *text, const char *action, void (*act)(struct wm *m, u32 arg),
+                       u32 arg, u32 life)
 {
     struct note n;
+    u32 k = ARRAY_SIZE(own_acts), id;
     memset(&n, 0, sizeof n);
     strncpy(n.title, title, sizeof n.title - 1);
     strncpy(n.text, text, sizeof n.text - 1);
-    return notes_add(&notes, &n, 0);
+    if (action && act)
+        for (k = 0; k < ARRAY_SIZE(own_acts) && own_acts[k].id; k++) ;
+    if (k < ARRAY_SIZE(own_acts)) {             /* (no room for its work: no button) */
+        strncpy(n.action[0], action, sizeof n.action[0] - 1);
+        n.nactions = 1;
+    }
+    n.life = life;
+    id = notes_add(&notes, &n, 0);
+    if (id && n.nactions) {
+        own_acts[k].id = id;
+        own_acts[k].act = act;
+        own_acts[k].arg = arg;
+    }
+    return id;
 }
 
 void desk_notify_own(const char *title, const char *text)
