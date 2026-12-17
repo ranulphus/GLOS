@@ -74,6 +74,7 @@ ABI(frozen, ttf_sink);                  /* ... which the reader fills and reads 
 ABI(frozen, gui_rformat);               /* (parity plan R2) a rich-text document's character format, its size first */
 ABI(frozen, gui_rpara);                 /* (R2) ... a paragraph format, its size first */
 ABI(frozen, gui_rpic);                  /* (R2) ... a picture, its size first */
+ABI(frozen, gui_about2);                /* (parity plan S7) About's second form, its size first */
 
 /* Opaque (5.4's fourth row), and the ones the table doesn't name. */
 ABI_OPAQUE(gui_node);

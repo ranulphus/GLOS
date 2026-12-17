@@ -22,6 +22,7 @@ struct gui_menubar {
     struct gui_menu **menus;
     int n;
     int open;                           /* the menu dropped down from it (-1: none) */
+    const struct gui_about2 *about;     /* (parity plan S7) its Help menu's About (gui_help_menu), or NULL */
 };
 
 /* What is open (one at a time). */
@@ -112,6 +113,7 @@ struct gui_menu *gui_menu_new(void)
 
 static struct item *add(struct gui_menu *m)
 {
+    struct item *it;
     if (m->n == m->room) {
         int room = m->room * 2 + 8;
         struct item *ni = realloc(m->items, (size_t)room * sizeof *ni);
@@ -120,9 +122,17 @@ static struct item *add(struct gui_menu *m)
         m->items = ni;
         m->room = room;
     }
-    memset(&m->items[m->n], 0, sizeof m->items[m->n]);
-    return &m->items[m->n++];
+    it = &m->items[m->n - m->tail];             /* (before the items that stay last: S7's Help menu) */
+    memmove(it + 1, it, (size_t)m->tail * sizeof *it);
+    memset(it, 0, sizeof *it);
+    m->n++;
+    return it;
 }
+
+/* (parity plan S7, helpmenu.c) m's last n items stay last; the menu bar's Help menu's About. */
+void gui_menu_tail(struct gui_menu *m, int n) { m->tail = n >= 0 && n <= m->n ? n : 0; }
+void gui_menubar_set_about(struct gui_menubar *b, const struct gui_about2 *a) { b->about = a; }
+const struct gui_about2 *gui_menubar_about(struct gui_menubar *b) { return b ? b->about : NULL; }
 
 static unsigned mnemonic_of(const char *t)
 {
@@ -156,7 +166,7 @@ void gui_menu_clear(struct gui_menu *m)
         if (m->items[k].sub)
             gui_menu_free(m->items[k].sub);
     }
-    m->n = 0;
+    m->n = m->tail = 0;
 }
 
 struct gui_menu *gui_menu_sub(struct gui_menu *m, const char *text)
@@ -820,8 +830,7 @@ int gui_menubar_key(struct gui_window *w, struct gui_ev *e, int late)
         struct gui_cmd *c;
         gui_cmd_update(w);
         if ((c = gui_cmd_key(w, e->key, mods)) != NULL) {
-            if (w->on_command)
-                w->on_command(w, c->id);
+            gui_do_command(w, c->id);
             return 1;
         }
     }
@@ -831,8 +840,7 @@ int gui_menubar_key(struct gui_window *w, struct gui_ev *e, int late)
         for (k = 0; k < b->menus[i]->n; k++) {
             struct item *it = &b->menus[i]->items[k];
             if (it->key && !it->bound && it->key == e->key && it->mods == mods && !it->off && !it->sep) {
-                if (w->on_command)
-                    w->on_command(w, it->id);
+                gui_do_command(w, it->id);      /* (the app's, or the toolkit's Help menu's: S7) */
                 return 1;
             }
         }

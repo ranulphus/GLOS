@@ -435,8 +435,8 @@ void gui_send(struct gui_widget *w, int what)
     }
     if (w->on)
         w->on(w, what);
-    else if (what == GUI_ON_CLICK && w->cmd && w->win && w->win->on_command)
-        w->win->on_command(w->win, w->cmd);    /* (a resource file's button: its command) */
+    else if (what == GUI_ON_CLICK && w->cmd && w->win)
+        gui_do_command(w->win, w->cmd);         /* (a resource file's button: its command) */
     gui_scope_leave(&sc);
 }
 
@@ -2175,9 +2175,22 @@ static void after_event(void)
         memmove(G.cmd, G.cmd + 1, (size_t)--G.ncmd * sizeof G.cmd[0]);
         for (w = G.wins; w && w != cw; w = w->next)
             ;
-        if (w && w->on_command && !w->closing)
-            w->on_command(w, id);
+        if (w && !w->closing)
+            gui_do_command(w, id);
     }
+}
+
+/* A command to its window: the app's on_command, or (parity plan S7) the standard Help menu's own (helpmenu.c, once
+   the program has made one) when the app has no command of that id. */
+int (*gui_help_hook)(struct gui_window *w, int id);
+
+void gui_do_command(struct gui_window *w, int id)
+{
+    if (gui_help_hook && id >= GUI_ID_HELP_TOPICS && id <= GUI_ID_ABOUT && !gui_cmd_find(w, id)
+        && gui_help_hook(w, id))
+        return;
+    if (w->on_command)
+        w->on_command(w, id);
 }
 
 int gui_step(unsigned wait_ms)

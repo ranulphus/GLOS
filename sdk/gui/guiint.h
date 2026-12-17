@@ -400,6 +400,17 @@ struct gui_cmd *gui_cmd_key(struct gui_window *w, unsigned key, unsigned mods);
 void gui_cmd_update(struct gui_window *w);      /* the window's on_update */
 void gui_cmd_free(struct gui_window *w);
 extern const struct gui_class gui_toolbar_class;
+/* (parity plan S7) A command to its window (core.c): the app's on_command, or the standard Help menu's own when the
+   program has made one (gui_help_hook, helpmenu.c's: 1 if it acted) and the app has no command of that id. Every
+   menu's, shortcut's, toolbar's and resource button's command goes through it. */
+void gui_do_command(struct gui_window *w, int id);
+extern int (*gui_help_hook)(struct gui_window *w, int id);
+void gui_menu_tail(struct gui_menu *m, int n);  /* (menu.c) m's last n items stay last: those added go before them */
+void gui_menubar_set_about(struct gui_menubar *b, const struct gui_about2 *a);  /* (menu.c) its Help menu's About */
+const struct gui_about2 *gui_menubar_about(struct gui_menubar *b);
+extern const char *const gui_toolkit_credits[]; /* (dialog.c) the toolkit's own fonts and icons, for About */
+void gui_wrapped(struct gui_widget *box, const char *text, int width); /* (dialog.c) text in lines no wider than
+                                                   width (at spaces), a label each */
 
 /* ---- dnd.c */
 /* (core.c, 2026-12-14) The size grip: a resizable window's client area's bottom-right square, GUI_SB on a side.

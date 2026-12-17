@@ -243,6 +243,14 @@ host-test-run: build/host/libpdfbr32.a
 	  -DGLOSSHIM_NO_MAIN \
 	  -o build/host/check_test tests/host/check_test.c tests/host/glosshim.c $(GUI_SRCS) \
 	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/check_test
+	@# (the standard Help menu and About's second form: docs/v1/toolkit-parity-plan.md 6, step S7; FONTS.DAT and
+	@# ICONS.DAT beside it, as C:\GLOS's: the large text size, the window's icon)
+	@rm -rf build/host/helpmenu-drives && mkdir -p build/host/helpmenu-drives/C/GLOS \
+	  && cp sdk/gui/fonts/FONTS.DAT sdk/gui/fonts/ICONS.DAT build/host/helpmenu-drives/C/GLOS/
+	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
+	  -DGLOSSHIM_NO_MAIN \
+	  -o build/host/helpmenu_test tests/host/helpmenu_test.c tests/host/glosshim.c $(GUI_SRCS) \
+	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && GLOS_HOST_DRIVES=build/host/helpmenu-drives build/host/helpmenu_test
 	@# (data binding: docs/v1/toolkit-parity-plan.md 4, steps B1-B3)
 	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
 	  -DGLOSSHIM_NO_MAIN \

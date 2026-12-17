@@ -44,8 +44,8 @@ static void answer(struct gui_widget *w, int what)
     gui_end_modal(w->win, w->id);
 }
 
-/* Text in lines no wider than width (at spaces), each a label. */
-static void wrapped(struct gui_widget *box, const char *text, int width)
+/* Text in lines no wider than width (at spaces), each a label (guiint.h: gui_about2's too). */
+void gui_wrapped(struct gui_widget *box, const char *text, int width)
 {
     char line[256];
     const char *p = text;
@@ -106,7 +106,7 @@ int gui_message_check(struct gui_window *owner, const char *title, const char *t
     struct gui_window *w = gui_window(title, 0, 0, GUI_W_DIALOG);
     struct gui_widget *box = gui_vbox(w->root, GUI_GAP, 12), *msg = gui_vbox(box, 2, 0), *row, *b, *cb = NULL;
     w->owner = owner;
-    wrapped(msg, text, 360);
+    gui_wrapped(msg, text, 360);
     if (check)
         cb = gui_check(box, check, checked && *checked);
     gui_space(box, 0, 4);
@@ -157,7 +157,7 @@ int gui_end_dialog(struct gui_window *owner, const char *title, const char *text
     int r;
     w->owner = owner;
     w->on_close = end_closed;
-    wrapped(msg, text, 360);
+    gui_wrapped(msg, text, 360);
     gui_space(box, 0, 4);
     row = buttons_row(box);
     if (with_save)
@@ -260,7 +260,7 @@ static const struct gui_class icon_class = { "icon", 0, icon_draw, NULL, icon_me
 
 /* ---- About (toolkit 2, step C6): the app's icon, name and version, its copyright and licence, and what it uses,
    the toolkit's own fonts and icons added for every app (their licences ask for the credit). */
-static const char *const toolkit_credits[] = {
+const char *const gui_toolkit_credits[] = {    /* (guiint.h: gui_about2's too) */
     "DejaVu fonts 2.37: the text (Bitstream Vera licence; DejaVu's changes in the public domain)",
     "FatCow Farm-Fresh Web Icons (www.fatcow.com/free-icons): the colour icons, CC BY 3.0, reduced to GLOS's "
     "216 colours",
@@ -288,15 +288,15 @@ void gui_about(struct gui_window *owner, const struct gui_about *a)
     if (a->version)
         gui_label(id, a->version);
     if (a->copyright)
-        wrapped(id, a->copyright, 300);
+        gui_wrapped(id, a->copyright, 300);
     if (a->licence)
-        wrapped(box, a->licence, 360);
+        gui_wrapped(box, a->licence, 360);
     gui_label(box, GUI_T("It uses:"));
     list = gui_vbox(box, 5, 0);                 /* (a credit a block, its lines together) */
     for (i = 0; a->credits && a->credits[i]; i++)
-        wrapped(gui_vbox(list, 0, 0), a->credits[i], 360);
-    for (i = 0; toolkit_credits[i]; i++)
-        wrapped(gui_vbox(list, 0, 0), toolkit_credits[i], 360);
+        gui_wrapped(gui_vbox(list, 0, 0), a->credits[i], 360);
+    for (i = 0; gui_toolkit_credits[i]; i++)
+        gui_wrapped(gui_vbox(list, 0, 0), gui_toolkit_credits[i], 360);
     row = buttons_row(box);
     (b = gui_button(row, GUI_T("OK"), answer, GUI_OK))->flags |= GUI_DEFAULT | GUI_CANCEL;
     w->focus = b;

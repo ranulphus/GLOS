@@ -1347,3 +1347,43 @@ lose. Checks: tests/gui/notepad-queryend.txt and paint-queryend.txt (host-only: 
 `endcancel`, its "SHIM END ask=N answer=A" and "SHIM modified N" lines; `nowindow "TITLE"`), and the Editor's
 tests/editapp/queryend.txt (its host test's `queryend`, `endcancel`, `answer`). Loop A's checks come with the kernel's
 side (end-session.md's: the desk suite's Notepad and Restart).
+
+## The standard Help menu and About's second form (2026-12-17: the parity plan's item 6, step S7)
+
+WinForms has no Help menu of its own; every GLOS app's is the same one, made by the toolkit
+(docs/v1/toolkit-parity-plan.md 6 and its As built (S7); sdk/gui/helpmenu.c, sdk/gui/about.c).
+
+- **`gui_help_menu(bar, about)`** makes the menu bar's last menu, &Help:
+
+  | Item | Key | What |
+  |---|---|---|
+  | &Help Topics | F1 | the guide at the program's own page (`gui_help(NULL)`: HELP.EXE beside the program, its name), as F1 has always done in a window whose widgets and app leave the key alone |
+  | (the app's own) | | items the app adds to the menu returned go here, after Help Topics and before the line (Help's Contents, Search and Tour) |
+  | ---- | | |
+  | Send a &Report... | | GLOS's REPORTS.EXE /SEND, from GLOS's folder (`glos_home`): the Start menu's Send a Report, the Control Panel's Updates page's |
+  | &About NAME | | `gui_about2(window, about)` |
+
+  `about` is kept, not copied (a static of the app's); NULL gives "&About" and a box named by the window's title. The
+  menu is returned, its items the app's to add to. The letters H, R and A are the menu's: an app's own items take
+  others. F1 is a key no app should give to anything else.
+- **The toolkit acts on the three itself:** their ids (`GUI_ID_HELP_TOPICS`, `_REPORT`, `_ABOUT`, 0x7F01-0x7F03) go
+  through `gui_do_command` (core.c), which every menu's choice, shortcut, toolbar button, posted command and resource
+  button's command now goes through; it gives them to helpmenu.c (`gui_help_hook`, set when a program first makes
+  the menu: a program with none links none of it) unless the window has a command of that id (`gui_command`), which
+  makes it the app's: its `on_command` is told, as for any command of its own. Help's Help Topics is its own page so
+  (GLOS's guide on using Help, F1 in Help, where `gui_help` would start a second Help to hand it the page).
+- **The menu's tail:** a menu keeps its last items last (`struct gui_menu`'s `tail`, menu.c's own: the Help menu's
+  line, Send a Report and About), so what is added goes before them; `gui_menu_clear` drops it with the items.
+- **About's second form** (`struct gui_about2`, the app's: frozen, its size first, less refused): the app's icon
+  (NULL: its window's own picture), its name (bold) and version (NULL: "Part of GLOS, build X", GLOS's git name for
+  its build: GLOS's own apps come with GLOS), a line or two of what it is, the copyright, the licence, "It uses:"
+  and the third-party code the app names, then the toolkit's own (DejaVu, FatCow's icons, Font Awesome's glyphs) and,
+  once the program has made a scaled font, the Liberation fonts' changed copies (Sans, Serif and Mono); OK, the
+  default and the cancel button. Its lines wrap at two alphabets' width of the UI's font (some fifty characters), so
+  it is as many characters wide at every text size; a banner across the top (`banner`, an app's style: a picture,
+  colours, a font; `banner_h` its height at least) holds the icon, name and version. `gui_about` (the first form)
+  stays as it was.
+- **GLOS's apps:** the Calculator, Notepad, Paint, Images, the Terminal, Controls and Help have the menu (their own
+  Help menus were About alone, or Help's main menu); the others have no Help menu. Their About's copyright and licence
+  are apps/shared/glosabout.h's, their credits THIRD_PARTY.md's (Images stb_image; Paint stb_image and
+  stb_image_write; the Terminal TinySSH's cryptography and ML-KEM).

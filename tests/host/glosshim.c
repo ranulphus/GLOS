@@ -1784,12 +1784,16 @@ static void shim_update_cmd(char **p)
 /* Programs, jobs, watches, the shell (M9 step C): nothing runs on the host (the tests run built-in work only). A
    program started detached (the shell's: nobody waits for it) is taken as started, so that the shell goes on as
    it would (FILES says what it ran: the Start menu's script reads that). REPORT is made up (above). */
+static char job_last[300];              /* (the host tests': the last command run, helpmenu_test's) */
+const char *shim_job_last(void);
+const char *shim_job_last(void) { return job_last; }
 glos_handle glos_job_run(const char *command, const char *dir, const char *env, unsigned how, unsigned flags,
                          const char *profile)
 {
     const char *end, *base;
     size_t n;
     (void)dir, (void)env, (void)profile;
+    snprintf(job_last, sizeof job_last, "%s", command);
     for (end = command; *end && *end != ' '; end++)
         ;
     for (base = end; base > command && base[-1] != '\\' && base[-1] != ':'; base--)

@@ -514,6 +514,18 @@ struct gui_rpic frozen 36
     show_h                  28     4
     px                      32     4
 
+struct gui_about2 frozen 40
+    size                     0     4
+    name                     4     4
+    version                  8     4
+    description             12     4
+    copyright               16     4
+    licence                 20     4
+    credits                 24     4
+    icon                    28     4
+    banner                  32     4
+    banner_h                36     4
+
 struct gui_node opaque
 
 struct gui_dir opaque

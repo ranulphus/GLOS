@@ -29,6 +29,8 @@ struct gui_menu {
     void (*to_fn)(struct gui_widget *w, int id);
     struct gui_owner *own;              /* (parity plan S5) its items drawn by the app (gui_menu_owner_draw), or NULL */
     int sized;                          /* (S5) its items' oh and ow are a measure's */
+    int tail;                           /* (parity plan S7) its last items that stay last: those added go before
+                                           them (the standard Help menu's line, Send a Report and About) */
 };
 
 #define SEP_H 7

@@ -116,3 +116,5 @@ glos_setting_set        1.0
 glos_setting_watch      1.0
 _chmod                  1.0
 glos_end_reply          1.0
+glos_home               1.0
+glos_version            1.0

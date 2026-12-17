@@ -1362,6 +1362,21 @@ struct gui_menu *gui_menu_sub(struct gui_menu *m, const char *text);   /* an ite
                                            beside it (Right or Enter, the mouse; Left or Esc closes it): that menu,
                                            to be filled. It is freed with m */
 void gui_menu_clear(struct gui_menu *m);               /* its items gone */
+/* (parity plan S7) The standard Help menu, made at the menu bar's end (WinForms has none; every GLOS app's is alike):
+     &Help Topics  F1     the guide at the program's own page (gui_help(NULL), as F1 does anywhere)
+     ...                  the app's own items: those it adds to the menu returned go here, before the line
+     ----
+     Send a &Report...    GLOS's REPORTS.EXE /SEND (the Start menu's Send a Report, the Control Panel's)
+     &About NAME          gui_about2 with `about` (kept, not copied: the app's while the menu bar lasts)
+   Their ids, GUI_ID_HELP_TOPICS, _REPORT and _ABOUT, the toolkit acts on itself (chosen in the menu, by F1, through
+   gui_post_command); an app that makes a command of one of them (gui_command: its text and shortcut its own) is told
+   instead, as of any command of its own (Help's Help Topics is its own page). `about` NULL: About has the window's
+   title for a name. The menu returned, or NULL (no bar). */
+#define GUI_ID_HELP_TOPICS 0x7F01
+#define GUI_ID_REPORT      0x7F02
+#define GUI_ID_ABOUT       0x7F03
+struct gui_about2;                      /* (below, with the dialogs) */
+struct gui_menu *gui_help_menu(struct gui_menubar *bar, const struct gui_about2 *about);       /* (new function) */
 void gui_menu_free(struct gui_menu *m);                /* a gui_menu_new one, gone */
 void gui_menu_enable(struct gui_menu *m, int id, int on);
 void gui_menu_check(struct gui_menu *m, int id, int on);
@@ -1395,6 +1410,29 @@ struct gui_about {
     const unsigned char *icon;          /* a GUI_BIG_W icon, or NULL */
 };
 void gui_about(struct gui_window *owner, const struct gui_about *a);  /* (toolkit 2) */
+/* (parity plan S7) About, the second form: the app's icon, name and version, a line or two of what it is, its
+   copyright and licence, the third-party code it uses (the toolkit's own fonts and icons added, and the scaled fonts'
+   when the program has made one), OK. Laid out by the text's size: its lines wrap at some fifty characters of the
+   UI's font. The app's (5.4): frozen once released, its size first; read while the box shows (and, given to
+   gui_help_menu, whenever About is chosen: kept, not copied). */
+struct gui_about2 {
+    unsigned size;                      /* sizeof (struct gui_about2): less is refused */
+    const char *name;                   /* the app's name ("Calculator"): the box's title is "About NAME" */
+    const char *version;                /* its version; NULL: GLOS's build ("Part of GLOS, build ...") */
+    const char *description;            /* a line or two: what it is (NULL: none) */
+    const char *copyright;              /* (NULL: none) */
+    const char *licence;                /* its text, or a line naming it (NULL: none) */
+    const char *const *credits;         /* the third-party code it uses, a line each ("stb_image 2.30 by Sean
+                                           Barrett: pictures read; MIT or public domain"), NULL-ended (NULL: none) */
+    const unsigned char *icon;          /* a GUI_BIG_W icon (gui_icon's); NULL: its owner window's own picture
+                                           (gui_window_icon's) */
+    struct gui_style *banner;           /* a strip across the box's top with the icon, name and version on it, drawn
+                                           in this style (its picture, colours, font: S1-S3), counted while the box
+                                           shows; NULL: none, the three on the box's own face */
+    int banner_h;                       /* the strip's height at least, in pixels (0: what is on it) */
+};
+int gui_about2(struct gui_window *owner, const struct gui_about2 *a);  /* (new function) modal: 0 once it was
+                                           closed; -1 refused (a size less than the structure's, no name) */
 /* Undo (toolkit 2): an app's history of changes. A step is a name, the app's undo and redo functions and its data
    (bytes: what it holds, for the limit; drop frees it when the step goes). Steps pushed with the same merge key
    (not 0) within a second are one, merge folding the newer data into the older (1: folded). */
