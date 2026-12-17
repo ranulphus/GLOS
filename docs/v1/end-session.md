@@ -1,7 +1,8 @@
 # "May we end?": asking apps before GLOS ends (API 2.39, proposed)
 
-Status: **design for review** (2026-12-17, the GLOS session with the Desktop session; not built). It goes into
-`api-2.md` (CORE and SYS) when it is built, after ROSS's 2.37 and 2.38.
+Status: **agreed with the Desktop session** (2026-12-17; its two additions below: modified windows, focus), not
+built. The header's definitions are on branch endsess (`include/glos/api.h`, marked "proposed") for the toolkit's
+side. It goes into `api-2.md` (CORE, WIN) when it is built, after ROSS's 2.37 and 2.38.
 
 ## Why
 
@@ -40,9 +41,17 @@ says who refused instead of ending.
    | GLOS_END_ASKING (2) | asking my user: wait for my 1 or 0 |
 
 5. **Time.** Each app has **5 seconds** to answer. ASKING within them gives it **5 minutes** for its final YES or
-   NO. Meanwhile the desk shows "Waiting for Notepad..." with **End anyway**. No answer within 5 s counts as YES,
-   so a hung app can't hold GLOS. An app that ends meanwhile counts as YES.
-6. **The outcome.**
+   NO. Meanwhile the desk shows "Waiting for Notepad..." with **End anyway**. An app that ends meanwhile counts
+   as YES.
+   - **Silence by 5 s** counts as YES, so a hung app can't hold GLOS, **unless** a window of the app's is marked
+     modified (GLOS_PROP_WIN_MODIFIED, WIN property 25, which the toolkit sets while a window's document has
+     unsaved changes): then it is taken as ASKING, so a busy app on a slow PC (Paint mid-filter, a long save)
+     doesn't lose its work. It then has the 5 minutes, and End anyway, like any ASKING app.
+   - The desk may also mark a modified window's task bar button (a dot).
+6. **Focus.** While an asking is on, an asked app may bring its window and its Save dialog to the front and take
+   the keyboard, even if the user is in another window or the desk's "Waiting for..." has it. Raising is allowed
+   only to asked apps, and only until its answer or the asking's end.
+7. **The outcome.**
    - **All YES:** GLOS_EV_END to every app, and GLOS ends as today.
    - **Any NO:** nothing ends. Every app that answered YES or was asked gets GLOS_EV_END_CANCELLED (CORE event 5),
      so its dialogs close and it goes on. The asker is told who refused:
@@ -50,7 +59,7 @@ says who refused instead of ending.
      - the desk gets the names of those that said NO and of those still asking when End anyway wasn't pressed.
    - **A second ending asked for while one is asking** is refused with "already asking": `glos reboot` prints that
      and exits 2; the desk is told the same.
-7. **DOS programs.** Programs in machines can't answer, but may hold unsaved work (a word processor). Before the
+8. **DOS programs.** Programs in machines can't answer, but may hold unsaved work (a word processor). Before the
    apps are asked, the asker gets their names, "running: WP.EXE in machine 3", one line each:
    - `glos reboot` without `--force` refuses while machines run, as it does for DOS jobs today, and prints them;
    - the desk can say "These DOS programs will be ended: WP.EXE. Restart anyway?" and then ask the apps.
@@ -61,6 +70,7 @@ says who refused instead of ending.
   the current one's), ROOM (size).
 - **CORE event 4, GLOS_EV_QUERY_END:** `struct glos_ev_query_end { struct glos_ev h; unsigned ask, why; }`.
 - **CORE event 5, GLOS_EV_END_CANCELLED:** the header and `ask`.
+- **WIN property 25, GLOS_PROP_WIN_MODIFIED:** 0 or 1, the app's to set (the toolkit's documents).
 - **For the desk (kernel, not the API):** `end_ask(why, flags, done)`, where `done(result)` is told ENDING,
   REFUSED (and the names), BUSY ("already asking") or DOS (the machines' names, before any asking, unless
   flags say they were confirmed). `end_waiting()` lists who is still asking, for "Waiting for...". `end_anyway()`
@@ -76,7 +86,7 @@ bitmap gains function 13. GLOS_EV_END is unchanged.
 ## Checks (when built)
 
 - Host: the asking's state machine (`kernel/app/endask.c`): answers in every order, timeouts, ASKING then
-  YES/NO/none, a second asking, an app ending meanwhile.
+  YES/NO/none, silence with and without a modified window, a second asking, an app ending meanwhile.
 - Loop A, api suite: APITEST's case `end` (a YES app, a NO app, an ASKING app answering late, a silent one), each
   through `glos reboot` (exit 2 and the names, or an ending).
 - Loop A, desk suite (Desktop): Notepad with unsaved text, Restart from the Start menu: the Save dialog; Cancel
