@@ -2357,21 +2357,24 @@ class Agent:
             _srun0(self._base + ["-o", "ControlPath=" + self.cm, "-O", how, "glos@127.0.0.1"],
                    capture_output=True, timeout=10)
 
-    def listening(self, limit=240, after=None):
-        """GLOS up with its network and listening (after the line `after`, for a second start)."""
-        if after:
+    def listening(self, limit=240, after=None, since=None):
+        """GLOS up with its network and listening (after the line `after`, for a second start; or in the log from
+        offset `since` on, len(agent.log()) before a restart: a start whose own lines come after its network's)."""
+        if after or since is not None:
             self.mux_close()                    # (a second start: the first's connection is gone)
         if not self.queued and getattr(self.proc, "out", None):
             self.queued = True                  # (LOOPA-TIME: the first start's wait for an emulator's room)
             emu_up(self.proc.out, self.proc.since, self.proc)
         with _clock("boot"):
-            return self._listening(limit, after)
+            return self._listening(limit, after, since)
 
-    def _listening(self, limit, after):
+    def _listening(self, limit, after, since=None):
         import time
         t0 = time.time()
         while time.time() - t0 < limit:
             text = self.log()
+            if since is not None:
+                text = text[since:]
             if after:                           # (natively a RUN.BAT line, HX-..., comes after its own start's
                 k = text.rfind("GLOS-BOOT step=start", 0, text.index(after)) \
                     if after.startswith("HX-") and after in text else -1   # network and SSH: from that
@@ -19509,13 +19512,19 @@ def upinstall_case(profile, card):
         while time.time() - t0 < limit and word not in agent.log():
             time.sleep(2)
         return word in agent.log()
+
+    def restart(line, limit=600):
+        """glos reboot, the next start up (its network and SSH: by the log from before the reboot on, as the install's
+        own line comes after them, the config's writer's) and its line said."""
+        at = len(agent.log())
+        agent.ssh("glos reboot --force", timeout=30)
+        return agent.listening(limit=limit, since=at) and wait_line(line, 300)
     try:
         if checks["listen"]:
             # 1. files
             rc, o = up("DOWNLOAD /CHANNEL files")
             checks["files-staged"] = rc == 0 and "UPDATE downloaded version=9.9-files files=2" in o
-            agent.ssh("glos reboot --force", timeout=30)
-            ok = agent.listening(limit=600, after="GLOS-UPDATE installed version=9.9-files files=2")
+            ok = restart("GLOS-UPDATE installed version=9.9-files files=2")
             checks["files-installed"] = ok and "the release's copy, second" in typed("CHANGED.TXT") \
                 and "a file new to the PC" in typed("UPDTEST.TXT") \
                 and "the PC's own copy, first" in typed("UPDATE\\PREVIOUS\\CHANGED.TXT")
@@ -19524,9 +19533,12 @@ def upinstall_case(profile, card):
             # 2. a kernel kept
             rc, o = up("DOWNLOAD /CHANNEL kernel")
             checks["kernel-staged"] = rc == 0 and "UPDATE downloaded version=9.9-kernel files=2" in o
+            at = len(agent.log())
             agent.ssh("glos reboot --force", timeout=30)
             checks["kernel-next"] = wait_line("GLOS-UPDATE installed version=9.9-kernel files=2 kernel=next")
-            checks["kernel-trial"] = agent.listening(limit=600, after="GLOS-UPDATE kernel on trial version=9.9-kernel")
+            at = len(agent.log())               # (the install's start restarts at once, into the trial kernel)
+            checks["kernel-trial"] = agent.listening(limit=600, since=at) and \
+                wait_line("GLOS-UPDATE kernel on trial version=9.9-kernel", 300)
             checks["kernel-kept"] = wait_line("GLOS-UPDATE kept version=9.9-kernel", 400)
             b = agent.ssh("glos boot")[1]
             sizes = agent.ssh("dir C:\\TEST\\GLOSK.BIN")[1]
@@ -19539,10 +19551,14 @@ def upinstall_case(profile, card):
             # 3. a kernel that died before its two minutes: put back
             rc, o = up("DOWNLOAD /CHANNEL died")
             checks["died-staged"] = rc == 0 and "UPDATE downloaded version=9.9-died files=2" in o
+            at = len(agent.log())
             agent.ssh("glos reboot --force", timeout=30)
-            checks["died-trial"] = agent.listening(limit=600, after="GLOS-UPDATE kernel on trial version=9.9-died")
-            agent.ssh("glos reboot --force", timeout=30)   # (before two minutes: as if it had died)
-            checks["rolled-back"] = agent.listening(limit=600, after="GLOS-UPDATE rolled back version=9.9-died")
+            wait_line("GLOS-UPDATE installed version=9.9-died files=2 kernel=next")
+            at = len(agent.log())
+            checks["died-trial"] = agent.listening(limit=600, since=at) and \
+                wait_line("GLOS-UPDATE kernel on trial version=9.9-died", 300)
+            checks["rolled-back"] = restart("GLOS-UPDATE rolled back version=9.9-died")   # (before two minutes: as
+            # if it had died)
             checks["died-file-gone"] = "with the kernel that died" not in typed("BACKFILE.TXT")
             checks["failed-note"] = "GLOS-FAILED 1" in typed("UPDATE\\FAILED.TXT")
             checks["kept-kernel-still"] = "with the kernel" in typed("KFILE.TXT")
