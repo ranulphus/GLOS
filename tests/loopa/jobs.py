@@ -8518,6 +8518,63 @@ def virge_case(profile, vcard, card, mode):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+def shotturn_case(profile, card, vcard, mode):
+    """glos shot doesn't hold GLOS's SSH server (2026-12-17: bench C's 486 encoded a 1280x720x24 shot in one turn of
+    sshd's, 29 s, every other connection held: GLOS-WARN ssh-stuck). A shot of the desktop on a 486, its PNG read
+    at once, while another channel of the same connection asks glos tick every half second: each answered within
+    SHOTTURN_MAX seconds, the shot whole (the mode's size), no ssh-stuck."""
+    import threading
+    tag = "%s-%s-%s" % (profile, vcard, mode)
+    cfg = ["--file", batfile("shotturn-%s/GLOS.CFG" % tag, ["[display]", "mode = " + mode]) + "=/TEST/GLOS.CFG"]
+    agent = Agent("shotturn-" + tag, profile, card, ["--card", vcard] + cfg + [
+        "--cmd", "SERSAY HX-START shotturn", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+        timeout=1200)
+    agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
+                   "-o", "ControlPersist=600"]
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            t0 = time.time()
+            while time.time() - t0 < 300 and "GLOS-DISPLAY on mode" not in agent.log():
+                time.sleep(1)
+            agent.ssh("glos tick")              # (the connection's master up before the shot)
+            got = {}
+
+            def shot():
+                p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=600)
+                got["pic"] = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
+                got["done"] = time.time()
+            th = threading.Thread(target=shot, daemon=True)
+            start = time.time()
+            th.start()
+            worst = 0.0
+            while th.is_alive() and time.time() - start < 600:
+                a = time.time()
+                agent.ssh("glos tick", timeout=120)
+                worst = max(worst, time.time() - a)
+                time.sleep(0.5)
+            th.join(10)
+            pic = got.get("pic")
+            took = got.get("done", time.time()) - start
+            w, h = (int(x) for x in mode.split("x")[:2])
+            info += " shot=%.1fs worst-tick=%.1fs" % (took, worst)
+            checks["shot"] = pic is not None and (pic[0], pic[1]) == (w, h)
+            checks["long-enough"] = took > 2 * SHOTTURN_MAX     # (a shot shorter proves nothing)
+            checks["ticks"] = worst < SHOTTURN_MAX
+            checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["no-stuck"] = "ssh-stuck" not in text
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-26s %s%s%s" % ("shotturn-" + tag, "PASS" if not bad else "FAIL", info,
+                               " failed: " + " ".join(bad) if bad else ""), not bad
+
+
+SHOTTURN_MAX = 3.0                                # (seconds: a tick's answer on a 486 while a shot is encoded)
+
+
 CENTRE_CASES = [("bf6", "g400", "ne2kpci", "1024x768x16"), ("bf6", "g400", "ne2kpci", "640x480x16"),
                 ("bf6", "virge", "ne2kpci", "640x480x8")]
 
@@ -23648,6 +23705,8 @@ def main():
                 print("    %s-%s XMSTEST: %s" % (p, b, "; ".join(l[11:] for l in r[2])))
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "ssh":
+        if os.environ.get("SSH_ONLY") == "shotturn":    # (SSH_ONLY=shotturn: a shot doesn't hold the SSH server)
+            return 0 if all(r[1] for r in matrix(shotturn_case, [("486dx2", "ne2k", "vbe", "1024x768x16")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "nc":          # (SSH_ONLY=nc: C3d's nc)
             return 0 if all(r[1] for r in matrix(nc_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "sshreset":    # (SSH_ONLY=sshreset: glos ssh, and its reset)
@@ -23718,6 +23777,7 @@ def main():
             res += matrix(cpurate_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(temp_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (glos temp, 2026-12-13)
             res += matrix(longline_case, [("bf6", "ne2kpci")], a.jobs)    # (a batch file's 240-character line)
+            res += matrix(shotturn_case, [("486dx2", "ne2k", "vbe", "1024x768x16")], a.jobs)  # (a shot holds no turn)
             res += matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(softno_case, [("bf6", "ne2kpci")], a.jobs)      # (refused: not GLOS's own boot code)
             res += matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
