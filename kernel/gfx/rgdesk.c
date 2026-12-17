@@ -34,7 +34,8 @@ static int bpp_of(const struct gfx_surface *s)
 static int surf(const struct gfx_surface *s, rg_surface *r)
 {
     const u8 *p = s->pix;
-    if (!dev || !fb || p < fb || p >= fb + fb_bytes || (s->fmt.bpp != 8 && s->fmt.bpp != 16 && s->fmt.bpp != 32))
+    if (!dev || !fb || p < fb || p >= fb + fb_bytes
+        || (s->fmt.bpp != 8 && s->fmt.bpp != 16 && s->fmt.bpp != 24 && s->fmt.bpp != 32))
         return -1;
     r->off = (u32)(p - fb);
     r->pitch_bytes = (int)s->pitch;

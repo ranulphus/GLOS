@@ -119,8 +119,8 @@ static void maybe_decline(unsigned one_in)
     }
 }
 
-static const struct gfx_fmt *fmts[] = { &gfx_fmt8, &gfx_fmt555, &gfx_fmt565, &gfx_fmt888 };
-static const char *names[] = { "8", "15", "16", "32" };
+static const struct gfx_fmt *fmts[] = { &gfx_fmt8, &gfx_fmt555, &gfx_fmt565, &gfx_fmt888, &gfx_fmt24 };
+static const char *names[] = { "8", "15", "16", "32", "24" };
 
 static void rand_rect(const struct gfx_surface *s, int *x, int *y, int *w, int *h)
 {
@@ -145,7 +145,8 @@ static int run(int fi, unsigned decline)
 {
     const struct gfx_fmt *f = fmts[fi];
     int bytes = f->bpp / 8, W = 203, H = 97, OW = 61, OH = 45, i;
-    unsigned pitch = (unsigned)(W * bytes + 24), opitch = (unsigned)(OW * bytes + 8);
+    unsigned pitch = (unsigned)((W + 8) * bytes), opitch = (unsigned)((OW + 2) * bytes);   /* (padded by whole pixels:
+                                                   a 24-bit pitch a multiple of three, as a card's is) */
     struct gfx_surface cs, co, es, eo, mem;
     uint8_t *cpix, *opix, *mpix;
     unsigned char bits[16 * 40];
@@ -229,7 +230,7 @@ int main(void)
     unsigned long before[6];
     fake.name = "fake";
     fake.target = d_target, fake.clip = d_clip, fake.sync = d_sync;
-    for (fi = 0; fi < 4; fi++) {
+    for (fi = 0; fi < 5; fi++) {
         memcpy(before, calls, sizeof before);
         fake.flags = 0;
         fail |= run(fi, 0);
@@ -253,7 +254,7 @@ int main(void)
         fail = 1;
     }
     if (!fail)
-        printf("rgdesk_test: PASS (8/15/16/32 bits; fill %lu, copy %lu, copy_from %lu, image %lu, mono %lu; %lu declined)\n",
+        printf("rgdesk_test: PASS (8/15/16/32/24 bits; fill %lu, copy %lu, copy_from %lu, image %lu, mono %lu; %lu declined)\n",
                calls[0], calls[1], calls[2], calls[3], calls[4], declines);
     return fail;
 }

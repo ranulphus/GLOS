@@ -8268,7 +8268,9 @@ def dosvbe_case(profile, vcard, card, how):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
-VIRGE_CASES = [("bf6", "virge", "ne2kpci", "1280x768x8"), ("bf6", "virge", "ne2kpci", "640x384x16")]
+VIRGE_CASES = [("bf6", "virge", "ne2kpci", "1280x768x8"), ("bf6", "virge", "ne2kpci", "640x384x16"),
+               ("bf6", "virge", "ne2kpci", "1280x768x24")]     # (2026-12-17: GLOS's own 24-bit packed mode, the
+                                                                 # streams processor's: the owner's choice)
 
 
 def virge_case(profile, vcard, card, mode):
@@ -8278,7 +8280,7 @@ def virge_case(profile, vcard, card, mode):
     of the depth. 640x384x16: the quarter, half the clock across and each line scanned twice (zoom=2). Either way
     the monitor's own rate (60.0 Hz) counted by the retraces, glos display's size, the shot's."""
     import time
-    tag = "%s-%s-%s" % (profile, vcard, mode.split("x")[0])
+    tag = "%s-%s-%s" % (profile, vcard, mode.split("x")[0] + ("-24" if mode.endswith("x24") else ""))
     w, h = (int(x) for x in mode.split("x")[:2])
     cfg = ["--file", batfile("virgeown-%s/GLOS.CFG" % tag, ["[display]", "mode = " + mode]) + "=/TEST/GLOS.CFG"]
     edid = made_edid("GLS", 0x1280, "GLOS WXGA 15", (68250, 1280, 48, 32, 80, 768, 3, 7, 12, 1, 0), ())
@@ -8307,6 +8309,17 @@ def virge_case(profile, vcard, card, mode):
         pic = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
         info += " shot=%s" % ("%dx%d" % (pic[0], pic[1]) if pic else "none")
         checks["shot"] = pic is not None and pic[0] == w and pic[1] == h
+        if mode.endswith("x24"):                # (GLOS's own 24-bit packed mode, its desktop drawn at 3 bytes a
+            # pixel: the mode on, the shot's middle the desktop's colour, as a 32-bit reading would scramble)
+            checks["on24"] = re.search(r"GLOS-DISPLAY on mode=\w+ 1280x768x24 ", agent.log()) is not None \
+                and "GLOS-VIRGE own refused" not in agent.log()
+            agent.ssh("glos display card")      # (the test card, drawn at 3 bytes a pixel: glos shot sees it,
+            time.sleep(8)                       # the framebuffer GLOS opened read, not the BIOS's banked window)
+            p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+            card = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
+            n = len(set(card[2][i:i + 3] for i in range(0, len(card[2]), 3 * 31))) if card else 0
+            info += " card-colours=%d" % n
+            checks["card"] = n >= 20
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False

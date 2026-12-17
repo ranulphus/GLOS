@@ -18,7 +18,8 @@ void gfx_testcard(struct gfx_surface *s)
     struct gfx_rect clip = { 0, 0, 0, 0 };
     s32 w = s->w, h = s->h, i, x, y, cw = (w - 16) / 16;
     char line[64];
-    const char *depth = s->fmt.bpp == 8 ? "8" : s->fmt.bpp == 16 ? (s->fmt.gsize == 6 ? "16" : "15") : "32";
+    const char *depth = s->fmt.bpp == 8 ? "8" : s->fmt.bpp == 16 ? (s->fmt.gsize == 6 ? "16" : "15")
+                      : s->fmt.bpp == 24 ? "24" : "32";
     u32 n = 0;
 
     gfx_clip(s, 0);

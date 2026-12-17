@@ -236,7 +236,7 @@ static void fuzz(const struct gfx_fmt *f, const char *name, int dev)
 
 static void colours(void)
 {
-    static const struct gfx_fmt *const fmts[] = { &gfx_fmt565, &gfx_fmt555, &gfx_fmt888 };
+    static const struct gfx_fmt *const fmts[] = { &gfx_fmt565, &gfx_fmt555, &gfx_fmt888, &gfx_fmt24 };
     u32 i, k, worst = 0;
     for (i = 0; i < 256; i++) {                 /* a palette colour's nearest is that colour */
         u32 c = (u32)gfx_palette[i][0] << 16 | (u32)gfx_palette[i][1] << 8 | gfx_palette[i][2];
@@ -257,7 +257,7 @@ static void colours(void)
     }
     CHECK(worst <= 26);
     for (k = 0; k < ARRAY_SIZE(fmts); k++) {
-        CHECK(gfx_px(fmts[k], 0xFFFFFF) == (fmts[k]->bpp == 32 ? 0xFFFFFFu : fmts[k]->gsize == 6 ? 0xFFFFu : 0x7FFFu));
+        CHECK(gfx_px(fmts[k], 0xFFFFFF) == (fmts[k]->bpp >= 24 ? 0xFFFFFFu : fmts[k]->gsize == 6 ? 0xFFFFu : 0x7FFFu));
         CHECK(gfx_rgb(fmts[k], gfx_px(fmts[k], 0xFFFFFF)) == 0xFFFFFF && gfx_px(fmts[k], 0) == 0);
         for (i = 0; i < 100000; i++) {          /* a pixel's colour gives the pixel back */
             u32 px = gfx_px(fmts[k], rnd() & 0xFFFFFF);
@@ -510,16 +510,17 @@ static void card(const struct gfx_fmt *f, const char *name, s32 w, s32 h)
 /* gfx_convert: every format into every other, against the library's own gfx_px and gfx_rgb. */
 static void convert(void)
 {
-    static const struct gfx_fmt *fmts[] = { &gfx_fmt8, &gfx_fmt555, &gfx_fmt565, &gfx_fmt888 };
-    static const struct gfx_fmt bgr = { 32, 0, 8, 8, 8, 16, 8 }, bad24 = { 24, 16, 8, 8, 8, 0, 8 }, wide = { 16, 11, 6, 5, 6, 0, 5 };
+    static const struct gfx_fmt *fmts[] = { &gfx_fmt8, &gfx_fmt555, &gfx_fmt565, &gfx_fmt888, &gfx_fmt24 };
+    /* (bad12: no such pixel size; 24 packed is one since 2026-12-17, the ViRGE's true colour) */
+    static const struct gfx_fmt bgr = { 32, 0, 8, 8, 8, 16, 8 }, bad12 = { 12, 8, 4, 4, 4, 0, 4 }, wide = { 16, 11, 6, 5, 6, 0, 5 };
     u8 src[64 * 4], dst[64 * 4 + 4], want[64 * 4];
     unsigned lut[256];
     u32 rgb[64];
     int s, d, i;
     for (i = 0; i < 64; i++)                    /* colours of the palette's cube: exact in every format, undithered */
         rgb[i] = (u32)(i % 6 * 0x33) << 16 | (u32)(i / 6 % 6 * 0x33) << 8 | (u32)(i / 36 % 6 * 0x33);
-    for (s = 0; s < 4; s++)
-        for (d = 0; d < 4; d++) {
+    for (s = 0; s < 5; s++)
+        for (d = 0; d < 5; d++) {
             int sb = fmts[s]->bpp / 8, db = fmts[d]->bpp / 8;
             for (i = 0; i < 64; i++) {
                 u32 p = gfx_px(fmts[s], rgb[i]), q = gfx_px(fmts[d], gfx_rgb(fmts[s], p));
@@ -548,7 +549,7 @@ static void convert(void)
         gfx_convert(&gfx_fmt888, (u8 *)&q, &bgr, (const u8 *)&p, 1, 0, 0, 0);
         CHECK(q == 0x00332211);
     }
-    CHECK(gfx_fmt_ok(&gfx_fmt8) && gfx_fmt_ok(&gfx_fmt565) && gfx_fmt_ok(&bgr) && !gfx_fmt_ok(&bad24) && !gfx_fmt_ok(&wide));
+    CHECK(gfx_fmt_ok(&gfx_fmt8) && gfx_fmt_ok(&gfx_fmt565) && gfx_fmt_ok(&bgr) && gfx_fmt_ok(&gfx_fmt24) && !gfx_fmt_ok(&bad12) && !gfx_fmt_ok(&wide));
 }
 
 int main(void)
