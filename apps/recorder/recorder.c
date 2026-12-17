@@ -114,6 +114,8 @@ static void show(void)
     gui_set_text(status, t);
     snprintf(title, sizeof title, "%s%s - %s", name, changed ? "*" : "", GUI_T("Sound Recorder"));
     gui_title(win, title);
+    gui_window_modified(win, changed && take.frames);  /* (2.39: as discard() asks; GLOS told, and the toolkit asks
+                                                   about the take as GLOS ends) */
     gui_damage(canvas);
 }
 
@@ -506,6 +508,12 @@ static const char *const filters[] = { "Sounds|*.WAV", "All files|*.*", NULL };
 
 static int save(int as);
 
+static int save_now(struct gui_window *w)       /* (2.39) the toolkit's Save as GLOS ends: as File's Save. 0 saved */
+{
+    (void)w;
+    return save(0) ? 0 : -1;
+}
+
 static int discard(void)                        /* 1: the take may go (saved, or the user says so) */
 {
     int r;
@@ -726,6 +734,7 @@ static void build(void)
     win->on_update = update;
     win->on_key = key;
     win->on_close = closing;
+    gui_window_on_save(win, save_now);
     gui_command(win, C_NEW, GUI_T("&New"), "Ctrl+N", gui_glyph("new"), GUI_T("A new take"));
     gui_command(win, C_OPEN, GUI_T("&Open..."), "Ctrl+O", gui_glyph("open"), GUI_T("Open a WAV file"));
     gui_command(win, C_SAVE, GUI_T("&Save"), "Ctrl+S", gui_glyph("save"), GUI_T("Save the take"));

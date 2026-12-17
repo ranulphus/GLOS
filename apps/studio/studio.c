@@ -29,7 +29,8 @@
 
 enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_REDO, C_DELETE, C_SELALL, C_TRACK, C_DRUMS, C_UNTRACK, C_INSTR,
        C_MUTE, C_SOLO, C_PLAY, C_STOP, C_TEMPO, C_ZOOMIN, C_ZOOMOUT, C_RECORD, C_CLICK, C_COUNTIN, C_STEP, C_STEPLEN,
-       C_QUANT = C_STEPLEN + 4, C_UP, C_DOWN, C_OCTUP, C_OCTDOWN, C_METER, C_VELOCITY, C_ARRANGE, C_BCOPY, C_BPASTE, C_LOOP, C_LANE };
+       C_QUANT = C_STEPLEN + 4, C_UP, C_DOWN, C_OCTUP, C_OCTDOWN, C_METER, C_VELOCITY, C_ARRANGE, C_BCOPY, C_BPASTE, C_LOOP, C_LANE,
+       C_ENDASK };
                                         /* (C_STEPLEN + n: a sixteenth, an eighth, a quarter, a half) */
 
 #define ROW 8                           /* a key's row on the roll: pixels */
@@ -165,6 +166,7 @@ static void show_status(void)
     snprintf(t, sizeof t, GUI_T("%s%s: %s, %s, %u quarter notes a minute"), path[0] ? gui_path_name(path) : GUI_T("A new song"),
              changed ? "*" : "", n1, n2, song_tempo_at(song, 0));
     gui_set_text(status, t);
+    gui_window_modified(win, changed);          /* (2.39: GLOS told, for its asking before it ends: query_end) */
 }
 
 static void show_clock(void)            /* where the playing is: bar, beat */
@@ -1399,7 +1401,9 @@ static int save_file(const char *file)
         say("not saved %s", gui_path_name(file));
         return -1;
     }
-    snprintf(path, sizeof path, "%s", file);
+    if (file != path)                   /* (File's Save gives the song's own path: not copied over itself, which the
+                                           C library may leave empty) */
+        snprintf(path, sizeof path, "%s", file);
     changed = 0;
     show_status();
     say("saved %s %lu", gui_path_name(file), size);
@@ -1431,6 +1435,27 @@ static int ask_save(void)               /* 1: go on (saved, or not wanted); 0: t
     if (r == GUI_YES)
         return (path[0] ? save_file(path) : save_as()) == 0;
     return r == GUI_NO;
+}
+
+/* (API 2.39) GLOS asks before it ends: a song with no changes, yes at once; else "asking", and once the event is
+   done (C_ENDASK) the toolkit's question in its words, for the song by its name (the window's title has none:
+   "Save changes to SONG.MID before GLOS restarts?"), as Exit asks: Save saves it, Cancel (or a save that didn't
+   happen) says no. */
+static int query_end(int why)
+{
+    if (!why || !changed)
+        return GLOS_END_YES;                    /* (why 0: called off, the question closed already) */
+    gui_post_command(win, C_ENDASK);
+    return GLOS_END_ASKING;
+}
+
+static void end_ask(void)
+{
+    int r = gui_end_ask(win, path[0] ? gui_path_name(path) : GUI_T("A new song"));
+    if (!r)                                     /* (the asking is over: nothing to say) */
+        return;
+    gui_end_reply(r == GUI_NO || (r == GUI_YES && (path[0] ? save_file(path) : save_as()) == 0) ? GLOS_END_YES
+                                                                                               : GLOS_END_NO);
 }
 
 /* ---- dialogs */
@@ -1662,6 +1687,9 @@ static void command(struct gui_window *w, int id)
     case C_EXIT:
         if (ask_save())
             gui_quit(0);
+        break;
+    case C_ENDASK:
+        end_ask();
         break;
     case C_UNDO:
         gui_undo(history);
@@ -2000,6 +2028,7 @@ static void build(void)
     win->on_key = key;
     win->on_key_up = key_up;
     win->on_close = closing;
+    gui_on_query_end(query_end);                /* (2.39: the song asked about as GLOS ends) */
     gui_command(win, C_NEW, GUI_T("&New"), "Ctrl+N", gui_glyph("new"), GUI_T("A new song"));
     gui_command(win, C_OPEN, GUI_T("&Open..."), "Ctrl+O", gui_glyph("open"), GUI_T("Open a MIDI file"));
     gui_command(win, C_SAVE, GUI_T("&Save"), "Ctrl+S", gui_glyph("save"), GUI_T("Save the song"));

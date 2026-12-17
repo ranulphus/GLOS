@@ -36,7 +36,7 @@
 
 enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_CUT, C_COPY, C_PASTE, C_DELETE, C_FIND, C_NEXT,
        C_REPLACE, C_GOTO, C_ALL, C_WRAP, C_ABOUT, C_CLOSE, C_NUMBERS, C_COLOURS, C_SESSION, C_BOOK, C_BOOKNEXT,
-       C_BOOKPREV, C_INFILES, C_RESULTS, C_PRINT,
+       C_BOOKPREV, C_INFILES, C_RESULTS, C_PRINT, C_ENDASK,
        C_ENC = 300,                     /* Format's Encoding: C_ENC UTF-8, C_ENC + i: the i-th code page (enc_pages) */
        C_KIND_AUTO = 200, C_KIND };     /* Highlight As: by the file's name; C_KIND + i: the i-th kind (lexers.c) */
 
@@ -123,7 +123,7 @@ static void title(void)
 {
     char t[300], name[128];
     struct doc *d = cur();
-    int i;
+    int i, any;
     snprintf(t, sizeof t, GUI_T("%s%s - Notepad"), gui_code_modified(d->ed) ? "*" : "", doc_name(d, name, sizeof name));
     gui_title(win, t);
     {                                           /* (and its kind, in the status bar) */
@@ -143,7 +143,7 @@ static void title(void)
         for (k = 0; k < ENC_PAGES; k++)
             gui_menu_check(enc_menu, C_ENC + 1 + k, d->enc == enc_pages[k]);
     }
-    for (i = 0; i < ndocs; i++) {
+    for (i = 0, any = 0; i < ndocs; i++) {
         int mod = gui_code_modified(doc[i].ed);
         snprintf(t, sizeof t, "%s%s", mod ? "*" : "", doc_name(&doc[i], name, sizeof name));
         if (strcmp(t, gui_get_text(doc[i].page))) {
@@ -151,7 +151,9 @@ static void title(void)
             gui_damage(strip);
         }
         doc[i].last_mod = mod;
+        any |= mod;
     }
+    gui_window_modified(win, any);              /* (2.39: GLOS told, for its asking before it ends) */
 }
 
 static void where(void *arg)
@@ -573,6 +575,49 @@ static int keep_changes(struct doc *d)
     if (r == GUI_YES)
         return save(d);
     return r == GUI_NO ? 0 : -1;
+}
+
+/* (API 2.39) GLOS asks before it ends (a restart, shutting down ...): with nothing changed, yes at once; else "asking",
+   and once the event is done (C_ENDASK) each changed document is shown and asked about in turn in the toolkit's
+   words (gui_end_ask: "Save changes to NOTES.TXT before GLOS restarts?"), as Exit asks: Save saves it (Save As for
+   an Untitled one), Cancel (or a save that didn't happen) says no, all asked says yes. */
+static int query_end(int why)
+{
+    int i;
+    if (!why)                                   /* (called off: the toolkit has closed its question) */
+        return 0;
+    for (i = 0; i < ndocs && !gui_code_modified(doc[i].ed); i++)
+        ;
+    if (i == ndocs)
+        return GLOS_END_YES;
+    gui_post_command(win, C_ENDASK);
+    return GLOS_END_ASKING;
+}
+
+static void end_ask(void)
+{
+    char name[128];
+    int i, k, r;
+    for (i = 0; i < ndocs; i++) {
+        struct doc *d = &doc[i];
+        if (!gui_code_modified(d->ed))
+            continue;
+        for (k = 0; gui_tabs_page(strip, k); k++)
+            if (gui_tabs_page(strip, k) == d->page && gui_tabs_get(strip) != k) {
+                gui_tabs_set(strip, k);
+                title();
+            }
+        r = gui_end_ask(win, doc_name(d, name, sizeof name));
+        if (!r)                                 /* (the asking is over: nothing to say) */
+            return;
+        if (r == GUI_NO)
+            continue;
+        if (r != GUI_YES || save(d) != 0) {
+            gui_end_reply(GLOS_END_NO);
+            return;
+        }
+    }
+    gui_end_reply(GLOS_END_YES);
 }
 
 /* A tab closed, its changes asked about; the last one's leaves an empty Untitled in its place. */
@@ -1194,6 +1239,7 @@ static void command(struct gui_window *w, int id)
     case C_SAVEAS: save_as(d); break;
     case C_PRINT: print_doc(d); break;
     case C_CLOSE: doc_close(d); break;
+    case C_ENDASK: end_ask(); break;
     case C_EXIT:
         for (i = 0; i < ndocs; i++)             /* each one's changes; any "cancel" keeps the window */
             if (keep_changes(&doc[i]) != 0)
@@ -1350,6 +1396,7 @@ int main(int argc, char **argv)
     gui_window_icon(win, "app-notepad");
     win->on_command = command;
     win->on_close = closing;
+    gui_on_query_end(query_end);                /* (2.39: its tabs' documents asked about as GLOS ends) */
     bar = gui_menubar(win);
     m = gui_menu(bar, GUI_T("&File"));
     gui_menu_item(m, GUI_T("&New"), C_NEW, GUI_T("Ctrl+N"));

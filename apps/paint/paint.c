@@ -121,6 +121,14 @@ static struct {
     unsigned *before;
 } drag;
 
+/* A picture changed since it was saved or opened (1), or not (0): and its child window marked so (API 2.39: GLOS
+   told, and the toolkit asks about it as GLOS ends: Save, Don't Save, Cancel). */
+static void pic_dirty(struct pic *p, int on)
+{
+    p->dirty = on;
+    gui_window_modified(p->win, on);
+}
+
 /* The selection's rectangle, or the whole picture's with none: what a command acts on. */
 static void target(int *x, int *y, int *w, int *h)
 {
@@ -171,7 +179,7 @@ static void step_undo(void *p)
 {
     pd_apply(P->doc, p, 0);
     gui_damage(P->view);
-    P->dirty = 1;
+    pic_dirty(P, 1);
     printf("PAINT undone\n");
     fflush(stdout);
 }
@@ -180,7 +188,7 @@ static void step_redo(void *p)
 {
     pd_apply(P->doc, p, 1);
     gui_damage(P->view);
-    P->dirty = 1;
+    pic_dirty(P, 1);
     printf("PAINT redone\n");
     fflush(stdout);
 }
@@ -194,7 +202,7 @@ static void commit(const char *name, unsigned *before)
     pd_clean(P->doc);
     if (!s)
         return;
-    P->dirty = 1;
+    pic_dirty(P, 1);
     gui_undo_push(P->undo, name, step_undo, step_redo, s, pd_step_bytes(s), step_drop, NULL, 0);
 }
 
@@ -207,7 +215,7 @@ static void turned(int how)                     /* (the picture is another size:
     gui_image_view_set(P->view, P->doc->flat, P->doc->w, P->doc->h, P->doc->w);
     status_parts();
     gui_damage(P->view);
-    P->dirty = 1;
+    pic_dirty(P, 1);
     printf("PAINT turned %s %dx%d\n", names[how], P->doc->w, P->doc->h);
     fflush(stdout);
 }
@@ -351,7 +359,7 @@ static void kept_swap(void *p)
     layers_fill();
     status_parts();
     gui_damage(P->view);
-    P->dirty = 1;
+    pic_dirty(P, 1);
     printf("PAINT size %dx%d layers %d\n", P->doc->w, P->doc->h, P->doc->n);
     fflush(stdout);
 }
@@ -416,7 +424,7 @@ static void edit_command(int id)
         free(got);
         layers_fill();
         gui_damage(P->view);
-        P->dirty = 1;
+        pic_dirty(P, 1);
         printf("PAINT paste %dx%d at %d,%d\n", w, h, x, y);
         gui_undo_push(P->undo, GUI_T("Paste"), kept_swap, kept_swap, k, pd_kept_bytes(k), kept_drop, NULL, 0);
         break;
@@ -434,7 +442,7 @@ static void edit_command(int id)
         gui_image_view_set(P->view, P->doc->flat, P->doc->w, P->doc->h, P->doc->w);
         status_parts();
         gui_damage(P->view);
-        P->dirty = 1;
+        pic_dirty(P, 1);
         printf("PAINT crop %dx%d\n", P->doc->w, P->doc->h);
         gui_undo_push(P->undo, GUI_T("Crop"), kept_swap, kept_swap, k, pd_kept_bytes(k), kept_drop, NULL, 0);
         break;
@@ -848,7 +856,7 @@ static void layer_command(int id)
     }
     layers_fill();
     gui_damage(P->view);
-    P->dirty = 1;
+    pic_dirty(P, 1);
     printf("PAINT layer %s %d of %d", words[id - C_LADD], P->doc->cur + 1, P->doc->n);
     if (id == C_LPROPS) {
         const struct pd_layer *l = &P->doc->layer[P->doc->cur];
@@ -915,7 +923,7 @@ static void resize(int canvas)
     gui_image_view_set(P->view, P->doc->flat, P->doc->w, P->doc->h, P->doc->w);
     status_parts();
     gui_damage(P->view);
-    P->dirty = 1;
+    pic_dirty(P, 1);
     printf("PAINT %s %dx%d\n", canvas ? "canvas" : "resized", P->doc->w, P->doc->h);
     fflush(stdout);
     gui_undo_push(P->undo, canvas ? GUI_T("Canvas Size") : GUI_T("Resize"), kept_swap, kept_swap, k, pd_kept_bytes(k),
@@ -934,7 +942,7 @@ static void whole_step(const char *name, struct pd_kept *k)     /* the picture c
     layers_fill();
     status_parts();
     gui_damage(P->view);
-    P->dirty = 1;
+    pic_dirty(P, 1);
     gui_undo_push(P->undo, name, kept_swap, kept_swap, k, pd_kept_bytes(k), kept_drop, NULL, 0);
 }
 
@@ -1305,6 +1313,7 @@ static int tool_event(struct gui_widget *w, struct gui_ev *e, int x, int y)
 
 static void zoomed(struct gui_widget *w, int what);
 static void pic_closing(struct gui_window *w);
+static int pic_save(struct gui_window *w);
 
 /* Another picture is the active one (the area's GUI_ON_SELECT; NULL: the last has gone): the toolbar, the status
    bar, the layers' list, Undo and Redo and the History panel are its from now on. */
@@ -1355,6 +1364,7 @@ static struct pic *pic_new(struct pd_doc *d, const char *path)
     p->win = gui_mdi_child(area, pic_name(p, name, sizeof name), cw, ch);
     p->win->user = p;
     p->win->on_close = pic_closing;
+    gui_window_on_save(p->win, pic_save);
     gui_window_icon(p->win, "file-image");
     p->view = gui_image_view(p->win->root);
     gui_grow(p->view, 1);
@@ -1397,7 +1407,7 @@ static int adopt(struct pd_doc *d, const char *p)
     pd_free(P->doc);
     P->doc = d;
     snprintf(P->path, sizeof P->path, "%s", p ? p : "");
-    P->dirty = 0;
+    pic_dirty(P, 0);
     gui_undo_clear(P->undo);
     deselect();
     gui_image_view_set(P->view, P->doc->flat, P->doc->w, P->doc->h, P->doc->w);
@@ -1419,8 +1429,10 @@ static int save_to(const char *p)
                                                      : GUI_T("The picture couldn't be written there."), GUI_MB_OK);
             return 0;
         }
-        snprintf(P->path, sizeof P->path, "%s", p);
-        P->dirty = 0;
+        if (p != P->path)                       /* (File's Save gives the picture's own path: not copied over
+                                                   itself, which the C library may leave empty) */
+            snprintf(P->path, sizeof P->path, "%s", p);
+        pic_dirty(P, 0);
         retitle(P);
         printf("PAINT saved %s %dx%d layers %d\n", p, P->doc->w, P->doc->h, P->doc->n);
         fflush(stdout);
@@ -1443,8 +1455,9 @@ static int save_to(const char *p)
                                                    : GUI_T("The picture couldn't be written there."), GUI_MB_OK);
         return 0;
     }
-    snprintf(P->path, sizeof P->path, "%s", p);
-    P->dirty = 0;
+    if (p != P->path)                           /* (as above) */
+        snprintf(P->path, sizeof P->path, "%s", p);
+    pic_dirty(P, 0);
     retitle(P);
     printf("PAINT saved %s %dx%d%s\n", p, P->doc->w, P->doc->h, eight ? " 8-bit" : "");
     fflush(stdout);
@@ -1489,6 +1502,16 @@ static int let_go(struct pic *p)
     snprintf(t, sizeof t, GUI_T("Save the changes to %s?"), pic_name(p, name, sizeof name));
     r = gui_message(win, GUI_T("Paint"), t, GUI_MB_YESNOCANCEL);
     return r == GUI_YES ? P == p && save() : r == GUI_NO;
+}
+
+/* (2.39) The toolkit's Save as GLOS ends (gui_window_on_save): the picture made the active one (the toolkit has
+   done so already) and saved as File's Save does it. 0 saved. */
+static int pic_save(struct gui_window *w)
+{
+    struct pic *p = w->user;
+    if (p && p != P)
+        gui_mdi_activate(w);
+    return p && P == p && save() ? 0 : -1;
 }
 
 /* A picture's close box, Ctrl+F4, File's Close, the Window menu's, Exit (gui_mdi_close_all): its changes first. */
@@ -1584,7 +1607,7 @@ static void paste_new(void)
     }
     if (!adopt(n, NULL))
         return;
-    P->dirty = 1;                               /* (a picture never saved, with something in it) */
+    pic_dirty(P, 1);                            /* (a picture never saved, with something in it) */
     printf("PAINT paste new %dx%d\n", w, h);
     fflush(stdout);
 }
