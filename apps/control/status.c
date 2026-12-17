@@ -1119,7 +1119,7 @@ void status_poll(void)
         nif[i].size = sizeof nif[i];
     for (i = 0; i < LINES; i++)
         t[i][0] = 0;
-    if (glos_net_state(nif, 4, &count) != 0 || !count) {
+    if (glos_net_state(nif, sizeof nif, &count) != 0 || !count) {
         snprintf(t[0], sizeof t[0], "%s", GUI_T("No network card or cable link that GLOS has a driver for."));
     } else {
         for (i = 0; i < count && i < 4; i++)    /* the one with an address, if any has */
