@@ -47,7 +47,7 @@ type NOTES.TXT\n
 said FILES renamed C:\FM\NOTES.TXT
 shot fm-changed "C:\FM"
 key alt+v d
-shot fm-details "C:\FM"
+shot fm-details "C:\FM" 0 0 225 280
 key alt+v l
 key ctrl+w
 gone "C:\FM"

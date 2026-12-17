@@ -18228,6 +18228,7 @@ class GuiDriver:
         self.agent, self.out, self.bits, self.dac6, self.appdir = agent, out, bits, dac6, appdir
         self.bad, self.notes, self.procs, self.expects, self.unset = [], [], [], [], []
         self.heard = {}                         # said: how many of each line have been waited for already
+        self.before = None                      # the settings at the script's start (put_back)
 
     @staticmethod
     def _listen(p):
@@ -18331,9 +18332,37 @@ class GuiDriver:
         if (x, y) != (px, py):
             self.agent.ssh("glos mouse %d %d" % (x - px, y - py))
 
+    def settings(self):
+        """GLOS's settings as `glos config` lists them: {(section, key): value}, the ones at their default left out
+        (a program's section as glos config takes it: program:NAME)."""
+        got = {}
+        for line in self.agent.ssh("glos config")[1].replace("\r", "").split("\n"):
+            m = re.match(r"^\[(.+?)\] (\S+) = (.*)$", line)
+            if m and not m.group(3).endswith(" (default)"):
+                got[(m.group(1).replace(" ", ":", 1), m.group(2))] = m.group(3)
+        return got
+
+    def put_back(self):
+        """(2026-12-17) The settings as they were at the script's start: what it changed (by the app's Apply, or by
+        `set`/`config`) set back, what it added unset. control-apply's Apply left [open] .XYZ, and `set open .TXT`
+        unset at its end took .TXT away: the next script's File Types page differed on every machine."""
+        if self.before is None:
+            return
+        now = self.settings()
+        for k in sorted(set(now) | set(self.before)):
+            if now.get(k) == self.before.get(k):
+                continue
+            if k in self.before:
+                self.agent.ssh("glos config set %s %s %s" % (k[0], k[1], self.before[k]))
+            else:
+                self.agent.ssh("glos config unset %s %s" % k)
+        self.before = None
+
     def play(self, script):
         self.script = os.path.splitext(os.path.basename(script))[0]     # (its goldens: build/host/gui/SCRIPT/)
         self.log0, self.logged = len(self.agent.log()), {}     # (logged: GLOS's log from this script's start on)
+        text = open(os.path.join(ROOT, script)).read()          # (a script that may change settings: what they were)
+        self.before = self.settings() if re.search(r"^(run CONTROL|set |config |theme |text )", text, re.M) else None
         for n, line in enumerate(open(os.path.join(ROOT, script)), 1):
             if line.lstrip().startswith("#"):   # (a comment: not split into words, whatever quotes it has)
                 continue
@@ -18547,6 +18576,7 @@ class GuiDriver:
         for sec, key in self.unset:
             self.agent.ssh("glos config unset %s %s" % (sec, key))
         self.unset = []
+        self.put_back()
         lines = text.split("\n")
         for e in self.expects:
             if e not in lines:
