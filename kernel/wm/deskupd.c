@@ -12,12 +12,11 @@
  *     menu's Restart the PC runs it (a shell's line: kernel/shell/shsess.c, sshd.c's checks: refused while a DOS job
  *     runs or waits, the apps asked to end first), its refusal a notice.
  * Each notice once: UPDATE\TOLD.TXT keeps the versions told (updwords.c decides). A line each in the log: "GLOS-DESK
- * update ready|installed|failed|heard|restart V".
+ * update ready|installed|failed|restart V".
  *
  * The disk is never the desktop's to wait on: UPDATE is read by a thread of its own (a look), at the desktop's start
- * (three seconds after its first turn), at once when the update service's notification comes (desk_update_heard,
- * from api2shell.c's NOTIFY: the service's own notification is never shown, this file's in its place), and once a
- * minute otherwise; GLOS's folder on the file system's own drive alone (a BIOS disk's would go through DOS: never
+ * (three seconds after its first turn) and once a minute (the update service posts no notification: this file's
+ * notice is the only one, GLOS's updfix); GLOS's folder on the file system's own drive alone (a BIOS disk's would go through DOS: never
  * looked at). A look reads PENDING.TXT (and the release's notes when it names another), and INSTALLED, KEEP and
  * FAILED.TXT until no kernel is on trial; TOLD.TXT once. */
 #include <string.h>
@@ -49,13 +48,11 @@ static struct {
     u8 native, told_read, settled;      /* GLOS's folder the file system's own; TOLD.TXT read; no kernel on trial */
 } lk;
 static volatile u8 busy, done;          /* a look's thread under way; its results ready */
-static volatile u8 heard;               /* the update service's notification: a look at once */
-static char heard_ver[UPDW_VER];        /* ... its version (interrupts off while it is written) */
 
 /* The desktop's thread's alone. */
 static char pending[UPDW_VER], notes[UPDW_NOTES];
 static u8 off;                          /* GLOS's folder isn't the file system's own: never looked at */
-static u32 first_turn, last_look, heard_ids;
+static u32 first_turn, last_look;
 
 enum { GO_RESTART = 1, GO_SURE, GO_NEWS, GO_LATER };
 
@@ -124,21 +121,6 @@ static void look_thread(void *arg)
     done = 1;
     desk_kick();
     thread_exit();
-}
-
-u32 desk_update_heard(const char *prog, const char *title)
-{
-    char v[UPDW_VER];
-    u32 f;
-    if (off || !updw_service_note(prog, title, v, sizeof v))
-        return 0;                               /* (never looked at: the service's own notification is shown) */
-    f = irq_save();
-    memcpy(heard_ver, v, sizeof v);
-    heard = 1;
-    heard_ids = (heard_ids + 1) & 0xFFFFFF;
-    irq_restore(f);
-    desk_kick();
-    return 0x7F000000u | heard_ids;             /* (none of notes.c's: they count up from 1) */
 }
 
 /* ---- the restart: glos reboot, a shell's line (as the Start menu's Restart the PC runs it) */
@@ -319,7 +301,7 @@ static void news(void)                          /* a look's end: the icon's vers
 
 void deskupd_turn(struct wm *m)
 {
-    u32 now = timer_ticks(), f;
+    u32 now = timer_ticks();
     (void)m;
     if (!first_turn)
         first_turn = now | 1;
@@ -330,16 +312,8 @@ void deskupd_turn(struct wm *m)
         last_look = now | 1;
         news();
     }
-    if (heard && !busy) {                       /* (logged here: kprintf never on the app's call) */
-        char v[UPDW_VER];
-        f = irq_save();
-        memcpy(v, heard_ver, sizeof v);
-        irq_restore(f);
-        kprintf("GLOS-DESK update heard %s\n", v);
-    }
-    if (busy || off || !updw_look_due(now, first_turn, last_look, heard, LOOK_FIRST, LOOK_EVERY))
+    if (busy || off || !updw_look_due(now, first_turn, last_look, 0, LOOK_FIRST, LOOK_EVERY))
         return;
-    heard = 0;
     busy = 1;
     if (!thread_create_sized("updlook", PRIO_NORMAL, look_thread, 0, SHELL_STACK)) {
         busy = 0;

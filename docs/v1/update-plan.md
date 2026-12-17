@@ -222,9 +222,11 @@ note, and **send** it, so it is never run blind and keeps today's behaviour.
   kept), control-report.txt (the button). Pictures changed: control-updates' nine (the Crash reports group's new
   row); the Start menu's (start, start-tiles, files' launcher: the list's scroll bar, one entry more; nothing else
   moves).
-- **Owed**: a Loop A case (REPORTS's scripts on GLOS with REPORT's `/URL` at the suite's own receiver, as the apps
-  suite's report case does; the desktop's ask and always with CRASHME, its start's look after a panic and with an
-  empty CRASH folder (no REPORT run): the plan's UP3 check), with which REPORTS joins SHARED_APPS.
+- **Owed**: a Loop A case (a release staged by hand in UPDATE on a native PC: the icon, the notice, Restart with
+  Notepad open, the start after it with its install and its notice); "Last checked" on the Updates page from
+  UPDATE\CHECKED.TXT (GLOS's updfix writes it: `checked: DATE RESULT`). GLOS's updfix gave FAILED.TXT its
+  `back: BUILD`, stopped the service's notification, holds a release whose kernel was put back, and removes an old
+  FAILED.TXT at a good install.
 
 ## As built: the desktop's side, updates (2026-12-17)
 
@@ -240,12 +242,10 @@ the next start installs it (kernel/core/update.c); the desktop says so, and rest
   KEEP.TXT and FAILED.TXT until no kernel is on its trial, and TOLD.TXT once; a PC that has never had an update
   reads one missing file a minute. GLOS's folder on a drive of the file system's own alone (a BIOS disk's would go
   through DOS, a game's machine waiting for it): elsewhere it is never looked at (`GLOS-DESK update look off
-  why=folder-not-native`), and the service's notification is shown as the service made it.
-- **The update service's notification**: api2shell.c's NOTIFY asks desk_update_heard (desk.h) first; from
-  UPDATE.EXE in GLOS's folder and titled "GLOS V is ready" (apps/update's SERVICE's words), it is the desktop's
-  signal to look now (`GLOS-DESK update heard V`) and is never shown: the desktop's own notice, whose Restart asks
-  first, is in its place. The app has its handle as usual, and no event ever comes for it (the service's own
-  "Restart now", which runs glos reboot unasked, is never pressed). Any other notification is shown as it is.
+  why=folder-not-native`).
+- **The update service posts no notification** (GLOS's updfix): the desktop's look at PENDING.TXT is the only
+  signal, and its notice (whose Restart asks first) the only one. The service logs `UPDATE service ready version=V:
+  staged (PENDING.TXT)`.
 - **Each notice once**: UPDATE\TOLD.TXT (`GLOS-TOLD 1`, then `ready:`, `installed:`, `failed:`, the versions said;
   UPDATE is the PC's own: no release touches it), written by the look before the desktop says it.
 - **The tray's icon**, there while an update is staged: the glyph set's "download" (Font Awesome's, sdk/gui/glyphs.c)

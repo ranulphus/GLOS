@@ -183,15 +183,6 @@ int main(void)
     SAME(text, "GLOS can't restart now.");
 
     /* the update service's notification (apps/update's SERVICE), and no other */
-    CHECK(updw_service_note("UPDATE.EXE", "GLOS 1.3.0 is ready", v, sizeof v) && !strcmp(v, "1.3.0"));
-    CHECK(updw_service_note("update.exe", "GLOS 2026.12.17-rc1 is ready", v, sizeof v) && !strcmp(v, "2026.12.17-rc1"));
-    CHECK(!updw_service_note("", "GLOS 1.3.0 is ready", v, sizeof v) && !v[0]);     /* (not in GLOS's folder) */
-    CHECK(!updw_service_note("NOTEPAD.EXE", "GLOS 1.3.0 is ready", v, sizeof v));
-    CHECK(!updw_service_note("UPDATE.EXE", "GLOS 1.3.0 is ready!", v, sizeof v));
-    CHECK(!updw_service_note("UPDATE.EXE", "GLOS  is ready", v, sizeof v));
-    CHECK(!updw_service_note("UPDATE.EXE", "GLOS ../x is ready", v, sizeof v));
-    CHECK(!updw_service_note("UPDATE.EXE", "Update failed", v, sizeof v));
-    CHECK(!updw_service_note(0, "GLOS 1.3.0 is ready", v, sizeof v));
 
     /* when to look: the service's notification at once; the first look, then each minute */
     CHECK(updw_look_due(5000, 1000, 0, 1, 3072, 61440));

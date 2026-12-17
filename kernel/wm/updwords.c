@@ -4,14 +4,6 @@
 #include "kprintf.h"
 #include "updwords.h"
 
-static int up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
-
-static int same_ci(const char *a, const char *b)
-{
-    for (; *a && up((unsigned char)*a) == up((unsigned char)*b); a++, b++) ;
-    return up((unsigned char)*a) == up((unsigned char)*b);
-}
-
 /* text begins with its kind's line ("GLOS-PENDING 1"), that line's end after it */
 static int kind(const char *text, const char *k)
 {
@@ -217,23 +209,6 @@ void updw_refused(const char *words, char *out, u32 room)
         ksnprintf(out, room, "GLOS can't restart now: %s.", w);
     else
         ksnprintf(out, room, "GLOS can't restart now.");
-}
-
-int updw_service_note(const char *prog, const char *title, char *ver, u32 room)
-{
-    char v[UPDW_VER + 8];
-    u32 n = (u32)strlen(title);
-    if (room)
-        ver[0] = 0;
-    if (!prog || !same_ci(prog, "UPDATE.EXE") || n < 15 || strncmp(title, "GLOS ", 5)
-        || strcmp(title + n - 9, " is ready") || n - 14 >= sizeof v)
-        return 0;
-    memcpy(v, title + 5, n - 14);
-    v[n - 14] = 0;
-    if (!updw_version_ok(v))
-        return 0;
-    copy(ver, room, v);
-    return 1;
 }
 
 int updw_look_due(u32 now, u32 first_turn, u32 last, int heard, u32 first, u32 every)

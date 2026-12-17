@@ -65,10 +65,6 @@ void updw_more_line(u32 more, char *out, u32 room);
 /* glos reboot refused (its words, "glos reboot: WHY (HINT)"): the notice's text. */
 void updw_refused(const char *words, char *out, u32 room);
 
-/* The update service's notification (apps/update's SERVICE: "GLOS V is ready", from UPDATE.EXE in GLOS's folder):
-   1 and V, the desktop's own notice in its place; 0 any other. prog: the app's program's name ("" for one not in
-   GLOS's own folder). */
-int updw_service_note(const char *prog, const char *title, char *ver, u32 room);
 
 /* When the desktop looks at UPDATE (ticks: 1024 a second): the service's notification heard, at once; else the
    first look `first` after the desktop's first turn, then every `every`. last: the last look's end (0 none). */
