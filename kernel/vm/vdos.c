@@ -1381,6 +1381,51 @@ struct fsv_vol *vdos_machine_volume(const char *path, int *drive)
     return vd.vol[k];
 }
 
+/* (UP3, panics kept: kernel/dbg/panicsave.c) A file's sectors on a fixed drive that GLOS's own IDE driver reads,
+   counted from the disk's start, in the file's order: their count (max at most), the drive in *dev; -1 where the
+   file's drive is the BIOS's or a removable one, or the file isn't there. Read under the volume's lock, so that a
+   writer's chain is whole; a later writer (DEFRAG) may move the file: the panic's writer checks each sector's mark
+   before it writes there. */
+int vdos_path_ide(const char *path)
+{
+    struct fsv_vol *v;
+    struct nvol *nv;
+    int drive;
+
+    if (!path || !(v = vdos_machine_volume(path, &drive)))
+        return 0;
+    nv = (struct nvol *)v;
+    return nv->dev && !nv->x && !nv->removable;
+}
+
+int vdos_file_sectors(const char *path, struct ata_dev **dev, u32 *lba, u32 max)
+{
+    struct fsv_vol *v;
+    struct nvol *nv;
+    struct fat_ent e;
+    unsigned long c, next, first;
+    u32 n = 0, i;
+    int drive, r;
+
+    if (!path || !(v = vdos_machine_volume(path, &drive)))
+        return -1;
+    nv = (struct nvol *)v;                      /* (a drive's volume is its nvol's first member) */
+    if (!nv->dev || nv->x || nv->removable)
+        return -1;
+    kmutex_lock(&nv->mx);
+    r = fat_lookup(&nv->v.fat, path + 2, &e);
+    for (c = r == 0 && !(e.attr & 0x10) ? e.cluster : 0; c >= 2 && n < max; c = next) {
+        first = nv->base + nv->v.fat.data_start + (c - 2) * nv->v.fat.spc;
+        for (i = 0; i < nv->v.fat.spc && n < max; i++)
+            lba[n++] = (u32)(first + i);
+        if (fat_get(&nv->v.fat, c, &next) != 0 || fat_is_end(&nv->v.fat, next))
+            break;
+    }
+    kmutex_unlock(&nv->mx);
+    *dev = nv->dev;
+    return r == 0 ? (int)n : -1;
+}
+
 /* (the owner's memory cap for DOS programs, 2026-12-08: session.c's session_cap_kb) What a program's file is, by
    exe.c's dos_exe_glos_kind: 1 a GLOS app, 2 a DOS-GL program, 0 neither (a .COM, or no mark), -1 not read. Its
    headers and its .data alone are read. */

@@ -94,4 +94,6 @@ struct kprog {
     unsigned threads, machine;  /* (2.33) an app: its threads; the native machine it runs in, 0 none */
 };
 
+const char *api2_build(void);           /* the build's name (git describe), as VERSION gives it */
+
 #endif

@@ -1649,6 +1649,33 @@ def lazy_oom(profile, boot):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+def lazy_fill(profile, boot):
+    """LAZYCHK FILL and GROW (2026-12-16, GLOS's REPORT: realloc's 64 MB on a PC with less, then a page fault at
+    57 MB): memory taken 1 MB at a time by malloc, then by a realloc that doubles, every byte written, until the C
+    library says NULL. Both end in NULL with memory still there, not in a page fault: no GLOS-WARN dpmi-no-memory,
+    the batch goes on, nothing panics. (The machine's 64 MB is less than the 64 MB cap with GLOS in it: the case
+    where only physical memory can say no.)"""
+    tag = "%s-%s" % (profile, boot)
+    out = {}
+    for mode in ("FILL", "GROW"):               # (a run each: natively GLOS starts once, its /RUN the one program)
+        out[mode] = run("lazy%s-%s" % (mode.lower(), tag), [
+            "--machine", profile, "--boot-cfg", boot, "--file", "build/dj/LAZYCHK.EXE=/TEST/LAZYCHK.EXE",
+            "--timeout", "300", "--cmd", "SERSAY HX-START lazy" + mode.lower()] + GLOS_FILES + [
+            "--cmd", "C:\\TEST\\GLOS.EXE /RUN C:\\TEST\\LAZYCHK.EXE " + mode, "--cmd", "SERSAY HX-DONE 0"])
+    st = "PASS" if out["FILL"][0] == "PASS" and out["GROW"][0] == "PASS" else "%s/%s" % (out["FILL"][0], out["GROW"][0])
+    gl = out["FILL"][1] + out["GROW"][1]
+    fill = re.search(r"HX-LAZY fill mb=(\d+) null=1", gl)
+    grow = re.search(r"HX-LAZY grow mb=(\d+) null=1", gl)
+    checks = {"status": st == "PASS", "fill": bool(fill) and int(fill.group(1)) >= 8,
+              "grow": bool(grow) and int(grow.group(1)) >= 8, "no-fault": "GLOS-WARN dpmi-no-memory" not in gl,
+              "said": all("GLOS-DPMI filled psp=" in out[m][1] for m in out),
+              "clean": "GLOS-PANIC" not in gl and "GLOS-CRASH" not in gl and all("HX-DONE 0" in out[m][1] for m in out)}
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("lazyfill-" + tag, "PASS" if not bad else "FAIL",
+                               " fill=%s grow=%s MB" % (fill.group(1) if fill else "-", grow.group(1) if grow else "-"),
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
 def lazy(profile, boot):
     """LAZYCHK (M4e): DPMI memory backed when first touched. Under GLOS 0501h hands over all of 0500h's largest
     block and then 8 MB more, pages read as zero when first touched and keep what is written (GLQuake's UNIX_SBRK
@@ -7257,8 +7284,70 @@ def panic_case(profile, card, how="asked"):
         [sys.executable, os.path.join(MGA, "tools/loopa/wavcheck.py"), wav_for_check(wav), "--tone", "880"],
         capture_output=True).returncode == 0
     checks["once"] = text.count("GLOS-PANIC why=") == 1 and "HX-DONE" not in text
+    # (UP3, 2026-12-17: the panic's report kept in PANIC.DAT for the next start, panic_kept_case's to read: armed at
+    # the start, every sector of it written by the IDE driver's polled commands)
+    saved = re.search(r"GLOS-PSAVE written=(\d+) of (\d+)", text)
+    checks["saved"] = "GLOS-PSAVE armed lba=" in text and bool(saved) and saved.group(1) == saved.group(2) != "0"
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % ("panic-" + tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
+def panic_kept_case(profile, card):
+    """A panic kept (docs/v1/update-plan.md 5, UP3; kernel/dbg/panicsave.c): panic_case's PANIC.DAT, its report
+    written at the panic, planted in a fresh disk's C:\\TEST\\CRASH. The start finds it and makes it CRASH000.TXT:
+    its first line GLOS-CRASH kind=panic build=, the panic's own lines in it, DOS's CR LF, and what is the PC's own
+    taken out (no MAC, no IP address); then PANIC.DAT marked afresh and the save armed for this start."""
+    import struct
+    tag = "%s-%s" % (profile, card)
+    src = os.path.join(ROOT, "out", "native-img", "panic-" + tag, "c.img")
+    work = os.path.join(ROOT, "out", "panickept-" + tag + "-work")
+    os.makedirs(work, exist_ok=True)
+    dat = os.path.join(work, "PANIC.DAT")
+
+    def part(img):
+        with open(img, "rb") as f:
+            return struct.unpack_from("<I", f.read(512), 446 + 8)[0] * 512
+
+    def mt(*cmd):
+        return subprocess.run(in_dev(["env", "MTOOLS_SKIP_CHECK=1"] + list(cmd)), cwd=ROOT, capture_output=True)
+
+    if not os.path.exists(src) or mt("mcopy", "-n", "-i", "%s@@%d" % (src, part(src)), "::/TEST/CRASH/PANIC.DAT",
+                                     dat).returncode != 0:
+        return "  %-22s FAIL failed: no PANIC.DAT from panic-%s (run it first)" % ("panickept-" + tag, tag), False
+    name = "panickept-" + tag
+    planted = {}
+
+    def plant(img):
+        at = "%s@@%d" % (img, part(img))
+        mt("mmd", "-i", at, "::/TEST/CRASH")
+        r = mt("mcopy", "-o", "-i", at, dat, "::/TEST/CRASH/PANIC.DAT")
+        planted["img"], planted["ok"] = img, r.returncode == 0
+    NATIVE_IMG_HOOK[name + os.environ.get("LOOPA_SUFFIX", "")] = plant
+    st, gl = run(name, ["--machine", profile, "--net", card] + GLOS_FILES + [
+        "--cmd", "SERSAY HX-START panickept", "--cmd", "C:\\TEST\\GLOS.EXE /SELFTEST /RUN WAITSEC 8",
+        "--cmd", "SERSAY HX-DONE 0"])
+    img = planted.get("img", "")
+    text = mt("mtype", "-i", "%s@@%d" % (img, part(img)), "::/TEST/CRASH/CRASH000.TXT").stdout.decode("latin-1") \
+        if img else ""
+    fresh = mt("mtype", "-i", "%s@@%d" % (img, part(img)), "::/TEST/CRASH/PANIC.DAT").stdout[:64].decode("latin-1") \
+        if img else ""
+    checks = {"planted": planted.get("ok", False), "status": st == "PASS",
+              "said": "GLOS-CRASH file=C:\\TEST\\CRASH\\CRASH000.TXT kind=panic" in gl,
+              "first": text.startswith("GLOS-CRASH kind=panic build="),
+              "panic": "GLOS-PANIC why=asked" in text and "GLOS-PANIC calls" in text,
+              "crlf": "\r\n" in text and "\n" not in text.replace("\r\n", ""),
+              # (MACs out; IPv4 addresses out but the private ranges, which REPORT's scrub keeps too: SLiRP's
+              # 10.0.2.15 stays, a public one would not)
+              "private": text != "" and not re.search(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", text, re.I)
+                         and "ip=10.0.2.15 " in text
+                         and not [a for a in re.findall(r"\b(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}\b", text)
+                                  if not (a[0] in ("10", "127") or (a[0], a[1]) == ("192", "168")
+                                          or (a[0] == "172" and 16 <= int(a[1]) <= 31))],
+              "marked": fresh.startswith("GLOS-PANIC-SLOT 000 id="),
+              "armed": "GLOS-PSAVE armed lba=" in gl,
+              "clean": "GLOS-PANIC why=" not in gl and "GLOS-WARN" not in gl.replace("GLOS-WARN ssh-hostkey-thin", "")}
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
 def sess_agent(profile, card):
@@ -23609,13 +23698,14 @@ def main():
         res += matrix(sess_kill, combos, a.jobs)
         res += matrix(sess_agent, [c for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(panic_case, [c for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
+        res += matrix(panic_kept_case, [c for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(panic_case, [c + ("stuck",) for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(panic_case, [c + ("fault",) for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(rtcstall_case, [c for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "dpmi":
         res = matrix(dpmi, combos, a.jobs) + matrix(dpmiconf, combos, a.jobs) + matrix(lazy, combos, a.jobs)
-        res += matrix(lazy_oom, combos, a.jobs)
+        res += matrix(lazy_oom, combos, a.jobs) + matrix(lazy_fill, combos, a.jobs)
         res += matrix(cachewc, combos, a.jobs) + matrix(rmdeep, combos, a.jobs)
         res += matrix(dpmi_hello, [(b,) for b in a.boot or BOOTS], a.jobs)
         res += matrix(dos4g_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]

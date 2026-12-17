@@ -31,6 +31,8 @@
 #define GLOS_BUILD "unknown"
 #endif
 
+const char *api2_build(void) { return GLOS_BUILD; }     /* (git describe's: a panic's report names it) */
+
 #define RESUME  A2_RESUME
 
 /* ---- helpers */

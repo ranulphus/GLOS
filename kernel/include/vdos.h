@@ -40,6 +40,9 @@ int vdos_on_vm(int (*fn)(void *arg), void *arg);        /* (N6g.2) fn on the sys
                                                    isn't it; it may run inside a call of that thread's): its answer */
 /* The volume of a full DOS path's drive ("C:\..."), one of those, and the drive (0 A:): 0 if none. */
 struct fsv_vol *vdos_machine_volume(const char *path, int *drive);
+struct ata_dev;
+int vdos_file_sectors(const char *path, struct ata_dev **dev, u32 *lba, u32 max);  /* (panics kept) a file's LBAs */
+int vdos_path_ide(const char *path);    /* 1: path's drive a fixed one GLOS's own IDE driver reads */
 /* (memory for DOS programs, 2026-12-08) A program file's kind, by exe.c's dos_exe_glos_kind: 1 a GLOS app, 2 a
    DOS-GL program, 0 neither, -1 not read. vdos_file_kind: a path on a volume ("\GAMES\X.EXE"); vdos_exe_kind: a
    name as the system VM's program gives it to EXEC (from the system VM's thread, its drives mounted; else -1). */
