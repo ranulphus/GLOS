@@ -1026,11 +1026,17 @@ loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE build/dj/VE
             build/dj/PROFCHK.EXE build/dj/GLWCHK.EXE build/dj/RUNTEST.EXE build/apps/TERM.EXE build/dj/APITEST.EXE \
             dosgl-inputs check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py ndos -j $(JOBS)
-loopa-nboot: all native-loader dos-tests build/dj/DOSCALLS.EXE build/kernel/GLOSK.PAK build/apps/EDIT.EXE build/ow/SETUP.EXE check-deps
+# What tools/floppy/install.py ships (its "not built" list): every suite that installs GLOS builds it all, never
+# leaning on another suite's build in the same tree (the gate of 2026-12-17: UPDATE.EXE, built by loopa-pkg alone,
+# missing for nboot, floppy and cdrom on devserver).
+GLOS_SHIPPED := apps native-loader build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/UPDATE.EXE build/apps/PKG.EXE \
+                build/glos/CPURATE.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB
+loopa-nboot: all native-loader dos-tests build/dj/DOSCALLS.EXE build/kernel/GLOSK.PAK build/apps/EDIT.EXE build/ow/SETUP.EXE \
+             $(GLOS_SHIPPED) check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py nboot -j $(JOBS)
 # N4's CD-ROM (docs/v1/native-dos.md, C1-C7), native: a disc in 86Box's drive (RetroGPU's run.py --cdrom), its
 # audio, and images as drives (glos cdrom mount); CDTEST's MSCDEX checks, DISKRD's DJGPP read.
-loopa-cdrom: all native-loader dos-tests build/dj/DISKRD.EXE check-deps
+loopa-cdrom: all native-loader dos-tests build/dj/DISKRD.EXE $(GLOS_SHIPPED) check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py cdrom -j $(JOBS)
 loopa-thr: all dos-tests build/dj/THRTEST.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py thr -j $(JOBS)
@@ -1158,7 +1164,7 @@ loopa-https: all build/apps/FETCH.EXE build/apps/WEB.EXE build/dj/IRCTEST.EXE bu
 # U5 (docs/v1/usb-plan.md): GLOS's USB storage in QEMU (tools/qemu/usbtest.py): UHCI, OHCI and EHCI, a stick on
 # each, read, written, pulled out and put back. QEMU and KVM are the build host's (devserver has neither): one of
 # merge-gate.sh's HERE_SUITES.
-loopa-qemu-usb: all
+loopa-qemu-usb: all build/dj/APITEST.EXE           # (usbtest.py's watcher: APITEST drivewatch, API 2.35)
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
 	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
@@ -1199,7 +1205,7 @@ loopa-vnc: all apps check-deps
 	$(Q)python3 tests/loopa/jobs.py vnc -j $(JOBS)
 # M10 step E: packages from a signed source on the host (tools/pkg), and FreeDOS's.
 loopa-pkg: all build/apps/PKG.EXE build/apps/UPDATE.EXE build/host/mkcerts build/glos/CERTS.DAT \
-           build/glos/KEYS/PKG/GLOS.PUB dos-tests check-deps
+           build/glos/KEYS/PKG/GLOS.PUB dos-tests $(GLOS_SHIPPED) check-deps
 	$(Q)python3 tests/loopa/jobs.py pkg -j $(JOBS)
 # M10 step D: the terminal's ssh, sftp and ssh-keygen against OpenSSH in a container (tests/sshd).
 loopa-sshc: all build/apps/TERM.EXE build/apps/FILES.EXE build/apps/DISKS.EXE check-deps     # (and SSH_EXES: below)
@@ -1690,7 +1696,7 @@ build/host/fdbootdisk: tests/host/fdbootdisk.c kernel/disk/mbr.c kernel/disk/fat
 	$(Q)echo "  HOSTCC  $@"
 	$(Q)$(DEV) $(HOST_CC) -m32 -D_FILE_OFFSET_BITS=64 -O1 -g -Wall -Wextra -Werror -Wl,-z,noexecstack -o $@ tests/host/fdbootdisk.c \
 	  kernel/disk/mbr.c kernel/disk/fatfmt.c kernel/disk/mbrboot.S kernel/disk/fdboot.S
-loopa-floppy: all native-loader build/kernel/GLOSK.PAK build/apps/EDIT.EXE apps build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/host/mbrdisk build/host/fdbootdisk check-deps
+loopa-floppy: all native-loader $(GLOS_SHIPPED) build/kernel/GLOSK.PAK build/apps/EDIT.EXE apps build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/host/mbrdisk build/host/fdbootdisk check-deps
 	@mkdir -p out/floppy-keys out/fdboot
 	$(Q)$(DEV) build/host/mbrdisk out/floppy-mbr.img 20160
 	$(Q)cp tests/keys/hostkey out/floppy-keys/HOSTKEY && cp tests/keys/hostkey.pub out/floppy-keys/HOSTKEY.pub \
