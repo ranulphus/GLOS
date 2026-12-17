@@ -1622,6 +1622,93 @@ static glos_handle fake_report_run(const char *args)
     return FAKE_REPORT_H + k;
 }
 
+/* (2026-12-17, the desktop's side of updates: docs/v1/update-plan.md 3) glos reboot, a line of the shell (the Control
+   Panel's Restart... on the Updates page), is made up: "SHIM GLOS reboot" on stdout and its end 0.3 s on, nothing
+   restarted; after a script's `reboot busy`, refused as sshd.c refuses it while a job runs or waits (`reboot ok`:
+   accepted again). */
+static int shim_reboot_busy;
+static glos_handle fake_reboot_run(void)
+{
+    unsigned k;
+    for (k = 0; k < FAKE_REPORTS && fake_report[k].used; k++)
+        ;
+    if (k == FAKE_REPORTS) {
+        last_error = GLOS_E_MEMORY;
+        return 0;
+    }
+    memset(&fake_report[k], 0, sizeof fake_report[k]);
+    fake_report[k].used = 1;
+    printf("SHIM GLOS reboot%s\n", shim_reboot_busy ? " refused" : "");
+    if (shim_reboot_busy)
+        fake_report[k].n = (unsigned)snprintf(fake_report[k].out, sizeof fake_report[k].out, "glos reboot: a job is "
+                                              "running or waiting (glos kill it, or glos reboot --force)\n");
+    fake_report[k].code = shim_reboot_busy ? 1 : 0;
+    fake_report[k].done_at = H.clock + 300;
+    last_error = 0;
+    return FAKE_REPORT_H + k;
+}
+
+/* A script's `update staged V | none | failed V [W] | installed V` (host-only, before its run too): GLOS's UPDATE
+   folder in the drives as UPDATE (apps/update) and the start (kernel/core/update.c) leave it: PENDING.TXT for one
+   staged (and its release's MANIFEST.TXT, a line of notes in it); FAILED.TXT for one put back (its why, and back: W if
+   W is given), PENDING.TXT and INSTALLED.TXT gone; INSTALLED.TXT for one installed, PENDING.TXT gone; none: the
+   three gone. "SHIM update ..." on stdout. */
+static void shim_update_file(const char *name, const char *text)
+{
+    char dos[200], path[600];
+    FILE *f;
+    snprintf(dos, sizeof dos, "C:\\GLOS\\UPDATE\\%s", name);
+    fake_host_path(dos, path, sizeof path);
+    if (!text) {
+        remove(path);
+        return;
+    }
+    if (!(f = fopen(path, "wb")))
+        fail("update: %s can't be written", path);
+    fputs(text, f);
+    fclose(f);
+}
+
+static char *word(char **p, char *buf, size_t room);
+
+static void shim_update_cmd(char **p)
+{
+    char what[16], v[40] = "", w[40] = "", text[400], name[80], dir[600];
+    if (!word(p, what, sizeof what) || (strcmp(what, "none") && !word(p, v, sizeof v)))
+        fail("update staged V | none | failed V [W] | installed V");
+    word(p, w, sizeof w);
+    fake_host_path("C:\\GLOS\\UPDATE", dir, sizeof dir);
+    mkdir(dir, 0777);
+    if (!strcmp(what, "staged")) {
+        snprintf(name, sizeof name, "C:\\GLOS\\UPDATE\\%s", v);
+        fake_host_path(name, dir, sizeof dir);
+        mkdir(dir, 0777);
+        snprintf(name, sizeof name, "%s\\MANIFEST.TXT", v);
+        snprintf(text, sizeof text, "GLOS-RELEASE 1\nversion: %s\nbuild: host\napi: %u.%u\nloader: 1\nnotes: Faster "
+                 "windows, and the volume kept\n\n", v, GLOS_MAJOR, GLOS_MINOR);
+        shim_update_file(name, text);
+        snprintf(text, sizeof text, "GLOS-PENDING 1\nversion: %s\n", v);
+        shim_update_file("PENDING.TXT", text);
+    } else if (!strcmp(what, "failed")) {
+        snprintf(text, sizeof text, "GLOS-FAILED 1\r\nversion: %s\r\nwhy: its kernel never got two minutes up\r\n%s%s%s",
+                 v, w[0] ? "back: " : "", w, w[0] ? "\r\n" : "");
+        shim_update_file("FAILED.TXT", text);
+        shim_update_file("PENDING.TXT", NULL);
+        shim_update_file("INSTALLED.TXT", NULL);
+    } else if (!strcmp(what, "installed")) {
+        snprintf(text, sizeof text, "GLOS-INSTALLED 1\r\nversion: %s\r\n\r\nGLOSK.BIN\tkernel\r\n", v);
+        shim_update_file("INSTALLED.TXT", text);
+        shim_update_file("PENDING.TXT", NULL);
+    } else if (!strcmp(what, "none")) {
+        shim_update_file("PENDING.TXT", NULL);
+        shim_update_file("FAILED.TXT", NULL);
+        shim_update_file("INSTALLED.TXT", NULL);
+    } else {
+        fail("update staged V | none | failed V [W] | installed V");
+    }
+    printf("SHIM update %s%s%s%s%s\n", what, v[0] ? " " : "", v, w[0] ? " " : "", w);
+}
+
 /* Programs, jobs, watches, the shell (M9 step C): nothing runs on the host (the tests run built-in work only). A
    program started detached (the shell's: nobody waits for it) is taken as started, so that the shell goes on as
    it would (FILES says what it ran: the Start menu's script reads that). REPORT is made up (above). */
@@ -1639,6 +1726,8 @@ glos_handle glos_job_run(const char *command, const char *dir, const char *env, 
     if (how == GLOS_RUN_SHELL && !(flags & GLOS_RUNF_DETACH)
         && ((n == 6 && !strncasecmp(base, "REPORT", 6)) || (n == 10 && !strncasecmp(base, "REPORT.EXE", 10))))
         return fake_report_run(*end ? end + 1 : end);
+    if (how == GLOS_RUN_SHELL && !(flags & GLOS_RUNF_DETACH) && !strcasecmp(command, "glos reboot"))
+        return fake_reboot_run();
     last_error = flags & GLOS_RUNF_DETACH ? 0 : GLOS_E_REFUSED;
     return 0;
 }
@@ -3313,6 +3402,13 @@ static int step(void)
             if (!word(&p, b, sizeof b) || (strcmp(b, "ok") && strcmp(b, "fail") && strcmp(b, "old")))
                 fail("report: ok, fail or old");
             shim_report = !strcmp(b, "ok") ? 0 : !strcmp(b, "fail") ? 1 : 2;
+        } else if (!strcmp(cmd, "update")) {    /* update staged V|none|failed V [W]|installed V (host-only):
+                                                   GLOS's UPDATE folder from here on (shim_update_cmd) */
+            shim_update_cmd(&p);
+        } else if (!strcmp(cmd, "reboot")) {    /* reboot ok|busy (host-only): glos reboot accepted, or refused */
+            if (!word(&p, b, sizeof b) || (strcmp(b, "ok") && strcmp(b, "busy")))
+                fail("reboot: ok or busy");
+            shim_reboot_busy = !strcmp(b, "busy");
         } else if (!strcmp(cmd, "hung")) {      /* hung ID: the made-up app with that id not answering (PROGRAMS'
                                                    answering 0, 2.33) from here on; hung 0: every one answers */
             if (!word(&p, b, sizeof b))
@@ -3875,6 +3971,11 @@ int main(int argc, char **argv)
             if (!word(&p, how, sizeof how) || (strcmp(how, "ok") && strcmp(how, "fail") && strcmp(how, "old")))
                 fail("report: ok, fail or old");
             shim_report = !strcmp(how, "ok") ? 0 : !strcmp(how, "fail") ? 1 : 2;
+            continue;
+        }
+        if (!strcmp(buf, "update")) {           /* update ... before the run too (the Control Panel reads UPDATE at
+                                                   its start): as the script's command */
+            shim_update_cmd(&p);
             continue;
         }
         if (strcmp(buf, "run"))

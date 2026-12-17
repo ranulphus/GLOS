@@ -1,0 +1,26 @@
+#host-only (GLOS's UPDATE folder made up by the shim)
+# The Control Panel's Updates page (2026-12-17, the desktop's side of updates: docs/v1/update-plan.md 3): the last
+# update's end when none is staged, read again every three seconds while the page is shown: put back (FAILED.TXT: its
+# version, the one GLOS went back to and why), then installed (INSTALLED.TXT: an old FAILED.TXT is no longer said),
+# then none at all; then one staged, its Restart... there.
+update failed 1.4.0 1.3.0
+run CONTROL.EXE update
+wait "Control Panel"
+said CONTROL update failed 1.4.0
+shot failed "Control Panel"
+update installed 1.4.1
+pause 3000
+said CONTROL update installed 1.4.1
+shot installed "Control Panel"
+update none
+pause 3000
+said CONTROL update none
+shot none "Control Panel"
+update staged 1.5.0
+pause 3000
+said CONTROL update ready 1.5.0
+shot ready "Control Panel"
+key esc
+gone "Control Panel"
+expect CONTROL start
+expect CONTROL end

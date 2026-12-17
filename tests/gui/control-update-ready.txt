@@ -1,0 +1,36 @@
+#host-only (GLOS's UPDATE folder made up by the shim; Restart... runs glos reboot, made up there too)
+# The Control Panel's Updates page (2026-12-17, the desktop's side of updates: docs/v1/update-plan.md 3): an update
+# staged (UPDATE\PENDING.TXT) is said under the update settings, "GLOS 1.3.0 is ready: restart to install it.", with
+# Restart...; Restart... asks first, No leaves it, Yes runs glos reboot as the Start menu's Restart the PC does. Refused
+# while a job runs (sshd.c's words), GLOS's words are said in a message.
+update staged 1.3.0
+run CONTROL.EXE update
+wait "Control Panel"
+said CONTROL update ready 1.3.0
+shot ready "Control Panel"
+key alt+t
+wait "Restart"
+shot ask "Restart"
+key alt+n
+gone "Restart"
+key alt+t
+wait "Restart"
+key alt+y
+said SHIM GLOS reboot
+reboot busy
+pause 500
+key alt+t
+wait "Restart"
+key alt+y
+said SHIM GLOS reboot refused
+pause 400
+wait "Restart"
+shot refused "Restart"
+key enter
+gone "Restart"
+key esc
+gone "Control Panel"
+expect CONTROL start
+expect CONTROL update restart 1.3.0
+expect CONTROL update restart refused: glos reboot: a job is running or waiting (glos kill it, or glos reboot --force)
+expect CONTROL end

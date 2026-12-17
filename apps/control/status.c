@@ -443,6 +443,164 @@ void status_add_report(struct gui_widget *group)
     gui_button(row, GUI_T("Send a &Report..."), report_go, 0);
 }
 
+/* ---- the Updates page's Updates group: the state (docs/v1/update-plan.md 3). UPDATE's own files in GLOS's UPDATE
+   folder, read as the desktop reads them (kernel/wm/updwords.c): PENDING.TXT (an update staged, installed at the next
+   start: Restart...), else the last one's end, FAILED.TXT (put back; old once INSTALLED.TXT is there) or INSTALLED.TXT.
+   A few hundred bytes read every three seconds while the page is shown, never a program run (UPDATE STATUS names no
+   version for PENDING.TXT, and lists the installed releases' folders as staged). Restart... asks, then runs glos
+   reboot as the Start menu's Restart the PC does (a shell's line, its refusal said in GLOS's words). */
+
+static struct gui_widget *upd_tabs, *upd_line, *upd_why, *upd_restart;
+static int upd_page;
+static unsigned upd_last;
+static char upd_seen[340], upd_ver[32];
+static glos_handle upd_job;
+
+static int upd_read(const char *name, char *buf, size_t room)  /* UPDATE\name's first bytes: 1 if it is there */
+{
+    const char *home = glos_home();
+    char path[200];
+    FILE *f;
+    size_t n;
+    buf[0] = 0;
+    snprintf(path, sizeof path, "%s%sUPDATE\\%s", home, home[0] && home[strlen(home) - 1] == '\\' ? "" : "\\", name);
+    if (!(f = gui_fopen(path, "rb")))
+        return 0;
+    n = fread(buf, 1, room - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    return 1;
+}
+
+/* Its kind's first line ("GLOS-PENDING 1") and a header's "name: value": 1 and the value. */
+static int upd_field(const char *text, const char *kind, const char *name, char *out, size_t room)
+{
+    size_t n = strlen(kind), k = strlen(name), i;
+    const char *l = text;
+    out[0] = 0;
+    if (strncmp(text, kind, n) || (text[n] && text[n] != '\r' && text[n] != '\n'))
+        return 0;
+    while (l && *l && *l != '\r' && *l != '\n') {
+        if (!strncmp(l, name, k) && l[k] == ':') {
+            for (l += k + 1; *l == ' '; l++)
+                ;
+            for (i = 0; l[i] && l[i] != '\r' && l[i] != '\n' && i + 1 < room; i++)
+                out[i] = l[i];
+            out[i] = 0;
+            return out[0] != 0;
+        }
+        l = strchr(l, '\n');
+        l = l ? l + 1 : NULL;
+    }
+    return 0;
+}
+
+static void update_poll(int now)
+{
+    char b[512], v[32], why[80], back[48], text[200], said[120] = "", both[340];
+    const char *state;
+    unsigned t = glos_ticks();
+    int ready = 0, installed = 0;
+    if (!upd_line || (!now && (gui_tabs_get(upd_tabs) != upd_page || (upd_last && t - upd_last < 3000))))
+        return;
+    upd_last = t ? t : 1;
+    if (upd_read("PENDING.TXT", b, sizeof b) && upd_field(b, "GLOS-PENDING 1", "version", v, sizeof v)) {
+        snprintf(text, sizeof text, GUI_T("GLOS %s is ready: restart to install it."), v);
+        state = "ready", ready = 1;
+    } else if (!(installed = upd_read("INSTALLED.TXT", b, sizeof b))
+               && upd_read("FAILED.TXT", b, sizeof b) && upd_field(b, "GLOS-FAILED 1", "version", v, sizeof v)) {
+        upd_field(b, "GLOS-FAILED 1", "why", why, sizeof why);
+        if (!upd_field(b, "GLOS-FAILED 1", "back", back, sizeof back)) {
+            struct glos_version gv;
+            memset(&gv, 0, sizeof gv);
+            gv.size = sizeof gv;
+            glos_version(&gv);
+            snprintf(back, sizeof back, "%s", gv.build);
+        }
+        snprintf(text, sizeof text, GUI_T("The update to %s didn't start: GLOS went back to %s."), v, back);
+        if (why[0])
+            snprintf(said, sizeof said, GUI_T("Why: %s."), why);
+        state = "failed";
+    } else if (installed && upd_field(b, "GLOS-INSTALLED 1", "version", v, sizeof v)) {
+        snprintf(text, sizeof text, GUI_T("The last update installed GLOS %s."), v);
+        state = "installed";
+    } else {
+        snprintf(text, sizeof text, "%s", GUI_T("No update is waiting to be installed."));
+        state = "none", v[0] = 0;
+    }
+    snprintf(both, sizeof both, "%s\n%s", text, said);        /* (what is shown, both lines, as compared) */
+    if (!strcmp(both, upd_seen))
+        return;
+    snprintf(upd_seen, sizeof upd_seen, "%s", both);
+    snprintf(upd_ver, sizeof upd_ver, "%s", ready ? v : "");
+    gui_set_text(upd_line, text);
+    gui_set_text(upd_why, said);
+    gui_visible(upd_why, said[0] != 0);
+    gui_visible(upd_restart, ready);
+    printf("CONTROL update %s%s%s\n", state, v[0] ? " " : "", v);
+    fflush(stdout);
+}
+
+static void upd_tick(void *arg)                 /* glos reboot's end: its refusal said (0: the PC restarts) */
+{
+    struct glos_job_status st;
+    char why[300];
+    int n = 0;
+    (void)arg;
+    memset(&st, 0, sizeof st);
+    if (glos_job_status(upd_job, &st) == 0 && st.state != GLOS_JS_DONE)
+        return;
+    if (st.state == GLOS_JS_DONE && st.code) {
+        if ((n = glos_job_read(upd_job, GLOS_JOB_ERR, why, sizeof why - 1)) <= 0)
+            n = glos_job_read(upd_job, GLOS_JOB_OUT, why, sizeof why - 1);
+        if (n < 0)
+            n = 0;
+        while (n && (why[n - 1] == '\n' || why[n - 1] == '\r' || why[n - 1] == ' '))
+            n--;
+        why[n] = 0;
+    }
+    glos_close(upd_job);
+    upd_job = 0;
+    gui_idle(upd_tick, NULL, 0);
+    if (st.state == GLOS_JS_DONE && st.code) {
+        printf("CONTROL update restart refused: %s\n", why);
+        fflush(stdout);
+        gui_message(upd_line->win, GUI_T("Restart"), n ? why : GUI_T("GLOS refused it."), GUI_MB_OK);
+    }
+}
+
+static void upd_restart_go(struct gui_widget *b, int ev)
+{
+    char q[200];
+    (void)ev;
+    if (!upd_ver[0] || upd_job)
+        return;
+    snprintf(q, sizeof q, GUI_T("Restart the PC now to install GLOS %s? The programs that are open are closed first."),
+             upd_ver);
+    if (gui_message(b->win, GUI_T("Restart"), q, GUI_MB_YESNO) != GUI_YES)
+        return;
+    printf("CONTROL update restart %s\n", upd_ver);
+    fflush(stdout);
+    if (!(upd_job = glos_job_run("glos reboot", NULL, NULL, GLOS_RUN_SHELL, 0, NULL))) {
+        gui_message(b->win, GUI_T("Restart"), GUI_T("GLOS couldn't do it."), GUI_MB_OK);
+        return;
+    }
+    gui_idle(upd_tick, NULL, 250);
+}
+
+void status_add_update(struct gui_widget *tabs, int page_n, struct gui_widget *group)
+{
+    struct gui_widget *box = gui_vbox(group, 2, 0), *row = gui_hbox(box, 8, 0);
+    upd_tabs = tabs, upd_page = page_n;
+    upd_line = gui_label(row, "");
+    gui_grow(upd_line, 1);
+    upd_restart = gui_button(row, GUI_T("Res&tart..."), upd_restart_go, 0);
+    gui_visible(upd_restart, 0);
+    upd_why = gui_label(box, "");               /* (put back: FAILED.TXT's why, a line of its own) */
+    gui_visible(upd_why, 0);
+    update_poll(1);
+}
+
 /* The Date and Time page's clock, under its settings. */
 void status_add_time(struct gui_widget *page)
 {
@@ -949,6 +1107,7 @@ void status_poll(void)
     pads_poll();
     sound_poll();
     clock_poll();
+    update_poll(0);
     display_poll();
     monitor_poll();
     secrets_poll();
