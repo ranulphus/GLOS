@@ -169,9 +169,8 @@ abi.txt's gui_vrow is 60 bytes): a row's text, and a one-colour icon, drawn in G
 it stays with the row as the list is sorted. Every other list draws as before.
 
 **Not in SYS's kinds yet** (the plan's, for GLOS; stage two's kinds, 2026-12-17, brought the GPU lock, the
-streams, the USB tree and the threads: "As built: stage two" below):
+streams, the USB tree, the threads and the drives' counts: "As built: stage two" below):
 
-- Performance: the disk's own reads and writes (DOS's, by drive: counts and bytes), and the cache's writes.
 - Devices: why a device failed or is off (`why=`: the record says to look in GLOS's log); whether [devices] off can
   name it (`can=`); a device's other ports, memory and DMA; the game port's source.
 - Network: send errors apart (tx_errors is 0 until the drivers count them), the link's state where the card can
@@ -221,9 +220,11 @@ and the P4's real devices.
 ## As built: stage two (2026-12-17)
 
 On SYS STAT's stage-two kinds: USB_LIST (API 2.36, on main; its records' maker and name, 2.37) and THREAD_LIST,
-STREAM_LIST and GPU (2.38). 2.37 and 2.38 were ROSS's branch statk2 when this was built (31a6bb25, whose 2.38 grew
-the streams' bits and queued frames and the card's held_total_ms at the pages' asking): include/glos/api.h's
-additions were copied to build against (GLOS_MINOR left at 2.36's; the copy goes when statk2 lands). Each record is
+STREAM_LIST and GPU (2.38), and 2.38's counters in DRIVES and MEMORY. 2.37 and 2.38 were ROSS's branch statk2 when
+this was built (31a6bb25, whose 2.38 grew the streams' bits and queued frames and the card's held_total_ms at the
+pages' asking; then fa3bdc19, DRIVES' reads, writes, read_kb, write_kb and errors and MEMORY's cache_writes):
+include/glos/api.h's additions were copied to build against (GLOS_MINOR left at 2.36's; the copy goes when statk2
+lands). Each record is
 read as the stat kinds' rule says (monrec.c's mon_records, libglos's glos_sys_records): a field an older GLOS's
 record hasn't is 0. Monitor has ten pages: Threads and Sound come between Windows and Startup (the pages before them
 keep their places and keys, Startup and Devices are still the last two), and the window is 620 by 360 (560 before)
@@ -243,24 +244,40 @@ a second of its last look shows that look again.
   thread's plus 1, the idle thread's being 0). The id isn't a column: nine columns didn't fit 576 pixels with their
   longest words and a sort's mark. Under the grid: "13 threads: 4 running or ready, 3 sleeping, 6 waiting."; on a
   GLOS without THREAD_LIST: "This GLOS doesn't list its threads (GLOS's API 2.38 does)."
-- **Sound** (monsnd.c): each stream open in a grid: Stream (its level in the period played last as a small meter,
-  an icon made in the app: fourteen columns lit to the peak, green, yellow past 70%, red past 90%, as the toolkit's
+- **Sound** (monsnd.c): each stream open in a grid: Stream (its level in the period played last as a small meter, an
+  icon made in the app: fourteen columns lit to the peak, green, yellow past 70%, red past 90%, as the toolkit's
   meters; then whose it is: its app's name, or the DOS program in its machine, "WP.EXE, in machine 3", as drives.c
   names a file's holder), Format ("44100 Hz, 16-bit, stereo"; without `bits`, an older record's, "22050 Hz, mono"),
   Latency (what it has written and not yet played, queued_frames at its own rate, and the mixer's period,
   period_frames at the mixer's rate, SYSTEM's mixer_rate, since mixer.c counts its period in its own frames: "58.0
-  ms"; the period alone for a record without queued_frames), Periods/s (the difference since the look before: 0
-  while it is paused or held), Underruns (in the error's colour with GLOS's warning icon while they rise, and for
-  five seconds after the last) and Volume (of 256, in percent). The meter has no column of its own, nor the peak a
-  figure: with the bits in Format the seven columns fill the 576 pixels. The row chosen is kept by the stream's id. Under the grid: "2 streams; the mixer plays them at 22050 Hz.", "Nothing is playing." or, on a
-  GLOS without STREAM_LIST, "This GLOS doesn't list its sound streams (GLOS's API 2.38 does)."
-- **Performance, the graphics card** (monperf.c): a part after the network's, listed only when GPU answers, its
-  figure its busy share (as the processor's: the turns a second for a record without held_total_ms). Its panel has
-  figures alone (no graph: it is read only while the page shows, so a graph would have holes): Busy (the share of
-  the time between the two looks the card was held, from held_total_ms); Held by (the app's name, "GLOS (its own drawing)" for FFFFFFFFh, the kernel's HAL, or Nobody)
-  and for how long; Waiting (apps); Turns (a second, and since GLOS started); Last held by; Watchdog (its limit, or
-  off); It found (faults, turns over the limit, resets); Apps using it. A GLOS that stops answering GPU loses the
-  part, and the processor is shown again.
+  ms"; the period alone for a record without queued_frames), Periods/s (the difference since the look before: 0 while
+  it is paused or held), Underruns (in the error's colour with GLOS's warning icon while they rise, and for five
+  seconds after the last) and Volume (of 256, in percent). The meter has no column of its own, nor the peak a figure:
+  with the bits in Format the seven columns fill the 576 pixels. The row chosen is kept by the stream's id. Under the
+  grid: "2 streams; the mixer plays them at 22050 Hz.", "Nothing is playing." or, on a GLOS without STREAM_LIST, "This
+  GLOS doesn't list its sound streams (GLOS's API 2.38 does)."
+- **Performance, the drives** (monperf.c, 2.38's DRIVES counters): a part for each drive mounted (not a CD drive,
+  whose counts are 0), "Disk C:", after the disk cache's and before the network's, its figure the bytes a second
+  read and written; up to eight kept, each with its graphs by its letter (a drive away leaves the list, its graphs
+  kept; back, its counts start again, a USB disk's from its mount). Its panel: KB a second read and written over the
+  last minute or hour (two series: what was asked of the drive, everybody's, so the disk cache may have answered some
+  of it); Drive (what it is and its device), Its disk (its label, free and size: drives.c's words), Read and Written
+  (bytes a second now; calls and KB since GLOS started, a USB disk's since it was mounted) and Errors (in the theme's
+  error colour, "more since the look before", while they rise and for five seconds after). The drives are read only
+  while the page shows, as the card's lock; so when the page is shown again, the seconds it was away (each a look, a
+  point) are drawn at the average of that time, all of them the same: the counters say how much there was in all, not
+  when. The hour's points of ten seconds are filled so too. Every other graph is fed each second, as before.
+- **Performance, the disk cache's writes** (MEMORY's cache_writes, 2.38): a third series in the disk cache's graph
+  ("Written", a second) and a line, Writes (a second; since GLOS started). They are in the Disk cache's part, beside
+  its hit rate, rather than Memory's (whose panel has the bar of its parts and no room to spare); MEMORY is read each
+  second anyway, so they have their minute and hour as the reads have.
+- **Performance, the graphics card** (monperf.c): a part after the network's, listed only when GPU answers, its figure
+  its busy share (as the processor's: the turns a second for a record without held_total_ms). Its panel has figures
+  alone (no graph: it is read only while the page shows, so a graph would have holes): Busy (the share of the time
+  between the two looks the card was held, from held_total_ms); Held by (the app's name, "GLOS (its own drawing)" for
+  FFFFFFFFh, the kernel's HAL, or Nobody) and for how long; Waiting (apps); Turns (a second, and since GLOS started);
+  Last held by; Watchdog (its limit, or off); It found (faults, turns over the limit, resets); Apps using it. A GLOS
+  that stops answering GPU loses the part, and the processor is shown again.
 - **Devices, USB as a tree** (mondev.c, and apps/shared/usbtree.c, new, which the Control Panel shares): under the
   USB kind, each controller USB_LIST has (its node DEVICE_LIST's, named from PCIIDS.DAT, as before), its hubs and
   devices under it by `parent` and `port`, a hub's under the hub (seven tiers at most), all open; a device's other
@@ -300,29 +317,37 @@ a second of its last look shows that look again.
 with the hub, its keyboard, Xbox 360 pad, sticks, card reader and a wireless receiver whose mouse is an interface of
 its own, and the mouse on a root port, each with its own words; an NEC card's OHCI, 00:05.0, with an 8BitDo pad
 USBIDS.DAT doesn't know, a webcam with no driver and a PL2303 serial adapter at COM3; PCI, DEVICE_LIST and DEVICES
-have the card and its devices too; a stick's drive is DRIVES' as it is then), THREAD_LIST (thirteen threads, as
-bf6's GLOS has: the idle thread, the kernel's, the system VM's, the two apps' and Notepad's native machine's, their
-ms from SYSTEM's busy figures, the console's stack near its end; Notepad's two go when it is ended; SYSTEM's threads
-says 13), STREAM_LIST (Monitor's 44100 Hz stereo, 2048 frames queued, and Notepad's in its machine 1, 22050 Hz mono,
-64 queued, underrunning; both 16-bit; the mixer's period 256 frames) and GPU (held by Notepad, one waiting, GLOS's HAL
-the last, the watchdog's limit 2 s and one turn over it; held 37% to 45% of each second while anybody holds it). Scripts: `streams N`, `underruns MS` (Notepad's stream short once each MS; 0: no more), `gpu
-app|glos|none`, and `nostat KIND` (usb_list, thread_list, stream_list, gpu: SYS STAT refuses it from then on, as a
-GLOS before it). New host-only GUI scripts: monitor-threads (sorted by CPU each way and by Kind, the machine's thread
-kept chosen; Notepad ended, its threads gone; a GLOS before 2.38), monitor-sound (underruns rising, then steady;
-one stream, none, a GLOS before 2.38) and monitor-gpu (held by Notepad, by GLOS, by nobody; the part gone). The
-USB tree's shots: monitor-devices (the controller, the Xbox 360 pad, the receiver's interface, the 8BitDo pad by its
-own words, the webcam with no driver, the serial adapter; then a GLOS before 2.36: as before) and control-devices
-(the Xbox 360 pad with its own words, the 8BitDo pad, the webcam; the 8BitDo pad's Its settings). monitor.txt (host
-and Loop A) walks the ten pages, the Threads and Sound pages' rows and the lines under them masked.
+have the card and its devices too; a stick's drive is DRIVES' as it is then), THREAD_LIST (thirteen threads, as bf6's
+GLOS has: the idle thread, the kernel's, the system VM's, the two apps' and Notepad's native machine's, their ms from
+SYSTEM's busy figures, the console's stack near its end; Notepad's two go when it is ended; SYSTEM's threads says 13),
+STREAM_LIST (Monitor's 44100 Hz stereo, 2048 frames queued, and Notepad's in its machine 1, 22050 Hz mono, 64 queued,
+underrunning; both 16-bit; the mixer's period 256 frames) and GPU (held by Notepad, one waiting, GLOS's HAL the last,
+the watchdog's limit 2 s and one turn over it; held 37% to 45% of each second while anybody holds it); DRIVES'
+counters (C: busy from the start, E: and F: idle, each growing while a script says so: reads, writes, 8 KB a read and
+4 a write, errors too when failing; 0 for a drive not mounted, from 0 again at its mount) and MEMORY's cache_writes.
+Scripts: `streams N`, `underruns MS` (Notepad's stream short once each MS; 0: no more), `gpu app|glos|none`, `disk L:
+busy|failing|idle`, and `nostat KIND` (usb_list, thread_list, stream_list, gpu: SYS STAT refuses it from then on, as a
+GLOS before it). monitor-perf's four more shots: C: busy over the last minute; E: failing, its errors rising in the
+error colour; the page away for ten seconds and back, those seconds at their average; E: idle again, its errors plain.
+New host-only GUI scripts: monitor-threads (sorted by CPU each way and by Kind, the machine's thread kept chosen;
+Notepad ended, its threads gone; a GLOS before 2.38), monitor-sound (underruns rising, then steady; one stream, none,
+a GLOS before 2.38) and monitor-gpu (held by Notepad, by GLOS, by nobody; the part gone). The USB tree's shots:
+monitor-devices (the controller, the Xbox 360 pad, the receiver's interface, the 8BitDo pad by its own words, the
+webcam with no driver, the serial adapter; then a GLOS before 2.36: as before) and control-devices (the Xbox 360 pad
+with its own words, the 8BitDo pad, the webcam; the 8BitDo pad's Its settings). monitor.txt (host and Loop A) walks
+the ten pages, the Threads and Sound pages' rows and the lines under them masked.
 
 **Size:** MONITOR.EXE 717,396 bytes on stage two's base, 727,042 with the USB tree, 768,011 with the Threads and
-Sound pages and the graphics card: most of the last 40 KB the toolkit's grid (grid.c alone is 25.8 KB, with the
-editors it can put over a cell), which the shared toolkit (GUI.SHL) will take out of the app. CONTROL.EXE 894,218 ->
-902,314 (the USB tree).
+Sound pages and the graphics card: most of those 40 KB the toolkit's grid (grid.c alone is 25.8 KB, with the editors
+it can put over a cell), which the shared toolkit (GUI.SHL) will take out of the app; 771,881 with the drives' parts
+and the cache's writes. CONTROL.EXE 894,218 -> 902,314 (the USB tree).
 
 **Pictures changed:** every Monitor picture, for the window's width (620) and the two new titles in the tabs' row:
 monitor.txt's, monitor-programs', -perf's, -network's, -log's, -services', -startup's, -devices', -drives'. The
 Performance page's parts list has the Graphics card after the network's (monitor-perf, monitor-network). The
 devices' trees have USB as USB_LIST's tree and the NEC card's OHCI with its devices (monitor-devices, monitor-drives,
 control-devices, control-drives: their keys to a node, and the counts their expect lines want, changed with them).
-The masks of monitor.txt's shots (Loop A's) are 60 pixels wider, as the lists and the page are.
+The masks of monitor.txt's shots (Loop A's) are 60 pixels wider, as the lists and the page are. The drives' parts
+(Disk C:, E:, F:) come before the network's in the parts list (monitor-perf, monitor-network: its keys to the card
+three more), and the disk cache's graph has a third series (monitor-perf); monitor.txt's Performance shot masks all
+under its Show already, the drives' figures with the rest.

@@ -2099,15 +2099,23 @@ static int shim_log_kinds(void *out, unsigned room, unsigned *length, unsigned *
 struct shim_drive {
     unsigned letter, kind, bus, flags, slot, total_kb, free_kb;
     char label[12], device[16];
+    unsigned io[5];                     /* (2.38, fa3bdc19) reads, writes, read_kb, write_kb, errors at the last `disk` */
+    int busy;                           /* `disk L: busy` 1 (its counters grow), failing 2 (its errors too), idle 0 */
+    unsigned run_at[3];                 /* shim_run of the patterns below at the last `disk` */
 };
 #define SD_MAX 8
 #define SD_STICK (GLOS_DRVS_REMOVABLE | GLOS_DRVS_MOUNTED | GLOS_DRVS_LONG)
 static struct shim_drive sd[SD_MAX] = {
-    { 'A', GLOS_DRIVE_FLOPPY, GLOS_BUS_BIOS, GLOS_DRVS_REMOVABLE | GLOS_DRVS_LONG, 0, 0xFFFFFFFFu, 0xFFFFFFFFu, "", "" },
-    { 'C', GLOS_DRIVE_HARD, GLOS_BUS_BIOS, GLOS_DRVS_MOUNTED | GLOS_DRVS_LONG, 0, 65504, 41216, "GLOS", "" },
-    { 'E', GLOS_DRIVE_HARD, GLOS_BUS_USB, SD_STICK | GLOS_DRVS_EJECTABLE, 1, 7830528, 6012416, "TRAVEL", "usb0:1.2" },
-    { 'F', GLOS_DRIVE_HARD, GLOS_BUS_USB, SD_STICK, 3, 1966080, 0xFFFFFFFFu, "CAMERA", "usb0:1.4" },
-    { 0, GLOS_DRIVE_HARD, GLOS_BUS_USB, GLOS_DRVS_REMOVABLE | GLOS_DRVS_EJECTABLE, 2, 3915776, 0xFFFFFFFFu, "", "usb0:1.5" },
+    { 'A', GLOS_DRIVE_FLOPPY, GLOS_BUS_BIOS, GLOS_DRVS_REMOVABLE | GLOS_DRVS_LONG, 0, 0xFFFFFFFFu, 0xFFFFFFFFu, "", "",
+      { 0, 0, 0, 0, 0 }, 0, { 0, 0, 0 } },
+    { 'C', GLOS_DRIVE_HARD, GLOS_BUS_BIOS, GLOS_DRVS_MOUNTED | GLOS_DRVS_LONG, 0, 65504, 41216, "GLOS", "",
+      { 12000, 3400, 96000, 14000, 0 }, 1, { 0, 0, 0 } },        /* (C: busy from the start) */
+    { 'E', GLOS_DRIVE_HARD, GLOS_BUS_USB, SD_STICK | GLOS_DRVS_EJECTABLE, 1, 7830528, 6012416, "TRAVEL", "usb0:1.2",
+      { 310, 42, 2480, 168, 0 }, 0, { 0, 0, 0 } },
+    { 'F', GLOS_DRIVE_HARD, GLOS_BUS_USB, SD_STICK, 3, 1966080, 0xFFFFFFFFu, "CAMERA", "usb0:1.4",
+      { 120, 0, 960, 0, 0 }, 0, { 0, 0, 0 } },
+    { 0, GLOS_DRIVE_HARD, GLOS_BUS_USB, GLOS_DRVS_REMOVABLE | GLOS_DRVS_EJECTABLE, 2, 3915776, 0xFFFFFFFFu, "", "usb0:1.5",
+      { 0, 0, 0, 0, 0 }, 0, { 0, 0, 0 } },
 };
 static int nsd = 5;
 static glos_handle drive_watch;                 /* the app's "*:" watch (0: none, no GLOS_EV_DRIVE) */
@@ -2174,6 +2182,32 @@ static unsigned sd_free_letter(void)
     return l <= 'Z' ? l : 0;
 }
 
+/* (2.38, fa3bdc19) A drive's counters now: what it had at its last `disk`, and while busy (or failing) these each
+   second from then (reads; writes; errors while failing), 8 KB a read and 4 a write. 0 while it isn't mounted (a
+   disk mounted again counts from 0), as a CD drive's. */
+static const unsigned sd_reads[7] = { 40, 55, 30, 70, 45, 20, 60 }, sd_writes[7] = { 10, 4, 12, 0, 8, 16, 6 };
+static const unsigned sd_errors[7] = { 1, 1, 0, 2, 1, 1, 0 };
+
+static void sd_counts(const struct shim_drive *d, unsigned c[5])
+{
+    unsigned r = d->busy ? shim_run(sd_reads) - d->run_at[0] : 0, w = d->busy ? shim_run(sd_writes) - d->run_at[1] : 0;
+    if (!d->letter || d->kind == GLOS_DRIVE_CD) {
+        memset(c, 0, 5 * sizeof c[0]);
+        return;
+    }
+    c[0] = d->io[0] + r, c[1] = d->io[1] + w, c[2] = d->io[2] + 8 * r, c[3] = d->io[3] + 4 * w;
+    c[4] = d->io[4] + (d->busy == 2 ? shim_run(sd_errors) - d->run_at[2] : 0);
+}
+
+/* The script's `disk L: busy|failing|idle` (host-only): L:'s counters grow from now (failing: its errors too), or
+   stop. */
+static void sd_disk_cmd(struct shim_drive *d, const char *how)
+{
+    sd_counts(d, d->io);
+    d->run_at[0] = shim_run(sd_reads), d->run_at[1] = shim_run(sd_writes), d->run_at[2] = shim_run(sd_errors);
+    d->busy = !strcmp(how, "busy") ? 1 : !strcmp(how, "failing") ? 2 : 0;
+}
+
 /* The records, as the kernel gives them: the drives by their letters, then the disks unmounted by their slots. */
 static unsigned sd_records(struct glos_sys_drive *o)
 {
@@ -2189,6 +2223,11 @@ static unsigned sd_records(struct glos_sys_drive *o)
                 o[n].total_kb = sd[i].total_kb, o[n].free_kb = sd[i].free_kb;
                 memcpy(o[n].label, sd[i].label, sizeof o[n].label);
                 memcpy(o[n].device, sd[i].device, sizeof o[n].device);
+                {
+                    unsigned c[5];
+                    sd_counts(&sd[i], c);
+                    o[n].reads = c[0], o[n].writes = c[1], o[n].read_kb = c[2], o[n].write_kb = c[3], o[n].errors = c[4];
+                }
                 n++;
             }
     for (slot = 1; slot < 16; slot++)
@@ -2237,6 +2276,7 @@ int glos_fs_drive(unsigned op, unsigned letter, unsigned slot, unsigned *letters
         sd_folder(d, 0, from, sizeof from);
         d->letter = l;
         d->flags |= GLOS_DRVS_MOUNTED | GLOS_DRVS_LONG;
+        memset(d->io, 0, sizeof d->io), d->busy = 0;   /* (2.38: its counters from its mount) */
         sd_folder(d, 0, to, sizeof to);
         rename(from, to);
         if (letters)
@@ -2756,7 +2796,9 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
                                                    rest GLOS's other own); the cache's reads, found and not */
             static const unsigned hits[7] = { 40, 120, 0, 300, 80, 10, 60 }, misses[7] = { 2, 8, 0, 30, 1, 0, 5 };
             m.apps_kb = notepad_ended ? 1536 : 3840, m.dos_kb = 16384;
+            static const unsigned writes[7] = { 5, 2, 8, 0, 4, 10, 3 };
             m.cache_hits = 52000 + shim_run(hits), m.cache_misses = 2600 + shim_run(misses);
+            m.cache_writes = 9000 + shim_run(writes);   /* (2.38, fa3bdc19) */
         }
         memcpy(out, &m, sizeof m);
         if (length)
@@ -3726,6 +3768,15 @@ static int step(void)
             if (!word(&p, b, sizeof b) || atoi(b) < 0 || atoi(b) > 4)
                 fail("services: 0 to 4");
             shim_services = atoi(b);
+        } else if (!strcmp(cmd, "disk")) {      /* disk L: busy|failing|idle (2.38's DRIVES counters, fa3bdc19;
+                                                   host-only): sd_disk_cmd; C: is busy from the start */
+            struct shim_drive *d;
+            if (!word(&p, a, sizeof a) || !word(&p, b, sizeof b) || (strcmp(b, "busy") && strcmp(b, "failing")
+                                                                     && strcmp(b, "idle")))
+                fail("disk L: busy, failing or idle");
+            if (!(d = sd_letter(a[0] >= 'a' && a[0] <= 'z' ? (unsigned)a[0] - 32 : (unsigned)a[0])))
+                fail("disk L: no such drive");
+            sd_disk_cmd(d, b);
         } else if (!strcmp(cmd, "drive")) {     /* drive WHAT ARG [lost] (2.35, U7; host-only): shim_drive_cmd */
             char more[16] = "";
             if (!word(&p, b, sizeof b) || !word(&p, a, sizeof a))

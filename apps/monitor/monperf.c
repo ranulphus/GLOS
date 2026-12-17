@@ -6,7 +6,13 @@
  *   Memory       what is in use, by whom (SYS's STAT MEMORY): GLOS's own (its image, its heap, the rest of its
  *                own), the apps', DOS programs', the disk cache's (of what is free: it gives its own back); a bar
  *                of the parts, each named with its size
- *   Disk cache   its reads a second, found in it and read from the disk; the share found
+ *   Disk cache   its reads a second, found in it and read from the disk, and (2.38, statk2 fa3bdc19's
+ *                cache_writes) its writes; the share found
+ *   (a drive)    (2.38, STAT DRIVES' counters) each drive mounted (not a CD drive), "Disk C:": what was asked of it
+ *                a second, read and written (bytes, and calls), over the last minute or hour; what it is, its disk,
+ *                what it has had in all, its errors (in the error's colour while they rise). The drives are read
+ *                only while the page shows; shown again, the seconds it was away are drawn at the average of that
+ *                time (the counters say how much in all, not when), the hour's points so too
  *   (a network   each one GLOS has (STAT NETIFS: the card, the cable link while it is up), by its name: its bytes
  *   interface)   a second in and out; what it is, its MAC, address, gateway and DNS, its link, what it received
  *                and sent (bytes, frames, errors, drops), its ports and line
@@ -19,7 +25,7 @@
  *
  * Every graph is fed each second whichever part shows, so that each has its minute and its hour when chosen; an
  * interface keeps its graphs (by its name and kind) while it is away (the cable's link down), a line at 0. The
- * graphics card's lock is read only while the page shows (a 486's time matters).
+ * graphics card's lock and the drives are read only while the page shows (a 486's time matters).
  *
  * "MONITOR span ..." and "MONITOR part ..." lines on stdout (the suite's). */
 #include <stdio.h>
@@ -27,29 +33,34 @@
 #include <string.h>
 
 #include "monitor.h"
+#include "../shared/drives.h"
 
 #define SAMPLES 60                      /* the last minute: a point a second */
 #define HOUR_POINTS 360                 /* the last hour: a point ... */
 #define HOUR_STEP 10000                 /* ... each ten seconds */
 #define NETS 4                          /* interfaces kept, each with its graphs */
 #define NET_ROWS 6
+#define DISKS 8                         /* drives kept, each with its graphs (by its letter) */
+#define DISK_ROWS 5
+#define RISING_MS 5000                  /* errors shown rising so long after the last */
 
-enum { P_CPU = 1, P_MEM, P_DISK, P_NET, P_GPU = P_NET + NETS };   /* a part's row (P_NET + n: the interface kept at
-                                                                     n) */
-enum { K_CPU, K_MEM, K_DISK, K_NET, K_GPU, PANELS };   /* the panels */
+enum { P_CPU = 1, P_MEM, P_DISK, P_NET, P_GPU = P_NET + NETS, P_DRV };    /* a part's row (P_NET + n: the interface
+                                           kept at n; P_DRV + n: the drive kept at n) */
+enum { K_CPU, K_MEM, K_DISK, K_NET, K_GPU, K_DRV, PANELS };   /* the panels */
 #define GPU_ROWS 8
 
 static struct gui_widget *parts, *span;
 static struct gui_widget *panel[PANELS], *gpu_val[GPU_ROWS];
-static struct gui_widget *cpu_graph[2], *mem_graph[2], *disk_graph[2], *net_graph[NETS][2];
-static struct gui_widget *cpu_val[2], *mem_text, *mem_view, *disk_val[3], *net_cap, *net_val[NET_ROWS];
+static struct gui_widget *cpu_graph[2], *mem_graph[2], *disk_graph[2], *net_graph[NETS][2], *drv_graph[DISKS][2];
+static struct gui_widget *cpu_val[2], *mem_text, *mem_view, *disk_val[4], *net_cap, *net_val[NET_ROWS];
+static struct gui_widget *drv_cap, *drv_val[DISK_ROWS];
 static int hour;                                /* Show: 1 the last hour */
 static int shown_part = P_CPU, filling;
-static char parts_sig[512];
+static char parts_sig[1024];
 
 static struct glos_sys_system sys, last;
 static struct glos_sys_memory mem, mem_last;
-static int have_last, pct_now;
+static int have_last, pct_now, cw_rate = -1;  /* (cw_rate: the cache's writes a second at the last look, 2.38) */
 static unsigned rd_hits[SAMPLES], rd_misses[SAMPLES];   /* the cache's reads in each of the last minute's seconds */
 static int rd_n, rd_at;
 
@@ -62,7 +73,19 @@ static struct net {
 } net[NETS];
 static int net_order[NETS], nlisted;            /* the interfaces listed now, in GLOS's order */
 
-static struct { unsigned at, busy, idle, hits, misses; int have; } hour0;
+static struct { unsigned at, busy, idle, hits, misses, writes; int have; } hour0;
+
+static struct dsk {                             /* (2.38) a drive kept, by its letter */
+    struct glos_sys_drive d, was;               /* as it is, and at the look before */
+    int used, listed, present, have;            /* listed now; present at the look before; have: rates known */
+    unsigned at, was_at;                        /* when d and was were read */
+    unsigned rd_rate, wr_rate, calls;           /* bytes a second read and written, calls a second (the last look) */
+    unsigned err_at;                            /* when its errors last rose */
+    int rising;
+    unsigned h_at, h_rkb, h_wkb;                /* the hour's point being gathered: from when, its KB then */
+} dsk[DISKS];
+static int dsk_order[DISKS], ndsk;              /* the drives listed now, by their letters */
+static unsigned dsk_read_at;
 
 static struct glos_sys_gpu gpu, gpu_was;        /* (2.38) the card's lock, as read now and at the look before */
 static int gpu_known;                           /* GPU answered at the last look */
@@ -404,6 +427,131 @@ static void gpu_figures(void)
             gui_set_text(gpu_val[i], t[i]);
 }
 
+/* ---- (2.38) the drives */
+
+/* Each second's (or for the time since the look before: each second of it, the same) rates, into the minute's
+   graph; the hour's points of ten seconds as they are passed. Counts that went back (a disk mounted again counts
+   from 0) give no rates. */
+static void disk_rates(int k)
+{
+    struct dsk *e = &dsk[k];
+    unsigned dt = e->at - e->was_at, n, hd;
+    int v[2];
+    e->rd_rate = e->wr_rate = e->calls = 0;
+    if (!e->present || !dt || e->d.reads - e->was.reads > 0x7FFFFFFFu || e->d.writes - e->was.writes > 0x7FFFFFFFu) {
+        e->have = 0, e->rising = 0;
+        e->h_at = e->at, e->h_rkb = e->d.read_kb, e->h_wkb = e->d.write_kb;
+        return;
+    }
+    e->have = 1;
+    e->rd_rate = (unsigned)((unsigned long long)(e->d.read_kb - e->was.read_kb) * 1024000 / dt);
+    e->wr_rate = (unsigned)((unsigned long long)(e->d.write_kb - e->was.write_kb) * 1024000 / dt);
+    e->calls = (unsigned)((unsigned long long)(e->d.reads - e->was.reads + e->d.writes - e->was.writes) * 1000 / dt);
+    v[0] = (int)(e->rd_rate / 1024), v[1] = (int)(e->wr_rate / 1024);  /* (the graphs in KB a second) */
+    n = (dt + 500) / 1000;                      /* (a look a second: one point; after a gap, its seconds) */
+    for (n = n < 1 ? 1 : n > SAMPLES ? SAMPLES : n; n > 0; n--)
+        gui_graph_add(drv_graph[k][0], v);
+    if ((hd = e->at - e->h_at) >= HOUR_STEP) {
+        v[0] = (int)((unsigned long long)(e->d.read_kb - e->h_rkb) * 1000 / hd);
+        v[1] = (int)((unsigned long long)(e->d.write_kb - e->h_wkb) * 1000 / hd);
+        for (n = hd / HOUR_STEP < HOUR_POINTS ? hd / HOUR_STEP : HOUR_POINTS; n > 0; n--)
+            gui_graph_add(drv_graph[k][1], v);
+        e->h_at = e->at, e->h_rkb = e->d.read_kb, e->h_wkb = e->d.write_kb;
+    }
+    if (e->d.errors != e->was.errors) {         /* (more since the look before: rising) */
+        if (!e->rising) {
+            printf("MONITOR disk %c: errors rising\n", (char)e->d.letter);
+            fflush(stdout);
+        }
+        e->err_at = e->at, e->rising = 1;
+    } else if (e->rising && e->at - e->err_at >= RISING_MS) {
+        e->rising = 0;
+    }
+}
+
+/* The drives mounted now (STAT DRIVES' records with 2.38's counters; not a CD drive's, whose are 0), each to the
+   place it is kept at by its letter (a new one takes a free place; past DISKS, the rest aren't shown); read while
+   the page shows (again within half a second of the last look: as it was). */
+static void read_disks(void)
+{
+    static struct glos_sys_drive got[32];
+    unsigned now = glos_ticks();
+    int n, i, k;
+    if (dsk_read_at && now - dsk_read_at < 500)
+        return;
+    dsk_read_at = now ? now : 1;
+    n = mon_records(GLOS_STAT_DRIVES, got, sizeof got[0], 32);
+    for (k = 0; k < DISKS; k++)
+        dsk[k].listed = 0;
+    ndsk = 0;
+    for (i = 0; i < n; i++) {
+        const struct glos_sys_drive *r = &got[i];
+        if (!r->letter || !(r->flags & GLOS_DRVS_MOUNTED) || r->kind == GLOS_DRIVE_CD
+            || !MON_HAS(struct glos_sys_drive, r, errors))
+            continue;
+        for (k = 0; k < DISKS && !(dsk[k].used && dsk[k].d.letter == r->letter); k++)
+            ;
+        if (k == DISKS)
+            for (k = 0; k < DISKS && dsk[k].used; k++)
+                ;
+        if (k == DISKS || dsk[k].listed)
+            continue;
+        if (!dsk[k].used) {
+            memset(&dsk[k], 0, sizeof dsk[k]);
+            dsk[k].used = 1;
+            printf("MONITOR has disk %c:\n", (char)r->letter);
+            fflush(stdout);
+        }
+        dsk[k].was = dsk[k].d, dsk[k].was_at = dsk[k].at;
+        dsk[k].d = *r, dsk[k].at = dsk_read_at, dsk[k].listed = 1;
+        dsk[k].d.label[sizeof dsk[k].d.label - 1] = dsk[k].d.device[sizeof dsk[k].d.device - 1] = 0;
+        disk_rates(k);
+        dsk[k].present = 1;
+        dsk_order[ndsk++] = k;
+    }
+    for (k = 0; k < DISKS; k++)                 /* (a drive away: no counts to go on from when it is back) */
+        if (dsk[k].used && !dsk[k].listed)
+            dsk[k].present = 0, dsk[k].rising = 0;
+}
+
+static void disk_figures(int k)
+{
+    const struct dsk *e = &dsk[k];
+    const struct glos_sys_drive *r = &e->d;
+    const char *since = r->bus == GLOS_BUS_USB ? GUI_T("since it was mounted") : GUI_T("since GLOS started");
+    char t[DISK_ROWS][120], a[48], b[24], c[24];
+    struct gui_style *st;
+    int i;
+    drv_name(r, a, sizeof a);
+    if (r->device[0])
+        snprintf(t[0], sizeof t[0], GUI_T("%s, on %s"), a, r->device);
+    else
+        snprintf(t[0], sizeof t[0], "%s", a);
+    drv_about(r, t[1], sizeof t[1]);
+    mon_rate(b, sizeof b, e->rd_rate);
+    mon_kb(c, sizeof c, r->read_kb);
+    if (e->have)
+        snprintf(t[2], sizeof t[2], GUI_T("%s; %u calls, %s %s"), b, r->reads, c, since);
+    else
+        snprintf(t[2], sizeof t[2], GUI_T("%u calls, %s %s"), r->reads, c, since);
+    mon_rate(b, sizeof b, e->wr_rate);
+    mon_kb(c, sizeof c, r->write_kb);
+    if (e->have)
+        snprintf(t[3], sizeof t[3], GUI_T("%s; %u calls, %s %s"), b, r->writes, c, since);
+    else
+        snprintf(t[3], sizeof t[3], GUI_T("%u calls, %s %s"), r->writes, c, since);
+    snprintf(t[4], sizeof t[4], e->rising ? GUI_T("%u %s, more since the look before") : GUI_T("%u %s"), r->errors,
+             since);
+    for (i = 0; i < DISK_ROWS; i++)
+        if (strcmp(gui_get_text(drv_val[i]), t[i]))
+            gui_set_text(drv_val[i], t[i]);
+    if ((st = gui_own_style(drv_val[4])) != NULL)       /* (rising: in the error's colour) */
+        gui_style_colour(st, GLOS_ROLE_FACE_TEXT, e->rising ? GUI_STYLE_ROLE(GLOS_ROLE_ERROR) : GFX_NONE);
+    snprintf(t[0], sizeof t[0], GUI_T("%c: KB a second read and written, as asked of it:"), (char)r->letter);
+    if (strcmp(gui_get_text(drv_cap), t[0]))
+        gui_set_text(drv_cap, t[0]);
+}
+
 /* ---- the parts */
 
 static void show_graphs(void)
@@ -415,13 +563,15 @@ static void show_graphs(void)
         gui_visible(disk_graph[h], h == hour);
         for (k = 0; k < NETS; k++)
             gui_visible(net_graph[k][h], h == hour && shown_part == P_NET + k);
+        for (k = 0; k < DISKS; k++)
+            gui_visible(drv_graph[k][h], h == hour && shown_part == P_DRV + k);
     }
 }
 
 /* The figures of the part shown. */
 static void figures(void)
 {
-    char t[3][96], a[16], b[16];
+    char t[4][96], a[16], b[16];
     unsigned found, all;
     int i;
     if (shown_part == P_CPU) {
@@ -454,20 +604,28 @@ static void figures(void)
             snprintf(t[2], sizeof t[2], all == 1 ? GUI_T("%s of %u read") : GUI_T("%s of %u reads"), a, all);
         else
             snprintf(t[2], sizeof t[2], "%s", GUI_T("no reads"));
-        for (i = 0; i < 3; i++)
+        if (!MON_HAS(struct glos_sys_memory, &mem, cache_writes))      /* (2.38, fa3bdc19) */
+            snprintf(t[3], sizeof t[3], "%s", GUI_T("This GLOS doesn't say"));
+        else if (cw_rate >= 0)
+            snprintf(t[3], sizeof t[3], GUI_T("%d a second; %u since GLOS started"), cw_rate, mem.cache_writes);
+        else
+            snprintf(t[3], sizeof t[3], GUI_T("%u since GLOS started"), mem.cache_writes);
+        for (i = 0; i < 4; i++)
             if (strcmp(gui_get_text(disk_val[i]), t[i]))
                 gui_set_text(disk_val[i], t[i]);
     } else if (shown_part >= P_NET && shown_part < P_NET + NETS) {
         net_figures(shown_part - P_NET);
     } else if (shown_part == P_GPU && gpu_known) {
         gpu_figures();
+    } else if (shown_part >= P_DRV && shown_part < P_DRV + DISKS) {
+        disk_figures(shown_part - P_DRV);
     }
 }
 
 /* The part chosen shown: its panel (an interface's graphs among the network's), its figures. */
 static void show_part(int p)
 {
-    int k = p == P_GPU ? K_GPU : p >= P_NET ? K_NET : p - P_CPU, i;
+    int k = p >= P_DRV ? K_DRV : p == P_GPU ? K_GPU : p >= P_NET ? K_NET : p - P_CPU, i;
     shown_part = p;
     for (i = 0; i < PANELS; i++)
         gui_visible(panel[i], i == k);
@@ -477,14 +635,15 @@ static void show_part(int p)
 
 /* The parts drawn as Windows 10's Task Manager has them (gui_owner_draw, the parity plan's S5): each in two lines, its
    name and its figure under it, beside a level meter of its share (the processor's use, the memory used, the cache's
-   reads found in it; an interface and the graphics card have none). Every row as tall, measured once. levels[]: each
+   reads found in it; a drive, an interface and the graphics card have none). Every row as tall, measured once. levels[]: each
    row's, 0 to 100 (-1: none), as fill_parts last filled the list. */
-static int levels[4 + NETS];
+static int levels[4 + NETS + DISKS];
 
 static int part_draw(struct gui_item *it)
 {
     const struct gui_vrow *r = it->row;
-    int level = it->index >= 0 && it->index < 4 + NETS ? levels[it->index] : -1, x = it->r.x + 4, y = it->r.y + 3;
+    int level = it->index >= 0 && it->index < 4 + NETS + DISKS ? levels[it->index] : -1;
+    int x = it->r.x + 4, y = it->r.y + 3;
     int h = it->r.h - 6, tx = x + 16, line = (it->r.h - 2 * it->font->height) / 3;
     struct gfx_rect m = { x, y, 10, h };
     if (level >= 0) {                           /* (the meter: its share filled from the foot, in the accent) */
@@ -505,9 +664,9 @@ static void part_measure(struct gui_item *it) { it->height = 2 * it->font->heigh
 /* The list of parts, each with its figure now; filled again only when a figure changed, the one chosen kept. */
 static void fill_parts(void)
 {
-    char t[4 + NETS][2][24], sig[sizeof parts_sig];
+    char t[4 + NETS + DISKS][2][24], sig[sizeof parts_sig];
     const char *cells[2];
-    int ids[4 + NETS], lv[4 + NETS] = { 0 }, n = 0, i, k, keep = -1;
+    int ids[4 + NETS + DISKS], lv[4 + NETS + DISKS] = { 0 }, n = 0, i, k, keep = -1;
     unsigned turns;
     unsigned found, all;
     size_t m = 0;
@@ -522,7 +681,17 @@ static void fill_parts(void)
     lv[1] = atoi(t[1][1]);
     lv[2] = all ? (int)((unsigned long long)found * 100 / all) : -1;
     ids[0] = P_CPU, ids[1] = P_MEM, ids[2] = P_DISK, n = 3;
-    for (i = 0; i < nlisted && n < 3 + NETS; i++, n++) {
+    for (i = 0; i < ndsk; i++, n++) {          /* (2.38: the drives, read while the page shows) */
+        k = dsk_order[i];
+        snprintf(t[n][0], 24, GUI_T("Disk %c:"), (char)dsk[k].d.letter);
+        if (dsk[k].have)
+            mon_rate(t[n][1], 24, dsk[k].rd_rate + dsk[k].wr_rate);
+        else
+            snprintf(t[n][1], 24, "-");
+        ids[n] = P_DRV + k;
+        lv[n] = -1;
+    }
+    for (i = 0; i < nlisted && n < 3 + DISKS + NETS; i++, n++) {
         k = net_order[i];
         snprintf(t[n][0], 24, "%s", net[k].n.name);
         if (net[k].n.up)
@@ -558,7 +727,7 @@ static void fill_parts(void)
         if (ids[i] == shown_part)
             keep = i;
     }
-    if (keep < 0) {                             /* (the interface shown has gone: the processor again) */
+    if (keep < 0) {                             /* (the interface or the drive shown has gone: the processor again) */
         keep = 0;
         show_part(P_CPU);
     }
@@ -606,6 +775,7 @@ static void hour_point(void)
         mem_values(v);
         gui_graph_add(mem_graph[1], v);
         v[0] = per_second(mem.cache_hits - hour0.hits, dt), v[1] = per_second(mem.cache_misses - hour0.misses, dt);
+        v[2] = per_second(mem.cache_writes - hour0.writes, dt);
         gui_graph_add(disk_graph[1], v);
     }
     for (k = 0; k < NETS; k++) {
@@ -620,7 +790,7 @@ static void hour_point(void)
         net[k].h_rx = net[k].n.rx_bytes, net[k].h_tx = net[k].n.tx_bytes, net[k].h_have = net[k].listed;
     }
     hour0.at = sys.uptime_ms, hour0.busy = sys.busy_ms, hour0.idle = sys.idle_ms;
-    hour0.hits = mem.cache_hits, hour0.misses = mem.cache_misses, hour0.have = 1;
+    hour0.hits = mem.cache_hits, hour0.misses = mem.cache_misses, hour0.writes = mem.cache_writes, hour0.have = 1;
 }
 
 int perf_sample(const struct glos_sys_system *s, const struct glos_sys_memory *m, int shown)
@@ -638,6 +808,7 @@ int perf_sample(const struct glos_sys_system *s, const struct glos_sys_memory *m
         rd_hits[rd_at] = mem.cache_hits - mem_last.cache_hits;
         rd_misses[rd_at] = mem.cache_misses - mem_last.cache_misses;
         v[0] = per_second(rd_hits[rd_at], dt), v[1] = per_second(rd_misses[rd_at], dt);
+        v[2] = cw_rate = per_second(mem.cache_writes - mem_last.cache_writes, dt);     /* (0: a GLOS without them) */
         rd_at = (rd_at + 1) % SAMPLES;
         if (rd_n < SAMPLES)
             rd_n++;
@@ -667,6 +838,7 @@ int perf_sample(const struct glos_sys_system *s, const struct glos_sys_memory *m
     have_last = 1;
     if (shown) {
         gpu_read();                             /* (2.38: only while the page shows) */
+        read_disks();
         fill_parts();
         figures();
     }
@@ -676,6 +848,7 @@ int perf_sample(const struct glos_sys_system *s, const struct glos_sys_memory *m
 void perf_shown(void)
 {
     gpu_read();
+    read_disks();
     fill_parts();
     show_part(shown_part);
 }
@@ -717,7 +890,10 @@ void perf_page(struct gui_widget *page)
     static const char *const cpu_n[1] = { GUI_N("Processor") };
     static const char *const mem_n[4] = { GUI_N("GLOS"), GUI_N("Apps"), GUI_N("DOS"), GUI_N("Cache") };
     static const unsigned mem_c[4] = { 0x9030B0u, 0x2060D0u, 0xC08000u, 0x20A040u };
-    static const char *const disk_n[2] = { GUI_N("Found"), GUI_N("From the disk") };
+    static const char *const disk_n[3] = { GUI_N("Found"), GUI_N("From the disk"), GUI_N("Written") };
+    static const char *const drv_n[2] = { GUI_N("Read"), GUI_N("Written") };
+    static const char *const drv_rows[DISK_ROWS] = { GUI_N("Drive:"), GUI_N("Its disk:"), GUI_N("Read:"),
+        GUI_N("Written:"), GUI_N("Errors:") };
     static const char *const net_n[2] = { GUI_N("In"), GUI_N("Out") };
     static const char *const net_rows[NET_ROWS] = { GUI_N("Kind:"), GUI_N("Address:"), GUI_N("Link:"),
         GUI_N("Received:"), GUI_N("Sent:"), GUI_N("Card:") };
@@ -752,10 +928,12 @@ void perf_page(struct gui_widget *page)
     mem_text = gui_label(gui_row(form, GUI_T("Memory:"), NULL), "");
     mem_view = gui_canvas(panel[K_MEM], 200, 0, mem_draw, NULL);
 
-    panel[K_DISK] = a_panel(right, GUI_T("The disk cache's reads a second:"), NULL, disk_graph, 2, disk_n, NULL, &form);
+    panel[K_DISK] = a_panel(right, GUI_T("The disk cache's reads and writes a second:"), NULL, disk_graph, 3, disk_n,
+                            NULL, &form);
     disk_val[0] = gui_label(gui_row(form, GUI_T("Cache:"), NULL), "");
     disk_val[1] = gui_label(gui_row(form, GUI_T("Found:"), NULL), "");
     disk_val[2] = gui_label(gui_row(form, GUI_T("The last minute:"), NULL), "");
+    disk_val[3] = gui_label(gui_row(form, GUI_T("Writes:"), NULL), "");
 
     p = panel[K_NET] = gui_vbox(right, 2, 0);
     gui_grow(p, 1);
@@ -772,6 +950,22 @@ void perf_page(struct gui_widget *page)
     form = gui_form(p);
     for (i = 0; i < NET_ROWS; i++)
         net_val[i] = gui_label(gui_row(form, GUI_T(net_rows[i]), NULL), "");
+
+    p = panel[K_DRV] = gui_vbox(right, 2, 0);   /* (2.38: each drive's graphs, by its place) */
+    gui_grow(p, 1);
+    drv_cap = gui_label(p, "");
+    for (k = 0; k < DISKS; k++)
+        for (i = 0; i < 2; i++) {
+            drv_graph[k][i] = gui_graph(p, 2, i ? HOUR_POINTS : SAMPLES);
+            gui_graph_series(drv_graph[k][i], 0, GUI_T(drv_n[0]), GFX_NONE);
+            gui_graph_series(drv_graph[k][i], 1, GUI_T(drv_n[1]), GFX_NONE);
+            gui_size(drv_graph[k][i], 0, 60);
+            gui_grow(drv_graph[k][i], 1);
+            gui_visible(drv_graph[k][i], 0);
+        }
+    form = gui_form(p);
+    for (i = 0; i < DISK_ROWS; i++)
+        drv_val[i] = gui_label(gui_row(form, GUI_T(drv_rows[i]), NULL), "");
 
     p = panel[K_GPU] = gui_vbox(right, 2, 0);   /* (2.38: figures alone) */
     gui_grow(p, 1);

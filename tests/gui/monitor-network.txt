@@ -3,7 +3,7 @@
 # one for each interface SYS's STAT NETIFS gives (2.33; the host's: a PCI card up at 100 Mbit/s full duplex, with
 # two errors and a frame dropped, and a serial cable's link), each with its bytes a second in and out over the last
 # minute and then the last hour, and its figures: what it is and its MAC, its address, gateway and DNS, its link,
-# what it received and sent, its ports and line.
+# what it received and sent, its ports and line. (Its parts come after the drives', 2.38's: Disk C:, E:, F:.)
 run MONITOR.EXE
 wait "Monitor"
 key ctrl+tab
@@ -20,7 +20,7 @@ pause 1000
 pause 1000
 pause 1000
 key tab tab
-key down down down
+key down down down down down down
 pause 1000
 shot net-card "Monitor"
 key down

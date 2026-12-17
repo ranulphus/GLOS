@@ -4,7 +4,12 @@
 # own, the apps', DOS programs', the disk cache's; the bar: the kernel, its heap, the apps', DOS's, GLOS's other,
 # the cache's, free); the disk cache's reads a second (found, from the disk) and the share found; then the
 # processor over the last hour, a point each ten seconds; then in the large text (the memory's bar and names as
-# high as the text). The network's interfaces: monitor-network.
+# high as the text). The network's interfaces: monitor-network. (Stat kinds stage two, 2.38's DRIVES counters and
+# MEMORY's cache_writes, statk2 fa3bdc19) The disk cache's writes a second, a third line; a part for each drive
+# mounted: C:, busy from the start (the shim's), its bytes read and written a second over the last minute, what it is
+# and its disk, its counts in all, its errors; E: failing (`disk E: failing`): its errors rising, in the error's
+# colour; the page left for ten seconds (the drives not read) and back: those seconds drawn at their average; E: idle
+# again, five seconds on its errors plain.
 run MONITOR.EXE
 wait "Monitor"
 key ctrl+tab
@@ -48,6 +53,24 @@ pause 1500
 shot perf-large "Monitor"
 text normal
 pause 500
+key tab
+key down down down
+pause 1000
+pause 1000
+shot perf-drive "Monitor"
+disk E: failing
+key down
+pause 1000
+pause 1000
+shot perf-drive-errors "Monitor"
+key ctrl+tab
+pause 10000
+key ctrl+shift+tab
+pause 1000
+shot perf-drive-gap "Monitor"
+disk E: idle
+pause 6000
+shot perf-drive-steady "Monitor"
 key alt+f4
 gone "Monitor"
 expect MONITOR part Memory
@@ -55,4 +78,9 @@ expect MONITOR part Disk cache
 expect MONITOR part Processor
 expect MONITOR span hour
 expect MONITOR span minute
+expect MONITOR has disk C:
+expect MONITOR has disk E:
+expect MONITOR part Disk C:
+expect MONITOR part Disk E:
+expect MONITOR disk E: errors rising
 expect MONITOR end
