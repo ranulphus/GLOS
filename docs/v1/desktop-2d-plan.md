@@ -124,3 +124,11 @@ the Radeons have no usable 24-bit 2D. So a family's 24-bit modes are offered onc
 - **DOS-GL's side:** each family's attach as above (the windowed-GL plan's attached open, its 2D part first), FPU-free,
   probe by PCI ids; the s3 module's objects (chip, cursor, engine2d, mode: 16.5 KB measured) and the exports the
   modules want (the port API by name; vds_* refusing: the loadable-drivers plan's notes).
+
+## The ViRGE's true colour (the owner, 2026-12-17)
+
+DOS-GL on bench C's real ViRGE/DX: its VBE lists no 24-bit mode (true colour only as 32-bit, nine modes), and its 2D
+engine has no 32-bit format; VTWOD at 24 bits packed, off screen under mode 111h: 8 of 8 byte-exact against sw2d. The
+owner's choice: **GLOS's own 24-bit packed mode** on the ViRGE (gfx/own.c's s3 modes, its streams processor: CR67=74h),
+so that true colour there is the engine's; offered only once proven on bench C. (Not the BIOS's 32-bit modes with the
+CPU drawing, nor engine tricks at four bytes a pixel.)
