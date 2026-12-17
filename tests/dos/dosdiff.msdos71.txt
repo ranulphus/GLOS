@@ -1,4 +1,4 @@
-DOSDIFF 6
+DOSDIFF 7
 30h00 ax=0A07 bh=FF
 30h01 ax=0A07 bh=00
 3306h bx=0A07 dx=0000
@@ -63,6 +63,17 @@ DOSDIFF 6
 3Bh to a file          cf=1 ax=0003
 3Bh no folder          cf=1 ax=0003
 3Ah                    cf=0
+5701h new file         cf=0
+5700h before close     cf=0 cx=BF4F dx=279F
+4Eh after close        time=BF4F date=279F
+5700h reopened         cf=0 cx=BF4F dx=279F
+5701h read-only        cf=0
+4Eh after it           time=20A3 date=2A43
+5701h then a write     changed
+write in a new open    changed
+5701h NUL              cf=0
+5701h not open         cf=1 ax=0006
+5700h not open         cf=1 ax=0006
 60h c:sub\..\x.txt     cf=0 C:\DDIFF\X.TXT
 60h x.txt              cf=0 C:\DDIFF\X.TXT
 60h NUL                cf=0 C:/NUL

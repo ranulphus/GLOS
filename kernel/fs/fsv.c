@@ -154,6 +154,13 @@ static int node_out(struct fsv_vol *v, struct fsv_node *n)
     return r;
 }
 
+/* A write after 5701h: the date set no longer stands, the clock's is the entry's again (MS-DOS 7.1's DOSDIFF
+   answer, 2026-12-17: set, then written, then closed, the date changed; a write before the set doesn't). */
+static void settime_ends(struct fsv_node *n)
+{
+    n->time_fixed = n->time_due = 0;
+}
+
 int fsv_file_settime(struct fsv_file *f, unsigned short date, unsigned short time)
 {
     if (!f->n)
@@ -357,6 +364,8 @@ long fsv_write(struct fsv_file *f, const void *buf, unsigned long n)
     to_fat(f, &ff);
     r = fat_write_later(&ff, buf, n);           /* (its entry and the FATs: at a close, a commit, a flush) */
     from_fat(f, &ff);
+    if (r >= 0)
+        settime_ends(f->n);
     unlock(f->v);
     return r;
 }
@@ -382,6 +391,8 @@ int fsv_truncate(struct fsv_file *f)
     to_fat(f, &ff);
     r = fat_truncate(&ff, f->pos);
     from_fat(f, &ff);
+    if (!r)
+        settime_ends(f->n);
     unlock(f->v);
     return r;
 }

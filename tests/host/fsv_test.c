@@ -467,8 +467,8 @@ static void t_label(void)
 }
 
 /* INT 21h 5701h's half (fsv_file_settime): an open file's written date and time set, its entry has them at the close
-   (read-only handle too), and keeps them through writes after; a file written alone gets the clock's; set before a
-   flush, the flush writes it (fsv_dirty says so). */
+   (read-only handle too, and after writes before it); a write or a cut after it, the clock's again (MS-DOS 7.1's
+   answer, DOSDIFF 7); a file written alone gets the clock's; set before a flush, the flush writes it (fsv_dirty). */
 static void t_settime(void)
 {
     static unsigned char a[5000];
@@ -485,18 +485,24 @@ static void t_settime(void)
     CHECK(fsv_close(&x) == 0, "close t1");
     CHECK(fsv_lookup(&vol, "\\t1.dat", &e) == 0 && e.wdate == d && e.wtime == t && e.size == 1000,
           "t1's entry: date %04x time %04x size %lu", e.wdate, e.wtime, e.size);
-    /* set, then written: the date set kept */
+    /* set, flushed (the entry has it), then written: the clock's at the close (MS-DOS 7.1's: DOSDIFF 7) */
     CHECK(fsv_open(&vol, "\\t1.dat", FSV_RW, FSV_DENY_NONE, &x) == 0, "open t1");
     CHECK(fsv_file_settime(&x, d, t) == 0, "settime again");
+    CHECK(fsv_flush(&vol) == 0, "flush");
+    CHECK(fsv_lookup(&vol, "\\t1.dat", &e) == 0 && e.wdate == d && e.wtime == t && e.size == 1000,
+          "after a flush: date %04x time %04x size %lu", e.wdate, e.wtime, e.size);
     fsv_seek(&x, 1000);
     CHECK(fsv_write(&x, a, 2000) == 2000, "write after");
-    CHECK(fsv_flush(&vol) == 0, "flush");
-    CHECK(fsv_lookup(&vol, "\\t1.dat", &e) == 0 && e.wdate == d && e.wtime == t && e.size == 3000,
-          "after a flush: date %04x time %04x size %lu", e.wdate, e.wtime, e.size);
-    CHECK(fsv_write(&x, a, 10) == 10, "write after the flush");
     CHECK(fsv_close(&x) == 0, "close");
-    CHECK(fsv_lookup(&vol, "\\t1.dat", &e) == 0 && e.wdate == d && e.wtime == t && e.size == 3010,
-          "kept through writes: date %04x time %04x", e.wdate, e.wtime);
+    CHECK(fsv_lookup(&vol, "\\t1.dat", &e) == 0 && !(e.wdate == d && e.wtime == t) && e.size == 3000,
+          "a write after the set: the clock's, date %04x time %04x size %lu", e.wdate, e.wtime, e.size);
+    /* set, then cut (a write of none at 2000): the clock's too */
+    CHECK(fsv_open(&vol, "\\t1.dat", FSV_RW, FSV_DENY_NONE, &x) == 0, "open t1 to cut");
+    CHECK(fsv_file_settime(&x, d, t) == 0, "settime before a cut");
+    fsv_seek(&x, 2000);
+    CHECK(fsv_truncate(&x) == 0 && fsv_close(&x) == 0, "cut and close");
+    CHECK(fsv_lookup(&vol, "\\t1.dat", &e) == 0 && !(e.wdate == d && e.wtime == t) && e.size == 2000,
+          "a cut after the set: the clock's, date %04x time %04x size %lu", e.wdate, e.wtime, e.size);
     /* a read-only handle may set it */
     CHECK(fsv_create(&vol, "\\t2.dat", 0, 0, FSV_RW, FSV_DENY_NONE, &x) == 0 && fsv_close(&x) == 0, "t2");
     CHECK(fsv_open(&vol, "\\t2.dat", FSV_READ, FSV_DENY_NONE, &y) == 0, "open t2 read-only");

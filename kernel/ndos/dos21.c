@@ -3440,8 +3440,9 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
         if (al == 1) {                          /* the file's written date (DX) and time (CX), as MS-DOS sets them:
                                                    the SFT's, its flags' "date/time set" (bit 14) and "written" (bit 6
                                                    clear: the close brings the entry up to date), and the entry's from
-                                                   its next write-back on, kept through later writes (fsv_file_settime);
-                                                   a read-only handle may (Desktop's Files, G4: DJGPP's utime) */
+                                                   its next write-back on, until a write after it (fsv_file_settime;
+                                                   MS-DOS 7.1's close then the clock's: DOSDIFF 7); a read-only handle
+                                                   may (Desktop's Files, G4: DJGPP's utime) */
             int i = dos_entry(&m->files, cur_psp(m), r->bx);
             unsigned long en;
 
