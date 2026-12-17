@@ -5,6 +5,8 @@
 # sets nothing. (Every setting changed by keys: the control suite.)
 # (The Display page's card, mode and monitor, the Network page's lines of how the network is now, the Devices page's tree and
 # lines and the Date and Time page's clock are the machine's: masked.)
+# (The parity plan's S7: a menu bar for the toolkit's Help menu, the pages under it; About Control Panel, its
+# build line masked.)
 run CONTROL.EXE
 wait "Control Panel"
 shot cp-display "Control Panel" 150 297 420 14 150 321 265 14
@@ -55,6 +57,11 @@ key ctrl+tab
 shot cp-secrets "Control Panel"
 key ctrl+tab
 shot cp-edit "Control Panel"
+key alt+h a
+wait "About Control Panel"
+shot about "About Control Panel" 54 28 285 14
+key enter
+gone "About Control Panel"
 key esc
 gone "Control Panel"
 expect CONTROL start

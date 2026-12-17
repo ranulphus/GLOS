@@ -3,6 +3,7 @@
 # module played, ten seconds into it, paused and on; at its end the WAV begins by itself, and at its end the
 # list is through; the list saved as a playlist, cleared, and a playlist opened. The files are
 # tests/gui/mksnd.py's, in C:\SND.
+# (The parity plan's S7: About Player from the toolkit's Help menu, GLOS's build line masked.)
 run PLAYER.EXE -demo
 wait "Player"
 shot empty "Player"
@@ -51,6 +52,11 @@ wait "Open Playlist"
 type C:\\SND\\LIST.M3U\n
 said PLAYER list opened 2 0
 shot list "Player"
+key alt+h a
+wait "About Player"
+shot about "About Player" 54 28 285 14
+key enter
+gone "About Player"
 key alt+f4
 gone "Player"
 expect PLAYER end

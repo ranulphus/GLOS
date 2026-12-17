@@ -31,6 +31,14 @@
 
 #include "../shared/wave.h"
 #include "engine.h"
+#include "../shared/glosabout.h"
+
+/* (parity plan S7) About's: the third-party code it uses (THIRD_PARTY.md) */
+static const char *const help_credits[] = {
+    GUI_N("minimp3 (github.com/lieff/minimp3): MP3 files; CC0 1.0"),
+    GUI_N("stb_vorbis 1.25 by Sean Barrett: Ogg Vorbis files; MIT or public domain"),
+    NULL };
+static struct gui_about2 help_about;   /* (its Help menu's About: kept while the menu bar lasts) */
 
 enum { C_ADD = 1, C_ADDDIR, C_OPENLIST, C_SAVELIST, C_REMOVE, C_CLEAR, C_EXIT, C_PLAY, C_STOP, C_PREV, C_NEXT, C_REPEAT,
        C_SHUFFLE };
@@ -575,6 +583,14 @@ static void build(void)
     gui_menu_command(m, C_PLAY), gui_menu_command(m, C_STOP), gui_menu_command(m, C_PREV), gui_menu_command(m, C_NEXT);
     gui_menu_sep(m);
     gui_menu_command(m, C_REPEAT), gui_menu_command(m, C_SHUFFLE);
+    help_about.size = sizeof help_about;        /* (Help: the toolkit's menu and About box; parity plan S7) */
+    help_about.name = GUI_T("Player");
+    help_about.description = GUI_T("Music played from a list: WAV, MP3 and Ogg Vorbis files, MOD, S3M and XM "
+                                   "modules, and MIDI files through a MIDI port.");
+    help_about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    help_about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    help_about.credits = help_credits;
+    gui_help_menu(bar, &help_about);
     tb = gui_toolbar(win);
     gui_toolbar_command(tb, C_PREV), gui_toolbar_command(tb, C_PLAY), gui_toolbar_command(tb, C_STOP), gui_toolbar_command(tb, C_NEXT);
     gui_toolbar_sep(tb);

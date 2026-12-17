@@ -2,6 +2,7 @@
 # -demo: each Record puts a second of it on the take; no card is asked for): a take recorded and shown; made as
 # loud as fits; a piece selected by the keyboard, faded in, cut and pasted at the end; undone; a second recorded
 # after the first; made one channel and half the rate; saved as a WAV, a new take begun, the file opened again.
+# (The parity plan's S7: About Sound Recorder from the toolkit's Help menu, GLOS's build line masked.)
 run RECORDER.EXE -demo
 wait "New take - Sound Recorder"
 shot empty "New take - Sound Recorder"
@@ -45,6 +46,11 @@ key ctrl+a
 key f5
 said RECORDER played 0 to 20950
 shot opened "TAKE.WAV - Sound Recorder"
+key alt+h a
+wait "About Sound Recorder"
+shot about "About Sound Recorder" 54 28 285 14
+key enter
+gone "About Sound Recorder"
 key alt+f4
 gone "TAKE.WAV - Sound Recorder"
 expect RECORDER end

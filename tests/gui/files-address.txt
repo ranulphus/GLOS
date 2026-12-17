@@ -1,6 +1,7 @@
 # The browser's address bar and its way (apps/files; phase E, docs/v1/apps/files.md): a folder typed into the
 # address bar; Back and Forward along the way; Up; a path that is no folder is said, and the bar says the folder
 # shown again.
+# (The parity plan's S7: About Files from the browser's Help menu, GLOS's build line masked.)
 run FILES.EXE -browse C:\FM
 wait "C:\FM - Files"
 key ctrl+l
@@ -21,6 +22,11 @@ wait "Files"
 shot addr-none "Files"
 key enter
 shot addr-still "C:\FM - Files" 371 0 169 330
+key alt+h a
+wait "About Files"
+shot about "About Files" 54 28 285 14
+key enter
+gone "About Files"
 key alt+f4
 gone "C:\FM - Files"
 expect FILES address C:\FM\DOCS

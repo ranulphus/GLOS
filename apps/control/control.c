@@ -37,7 +37,17 @@
 #include <glos/config.h>
 #include <glos/gui.h>
 
+#include "../shared/glosabout.h"
 #include "control.h"
+
+/* (parity plan S7) About's: the third-party code and data it uses (THIRD_PARTY.md) */
+static const char *const help_credits[] = {
+    GUI_N("The PCI ID Project's pci.ids (2026.11.21): the PCI devices' names; BSD-3-Clause, Martin Mares and "
+          "Albert Pool"),
+    GUI_N("The USB ID list, usb.ids (2026.06.26): the USB devices' names; BSD-3-Clause, Stephen J. Gowdy"),
+    GUI_N("stb_image 2.30 by Sean Barrett: the wallpaper's picture read; MIT or public domain"),
+    NULL };
+static struct gui_about2 help_about;   /* (its Help menu's About: kept) */
 
 #define MAXCTL 160                      /* the pages' settings (the schema's but [open]'s: 125 with [update] and
                                            [report], 2026-12-17; 93 with [display] refresh, 2026-11-25) */
@@ -1339,6 +1349,14 @@ int main(int argc, char **argv)
     win = gui_window(GUI_T("Control Panel"), 600, 440, 0); /* (as large as 640x480 allows) */
     gui_window_icon(win, "app-control");
     win->on_key = on_key;
+    help_about.size = sizeof help_about;        /* (a menu bar for the toolkit's Help menu alone: parity plan S7) */
+    help_about.name = GUI_T("Control Panel");
+    help_about.description = GUI_T("GLOS's settings, a page for each part of it: the screen, sound, the network, the "
+                                   "desktop, programs, devices, updates; each change taking effect when it says.");
+    help_about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    help_about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    help_about.credits = help_credits;
+    gui_help_menu(gui_menubar(win), &help_about);
     bnd = gui_binder(win, 0);                   /* (written by Apply, OK) */
     box = gui_vbox(win->root, 6, 8);
     gui_grow(box, 1);

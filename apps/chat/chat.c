@@ -35,6 +35,15 @@
 
 #include "../shared/irc.h"
 #include "../shared/ircnet.h"
+#include "../shared/glosabout.h"
+
+/* (parity plan S7) About's: the third-party code it uses (THIRD_PARTY.md) */
+static const char *const help_credits[] = {
+    GUI_N("BearSSL 0.6 by Thomas Pornin: TLS; MIT"),
+    GUI_N("Mozilla's root certificates (curl's extract of 2026-09-25, CERTS.DAT): the networks' "
+          "certificates checked; MPL-2.0"),
+    NULL };
+static struct gui_about2 help_about;   /* (its Help menu's About: kept while the menu bar lasts) */
 
 enum { C_CONNECT = 1, C_DISCONNECT, C_SETTINGS, C_EXIT, C_JOIN, C_CLOSE, C_NEXT, C_PREV, C_SEARCH, C_NETWORK };
 
@@ -1393,10 +1402,18 @@ static void build(void)
     gui_menu_command(m, C_SETTINGS), gui_menu_command(m, C_SEARCH), gui_menu_command(m, C_NETWORK);
     gui_menu_sep(m);
     gui_menu_command(m, C_EXIT);
-    m = gui_menu(bar, GUI_T("C&hannel"));
+    m = gui_menu(bar, GUI_T("Cha&nnel"));      /* (S7: H is the Help menu's) */
     gui_menu_command(m, C_JOIN), gui_menu_command(m, C_CLOSE);
     gui_menu_sep(m);
     gui_menu_command(m, C_NEXT), gui_menu_command(m, C_PREV);
+    help_about.size = sizeof help_about;        /* (Help: the toolkit's menu and About box; parity plan S7) */
+    help_about.name = GUI_T("Chat");
+    help_about.description = GUI_T("IRC: today's networks and their channels in tabs, over TLS where a network has "
+                                   "it, the users of each beside it.");
+    help_about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    help_about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    help_about.credits = help_credits;
+    gui_help_menu(bar, &help_about);
     topic = gui_label(win->root, "");
     side = gui_split(win->root, 0, 120);                /* the tabs | the rest */
     gui_grow(side, 1);

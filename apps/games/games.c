@@ -28,6 +28,13 @@
 #include "../shared/gamedb.h"
 #include "../shared/gamelib.h"
 #include "../shared/thumbs.h"
+#include "../shared/glosabout.h"
+
+/* (parity plan S7) About's: the third-party code it uses (THIRD_PARTY.md) */
+static const char *const help_credits[] = {
+    GUI_N("stb_image 2.30 by Sean Barrett: the games' pictures read; MIT or public domain"),
+    NULL };
+static struct gui_about2 help_about;   /* (its Help menu's About: kept while the menu bar lasts) */
 
 enum { C_PLAY = 1, C_SETUP, C_ADD, C_ADDFOLDER, C_SCAN, C_EXIT, C_FAV, C_PROPS, C_REMOVE, C_PICS, C_LIST, C_BY_TITLE, C_BY_LAST,
        C_BY_TIME, C_ONLY_FAV, C_FIND };
@@ -944,6 +951,14 @@ static void build(void)
     gui_menu_command(m, C_BY_TITLE), gui_menu_command(m, C_BY_LAST), gui_menu_command(m, C_BY_TIME);
     gui_menu_sep(m);
     gui_menu_command(m, C_ONLY_FAV), gui_menu_command(m, C_FIND);
+    help_about.size = sizeof help_about;        /* (Help: the toolkit's menu and About box; parity plan S7) */
+    help_about.name = GUI_T("Games");
+    help_about.description = GUI_T("The DOS games on this PC in one library: found in their folders, known by their "
+                                   "files, shown with their pictures, played with the time counted.");
+    help_about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    help_about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    help_about.credits = help_credits;
+    gui_help_menu(bar, &help_about);
     tb = gui_toolbar(win);
     gui_toolbar_command(tb, C_PLAY);
     gui_toolbar_sep(tb);

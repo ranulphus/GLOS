@@ -4,6 +4,7 @@
 # and followed to a page in Latin
 # letters; Back and Forward; a link to a page that is not there; a text file by its path typed in the address;
 # a picture; the page it starts with.
+# (The parity plan's S7: About Web Reader from the toolkit's Help menu, GLOS's build line masked.)
 run WEB.EXE C:\WEB\INDEX.HTM
 wait "A Test Page - Web Reader"
 said WEB loaded file:///C:/WEB/INDEX.HTM title=A Test Page blocks=17 links=2
@@ -37,6 +38,11 @@ shot picture "Web Reader"
 key alt+home
 said WEB loaded about:home title=Web Reader blocks=6 links=4
 shot home "Web Reader - Web Reader"
+key alt+h a
+wait "About Web Reader"
+shot about "About Web Reader" 54 28 285 14
+key enter
+gone "About Web Reader"
 key alt+f4
 gone "Web Reader - Web Reader"
 expect WEB end

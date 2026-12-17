@@ -113,7 +113,7 @@ const struct cfg_key cfg_schema[] = {
       "Where the card has no FM synthesiser, GLOS makes one in software and plays MIDI through the mixer: auto on a "
       "Pentium Pro or later, on on any PC, off never" },
     /* [net] (M5) */
-    { "net", "hostname", CFG_TEXT, CFG_NOW, 1, 15, "host", "glos", "&Host name",
+    { "net", "hostname", CFG_TEXT, CFG_NOW, 1, 15, "host", "glos", "Host &name",
       "This machine's name on the network (NAME.local)" },
     /* (C3a, 2026-11-29: the address by hand or by DHCP, applied at once, as IPCONFIG /SET and ip addr set them) */
     { "net", "address", CFG_TEXT, CFG_NOW, 1, 31, "ipcidr", "dhcp", "A&ddress",
@@ -195,7 +195,7 @@ const struct cfg_key cfg_schema[] = {
       "A tip from the user guide each time the desktop comes on" },
     { "desktop", "bar", CFG_CHOICE, CFG_NOW, 0, 0, "bottom|top", "bottom", "Task &bar at the screen's",
       "Where the task bar is: along the screen's bottom or its top" },
-    { "desktop", "bar_hide", CFG_CHOICE, CFG_NOW, 0, 0, "off|on", "off", "&Hide the task bar",
+    { "desktop", "bar_hide", CFG_CHOICE, CFG_NOW, 0, 0, "off|on", "off", "Hi&de the task bar",
       "The task bar out of the way until the pointer reaches the screen's edge it is at" },
     { "desktop", "group", CFG_CHOICE, CFG_NOW, 0, 0, "auto|always|never", "auto", "&Group the task bar's buttons",
       "A program's windows share one button on the task bar (auto: when their buttons would be too narrow)" },
@@ -297,7 +297,7 @@ const struct cfg_key cfg_schema[] = {
     { "update", "check", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "off", "&Check for updates",
       "Look for a new GLOS on GLOS's server once a day; a release is downloaded in the background and installed at "
       "the next restart" },
-    { "update", "channel", CFG_TEXT, CFG_NOW, 1, 15, "channel", "stable", "Update c&hannel",
+    { "update", "channel", CFG_TEXT, CFG_NOW, 1, 15, "channel", "stable", "&Update channel",
       "Which releases: stable unless told otherwise" },
     /* [report] (update plan 5; REPORT.EXE's): a crash's report sent or not */
     { "report", "send", CFG_CHOICE, CFG_NOW, 0, 0, "ask|always|never", "ask", "&Send crash reports",
@@ -338,7 +338,7 @@ const struct cfg_key cfg_schema[] = {
       "its variables the program's)" },
     { "program", "group", CFG_TEXT, CFG_NOW, 0, 31, "line", "", "Gro&up",
       "Its group in the Start menu" },
-    { "program", "path", CFG_PATH, CFG_NOW, 0, 79, 0, "", "Pat&h",
+    { "program", "path", CFG_PATH, CFG_NOW, 0, 79, 0, "", "Path (director&y)",
       "The folder its file is in (empty: GLOS's own, or DOS's PATH)" },
     { "program", "tasks", CFG_TEXT, CFG_NOW, 0, 191, "line", "", "&Jump list",
       "Its tasks in the Start menu: Label=ARGUMENTS;..." },

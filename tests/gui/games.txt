@@ -3,6 +3,7 @@
 # folder's files (a set-up program apart), a real small program; a game's page; a favourite, and favourites
 # alone; found as it is typed (by its maker); a game's properties (a title, a picture, notes); the list; a game
 # added by hand and removed.
+# (The parity plan's S7: About Games from the toolkit's Help menu, GLOS's build line masked.)
 run GAMES.EXE
 wait "Games"
 said GAMES scanned folders=1 games=5 added=5
@@ -55,6 +56,11 @@ key del
 wait "Remove"
 key alt+y
 said GAMES removed Zapper
+key alt+h a
+wait "About Games"
+shot about "About Games" 54 28 285 14
+key enter
+gone "About Games"
 key alt+f4
 gone "Games"
 expect GAMES end

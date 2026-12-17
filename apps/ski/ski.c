@@ -47,6 +47,9 @@
 #include "../shared/skitable.h"
 #include "art.h"
 #include "sound.h"
+#include "../shared/glosabout.h"
+
+static struct gui_about2 help_about;   /* (its Help menu's About: kept while the menu bar lasts) */
 
 #define GAME_NAME "Fall Line"           /* (the owner's choice, 2026-11-21) */
 
@@ -1284,6 +1287,13 @@ static void build(void)
     m = gui_menu(bar, GUI_T("&Weather"));
     for (i = 0; i < W_COUNT; i++)
         gui_menu_command(m, C_WEATHER + i);
+    help_about.size = sizeof help_about;        /* (Help: the toolkit's menu and About box; parity plan S7) */
+    help_about.name = GUI_T("Fall Line");
+    help_about.description = GUI_T("A skiing game of GLOS's own: down a mountain made by a number, slalom or free, "
+                                   "in snow, fog, night or wind.");
+    help_about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    help_about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    gui_help_menu(bar, &help_about);
     canvas = gui_canvas(win->root, FW + SW, FH, draw, field_event);
 }
 

@@ -45,6 +45,16 @@
 #include "../shared/pdffont.h"
 #include "../shared/pdfnav.h"
 #include "../shared/picfile.h"
+#include "../shared/glosabout.h"
+
+/* (parity plan S7) About's: the third-party code it uses (THIRD_PARTY.md) */
+static const char *const help_credits[] = {
+    GUI_N("Liberation fonts 2.1.5, changed (PDFFONTS.DAT): the stand-ins for fonts a file doesn't carry; "
+          "SIL Open Font License 1.1"),
+    GUI_N("BearSSL 0.6 by Thomas Pornin: a locked file's MD5, SHA-2 and AES; MIT"),
+    GUI_N("stb_image 2.30 by Sean Barrett: JPEG pictures read; MIT or public domain"),
+    NULL };
+static struct gui_about2 help_about;   /* (its Help menu's About: kept while the menu bar lasts) */
 
 enum { C_OPEN = 1, C_EXIT, C_PREV, C_NEXT, C_FIRST, C_LAST, C_GOTO, C_ZOOMIN, C_ZOOMOUT, C_ACTUAL, C_FITW, C_COPY, C_FIND, C_FINDNEXT,
        C_FINDPREV, C_OUTLINE , C_SELECT, C_CONT, C_TWO, C_CLOSE, C_SESSION };
@@ -1607,6 +1617,14 @@ static void build(void)
     gui_menu_sep(m);
     gui_menu_command(m, C_FIRST), gui_menu_command(m, C_LAST), gui_menu_command(m, C_GOTO);
     m = gui_menu(bar, GUI_T("&Window"));        /* (M4: the toolkit's: arranging the files, and their list) */
+    help_about.size = sizeof help_about;        /* (Help: the toolkit's menu and About box; parity plan S7) */
+    help_about.name = GUI_T("PDF Viewer");
+    help_about.description = GUI_T("PDF files read by GLOS's own reader: their pages fitted or zoomed, one under "
+                                   "another or two side by side, their outline, their text found and copied.");
+    help_about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    help_about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    help_about.credits = help_credits;
+    gui_help_menu(bar, &help_about);
     tb = gui_toolbar(win);
     gui_toolbar_command(tb, C_OPEN);
     gui_toolbar_sep(tb);

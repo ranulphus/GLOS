@@ -9,6 +9,7 @@
 # one that wants a password: a wrong one, given up, and the right one. The second page is drawn ahead while the
 # first shows, and both come from the pages kept as they are turned; at 97% and then 100% on the second page,
 # the first is drawn ahead at each (the page before), and comes from the cache.
+# (The parity plan's S7: About PDF Viewer from the toolkit's Help menu, GLOS's build line masked.)
 run PDF.EXE
 wait "PDF Viewer"
 shot empty "PDF Viewer"
@@ -114,6 +115,11 @@ type C:\\SND\\TONE.WAV\n
 said PDF refused TONE.WAV -1
 pause 500
 key enter
+key alt+h a
+wait "About PDF Viewer"
+shot about "About PDF Viewer" 54 28 285 14
+key enter
+gone "About PDF Viewer"
 key alt+f4
 gone "PDF Viewer"
 expect PDF end

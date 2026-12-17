@@ -26,6 +26,9 @@
 
 #include "../shared/midiplay.h"
 #include "../shared/song.h"
+#include "../shared/glosabout.h"
+
+static struct gui_about2 help_about;   /* (its Help menu's About: kept while the menu bar lasts) */
 
 enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_REDO, C_DELETE, C_SELALL, C_TRACK, C_DRUMS, C_UNTRACK, C_INSTR,
        C_MUTE, C_SOLO, C_PLAY, C_STOP, C_TEMPO, C_ZOOMIN, C_ZOOMOUT, C_RECORD, C_CLICK, C_COUNTIN, C_STEP, C_STEPLEN,
@@ -2107,6 +2110,13 @@ static void build(void)
     gui_menu_command(m, C_ARRANGE), gui_menu_command(m, C_LANE);
     gui_menu_sep(m);
     gui_menu_command(m, C_ZOOMIN), gui_menu_command(m, C_ZOOMOUT);
+    help_about.size = sizeof help_about;        /* (Help: the toolkit's menu and About box; parity plan S7) */
+    help_about.name = GUI_T("MIDI Studio");
+    help_about.description = GUI_T("Songs of tracks, an instrument each, their notes on a piano roll, played through "
+                                   "the sound card's FM chip or an MPU-401 and saved as MIDI files.");
+    help_about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    help_about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    gui_help_menu(bar, &help_about);
     tb = gui_toolbar(win);
     gui_toolbar_command(tb, C_NEW), gui_toolbar_command(tb, C_OPEN), gui_toolbar_command(tb, C_SAVE);
     gui_toolbar_sep(tb);

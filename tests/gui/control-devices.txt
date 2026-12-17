@@ -4,11 +4,12 @@
 # the chosen one's lines under the tree; Turn off asks
 # first for the network card (No: nothing written), and writes the field at once for the sound chip, Turn on
 # takes it out again; the pad's Its Settings shows its page (2026-11-23); Esc leaves without applying.
+# (The parity plan's S7: the presses 20 pixels lower than before, under the Help menu's bar.)
 run CONTROL.EXE devices
 wait "Control Panel"
 pause 2500
 shot cp-devices-tree "Control Panel"
-click "Control Panel" 260 123
+click "Control Panel" 260 143
 pause 2500
 shot cp-devices-net "Control Panel"
 key alt+o
@@ -16,14 +17,14 @@ wait "Turn Off a Device"
 shot cp-devices-ask "Turn Off a Device"
 key alt+n
 gone "Turn Off a Device"
-click "Control Panel" 260 155
+click "Control Panel" 260 175
 pause 2500
 key alt+o
 pause 1000
 shot cp-devices-off "Control Panel"
 key alt+o
 pause 1000
-click "Control Panel" 260 187
+click "Control Panel" 260 207
 key down
 key down
 key down

@@ -27,6 +27,9 @@
 #include <glos/gui.h>
 
 #include "../shared/wave.h"
+#include "../shared/glosabout.h"
+
+static struct gui_about2 help_about;   /* (its Help menu's About: kept while the menu bar lasts) */
 
 enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_CUT, C_COPY, C_PASTE, C_DELETE, C_TRIM, C_ALL,
        C_LOUDER, C_SOFTER, C_NORMALISE, C_FADEIN, C_FADEOUT, C_REVERSE, C_SILENCE, C_MONO, C_STEREO,
@@ -797,6 +800,13 @@ static void build(void)
         gui_menu_command(m, C_KIND + i);
     m = gui_menu(bar, GUI_T("&Control"));
     gui_menu_command(m, C_RECORD), gui_menu_command(m, C_PLAY), gui_menu_command(m, C_STOP);
+    help_about.size = sizeof help_about;        /* (Help: the toolkit's menu and About box; parity plan S7) */
+    help_about.name = GUI_T("Sound Recorder");
+    help_about.description = GUI_T("Sound recorded from the sound card's input, shown as a waveform, played, cut, "
+                                   "changed by effects and saved as a WAV file.");
+    help_about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    help_about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    gui_help_menu(bar, &help_about);
 
     tb = gui_toolbar(win);
     gui_toolbar_command(tb, C_NEW), gui_toolbar_command(tb, C_OPEN), gui_toolbar_command(tb, C_SAVE);

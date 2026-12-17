@@ -4,6 +4,7 @@
 # written to the floppy and read back, the other refused for its size; the floppy looked inside, a folder
 # entered and left, everything copied out; the floppy's image read to a file, which is the image written, and
 # opened; the floppy checked; the hard disk's partition, and that nothing writes to it.
+# (The parity plan's S7: About Disk Tools from the toolkit's Help menu, GLOS's build line masked.)
 run DISKS.EXE
 wait "Disk Tools"
 said DISKS disks 2
@@ -135,6 +136,11 @@ said DISKS checked disk=80 sectors=131072 bad=0
 wait "The Disk Checked"
 key enter
 gone "The Disk Checked"
+key alt+h a
+wait "About Disk Tools"
+shot about "About Disk Tools" 54 28 285 14
+key enter
+gone "About Disk Tools"
 key alt+f4
 gone "Disk Tools"
 expect DISKS end

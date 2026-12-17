@@ -5,6 +5,7 @@
 # conversation begun by /msg, its tab and its answer; back to the channel; another channel joined by the menu;
 # the topic changed; a tab closed; the link ended. (The pauses: the made-up server answers at Chat's next look,
 # a tenth of a second on; the host's clock moves only when a script waits.)
+# (The parity plan's S7: the toolkit's Help menu, About Chat from it, GLOS's build line masked; Channel is Cha&nnel.)
 run CHAT.EXE -demo
 wait "Chat"
 pause 300
@@ -65,6 +66,11 @@ type nobody
 key esc
 gone "Chat Settings"
 said CHAT settings left
+key alt+h a
+wait "About Chat"
+shot about "About Chat" 54 28 285 14
+key enter
+gone "About Chat"
 key alt+f4
 gone "Chat"
 expect CHAT end

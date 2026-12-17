@@ -35,6 +35,16 @@
 #include "../shared/gemtext.h"
 #ifdef __DJGPP__
 #include "../shared/smallweb.h"
+#include "../shared/glosabout.h"
+
+/* (parity plan S7) About's: the third-party code it uses (THIRD_PARTY.md) */
+static const char *const help_credits[] = {
+    GUI_N("BearSSL 0.6 by Thomas Pornin: HTTPS (TLS); MIT"),
+    GUI_N("Mozilla's root certificates (curl's extract of 2026-09-25, CERTS.DAT): the sites' certificates "
+          "checked; MPL-2.0"),
+    GUI_N("stb_image 2.30 by Sean Barrett: pictures read; MIT or public domain"),
+    NULL };
+static struct gui_about2 help_about;   /* (its Help menu's About: kept while the menu bar lasts) */
 #endif
 
 enum { C_BACK = 1, C_FORWARD, C_RELOAD, C_STOP, C_HOME, C_ADDRESS, C_OPEN, C_EXIT, C_FIND, C_FINDNEXT, C_FINDPREV, C_MARK,
@@ -1883,6 +1893,14 @@ static void build(void)
     marks_m = gui_menu(bar, GUI_T("&Bookmarks"));
     marks_load();
     marks_menu();
+    help_about.size = sizeof help_about;        /* (Help: the toolkit's menu and About box; parity plan S7) */
+    help_about.name = GUI_T("Web Reader");
+    help_about.description = GUI_T("The web read from a 486: pages' text, headings, lists, tables, pictures and "
+                                   "links over HTTPS, Gemini and the small web; no scripts.");
+    help_about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    help_about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    help_about.credits = help_credits;
+    gui_help_menu(bar, &help_about);
     tb = gui_toolbar(win);
     gui_toolbar_command(tb, C_BACK), gui_toolbar_command(tb, C_FORWARD);
     gui_toolbar_sep(tb);

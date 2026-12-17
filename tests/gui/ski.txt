@@ -4,6 +4,7 @@
 # down: falls and missed gates, and still the valley), whose time goes into the table under a name; a mountain
 # by its number (the run just skied is that mountain's ghost when it is skied again); another jacket. Every run is its mountain's number and its keys: the same on every PC, and
 # the same with the suite's clock four times faster (-speed 4), which is what keeps this script short.
+# (The parity plan's S7: About Fall Line from the toolkit's Help menu, GLOS's build line masked.)
 run SKI.EXE -demo 7 -grade 2 -until 240,700,1300,1920 -speed 4 -table C:\\OUT\\SKI.DAT -day 20261121
 wait "Fall Line"
 said SKI ready seed=7 grade=2 mode=0 day=0
@@ -77,6 +78,11 @@ key alt+s
 key b
 said SKI jacket 1
 shot blue "Fall Line"
+key alt+h a
+wait "About Fall Line"
+shot about "About Fall Line" 54 28 285 14
+key enter
+gone "About Fall Line"
 key alt+f4
 gone "Fall Line"
 expect SKI end

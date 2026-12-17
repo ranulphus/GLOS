@@ -4,6 +4,7 @@
 # of the history), the history back and forth; a second track
 # with its instrument, a note on it, muted; the tempo; played to its end (the muted track is not sent);
 # saved, a new song, the saved one opened again; a file of songs side by side refused.
+# (The parity plan's S7: About MIDI Studio from the toolkit's Help menu, GLOS's build line masked.)
 run STUDIO.EXE -demo
 wait "MIDI Studio"
 shot empty "MIDI Studio"
@@ -71,6 +72,11 @@ said STUDIO refused SONGS.MID -4
 pause 500
 key enter
 shot opened "MIDI Studio"
+key alt+h a
+wait "About MIDI Studio"
+shot about "About MIDI Studio" 54 28 285 14
+key enter
+gone "About MIDI Studio"
 key alt+f4
 gone "MIDI Studio"
 expect STUDIO end

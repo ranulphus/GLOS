@@ -52,6 +52,16 @@
 #include "../shared/fatimg.h"
 #include "bknet.h"
 #include "defrag.h"
+#include "../shared/glosabout.h"
+
+/* (parity plan S7) About's: the third-party code it uses (THIRD_PARTY.md) */
+static const char *const help_credits[] = {
+    GUI_N("TinySSH 20260906 by Jan Moj\xC5\xBEi\xC5\xA1, its cryptography (X25519, Ed25519, SHA-2, "
+          "ChaCha20-Poly1305): backups over SFTP; CC0, 0BSD, MIT-0 or MIT"),
+    GUI_N("ML-KEM-768 from CRYSTALS-Kyber's reference code: SSH's post-quantum key exchange; "
+          "CC0 or Apache 2.0"),
+    NULL };
+static struct gui_about2 help_about;   /* (its Help menu's About: kept while the menu bar lasts) */
 
 enum { C_TOIMAGE = 1, C_FROMIMAGE, C_CHECK, C_FORMAT, C_INSIDE, C_REFRESH, C_OPEN, C_NEW, C_EXIT, C_BACKUP, C_RESTORE,
        C_SCHEDULED, C_DEFRAG, C_MOUNT, C_UNMOUNT, C_EJECT };
@@ -2188,6 +2198,14 @@ static void build(void)
     gui_menu_command(m, C_BACKUP), gui_menu_command(m, C_RESTORE);
     gui_menu_sep(m);
     gui_menu_command(m, C_SCHEDULED);
+    help_about.size = sizeof help_about;        /* (Help: the toolkit's menu and About box; parity plan S7) */
+    help_about.name = GUI_T("Disk Tools");
+    help_about.description = GUI_T("Disks and their images: read to a file and written back, checked, formatted, "
+                                   "defragmented, mounted; folders backed up, on another computer too, and restored.");
+    help_about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    help_about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    help_about.credits = help_credits;
+    gui_help_menu(bar, &help_about);
     tb = gui_toolbar(win);
     gui_toolbar_command(tb, C_TOIMAGE), gui_toolbar_command(tb, C_FROMIMAGE), gui_toolbar_command(tb, C_CHECK);
     gui_toolbar_sep(tb);

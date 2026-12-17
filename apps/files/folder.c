@@ -23,6 +23,18 @@
 #include "../shared/fatimg.h"
 #include "../shared/thumbs.h"
 #include "../shared/drives.h"
+#include "../shared/glosabout.h"
+
+/* (parity plan S7) About's: the third-party code Files uses (THIRD_PARTY.md) */
+static const char *const help_credits[] = {
+    GUI_N("stb_image 2.30 by Sean Barrett: pictures read (thumbnails, the wallpaper); MIT or public domain"),
+    GUI_N("LZMA SDK 26.06 by Igor Pavlov, its 7z reader: 7z archives; public domain"),
+    GUI_N("TinySSH 20260906 by Jan Moj\xC5\xBEi\xC5\xA1, its cryptography (X25519, Ed25519, SHA-2, "
+          "ChaCha20-Poly1305): folders over SFTP; CC0, 0BSD, MIT-0 or MIT"),
+    GUI_N("ML-KEM-768 from CRYSTALS-Kyber's reference code: SSH's post-quantum key exchange; "
+          "CC0 or Apache 2.0"),
+    NULL };
+static struct gui_about2 help_about;   /* (every folder window's Help menu's About: kept) */
 
 #define HIST 16
 
@@ -3562,6 +3574,15 @@ static struct gui_menu *menus(struct gui_window *w, int browser)
         gui_menu_item(m, GUI_T("&Connect to a Computer..."), C_CONNECT, NULL);
         if (!browser)
             gui_menu_item(m, GUI_T("&Browser"), C_BROWSER, NULL);
+        help_about.size = sizeof help_about;    /* (Help: the toolkit's menu and About box; parity plan S7) */
+        help_about.name = GUI_T("Files");
+        help_about.description = GUI_T("GLOS's desktop and its folders: files copied, moved, renamed and found; "
+                                       "archives and disk images opened; folders on other computers over SFTP.");
+        help_about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+        help_about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+        help_about.credits = help_credits;
+        help_about.icon = gui_icon("app-files", 1);     /* (a folder's window has the folder's picture) */
+        gui_help_menu(bar, &help_about);
         return view;
     }
 }
