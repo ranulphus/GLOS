@@ -639,6 +639,16 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   app; it does now. Tests: APITEST's sys-drive-list, sys-open-files (a file held open listed with its path, gone
   after its close), fs-drive (C: refused, slot 99 none, the "*:" watch); usbtest.py's ejected and mounted-again
   (QEMU's stick answers NOT READY after EJECT until MOUNT loads it); the cdrom suite's xdisk case.
+- **2.36 (2026-12-17): SYS STAT's USB_LIST** (stat kinds stage two's first; docs/v1/apps/task-manager.md's gap: a USB
+  device's controller and its numbers). `GLOS_STAT_USB_LIST` (9): a `struct glos_sys_usb` for each USB controller
+  GLOS drives, then for each device plugged in: kind (controller, device), id (DEVICE_LIST's: a controller's PCI
+  address, a device's "usb1:2"), parent (a device's hub, or its controller on a root port), the controller's kind
+  (UHCI, OHCI, EHCI), the port, a controller's or hub's ports, the speed, vendor, product and release (a
+  controller's: its PCI vendor and device), the device's and its first interface's class, GLOS's word for it (glos
+  usb's driver=), state (OK, or NO_DRIVER for "other"), its interrupt pipe's reports and errors, a disk's first
+  drive and a serial adapter's COM number. The tree is the caller's to draw from parent and port. Every record fits
+  the call's own room (8 controllers and 16 devices at most). Tests: APITEST's sys-usb-list (each record well
+  formed, the controllers first, each device's parent in the list, GLOS_E_ROOM with the whole count).
 
 ### 0Ch SETTINGS
 
