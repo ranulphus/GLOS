@@ -47,6 +47,8 @@ theme = slate
 | saver saver | blank, stars, pipes, text, objects, maze | Which one |
 | boot default | glos, dos, partition 1 to 8 | What the start-up menu starts when nobody chooses |
 | boot timeout | seconds (0 to 60), or off | How long that menu waits |
+| update check | off, on | Whether GLOS looks for a new release once a day (downloaded, installed at the next restart) |
+| report send | ask, always, never | After a crash, whether its report is sent to GLOS's server |
 
 Some changes take effect at once, some when GLOS next starts. The Control Panel says which, for each.
 

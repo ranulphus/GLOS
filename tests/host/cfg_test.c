@@ -202,6 +202,15 @@ static const struct { const char *sec, *key, *val; int ok; } values[] = {
     { "program FWHEEL.EXE", "memory", "4194305", 0 }, { "program FWHEEL.EXE", "memory", "off", 0 },
     { "dos", "memory", "65536", 1 }, { "dos", "memory", "none", 1 }, { "dos", "memory", "1024", 1 },
     { "dos", "memory", "1023", 0 }, { "dos", "memory", "auto", 0 }, { "dos", "memory", "0", 0 },
+    /* [update] and [report] (2026-12-17: UPDATE.EXE's and REPORT.EXE's, the Control Panel's Updates page) */
+    { "update", "check", "on", 1 }, { "update", "check", "OFF", 1 }, { "update", "check", "daily", 0 },
+    { "update", "check", "", 0 }, { "update", "channel", "stable", 1 }, { "update", "channel", "testing", 1 },
+    { "update", "channel", "beta-2", 1 }, { "update", "channel", "abcdefghijklmno", 1 },
+    { "update", "channel", "abcdefghijklmnop", 0 }, { "update", "channel", "Stable!", 0 },
+    { "update", "channel", "Stable", 0 }, { "update", "channel", "", 0 }, { "update", "channel", "a b", 0 },
+    { "update", "channel", "a.b", 0 }, { "update", "channel", "a_b", 0 }, { "update", "channel", "../x", 0 },
+    { "report", "send", "ask", 1 }, { "report", "send", "always", 1 }, { "report", "send", "Never", 1 },
+    { "report", "send", "sometimes", 0 }, { "report", "send", "on", 0 }, { "report", "send", "", 0 },
 };
 
 static const char *const before[] = {
@@ -368,6 +377,25 @@ int main(void)
         r = kcfg_set("desktop", "colour", 0, why, sizeof why);
         CHECK(r == CFG_NOW && !strcmp(applied, "colour ffffffff"), "unset colour (the theme's): %d %s", r, applied);
     }
+    {                                           /* [update] and [report] (2026-12-17): their defaults, set, refused */
+        CHECK(cfg_section_ok("update") && cfg_section_ok("report") && cfg_find("update", "check")
+              && cfg_find("update", "channel") && cfg_find("report", "send") && !cfg_find("update", "server"),
+              "[update] and [report]'s keys");
+        CHECK(kcfg_get("update", "check", v, sizeof v) == 0 && !strcmp(v, "off"), "update check's default: %s", v);
+        CHECK(kcfg_get("update", "channel", v, sizeof v) == 0 && !strcmp(v, "stable"), "channel's default: %s", v);
+        CHECK(kcfg_get("report", "send", v, sizeof v) == 0 && !strcmp(v, "ask"), "report send's default: %s", v);
+        CHECK(kcfg_set("update", "check", "on", why, sizeof why) == CFG_NOW, "set update check");
+        CHECK(kcfg_set("update", "channel", "testing", why, sizeof why) == CFG_NOW, "set channel");
+        CHECK(kcfg_set("report", "send", "always", why, sizeof why) == CFG_NOW, "set report send");
+        why[0] = 0;
+        CHECK(kcfg_set("update", "channel", "Stable!", why, sizeof why) < 0
+              && !strcmp(why, "lower-case letters, digits and hyphens only"), "Stable! refused: %s", why);
+        CHECK(kcfg_set("report", "send", "sometimes", why, sizeof why) < 0 && strstr(why, "ask|always|never"),
+              "send's words in its refusal: %s", why);
+        CHECK(kcfg_get("update", "check", v, sizeof v) == 1 && !strcmp(v, "on"), "update check: %s", v);
+        CHECK(kcfg_get("update", "channel", v, sizeof v) == 1 && !strcmp(v, "testing"), "channel kept: %s", v);
+        CHECK(kcfg_get("report", "send", v, sizeof v) == 1 && !strcmp(v, "always"), "report send: %s", v);
+    }
     {                                           /* (parity plan V1) a class's check alone, as a form's field has it */
         static const struct { const char *cls, *val; int ok; } C[] = {
             { "host", "glos-pc", 1 }, { "host", "-pc", 0 }, { "host", "a b", 0 }, { "host", "a.b", 0 },
@@ -381,6 +409,7 @@ int main(void)
             { "page", "D800", 1 }, { "page", "B800", 0 }, { "ems", "4096", 1 }, { "ems", "100", 0 },
             { "boot", "partition 2", 1 }, { "boot", "windows", 0 }, { "colour", "204060", 1 }, { "colour", "red", 0 },
             { "tz", "UTC0", 1 }, { "tz", "GMT", 0 }, { "line", "any words at all", 1 }, { "line", "a\001b", 0 },
+            { "channel", "stable", 1 }, { "channel", "beta-2", 1 }, { "channel", "Stable", 0 }, { "channel", "a b", 0 },
             { "nonesuch", "x", 0 }, { "", "x", 0 },
         };
         int n = 0;

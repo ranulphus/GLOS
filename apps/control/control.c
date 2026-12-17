@@ -1,7 +1,8 @@
 /* CONTROL: the Control Panel (PRD §10.7, D53; docs/milestones-m9.md step G).
  *
  * GLOS.CFG's settings, drawn from the schema (include/glos/config.h): a page
- * for each of its sections, with a widget for each setting by its kind (a
+ * for each of its sections (or for several, each in a group under its heading:
+ * Updates' [update] and [report]), with a widget for each setting by its kind (a
  * check box for on and off, a list to choose from, a field, the screen's
  * modes (the ones the card has), lines for a program's environment); the programs' profiles (a list
  * of the [program NAME.EXT] sections, a form for the one chosen, New and
@@ -38,7 +39,8 @@
 
 #include "control.h"
 
-#define MAXCTL 128                      /* the pages' settings (the schema's: 93 with [display] refresh, 2026-11-25) */
+#define MAXCTL 160                      /* the pages' settings (the schema's but [open]'s: 125 with [update] and
+                                           [report], 2026-12-17; 93 with [display] refresh, 2026-11-25) */
 #define MAXPROG 64
 #define MAXPKEY 24                      /* a program's profile: the schema's [program] keys (18, 2026-12-16) */
 #define MAXKIND 64                      /* [open]'s kinds of file */
@@ -63,12 +65,14 @@ static struct gui_window *win;
 static struct gui_widget *tabs, *help, *when_label, *status, *find, *apply_button;
 static struct gui_binder *bnd;          /* every setting's widget, the profiles' among them */
 
+static int page_of(int s);
+
 void control_show_section(const char *section)  /* (the Devices page's Settings: the section's page shown) */
 {
     int s;
     for (s = 0; cfg_sections[s]; s++)
         if (!strcmp(cfg_sections[s], section)) {
-            gui_tabs_set(tabs, s);
+            gui_tabs_set(tabs, page_of(s));
             return;
         }
 }
@@ -156,16 +160,54 @@ static void modes_items(struct gui_widget *w)
 static const char *const titles[] = { GUI_N("Display"), GUI_N("Input"), GUI_N("Joystick"), GUI_N("USB"),
     GUI_N("Sound"), GUI_N("Network"), GUI_N("Devices"), GUI_N("Date and Time"), GUI_N("Region"), GUI_N("Disk Cache"), GUI_N("Memory"),
     GUI_N("Remote Desktop"), GUI_N("Desktop"), GUI_N("Saver"), GUI_N("Services"), GUI_N("Shell"), GUI_N("File Types"),
-    GUI_N("Programs"), GUI_N("Start-up"), GUI_N("Editor"), GUI_N("SSH"), GUI_N("DOS") };
+    GUI_N("Programs"), GUI_N("Start-up"), GUI_N("Editor"), GUI_N("SSH"), GUI_N("DOS"), GUI_N("Updates"), NULL };
                                                 /* (cfg_sections' order: one for each, or a page's title is read
-                                                   past the end, as [boot]'s was: the search crashed, 2026-11-25) */
-_Static_assert(sizeof titles / sizeof titles[0] == 22, "a title for each of cfg_sections");
+                                                   past the end, as [boot]'s was: the search crashed, 2026-11-25.
+                                                   NULL: the section is on the page before's, each section of a
+                                                   page of several in a group under its heading (section_heads[]):
+                                                   [update] and [report] on one page, 2026-12-17. A title no wider
+                                                   than Remote Desktop's: a wider one widens the list and narrows
+                                                   every page, which cut off Joystick's By pressing..., Shell's
+                                                   fields and Date and Time's Ask the server now at 640x480) */
+_Static_assert(sizeof titles / sizeof titles[0] == 24, "a title for each of cfg_sections");
 static const char *const page_icons[] = { "display", "keyboard", "joystick", "computer", "sound", "network",
     "computer", "app-clock", "app-calendar", "drive", "computer", "desktop", "desktop", "display", "settings",
-    "app-terminal", "file", "file-program", "settings", "app-notepad", "key", "app-terminal" };
+    "app-terminal", "file", "file-program", "settings", "app-notepad", "key", "app-terminal", "app-pkg", NULL };
                                                 /* (2026-12-11) each page's icon in the list (the toolkit's colour
-                                                   icons: sdk/gui/icons/colour.list), in cfg_sections' order */
-_Static_assert(sizeof page_icons / sizeof page_icons[0] == 22, "an icon for each of cfg_sections");
+                                                   icons: sdk/gui/icons/colour.list), in cfg_sections' order (NULL:
+                                                   the page before's, as its title) */
+_Static_assert(sizeof page_icons / sizeof page_icons[0] == 24, "an icon for each of cfg_sections");
+/* A section's heading on a page of several: its group's title. */
+static const struct { const char *section, *head; } section_heads[] = { { "update", GUI_N("Updates") },
+                                                                        { "report", GUI_N("Crash reports") } };
+#define MAXPAGE 32
+static const char *page_title[MAXPAGE];         /* each page's title as listed (titles[]'s that aren't NULL) */
+static int npages;
+
+/* The page section s (cfg_sections' index) is on: a section with no title of its own is on the page before's. */
+static int page_of(int s)
+{
+    int i, p = -1;
+    for (i = 0; i <= s; i++)
+        if (titles[i])
+            p++;
+    return p;
+}
+
+/* Whether section s shares its page with another. */
+static int page_shared(int s)
+{
+    return !titles[s] || (cfg_sections[s + 1] && !titles[s + 1]);
+}
+
+static const char *head_of(const char *section)
+{
+    unsigned i;
+    for (i = 0; i < sizeof section_heads / sizeof section_heads[0]; i++)
+        if (!strcmp(section_heads[i].section, section))
+            return GUI_T(section_heads[i].head);
+    return section;
+}
 
 static char *dup(const char *s) { return s ? strcpy(malloc(strlen(s) + 1), s) : NULL; }
 
@@ -675,7 +717,7 @@ static void find_step(void)
         const struct cfg_key *key;
         k = (find_at + i) % nctl;
         key = ctls[k].k;
-        if (!has_text(key->label, t) && !has_text(key->desc, t) && !has_text(GUI_T(titles[ctls[k].page]), t))
+        if (!has_text(key->label, t) && !has_text(key->desc, t) && !has_text(GUI_T(page_title[ctls[k].page]), t))
             continue;
         find_at = k;
         gui_tabs_set(tabs, ctls[k].page);
@@ -684,7 +726,7 @@ static void find_step(void)
             if (key->label[a] != '&')
                 label[b++] = key->label[a];
         label[b] = 0;
-        snprintf(say, sizeof say, GUI_T("Found: %s, %s. F3 finds the next."), GUI_T(titles[ctls[k].page]), label);
+        snprintf(say, sizeof say, GUI_T("Found: %s, %s. F3 finds the next."), GUI_T(page_title[ctls[k].page]), label);
         gui_set_text(status, say);
         return;
     }
@@ -1286,9 +1328,9 @@ int main(int argc, char **argv)
 {
     static const char *const heads[2] = { GUI_N("Kind"), GUI_N("Opened by") };
     static const int widths[2] = { 70, 200 };
-    struct gui_widget *box, *page, *form, *row, *left, *b, *side = NULL;
+    struct gui_widget *box, *page = NULL, *form, *row, *left, *b, *side = NULL;
     struct ctl *wall = NULL, *style = NULL, *begin = NULL, *begin_off = NULL, *colour = NULL, *saver, *run, *zone, *devoff;
-    int s, i;
+    int s, i, p;
     if (gui_init(argc, argv) != 0) {
         printf("CONTROL no GLOS\n");
         return 1;
@@ -1312,8 +1354,12 @@ int main(int argc, char **argv)
             pkeys[npkeys++] = &cfg_schema[i];
     for (s = 0; cfg_sections[s]; s++) {
         const char *sec = cfg_sections[s];
-        page = gui_tab(tabs, GUI_T(titles[s]));
-        gui_tabs_icon(tabs, s, gui_icon(page_icons[s], 0));
+        if (titles[s] && npages < MAXPAGE) {    /* (a section with none: on this page too) */
+            page = gui_tab(tabs, GUI_T(titles[s]));
+            gui_tabs_icon(tabs, npages, gui_icon(page_icons[s], 0));
+            page_title[npages++] = titles[s];
+        }
+        p = npages - 1;
         if (!strcmp(sec, "open")) {
             gui_label(page, GUI_T("Kinds of file, and the program the file manager opens each with:"));
             types_list = gui_list(page, 2, heads, widths);
@@ -1326,7 +1372,7 @@ int main(int argc, char **argv)
             continue;
         }
         if (!strcmp(sec, "program")) {
-            prog_page = s;
+            prog_page = p;
             row = gui_hbox(page, 10, 0);
             gui_grow(row, 1);
             left = gui_vbox(row, 4, 0);
@@ -1353,6 +1399,8 @@ int main(int argc, char **argv)
                                                    focus kept in view; display modes M9) */
             page = gui_scroll(page);
             form = gui_form(page);
+        } else if (page_shared(s)) {            /* (a page of several sections: each in a group, its heading over it) */
+            form = gui_form(gui_group(page, head_of(sec)));
         } else {
             form = gui_form(page);
         }
@@ -1360,7 +1408,7 @@ int main(int argc, char **argv)
         saver = run = zone = devoff = NULL;
         for (i = 0; i < cfg_schema_n; i++)
             if (!strcmp(cfg_schema[i].section, sec) && nctl < MAXCTL) {
-                struct ctl *c = ctl_add(form, &cfg_schema[i], s);
+                struct ctl *c = ctl_add(form, &cfg_schema[i], p);
                 if (!strcmp(sec, "saver") && !strcmp(c->k->key, "saver"))
                     saver = c;
                 if (!strcmp(sec, "services") && !strcmp(c->k->key, "run"))
@@ -1399,14 +1447,14 @@ int main(int argc, char **argv)
         if (devoff)
             devices_add(win, page, devoff->w, argv[0]); /* (every device, what serves it; Turn off: devices.c) */
         if (saver)
-            status_add_saver(tabs, s, page, saver->w, saver->choice, argv[0]);  /* (the saver chosen, running small) */
+            status_add_saver(tabs, p, page, saver->w, saver->choice, argv[0]);  /* (the saver chosen, running small) */
     }
     if (side && wall && style)
         look_add(side, win, wall->w, style->w, style->choice, begin ? begin->w : NULL, begin_off ? begin_off->w : NULL,
                  colour ? colour->w : NULL, argv[0]);
     /* A last page that is not one of GLOS.CFG's: the secrets store (status.c). */
     status_add_secrets(gui_tab(tabs, GUI_T("Secrets")));
-    gui_tabs_icon(tabs, s, gui_icon("lock", 0));          /* (the page just added: after cfg_sections' own) */
+    gui_tabs_icon(tabs, npages, gui_icon("lock", 0));     /* (the page just added: after cfg_sections' own) */
     help = gui_label(box, "");
     when_label = gui_label(box, "");
     row = gui_hbox(box, 6, 0);
@@ -1442,9 +1490,9 @@ int main(int argc, char **argv)
     gui_on(tabs, tabs_on, 0);
     for (s = 0; argc > 1 && cfg_sections[s]; s++)  /* CONTROL SECTION: at that page (the task bar's clock: time) */
         if (!strcasecmp(argv[1], cfg_sections[s]))
-            gui_tabs_set(tabs, s);
-    if (argc > 1 && !strcasecmp(argv[1], "secrets"))    /* (s: the sections' number, the page after them) */
-        gui_tabs_set(tabs, s);
+            gui_tabs_set(tabs, page_of(s));
+    if (argc > 1 && !strcasecmp(argv[1], "secrets"))    /* (the page after the sections') */
+        gui_tabs_set(tabs, npages);
     win->on_focus = help_show;
     gui_on_event(events);
     glos_setting_watch("open", 1);             /* (the kinds of file: no widget's, so not the binder's to watch) */

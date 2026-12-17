@@ -44,6 +44,11 @@ release folder from a build and signs it (the key offline, as pkg.py's).
 
 - **Settings** (`[update]` in GLOS.CFG): `server` (our URL), `channel` (stable, or testing on the benches), `check`
   (daily, or never).
+  As built (2026-12-17, sdk/config/cfg.c): `[update] check = on|off` (off), `[update] channel` (up to 15 of a-z, 0-9
+  and -; stable) and `[report] send = ask|always|never` (ask), each taking effect at once; `server` isn't one. The
+  user sets them on the Control Panel's **Updates** page, the two sections in a group each, Updates and Crash
+  reports (its search finds the three by "update"; `CONTROL UPDATE` or `CONTROL REPORT` opens it), or with `glos
+  config set` / CONFIG.
 - **`glos update`** at the shell and over SSH: `check` (LATEST and the manifest, their signatures; what differs from
   what is here), `download` (into `C:\GLOS\UPDATE\<version>\`, only the files whose SHA-256 differ from the PC's: a
   release that changes the kernel and two apps downloads three files), `status`, `install` (at the next start),

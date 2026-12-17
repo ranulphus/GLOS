@@ -50,7 +50,8 @@ const struct cfg_key *cfg_find(const char *section, const char *key);  /* sectio
 /* 0 if value is right for k; else -1 and why (a line) in why. */
 int cfg_check(const struct cfg_key *k, const char *value, char *why, int room);
 /* (parity plan V1) value checked as a CFG_TEXT setting of that class checks it, its length aside: "line", "host",
-   "hostport", "ipcidr", "ipaddr", "iplist", "routes", "pciaddr", "page", "ems", "boot", "colour", "tz" (any case).
+   "hostport", "ipcidr", "ipaddr", "iplist", "routes", "pciaddr", "page", "ems", "boot", "colour", "tz", "channel"
+   (the class's name in any case; "channel": lower-case letters, digits and hyphens, [update] channel's).
    0, or -1 and why (a line); a class not among them: -1, "no such kind of value". For a form's field that takes
    what a setting takes (the toolkit's gui_check_host, SETUP's PC's name). */
 int cfg_check_class(const char *cls, const char *value, char *why, int room);

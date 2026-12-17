@@ -23041,7 +23041,7 @@ CONTROL_CASES = [("bf6", "g200", "ne2kpci")]
 CONTROL_NUMBERS = {"gpu_watchdog": "1000", "repeat_rate": "20", "double_click": "400", "envsize": "2048",
                    "memory": "8192", "interval": "12", "size": "16", "range": "2000", "wait": "240", "power": "240",
                    "volume": "70", "timeout": "12", "tabs": "4"}
-CONTROL_TEXTS = {"hostname": "cptest", "start": "NOTEPAD.EXE", "options": "/NOVME",
+CONTROL_TEXTS = {"hostname": "cptest", "start": "NOTEPAD.EXE", "options": "/NOVME", "channel": "testing",
                  "ems": "4096", "card": "00:00.0",     # (a host bridge: GLOS refuses it, not-display)
                  "title": "CP Test", "args": "-a -b", "comspec": "C:\\COMMAND.COM",
                  "autoexec": "C:\\AUTOEXEC.BAT", "dir": "C:\\CP", "blaster": "A220 I7 D1 H5",
@@ -23058,10 +23058,27 @@ CONTROL_TEXTS = {"hostname": "cptest", "start": "NOTEPAD.EXE", "options": "/NOVM
 
 
 def cfg_pages():
-    """cfg_sections as sdk/config/cfg.c has them: the Control Panel's pages, in order."""
+    """The Control Panel's pages, in order: each the list of cfg_sections (sdk/config/cfg.c) on it. A section whose
+    title in apps/control/control.c's titles[] is NULL is on the page before's (Updates: [update] and
+    [report], 2026-12-17)."""
     src = open(os.path.join(ROOT, "sdk", "config", "cfg.c")).read()
     body = src[src.index("cfg_sections[] = {"):]
-    return re.findall(r'"(\w+)"', body[:body.index("};")])
+    sections = re.findall(r'"(\w+)"', body[:body.index("};")])
+    src = open(os.path.join(ROOT, "apps", "control", "control.c")).read()
+    body = src[src.index("titles[] = {"):]
+    titles = re.findall(r'GUI_N\("[^"]*"\)|NULL', body[:body.index("};")])
+    pages = []
+    for sec, title in zip(sections, titles):
+        if title == "NULL" and pages:
+            pages[-1].append(sec)
+        else:
+            pages.append([sec])
+    return pages
+
+
+def cfg_page(section):
+    """The Control Panel's page a section is on (cfg_pages' index)."""
+    return next(i for i, p in enumerate(cfg_pages()) if section in p)
 
 
 def cfg_schema():
@@ -23115,13 +23132,13 @@ def control_script(schema):
             continue                            # (the mode and the refresh rate are tried: the screen's case below)
         if k["type"] == "CFG_CHOICE" and len(k["choices"]) == 1:
             continue                            # (one choice: nothing to change it to)
-        to(cfg_pages().index(k["section"]))
+        to(cfg_page(k["section"]))
         want.append((k["section"], k["key"], value(k)))
-    to(cfg_pages().index("open"))             # a kind of file
+    to(cfg_page("open"))                      # a kind of file
     lines += ["key alt+a", 'wait "Add"', "quick home shift+end", "type .doc\\n", "pause 1500", 'wait "Add"',
               "type NOTEPAD.EXE\\n", 'gone "Add"']
     want.append(("open", ".DOC", "NOTEPAD.EXE"))
-    to(cfg_pages().index("program"))          # a new program's profile
+    to(cfg_page("program"))                   # a new program's profile
     lines += ["key alt+n", 'wait "New Program"', "type cptest.exe\\n", 'gone "New Program"']
     for k in schema:
         if k["section"] == "program":

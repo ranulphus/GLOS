@@ -10,7 +10,7 @@
 
 const char *const cfg_sections[] = { "display", "input", "joystick", "usb", "sound", "net", "devices", "time", "region", "cache",
                                      "memory", "vnc", "desktop", "saver", "services", "shell", "open", "program",
-                                     "boot", "edit", "ssh", "dos", 0 };
+                                     "boot", "edit", "ssh", "dos", "update", "report", 0 };
 
 const struct cfg_key cfg_schema[] = {
     /* [display] (M6, M7, M8) */
@@ -292,6 +292,16 @@ const struct cfg_key cfg_schema[] = {
     { "dos", "apps_in_machines", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "on", "&GLOS apps in machines",
       "With machines for every program: GLOS's apps too, each in a machine of its own (not those using the card's "
       "engine through DOS-GL, the shell and the disk tools, nor machine = 0's); off: GLOS's apps in the system VM" },
+    /* [update] (docs/v1/update-plan.md 3; 2026-12-17, the names agreed with GLOS's UPDATE.EXE): the update service's
+       daily check, and its channel (a folder of releases on GLOS's server: lower-case letters, digits and hyphens) */
+    { "update", "check", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "off", "&Check for updates",
+      "Look for a new GLOS on GLOS's server once a day; a release is downloaded in the background and installed at "
+      "the next restart" },
+    { "update", "channel", CFG_TEXT, CFG_NOW, 1, 15, "channel", "stable", "Update c&hannel",
+      "Which releases: stable unless told otherwise" },
+    /* [report] (update plan 5; REPORT.EXE's): a crash's report sent or not */
+    { "report", "send", CFG_CHOICE, CFG_NOW, 0, 0, "ask|always|never", "ask", "&Send crash reports",
+      "After a crash: ask each time, send without asking, or never send (reports sent by hand always go)" },
     /* [open] (M9): a kind of file and the program that opens it */
     { "open", "*", CFG_PATH, CFG_NOW, 0, 79, 0, "", "Opened by",
       "The program the file manager opens a kind of file with (.TXT = NOTEPAD.EXE)" },
@@ -650,6 +660,9 @@ static int text_class(const char *cls, const char *v)
             if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'
                   || (same(cls, "hostport") && (c == '.' || c == ':'))))
                 return 0;
+        } else if (same(cls, "channel")) {      /* (an update channel: a folder's name on the server, as it is) */
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'))
+                return 0;
         } else if (c < 0x20 || c == 0x7F) {     /* "line": anything printable */
             return 0;
         }
@@ -849,11 +862,12 @@ int cfg_check_class(const char *cls, const char *v, char *why, int room)
             return say(why, room, "not a POSIX time zone (as GMT0BST,M3.5.0/1,M10.5.0 or UTC0)", "", "");
         return 0;
     }
-    if (!same(cls, "line") && !same(cls, "host") && !same(cls, "hostport"))
+    if (!same(cls, "line") && !same(cls, "host") && !same(cls, "hostport") && !same(cls, "channel"))
         return say(why, room, "no such kind of value", "", "");
     if (!text_class(cls, v))
         return say(why, room, same(cls, "host") ? "letters, digits and hyphens only"
                           : same(cls, "hostport") ? "a name or an address, and :port"
+                          : same(cls, "channel") ? "lower-case letters, digits and hyphens only"
                           : "a character that isn't printable", "", "");
     if ((same(cls, "host") || same(cls, "hostport")) && v[0] == '-')
         return say(why, room, "can't begin with a hyphen", "", "");

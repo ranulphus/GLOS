@@ -28,6 +28,7 @@ mode or refresh rate is tried for fifteen seconds and kept only if you say so, i
 | File Types | Which program opens which kind of file |
 | Programs | A DOS program's own settings: see [DOS programs and games](DOSPROGS.MD) |
 | Start-up | The start-up menu: what it starts and how long it waits |
+| Updates | Whether GLOS looks for a new release once a day, and which releases; whether a crash's report is sent |
 | Secrets | The store of passwords that programs keep, and its master password |
 
 The Start menu finds these pages by name: type "sound" or "desktop" there.

@@ -44,7 +44,7 @@ type NOTEPAD.EXE\n
 gone "Change"
 key alt+p
 shot applied "Control Panel"
-key ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab
+key ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab
 key alt+s home shift+end
 type given.up.example.org
 key esc
