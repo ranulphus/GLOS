@@ -69,7 +69,9 @@ says who refused instead of ending.
 ## The calls
 
 - **CORE END** (13): `struct glos_end { unsigned size, ask, answer; }`. Errors: HANDLE (no asking now, or `ask` not
-  the current one's), ROOM (size).
+  the current one's); REFUSED (the app wasn't asked, or its answer is already final: a YES or NO isn't changed);
+  ARGUMENT (an answer other than 0, 1, 2); ROOM (size). ASKING after ASKING is taken (its 5 minutes run from the
+  first).
 - **CORE event 4, GLOS_EV_QUERY_END:** `struct glos_ev_query_end { struct glos_ev h; unsigned ask, why; }`.
 - **CORE event 5, GLOS_EV_END_CANCELLED:** the header and `ask`.
 - **WIN property 25, GLOS_PROP_WIN_MODIFIED:** 0 or 1, the app's to set (the toolkit's documents).
@@ -79,6 +81,18 @@ says who refused instead of ending.
   is End anyway.
 - **libglos:** `glos_end_reply(ask, answer)`. The toolkit (Desktop's side): a `gui_on_query_end` hook, and by
   default Save / Don't Save / Cancel for every window marked modified.
+
+## Settled with the toolkit (the Desktop session, 2026-12-17)
+
+- Both events' header `handle` is 0.
+- GLOS_PROP_WIN_MODIFIED is readable by GET too (the desk's task bar reads it in the kernel).
+- `why` is 1 to 4 from this kernel; an app shows a general wording for any other.
+- During an asking, an asked app's WIN FOCUS and SHOW are honoured (the focus rules' exception), until its answer
+  or the asking's end.
+- QUERY_END and END_CANCELLED come on the app's ordinary event queue, terminal apps' too: an app that filters EVENT
+  by area must include CORE's.
+- The toolkit (`gui_on_query_end`, `gui_end_reply`, `gui_window_modified`) answers ASKING at once and raises each
+  modified window with Save / Don't Save / Cancel worded by `why`.
 
 ## Compatibility
 
