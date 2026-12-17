@@ -69,6 +69,10 @@ void deskdrv_press(struct wm *m, int what, const struct gfx_rect *r, s32 edge, i
                                                    a press, 2 twice, 3 right): its menu at the bar's edge */
 void deskdrv_poll(void);                /* (after the turn, the manager unlocked) the drives read, when due */
 
+/* deskcrash.c: crash reports (docs/v1/update-plan.md 5): each one told or found at the start asked about (REPORTS.EXE),
+   sent (REPORT) or left, by [report] send. */
+void deskcrash_turn(void);              /* each turn */
+
 /* deskpop.c: the desktop's own pop-up menus (phase D). */
 enum { DP_NONE, DP_WINDOW, DP_GROUP, DP_CUSTOM };       /* a window's menu (restore, minimise, maximise, close); a
                                                            group's windows; one made by deskpop_begin and _show */

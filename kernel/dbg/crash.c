@@ -21,6 +21,7 @@
 #include "glos/shlib.h"
 #include "app.h"
 #include "arch.h"
+#include "crash.h"
 #include "dpmi.h"
 #include "lcon.h"
 #include "kprintf.h"
@@ -29,6 +30,8 @@
 
 static char text[2048];
 static u32 tlen;
+
+void (*crash_notice)(const char *path);         /* (crash.h) the desktop's, once it has started */
 
 /* One line: to COM1 as GLOS-CRASH, and to the file. */
 static void line(const char *fmt, ...)
@@ -189,6 +192,7 @@ void crash_report(struct trapframe *tf, const char *why)
     char path[80], b[140], name[48], *copy;
     u8 code[16];
     u32 st[12], sp, i, n, wide = dctx->bits32;
+    int written;
 
     dctx->ending = 1;
     tlen = 0;
@@ -233,10 +237,12 @@ void crash_report(struct trapframe *tf, const char *why)
     n = tlen;
     if ((copy = kmalloc(n ? n : 1)))
         memcpy(copy, text, n);
-    write_file(tf, name, sizeof name, copy, n);
+    written = write_file(tf, name, sizeof name, copy, n);
     if (copy)
         kfree(copy);
     kprintf("GLOS-CRASH file=%s\n", name);
+    if (written == 0 && crash_notice)           /* (the desktop told: it only queues the path, crash.h) */
+        crash_notice(name);
     {
         char note[128];
         ksnprintf(note, sizeof note, "A program crashed. Its report: %s", name);

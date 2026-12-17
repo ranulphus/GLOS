@@ -124,6 +124,7 @@ void desktray_turn(struct wm *m, int screen, int again)
         last_check = 0;
     }
     deskdrv_turn(m, started);                   /* (U7: the drives' news, as it comes) */
+    deskcrash_turn();                           /* (crash reports: asked about, sent or left; deskcrash.c) */
     {                                           /* (U7) safely remove: there while a USB stick is mounted */
         char tip[64];
         int there = deskdrv_tip(tip, sizeof tip);

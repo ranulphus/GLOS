@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "glos/bootinfo.h"
+#include "crash.h"
 #include "io.h"
 #include "kapi.h"
 #include "kcfg.h"
@@ -236,6 +237,8 @@ static int keep(const char *home, const char *dir, const char *text, u32 n)
     if (r != 0)
         return -1;
     kprintf("GLOS-CRASH file=%s kind=panic\n", path);
+    if (crash_notice)                           /* (the desktop, if it is up: it only queues the path, crash.h) */
+        crash_notice(path);
     {
         char note[128];
         ksnprintf(note, sizeof note, "GLOS stopped last time (a panic). Its report: %s", path);
