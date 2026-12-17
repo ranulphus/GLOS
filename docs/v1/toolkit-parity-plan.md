@@ -4282,11 +4282,28 @@ by `--append-imports`, 110, was 108; abi.txt by `--write-abi`; `mkshlib.py --che
 | Notepad, Paint, Images, the Terminal | About (`gui_message`, a line) | the standard menu; About with a description and its credits: Images stb_image, Paint stb_image and stb_image_write, the Terminal TinySSH's cryptography and ML-KEM-768 (its Files pane's SFTP; THIRD_PARTY.md) |
 | Help | its main menu, named Help: Contents, Search, Using Help (F1), Tour, Exit | the standard menu, its Help Topics Help's own command (F1, the page Using Help showed), then Contents, Search, Tour, a line, Exit; then the menu's line, Send a Report, About Help |
 | Controls | About Controls (F1, `gui_about`) | the standard menu (F1 Help Topics: the guide's first page, Controls having no page before UAT); the Dialogs page's About `gui_about2`'s with a banner; the Menus page's window the standard menu (About by its title) with an item of its own, Tips |
+| Files (its folder windows, the browser's and a folder's; the desktop has no menu bar) | none | the standard menu after Go; About with Files' icon, its credits stb_image, the LZMA SDK's 7z reader, TinySSH's cryptography and ML-KEM-768 (SFTP) |
+| Control Panel | no menu bar | a menu bar for the standard menu alone (the pages 20 pixels shorter); About's credits pci.ids, usb.ids and stb_image (the wallpaper's picture); four settings' letters (below) |
+| Chat | none (C&hannel's H) | the standard menu; Channel is Cha&nnel; credits BearSSL and Mozilla's root certificates (CERTS.DAT) |
+| Disk Tools | none | the standard menu; credits TinySSH's cryptography and ML-KEM-768 (backups over SFTP) |
+| Games | none | the standard menu; credit stb_image (the games' pictures) |
+| PDF Viewer | none | the standard menu; credits the Liberation fonts (PDFFONTS.DAT, its stand-ins: it reads the faces, not the scaled fonts, so the toolkit doesn't add them), BearSSL (a locked file's hashes and AES), stb_image (JPEG pictures) |
+| Player | none | the standard menu; credits minimp3 and stb_vorbis |
+| Sound Recorder, Fall Line, MIDI Studio | none | the standard menu; no third-party code |
+| Web Reader | none | the standard menu after Bookmarks; credits BearSSL, Mozilla's root certificates and stb_image |
 
-Their copyright and licence are apps/shared/glosabout.h's (GUITEST's words). The apps with no Help menu (Files, the
-Control Panel, Chat, Disk Tools, Games, the PDF Viewer, the Player, the Sound Recorder, Fall Line, MIDI Studio, the
-Web Reader) have none still: F1 opens their page as before, and the menu is one call when the owner wants it.
-GUITEST keeps its own Help menu and `gui_about` (the first form's pictures).
+Their copyright and licence are apps/shared/glosabout.h's (GUITEST's words); none of these apps has a help item of
+its own beyond Help's. The eleven from Files on had no Help menu when S7 was first built; the owner then asked for the
+menu in all of them (2026-12-17). The Monitor, the Mixer, GLOS Bench, Cushion and Send a Report have no menu bar and
+no Help menu (F1 opens their page). GUITEST keeps its own Help menu and `gui_about` (the first form's pictures).
+
+**H is the Help menu's letter in every window that has it,** and Alt with a letter goes to the menu bar before the
+window's widgets (the toolkit's rule since P1). So the windows' own H went: Chat's Channel menu is Cha&nnel, and in
+the Control Panel, which had no menu bar, four settings' labels in the schema (sdk/config/cfg.c, which Loop A's sweep
+reads its letters from): Host &name (the Network page), Hi&de the task bar (Desktop), &Update channel (Updates) and
+Path (director&y) (a program's profile: every letter of "Path" is taken there, P by Apply, A by Arguments, T by Title;
+"Path" kept in the label for the search). The dialogs (their own windows, no menu bar) keep theirs (Chat's Settings'
+&Hide comings and goings, Disk Tools' C&hoose..., Custom Resolutions' C&hange...).
 
 **The Calculator** (apps/calc/calc.c, 1,065 to 1,179 lines):
 - **The keys in three shared styles,** by role so that they follow the theme: the digits (0-9, A-F, the point) on the
@@ -4373,7 +4390,7 @@ wasn't taken: this step ran no Loop A.
   standard window's display, and base 2's 32 bits than the programmer's. The display is a step or two smaller then.
   It is a label with a font of its own (`gui_label_style` with `gui_font_scaled`), not a style's font: the app has to
   measure its text in the font, and no call gives a style's font or measures a widget. A label that fits its text
-  (smaller, down to a size) would be the toolkit's way, for a later step.
+  (smaller, down to a size) would be the toolkit's way: a later item (the owner's answers, below).
 - **"Operators on MARK":** + - * / and =; x^y, Mod and the programmer's And, Or, Xor, shifts and rotations stay the
   theme's, as functions (eight more accent keys in the programmer's mode would drown the four).
 - **S4's toggles say GUI_ON_CLICK, not a value** (As built (S4), "for S7"): nothing was needed for the Calculator,
@@ -4390,3 +4407,39 @@ wasn't taken: this step ran no Loop A.
   images.txt, term.txt, help.txt, controls-dialogs.txt and controls-menus.txt natively (the build line masked); F1 and
   Send a Report for real (REPORTS.EXE started; the host takes a detached start as made); the scaled Mono's first
   glyphs on the 486 (R1's estimate, 2-3 ms a glyph: a display's first number some 15).
+
+**The owner's answers (2026-12-17, to S7's first report):**
+
+1. **Every app without a Help menu gets the standard one,** with an About of its own (a line of what it is, the
+   third-party code it uses): written (the table above), Files' folder windows (its desktop has no menu bar) and the
+   Control Panel (a menu bar for it) among them. **Committed unbuilt** (the PC's builds were held for other sessions'
+   load-sensitive tests): no DOS build, host test or golden of it has run yet. Below, what is owed and expected.
+2. **F1 in the Terminal stays its program's** while a tab has the keyboard (an xterm's F1, as before): no change.
+3. **A label that fits its text** (drawn a size smaller, or two, when it is wider than its place, its measured height
+   the largest size's), which the Calculator's display does by hand: a later toolkit item, not built here. It would
+   want the label's scaled face and the sizes to step through (a style's font in pixels, or `gui_font_scaled`'s),
+   and would replace calc.c's `display_fit` and `display_sizes`.
+
+**The eleven, as committed (unbuilt):**
+- **Code:** apps/files/folder.c (every folder window's menus: Help after Go; About with Files' icon), control.c (a
+  menu bar made for the Help menu alone), chat.c (Cha&nnel), disks.c, games.c, pdf.c, player.c, recorder.c, ski.c,
+  studio.c, web.c (Help after the last menu), each with a file-scope `struct gui_about2` and its credits; the schema's
+  four labels (sdk/config/cfg.c).
+- **Scripts:** an About shot in chat, disks, games, pdf, player, recorder, ski, studio, web, control and files-address
+  .txt (Alt+H, A; the build line masked, 54 28 285 14, as the first five's); control-devices.txt' and
+  control-drives.txt' presses 20 pixels lower (the menu bar's height at the normal text size: the font's and 6).
+- **Pictures expected to change by design** (to be counted when built): every shot of these apps' windows that shows
+  the menu bar row (its new "Help" title at the row's end), in the scripts of Files' folder windows (files*.txt,
+  fm*.txt, grip.txt, wall*.txt and the others that open one), Chat (chat*.txt), Disk Tools (disks*.txt, defrag*.txt),
+  Games (games*.txt), the PDF Viewer (pdf*.txt), the Player (player*.txt), the Sound Recorder (recorder.txt), Fall
+  Line (ski*.txt), MIDI Studio (studio*.txt) and the Web Reader (web*.txt); and every Control Panel shot (control*.txt
+  and the scripts that open it), wholly: its menu bar new and the pages 20 pixels lower and shorter (a page taller
+  than its room scrolls sooner). Dialogs and pop-ups are the same. The shots of a menu bar too narrow for its titles
+  (none known) would show the last ones cut: the bar is one row.
+- **Owed before it merges:** `make all apps dos-tests`, `mkshlib.py --check` (no export changed), `host-test-run`,
+  `gui-goldens-run` and the pictures counted against 81fb2314's, the About boxes'
+  sizes (each mask's width assumes a box at least 339 pixels wide, as the first five's 351 and 352), the Control
+  Panel's presses checked against its new pictures, and the sizes (each app's About and credits: some 300 bytes and
+  helpmenu.o and about.o linked, 2.6 KB, in the static ones; GUI.SHL only the schema's
+  labels, 12 bytes longer: cfg.o is its private code); then Loop A as for the
+  first five, and the control case's sweep (its letters come from the schema: the four new ones).

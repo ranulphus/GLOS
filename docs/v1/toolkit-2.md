@@ -1383,7 +1383,11 @@ WinForms has no Help menu of its own; every GLOS app's is the same one, made by 
   it is as many characters wide at every text size; a banner across the top (`banner`, an app's style: a picture,
   colours, a font; `banner_h` its height at least) holds the icon, name and version. `gui_about` (the first form)
   stays as it was.
-- **GLOS's apps:** the Calculator, Notepad, Paint, Images, the Terminal, Controls and Help have the menu (their own
-  Help menus were About alone, or Help's main menu); the others have no Help menu. Their About's copyright and licence
-  are apps/shared/glosabout.h's, their credits THIRD_PARTY.md's (Images stb_image; Paint stb_image and
-  stb_image_write; the Terminal TinySSH's cryptography and ML-KEM).
+- **GLOS's apps:** the Calculator, Notepad, Paint, Images, the Terminal, Controls and Help (their own Help menus were
+  About alone, or Help's main menu), and (the owner, 2026-12-17) Files' folder windows, the Control Panel (a menu bar
+  for it alone), Chat, Disk Tools, Games, the PDF Viewer, the Player, the Sound Recorder, Fall Line, MIDI Studio and
+  the Web Reader. Files' desktop, the Monitor, the Mixer, GLOS Bench, Cushion and Send a Report have no menu bar.
+  Their About's copyright and licence are apps/shared/glosabout.h's, their credits THIRD_PARTY.md's.
+- **Its letter is H in every app,** so a window's own H went: Chat's Channel menu is Cha&nnel, and the Control
+  Panel's four settings with it (the schema's labels: Host &name, Hi&de the task bar, &Update channel, Path
+  (director&y)). Alt and a letter go to the menu bar before the window's widgets (as they always have).
