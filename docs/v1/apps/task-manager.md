@@ -221,7 +221,8 @@ and the P4's real devices.
 ## As built: stage two (2026-12-17)
 
 On SYS STAT's stage-two kinds: USB_LIST (API 2.36, on main; its records' maker and name, 2.37) and THREAD_LIST,
-STREAM_LIST and GPU (2.38). 2.37 and 2.38 were ROSS's branch statk2 when this was built: include/glos/api.h's
+STREAM_LIST and GPU (2.38). 2.37 and 2.38 were ROSS's branch statk2 when this was built (31a6bb25, whose 2.38 grew
+the streams' bits and queued frames and the card's held_total_ms at the pages' asking): include/glos/api.h's
 additions were copied to build against (GLOS_MINOR left at 2.36's; the copy goes when statk2 lands). Each record is
 read as the stat kinds' rule says (monrec.c's mon_records, libglos's glos_sys_records): a field an older GLOS's
 record hasn't is 0. Monitor has ten pages: Threads and Sound come between Windows and Startup (the pages before them
@@ -242,18 +243,21 @@ a second of its last look shows that look again.
   thread's plus 1, the idle thread's being 0). The id isn't a column: nine columns didn't fit 576 pixels with their
   longest words and a sort's mark. Under the grid: "13 threads: 4 running or ready, 3 sleeping, 6 waiting."; on a
   GLOS without THREAD_LIST: "This GLOS doesn't list its threads (GLOS's API 2.38 does)."
-- **Sound** (monsnd.c): each stream open in a grid: Whose (its app's name, or the DOS program in its machine, "WP.EXE,
-  in machine 3", as drives.c names a file's holder), Format ("22050 Hz, mono"), Latency (the mixer's period:
-  period_frames at the mixer's rate, SYSTEM's mixer_rate, since mixer.c's period is counted in the mixer's frames; the
-  stream's own rate where SYSTEM has none), Periods/s (the difference since the look before), Underruns (in the
-  error's colour with GLOS's warning icon while they rise, and for five seconds after the last), Volume (of 256, in
-  percent) and Level: the period played last's peak as a small meter, an icon made in the app (fourteen columns lit
-  to the peak, green, yellow past 70%, red past 90%, as the toolkit's meters), and in percent. The row chosen is kept
-  by the stream's id. Under the grid: "2 streams; the mixer plays them at 22050 Hz.", "Nothing is playing." or, on a
+- **Sound** (monsnd.c): each stream open in a grid: Stream (its level in the period played last as a small meter,
+  an icon made in the app: fourteen columns lit to the peak, green, yellow past 70%, red past 90%, as the toolkit's
+  meters; then whose it is: its app's name, or the DOS program in its machine, "WP.EXE, in machine 3", as drives.c
+  names a file's holder), Format ("44100 Hz, 16-bit, stereo"; without `bits`, an older record's, "22050 Hz, mono"),
+  Latency (what it has written and not yet played, queued_frames at its own rate, and the mixer's period,
+  period_frames at the mixer's rate, SYSTEM's mixer_rate, since mixer.c counts its period in its own frames: "58.0
+  ms"; the period alone for a record without queued_frames), Periods/s (the difference since the look before: 0
+  while it is paused or held), Underruns (in the error's colour with GLOS's warning icon while they rise, and for
+  five seconds after the last) and Volume (of 256, in percent). The meter has no column of its own, nor the peak a
+  figure: with the bits in Format the seven columns fill the 576 pixels. The row chosen is kept by the stream's id. Under the grid: "2 streams; the mixer plays them at 22050 Hz.", "Nothing is playing." or, on a
   GLOS without STREAM_LIST, "This GLOS doesn't list its sound streams (GLOS's API 2.38 does)."
 - **Performance, the graphics card** (monperf.c): a part after the network's, listed only when GPU answers, its
-  figure the turns a second. Its panel has figures alone (no graph: it is read only while the page shows, so a graph
-  would have holes): Held by (the app's name, "GLOS (its own drawing)" for FFFFFFFFh, the kernel's HAL, or Nobody)
+  figure its busy share (as the processor's: the turns a second for a record without held_total_ms). Its panel has
+  figures alone (no graph: it is read only while the page shows, so a graph would have holes): Busy (the share of
+  the time between the two looks the card was held, from held_total_ms); Held by (the app's name, "GLOS (its own drawing)" for FFFFFFFFh, the kernel's HAL, or Nobody)
   and for how long; Waiting (apps); Turns (a second, and since GLOS started); Last held by; Watchdog (its limit, or
   off); It found (faults, turns over the limit, resets); Apps using it. A GLOS that stops answering GPU loses the
   part, and the processor is shown again.
@@ -284,13 +288,11 @@ a second of its last look shows that look again.
 
 **What the records lack** (for GLOS, as the pages found them):
 
-- STREAM_LIST: the sample's bits (Format has the rate and channels alone); the stream's own buffered frames (Latency
-  is the mixer's period only, not what the stream has queued: its real delay); what kind of stream it is (an app's
-  AUDIO, a Sound Blaster machine's DMA) beyond `machine`. The api.h comment on period_frames ("at its rate") reads
-  either way: mixer.c gives its own PERIOD, in the mixer's frames.
+- STREAM_LIST: the sample's bits and the stream's queued frames, and period_frames' meaning, were asked for and
+  came in statk2's 31a6bb25; what kind of stream it is (an app's AUDIO, a Sound Blaster machine's DMA) beyond
+  `machine` is still not said.
 - THREAD_LIST: `wait` is "" (the column waits for GLOS's wait queues' names).
-- GPU: the time the card was held in all (or by each app), so that a share of it, Windows' GPU figure, and a graph
-  could be drawn; only the holder's present turn has a time.
+- GPU: the time held in all came in 31a6bb25 (Busy); each app's own share isn't said.
 - USB_LIST: nothing the pages wanted; a hub's port power and over-current, and a controller's interrupt and ports
   (DEVICE_LIST's), would go in its details.
 
@@ -301,9 +303,9 @@ USBIDS.DAT doesn't know, a webcam with no driver and a PL2303 serial adapter at 
 have the card and its devices too; a stick's drive is DRIVES' as it is then), THREAD_LIST (thirteen threads, as
 bf6's GLOS has: the idle thread, the kernel's, the system VM's, the two apps' and Notepad's native machine's, their
 ms from SYSTEM's busy figures, the console's stack near its end; Notepad's two go when it is ended; SYSTEM's threads
-says 13), STREAM_LIST (Monitor's 44100 Hz stereo, and Notepad's in its machine 1, 22050 Hz mono, underrunning; the
-mixer's period 256 frames) and GPU (held by Notepad, one waiting, GLOS's HAL the last, the watchdog's limit 2 s and
-one turn over it). Scripts: `streams N`, `underruns MS` (Notepad's stream short once each MS; 0: no more), `gpu
+says 13), STREAM_LIST (Monitor's 44100 Hz stereo, 2048 frames queued, and Notepad's in its machine 1, 22050 Hz mono,
+64 queued, underrunning; both 16-bit; the mixer's period 256 frames) and GPU (held by Notepad, one waiting, GLOS's HAL
+the last, the watchdog's limit 2 s and one turn over it; held 37% to 45% of each second while anybody holds it). Scripts: `streams N`, `underruns MS` (Notepad's stream short once each MS; 0: no more), `gpu
 app|glos|none`, and `nostat KIND` (usb_list, thread_list, stream_list, gpu: SYS STAT refuses it from then on, as a
 GLOS before it). New host-only GUI scripts: monitor-threads (sorted by CPU each way and by Kind, the machine's thread
 kept chosen; Notepad ended, its threads gone; a GLOS before 2.38), monitor-sound (underruns rising, then steady;
@@ -313,7 +315,7 @@ own words, the webcam with no driver, the serial adapter; then a GLOS before 2.3
 (the Xbox 360 pad with its own words, the 8BitDo pad, the webcam; the 8BitDo pad's Its settings). monitor.txt (host
 and Loop A) walks the ten pages, the Threads and Sound pages' rows and the lines under them masked.
 
-**Size:** MONITOR.EXE 717,396 bytes on stage two's base, 727,042 with the USB tree, 767,471 with the Threads and
+**Size:** MONITOR.EXE 717,396 bytes on stage two's base, 727,042 with the USB tree, 768,011 with the Threads and
 Sound pages and the graphics card: most of the last 40 KB the toolkit's grid (grid.c alone is 25.8 KB, with the
 editors it can put over a cell), which the shared toolkit (GUI.SHL) will take out of the app. CONTROL.EXE 894,218 ->
 902,314 (the USB tree).

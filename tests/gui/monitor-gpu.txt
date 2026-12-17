@@ -1,8 +1,9 @@
 #host-only (the host's made-up card lock, shown whole: SYS STAT's GPU is GLOS 2.38's, Loop A's is its PC's own)
 # The Performance page's graphics card (apps/monitor/monperf.c; docs/v1/apps/task-manager.md, stage two): the card's
-# lock from SYS STAT's GPU (API 2.38), a part after the network's: who has the card (Notepad) and for how long, how
-# many wait, its turns a second and in all, who had it last (GLOS), the watchdog's limit and what it found, the apps
-# that asked for it; its turns a second in the list of parts. Then GLOS's own drawing holds it (`gpu glos`), then
+# lock from SYS STAT's GPU (API 2.38), a part after the network's: its busy share since the look before (from
+# held_total_ms), who has the card (Notepad) and for how long, how many wait, its turns a second and in all, who had it
+# last (GLOS), the watchdog's limit and what it found, the apps that asked for it; its busy share in the list of parts
+# (0% once nobody holds it). Then GLOS's own drawing holds it (`gpu glos`), then
 # nobody (`gpu none`); then a GLOS before 2.38 (`nostat gpu`): the part goes, the processor shown again.
 run MONITOR.EXE
 wait "Monitor"

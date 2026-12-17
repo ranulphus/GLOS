@@ -1,10 +1,10 @@
 /* MONITOR's Sound page (docs/v1/apps/task-manager.md, stage two): each sound stream open, SYS STAT's STREAM_LIST (API
- * 2.38), in a grid: whose it is (its app, or the DOS program in its machine: a Sound Blaster machine's stream), its
- * rate and channels, its latency (the mixer's period: its frames at the mixer's rate, SYSTEM's), its periods a second
+ * 2.38), in a grid: its level in the period played last as a small meter before whose it is (an icon made here, green,
+ * yellow past 70%, red past 90%, as the toolkit's meters; whose: its app, or the DOS program in its machine, a Sound
+ * Blaster machine's stream), its rate, sample size and channels, its latency (what it has written and not yet played,
+ * at its own rate, and the mixer's period at the mixer's rate, SYSTEM's), its periods a second (0: paused, or held)
  * and its underruns since the look before (the cell in the error's colour, with GLOS's warning, while they rise and
- * for a few seconds after), its volume, and its level in the period played last as a small meter (an icon made here,
- * green, yellow past 70%, red past 90%, as the toolkit's meters) and in figures. The row chosen kept by the stream's
- * id. "Nothing is playing" when none is open. Read each second while the page shows, and only then; on a GLOS without
+ * for a few seconds after), and its volume. The row chosen kept by the stream's id. "Nothing is playing" when none is open. Read each second while the page shows, and only then; on a GLOS without
  * STREAM_LIST, a line says so.
  *
  * "MONITOR streams ..." and "MONITOR stream N ..." lines on stdout (the suite's). */
@@ -16,7 +16,7 @@
 
 #define STR_MAX 16                      /* (GLOS's mixer has 8) */
 #define RISING_MS 5000                  /* underruns shown rising so long after the last */
-enum { C_WHOSE, C_FORMAT, C_LATENCY, C_PERIODS, C_UNDERRUNS, C_VOLUME, C_LEVEL, COLS };
+enum { C_WHOSE, C_FORMAT, C_LATENCY, C_PERIODS, C_UNDERRUNS, C_VOLUME, COLS };
 
 static struct glos_sys_stream st[STR_MAX], was[STR_MAX];
 static int nst, nwas, known = -1;
@@ -101,22 +101,32 @@ static void m_cell(void *ctx, int row, int col, struct gui_cell *out)
     const struct glos_sys_stream *s = &st[row];
     char *b = text[col];
     unsigned rate = mixer_rate ? mixer_rate : s->rate;
-    int k;
+    int k, bits = MON_HAS(struct glos_sys_stream, s, bits) && s->bits;
     (void)ctx;
     b[0] = 0;
     switch (col) {
-    case C_WHOSE: mon_whose(s->app, s->machine, b, sizeof text[0]); break;
-    case C_FORMAT:
-        if (s->channels == 1)
-            snprintf(b, sizeof text[0], GUI_T("%u Hz, mono"), s->rate);
-        else if (s->channels == 2)
-            snprintf(b, sizeof text[0], GUI_T("%u Hz, stereo"), s->rate);
-        else
-            snprintf(b, sizeof text[0], GUI_T("%u Hz, %u channels"), s->rate, s->channels);
+    case C_WHOSE:                               /* (its level's meter before it) */
+        mon_whose(s->app, s->machine, b, sizeof text[0]);
+        out->icon = meter[row];
         break;
-    case C_LATENCY:                             /* (the mixer's period: its frames at its rate, in tenths of a ms) */
+    case C_FORMAT: {                            /* "44100 Hz, 16-bit, stereo" (its bits: 2.38 as statk2 grew it) */
+        char z[16] = "";
+        if (bits)
+            snprintf(z, sizeof z, GUI_T("%u-bit, "), s->bits);
+        if (s->channels == 1)
+            snprintf(b, sizeof text[0], GUI_T("%u Hz, %smono"), s->rate, z);
+        else if (s->channels == 2)
+            snprintf(b, sizeof text[0], GUI_T("%u Hz, %sstereo"), s->rate, z);
+        else
+            snprintf(b, sizeof text[0], GUI_T("%u Hz, %s%u channels"), s->rate, z, s->channels);
+        break;
+    }
+    case C_LATENCY:                             /* (what it has queued at its own rate, and the mixer's period at the
+                                                   mixer's: tenths of a ms) */
         if (rate && s->period_frames) {
             unsigned t = (unsigned)((unsigned long long)s->period_frames * 10000 / rate);
+            if (MON_HAS(struct glos_sys_stream, s, queued_frames) && s->rate)
+                t += (unsigned)((unsigned long long)s->queued_frames * 10000 / s->rate);
             snprintf(b, sizeof text[0], GUI_T("%u.%u ms"), t / 10, t % 10);
         }
         break;
@@ -131,10 +141,7 @@ static void m_cell(void *ctx, int row, int col, struct gui_cell *out)
             out->icon = gui_icon("warning", 0);
         }
         break;
-    case C_VOLUME: snprintf(b, sizeof text[0], "%u%%", (s->volume * 100 + 128) / 256); break;
-    default:
-        snprintf(b, sizeof text[0], "%u%%", (s->peak > 255 ? 255 : s->peak) * 100 / 255);
-        out->icon = meter[row];
+    default: snprintf(b, sizeof text[0], "%u%%", (s->volume * 100 + 128) / 256); break;
     }
     out->text = b;
 }
@@ -217,9 +224,10 @@ void sound_poll(const struct glos_sys_system *sys)
 void sound_page(struct gui_widget *page)
 {
     static const struct { const char *head; int width; unsigned flags; } c[COLS] = {
-        { GUI_N("Whose"), 172, 0 }, { GUI_N("Format"), 104, 0 }, { GUI_N("Latency"), 52, GUI_COL_RIGHT },
+        { GUI_N("Stream"), 192, 0 }, { GUI_N("Format"), 146, 0 }, { GUI_N("Latency"), 54, GUI_COL_RIGHT },
         { GUI_N("Periods/s"), 62, GUI_COL_RIGHT }, { GUI_N("Underruns"), 68, GUI_COL_RIGHT },
-        { GUI_N("Volume"), 54, GUI_COL_RIGHT }, { GUI_N("Level"), 64, 0 } };  /* (576 pixels: the page's width) */
+        { GUI_N("Volume"), 54, GUI_COL_RIGHT } };    /* (576 pixels: the page's width; the meter in the first column, as
+                                           a Level column of its own and the format's bits didn't fit) */
     struct gui_column cols[COLS];
     struct gui_grid_model m;
     int i;

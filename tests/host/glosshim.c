@@ -2058,6 +2058,7 @@ static int shim_services;                       /* (2.33) the made-up background
 static unsigned shim_hung;                      /* (2.33) the made-up app not answering: `hung ID` (0: none) */
 static int shim_streams = 2;                    /* (2.38) the made-up sound streams: `streams N` */
 static unsigned shim_gpu_holder = 2, shim_gpu_since, shim_gpu_last = 0xFFFFFFFFu;    /* (2.38) `gpu WHO` */
+static unsigned shim_gpu_total = 52000, shim_gpu_run_at;     /* (2.38) held_total_ms at the last `gpu`, and then */
 static unsigned shim_underrun_every = 1000, shim_underrun_from, shim_underruns = 4;  /* (2.38) `underruns N` */
 static unsigned shim_nostat;                    /* (stat kinds stage two) the kinds `nostat KIND` took away: a bit
                                                    each, as a GLOS before them (GLOS_E_ARGUMENT) */
@@ -2400,9 +2401,10 @@ static int shim_threads(void *out, unsigned room, unsigned *length, unsigned *co
     return shim_records(r, sizeof r[0], n, out, room, length, count);
 }
 
-/* STREAM_LIST (2.38): Monitor's own (app 1, 44100 Hz stereo, steady) and Notepad's in its machine 1 (22050 Hz mono,
-   underrunning: one more each `underruns` ms from the script's start, 1000 at first; `underruns 0` stops it), the
-   mixer at SYSTEM's 22050 Hz with its period of 256 frames; their peaks the same each run. `streams N`: the first N. */
+/* STREAM_LIST (2.38): Monitor's own (app 1, 44100 Hz stereo, steady, 2048 frames queued: 46.4 ms) and Notepad's in its
+   machine 1 (22050 Hz mono, underrunning: one more each `underruns` ms from the script's start, 1000 at first;
+   `underruns 0` stops it; 64 frames queued), both 16-bit, the mixer at SYSTEM's 22050 Hz with its period of 256
+   frames; their peaks the same each run. `streams N`: the first N. */
 static int shim_stream_list(void *out, unsigned room, unsigned *length, unsigned *count)
 {
     static const unsigned pk1[7] = { 90, 140, 200, 170, 120, 230, 180 }, pk2[7] = { 40, 60, 30, 80, 50, 20, 70 };
@@ -2411,12 +2413,21 @@ static int shim_stream_list(void *out, unsigned room, unsigned *length, unsigned
     memset(r, 0, sizeof r);
     r[0].size = r[1].size = sizeof r[0];
     r[0].id = 1, r[0].app = 1, r[0].rate = 44100, r[0].channels = 2, r[0].periods = 2000 + periods;
-    r[0].volume = 256, r[0].peak = pk1[s % 7], r[0].period_frames = 256;
+    r[0].volume = 256, r[0].peak = pk1[s % 7], r[0].period_frames = 256, r[0].bits = 16, r[0].queued_frames = 2048;
     r[1].id = 3, r[1].app = 2, r[1].machine = 1, r[1].rate = 22050, r[1].channels = 1, r[1].periods = 500 + periods;
     r[1].underruns = shim_underruns + (shim_underrun_every ? (H.clock - shim_underrun_from) / shim_underrun_every : 0);
-    r[1].volume = 192, r[1].peak = pk2[s % 7], r[1].period_frames = 256;
+    r[1].volume = 192, r[1].peak = pk2[s % 7], r[1].period_frames = 256, r[1].bits = 16, r[1].queued_frames = 64;
     return shim_records(r, sizeof r[0], (unsigned)(notepad_ended && shim_streams > 1 ? 1 : shim_streams), out, room,
                         length, count);
+}
+
+/* GPU's held_total_ms (2.38 as statk2 grew it): growing by these ms each second while anybody holds the card (37%
+   to 45% busy), still while nobody does (`gpu none`). */
+static const unsigned shim_gpu_held[7] = { 400, 420, 380, 450, 300, 410, 390 };
+
+static unsigned shim_gpu_held_total(void)
+{
+    return shim_gpu_total + (shim_gpu_holder ? shim_run(shim_gpu_held) - shim_gpu_run_at : 0);
 }
 
 int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, unsigned *count)
@@ -2677,7 +2688,7 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         return shim_threads(out, room, length, count);
     if (kind == GLOS_STAT_STREAM_LIST)          /* (2.38: two streams, one underrunning) */
         return shim_stream_list(out, room, length, count);
-    if (kind == GLOS_STAT_GPU) {                /* (2.38: the card held by an app) */
+    if (kind == GLOS_STAT_GPU) {                /* (2.38: the card held by an app, busy 37% to 45% of the time) */
         struct glos_sys_gpu g;
         memset(&g, 0, sizeof g);
         g.size = sizeof g;
@@ -2690,6 +2701,7 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             g.turns = 18000 + shim_run(turns);
         }
         g.faults = 0, g.watchdogs = 1, g.hangs = 0, g.limit_ms = 2000, g.apps = notepad_ended ? 1 : 2;
+        g.held_total_ms = shim_gpu_held_total();
         return shim_records(&g, sizeof g, 1, out, room, length, count);
     }
     if (kind == GLOS_STAT_SERVICES) {           /* (no background apps on the host: what glos services says then) */
@@ -3770,6 +3782,7 @@ static int step(void)
             unsigned was = shim_gpu_holder;
             if (!word(&p, b, sizeof b) || (strcmp(b, "app") && strcmp(b, "glos") && strcmp(b, "none")))
                 fail("gpu: app, glos or none");
+            shim_gpu_total = shim_gpu_held_total(), shim_gpu_run_at = shim_run(shim_gpu_held);
             shim_gpu_holder = !strcmp(b, "app") ? 2 : !strcmp(b, "glos") ? 0xFFFFFFFFu : 0;
             if (was && was != shim_gpu_holder)
                 shim_gpu_last = was;

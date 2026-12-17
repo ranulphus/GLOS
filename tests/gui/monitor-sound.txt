@@ -1,9 +1,9 @@
 #host-only (the host's made-up streams, shown whole: SYS STAT's STREAM_LIST is GLOS 2.38's, Loop A's are its PC's own)
 # Monitor's Sound page (apps/monitor/monsnd.c; docs/v1/apps/task-manager.md, stage two): each sound stream open, from
-# SYS STAT's STREAM_LIST (API 2.38): whose (Monitor's own; Notepad's in its native machine 1), its rate and channels,
-# its latency (the mixer's period of 256 frames at SYSTEM's 22050 Hz), its periods a second, its underruns (Notepad's
-# rising: in the error's colour with GLOS's warning), its volume, and its level in the period played last as a small
-# meter and in figures. Notepad's stream stops running short (`underruns 0`): five seconds on, its count is plain
+# SYS STAT's STREAM_LIST (API 2.38): its level in the period played last as a small meter before whose it is
+# (Monitor's own; Notepad's in its native machine 1), its rate, bits and channels, its latency (what it has queued at
+# its own rate, 2048 and 64 frames, and the mixer's period of 256 frames at SYSTEM's 22050 Hz), its periods a second,
+# its underruns (Notepad's rising: in the error's colour with GLOS's warning) and its volume. Notepad's stream stops running short (`underruns 0`): five seconds on, its count is plain
 # again, as it was. One stream (`streams 1`); none: "Nothing is playing"; then a GLOS before 2.38 (`nostat
 # stream_list`): a line says so.
 run MONITOR.EXE
