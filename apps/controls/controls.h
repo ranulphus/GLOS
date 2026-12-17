@@ -1,5 +1,5 @@
 /* Controls (CONTROLS.EXE): what controls.c gives the pages (basic.c, lists.c, views.c, dialogs.c, styles.c,
- * masks.c, grids.c, binding.c, mdi.c). The app:
+ * masks.c, grids.c, binding.c, mdi.c, owner.c). The app:
  * docs/v1/toolkit-parity-plan.md 7, docs/v1/apps/controls.md. */
 #ifndef CONTROLS_H
 #define CONTROLS_H
@@ -43,5 +43,6 @@ void page_masks(void);                  /* masks.c */
 void page_grid(void);                   /* grids.c */
 void page_binding(void);                /* binding.c */
 void page_mdi(void);                    /* mdi.c */
+void page_owner(void);                  /* owner.c */
 
 #endif

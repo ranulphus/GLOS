@@ -146,7 +146,7 @@ shot scaled-again "Controls"
 same scaled scaled-again
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=20 widgets=144
+expect CONTROLS start pages=21 widgets=153
 expect CONTROLS ButtonByRoles clicked roles 1
 expect CONTROLS Inside it changed off
 expect CONTROLS ButtonByRoles clicked roles 0

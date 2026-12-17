@@ -1,0 +1,114 @@
+# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 6, step S5): the Owner-drawn items page, by keys. Items the
+# app draws itself (gui_owner_draw, gui_menu_owner_draw), the toolkit telling it each item's rectangle, state, colours
+# and font.
+# The page's grid and code folded away for room (End on the split's bar).
+# A list of colours, each row a swatch, its name and its value, one height for every row (measured once): Down twice
+# (Sun chosen, the toolkit's chosen ground under the app's drawing, the focus's dots round it). Draw It All (Alt+A,
+# GUI_OWN_ALL): the app draws the ground and the focus too (the chosen row framed in the accent, its own dots), and
+# off again. Enabled (Alt+E) off: the list disabled (its text dim, the swatches' frames dim), and on again.
+# A virtual list of GLOS's scaled faces, each row in its face and as tall as it (GUI_OWN_VARIABLE): Down to the fifth
+# (scrolled so that it shows whole), End (the last, Serif 40, whole at the foot), Home, then m typed (typing's search
+# finds Mono 13 by the row's text, as without the hook).
+# A grid whose Level and Colour cells the app draws (GUI_COL_OWN: a bar in the row's colour, a swatch): the first
+# row's level the current cell (framed by the toolkit, the bar inside), 90 typed over it (the number field as ever),
+# Enter: the bar longer.
+# A choice of line widths: Thin by Down; its list dropped (Alt+Down: each item a line and its name, as tall as its line
+# needs: GUI_OWN_VARIABLE), Down twice and Enter: Thick, the closed box drawing it in the toolkit's height.
+# A combo box of colours: its list dropped (F4: swatches), Down twice and Enter: Sun, typed in the field.
+# Tabs whose titles carry a count (the toolkit's title by gui_item_default, a badge after it, measured wider): Right to
+# Sent.
+# A pop-up menu (Alt+M): swatches before three items, a tall item of two lines, and the toolkit's own ticked and
+# disabled items (the hook says 0 for them); Down to the tall one (the separator skipped), Enter.
+# Then Synthwave: the app's items in the theme's roles where the app draws by them (it->fg, it->bg), its swatches its
+# own colours; and Classic again.
+run CONTROLS.EXE owner -today 20261214
+wait "Controls"
+shot start "Controls"
+key alt+o shift+tab end
+said CONTROLS layout owner folded=2
+key ctrl+f
+type Colour list
+key enter
+said CONTROLS found ColourList on owner
+key down down
+said CONTROLS ColourList selected Sun
+shot colours "Controls"
+key alt+a
+said CONTROLS DrawItAll changed on
+key alt+c
+shot all "Controls"
+key alt+a
+said CONTROLS DrawItAll changed off
+key alt+e
+said CONTROLS Enabled changed off
+shot disabled "Controls"
+key alt+e
+said CONTROLS Enabled changed on
+key alt+s down
+said CONTROLS FontSizes selected Sans 9
+key down down down down
+said CONTROLS FontSizes selected Mono 13
+shot faces "Controls"
+key end
+said CONTROLS FontSizes selected Serif 40
+shot faces-end "Controls"
+key home
+said CONTROLS FontSizes selected Sans 9
+type m
+said CONTROLS FontSizes selected Mono 13
+shot faces-typed "Controls"
+key ctrl+f
+type Levels
+key enter
+said CONTROLS found Levels on owner
+key down right
+said CONTROLS Levels selected 0,0
+shot levels "Controls"
+type 90
+key enter
+said CONTROLS Levels changed 0,1
+shot levels-edited "Controls"
+key alt+l down
+said CONTROLS LineWidths selected 3px
+key alt+down
+shot lines-dropped ""
+key down down enter
+said CONTROLS LineWidths selected 12px
+shot lines-box "Controls"
+key alt+r f4
+shot combo-dropped ""
+key down down enter
+said CONTROLS ColourCombo changed Sun
+key alt+b right
+said CONTROLS TabsWithCounts selected 1
+shot tabs "Controls"
+key alt+m
+said CONTROLS OwnerDrawnMenu clicked
+shot menu ""
+key down down down down
+shot menu-large ""
+key enter
+said CONTROLS owner chose 404
+theme synthwave
+shot synthwave "Controls"
+key ctrl+f
+type Colour list
+key enter
+said CONTROLS found ColourList on owner
+shot synthwave-colours "Controls"
+theme classic
+shot classic-again "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS found ColourList on owner
+expect CONTROLS ColourList selected Sun
+expect CONTROLS DrawItAll changed on
+expect CONTROLS Enabled changed off
+expect CONTROLS FontSizes selected Serif 40
+expect CONTROLS FontSizes selected Mono 13
+expect CONTROLS Levels changed 0,1
+expect CONTROLS LineWidths selected 12px
+expect CONTROLS ColourCombo changed Sun
+expect CONTROLS TabsWithCounts selected 1
+expect CONTROLS owner chose 404
+expect CONTROLS end
