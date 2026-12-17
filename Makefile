@@ -431,10 +431,19 @@ host-test-run: build/host/libpdfbr32.a
 	@# cases on copies (tests/host/shlib: the lists', the link's, the fallbacks', the stub's); GUI.SHL's header read
 	@# with include/glos/shlib.h and doctored copies refused, its sizes printed, and the library's start filling an
 	@# older app's slots with fallbacks (tests/host/shlib_test.c, with sdk/gui/shlib.c).
-	@$(MAKE) -s shlib
+	@# (S5) The test library 1.(n+1) (make shlib-next) checked by shlib_test.py too: its file, its link (1.n's slots and
+	@# places where they were, its new export's slot past them, its new import's fallback), its stub; and the stub
+	@# itself on the host (tests/host/shlib_stub_test.c, sdk/gui/stub.c compiled in, GLOS's MAP a stand-in with the
+	@# kernel's version rule), built twice: with the tree's guishl.h (1.n) and the test library's (1.(n+1)).
+	@$(MAKE) -s shlib shlib-next
 	@python3 tools/mkshlib.py --check && python3 tests/host/shlib/shlib_test.py build/host/shlib
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/shlib_test tests/host/shlib_test.c \
 	  sdk/gui/shlib.c && build/host/shlib_test build/sdk/GUI.SHL
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -Itests/host/shlib -I$(SHLIB_DIR) -o build/host/shlib_stub_test \
+	  tests/host/shlib_stub_test.c && build/host/shlib_stub_test build/sdk/GUI.SHL=bound build/sdk/next/GUI.SHL=bound
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -Itests/host/shlib -I$(SHLNEXT_DIR)/shlib \
+	  -o build/host/shlib_stub_next_test tests/host/shlib_stub_test.c \
+	  && build/host/shlib_stub_next_test build/sdk/GUI.SHL=refused build/sdk/next/GUI.SHL=bound
 
 # The toolkit (sdk/gui, M9) and the apps on the host, against tests/host/glosshim.c: each test script
 # (tests/gui/NAME.txt) run at 8, 16 and 32 bits, its shots written to build/host/gui/ (the goldens Loop A's

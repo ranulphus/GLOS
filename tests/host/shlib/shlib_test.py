@@ -32,6 +32,16 @@ Step S1's (the library's link, with the objects make shlib built, by tools/mkshl
     undefined symbol); a constructor; a member of an archive other than libgcc's (the C library's);
   - GUITEST links with build/sdk/libguis.a in place of libgui.a: its toolkit calls and variables at the library's
     absolute addresses, gui_init the stub's own, no object of the toolkit's linked.
+Step S5's (versions: the test library 1.(n+1), build/sdk/next, as make shlib-next built it from tests/dos/shlib):
+  - its file: one minor past the toolkit's GUI.SHL, one slot and one import more, the same window, another stamp;
+  - every address an app built for 1.n links (the tree's abs.s: each slot, each variable) is the same in it, and its
+    one new symbol, gui_next_probe, is at the first slot past them, a jump to the export;
+  - its import table is the tree's with glos_version appended (guishl.h's list), and its fallbacks' table has 0 for
+    each of the tree's imports and the library's own __gui_fb_glos_version for the new one, whose one call is
+    glos_call's import stub (`jmp *` the app's slot); gui_next_probe's one call is glos_version's import stub;
+  - SHLTEST linked with each stub: with the tree's it needs 1.n and has no gui_next_probe; with the test library's
+    (SHLNEXT, SHLTEST_NEXT) it needs 1.(n+1) and calls gui_next_probe at its slot, its other exports where the tree's
+    stub has them.
 The tree itself is checked by `tools/mkshlib.py --check`, run before this."""
 import glob
 import os
@@ -305,6 +315,7 @@ def main():
                 print("shlib_test: private-export: refused: %s" % l[len("mkshlib: FAIL "):])
 
     link_cases(work)
+    next_cases(work)
     print("shlib_test: %d failures" % failures)
     return 1 if failures else 0
 
@@ -506,3 +517,164 @@ def link_cases(work):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+# ---- step S5: the test library 1.(n+1) (make shlib-next: build/sdk/next), against the toolkit's own GUI.SHL
+
+
+def abs_symbols(path):
+    """{symbol: address} of a generated abs.s (the stub's absolute symbols)"""
+    out = {}
+    for line in open(path):
+        m = re.match(r"(\S+) = 0x([0-9a-f]+)$", line.strip())
+        if m:
+            out[m.group(1)] = int(m.group(2), 16)
+    return out
+
+
+def guishl(path):
+    """(minor, slots, imports, [the import list's names]) of a generated guishl.h"""
+    text = open(path).read()
+    num = [int(re.search(r"#define %s (\d+)" % n, text).group(1)) for n in ("GUI_SHL_MINOR", "GUI_SHL_SLOTS",
+                                                                            "GUI_SHL_IMPORTS")]
+    return num[0], num[1], num[2], re.findall(r"^    X\((\w+)\) \\$", text, re.M)
+
+
+def shl_head(path):
+    """GUI.SHL's header: {major, minor, at, code, data, bss, exports, imports, stamp}"""
+    import struct
+    v = struct.unpack("<HHIIIIIIII", open(path, "rb").read(64)[16:52])
+    return dict(zip(("major", "minor", "at", "code", "data", "bss", "exports", "imports", "stamp", "crc"), v))
+
+
+def calls(dj, cof, syms, name):
+    """[(kind, target)] of the calls and jumps in a function of the link, up to the next symbol after it"""
+    at = syms[name][1]
+    after = min([v for t, v in syms.values() if v is not None and v > at] + [at + 0x100])
+    dis = dj.run("objdump", ["-d", "--start-address=0x%x" % at, "--stop-address=0x%x" % after, cof], "objdump")
+    return re.findall(r"\s(call|jmp)\s+[0-9a-f]+ <(\w+)>", dis)
+
+
+def exe_word(dj, exe, addr):
+    """the 32-bit word at addr in a linked program (objdump -s), or None"""
+    out = dj.run("objdump", ["-s", "--start-address=0x%x" % addr, "--stop-address=0x%x" % (addr + 4), exe], "objdump")
+    m = re.search(r"^ [0-9a-f]+ ([0-9a-f]{8})", out, re.M)
+    return int.from_bytes(bytes.fromhex(m.group(1)), "little") if m else None
+
+
+def next_cases(work):
+    dj = mkshlib.Djgpp(os.environ.get("DJGPP_PREFIX") or os.path.expanduser("~/.local/opt/djgpp-gcc1220"))
+    tree, nxt = os.path.join(ROOT, "build/sdk"), os.path.join(ROOT, "build/sdk/next")
+    need = [os.path.join(d, f) for d in (tree, nxt) for f in ("GUI.SHL", "GUI.COF", "shlib/abs.s", "shlib/guishl.h",
+                                                               "libguis.a")]
+    gone = [os.path.relpath(f, ROOT) for f in need if not os.path.exists(f)]
+    if gone:
+        bad("next", "no %s: make shlib shlib-next first" % ", ".join(gone), [])
+        return
+    t, n = shl_head(os.path.join(tree, "GUI.SHL")), shl_head(os.path.join(nxt, "GUI.SHL"))
+    tv, nv = "%d.%d" % (t["major"], t["minor"]), "%d.%d" % (n["major"], n["minor"])
+    wrong = []
+    if (n["major"], n["minor"]) != (t["major"], t["minor"] + 1) or n["at"] != t["at"]:
+        wrong.append("the test library is %s at %08x, the toolkit's %s at %08x" % (nv, n["at"], tv, t["at"]))
+    if n["exports"] != t["exports"] + 1 or n["imports"] != t["imports"] + 1 or n["stamp"] == t["stamp"]:
+        wrong.append("%d slots and %d imports (the toolkit's %d, %d), stamp %08x (its %08x)" % (
+            n["exports"], n["imports"], t["exports"], t["imports"], n["stamp"], t["stamp"]))
+    if wrong:
+        bad("next-file", "; ".join(wrong), [])
+    else:
+        print("shlib_test: next-file: GUI.SHL %s (the toolkit's) and the test library %s: %d slots and %d imports, one "
+              "of each more; code %d bytes (%+d)" % (tv, nv, n["exports"], n["imports"], n["code"],
+                                                      n["code"] - t["code"]))
+
+    # (an app built for 1.n: every slot and variable its stub links at the same address in 1.(n+1))
+    ta, na = abs_symbols(os.path.join(tree, "shlib/abs.s")), abs_symbols(os.path.join(nxt, "shlib/abs.s"))
+    tm, ts, ti, tl = guishl(os.path.join(tree, "shlib/guishl.h"))
+    nm_, ns, ni, nl = guishl(os.path.join(nxt, "shlib/guishl.h"))
+    moved = ["%s %08x, was %08x" % (k[1:], na[k], ta[k]) if k in na else k[1:] + " gone" for k in sorted(ta)
+             if na.get(k) != ta[k]]
+    new = sorted(set(na) - set(ta))
+    slot = ta["___gui_slot_lib_start"] + 8 * ts
+    cof = os.path.join(nxt, "GUI.COF")
+    syms = mkshlib.link_symbols(dj, cof)
+    data, secs = mkshlib.coff(cof)
+    jumps = None
+    if new == ["_gui_next_probe"] and na[new[0]] == slot and word(data, secs, slot) is not None:
+        rel = word(data, secs, slot + 1)
+        jumps = (slot + 5 + rel - (1 << 32 if rel >= 1 << 31 else 0)) & 0xFFFFFFFF \
+            if word(data, secs, slot) & 0xFF == 0xE9 else None
+    if moved or new != ["_gui_next_probe"] or na.get("_gui_next_probe") != slot \
+            or jumps != syms.get("_gui_next_probe", (None, None))[1]:
+        bad("next-places", "moved: %s; new: %s at %s (want the first slot past the toolkit's, %08x, jumping to "
+            "gui_next_probe: %s)" % (moved[:5] or "none", new, ["%08x" % na[k] for k in new], slot,
+                                     None if jumps is None else "%08x" % jumps), [])
+    else:
+        print("shlib_test: next-places: the toolkit's %d slots and variables where they were in %s; gui_next_probe at "
+              "the next slot, %08x" % (len(ta), nv, slot))
+
+    # (the import table: the tree's, then glos_version; its fallback the library's own, over glos_call's stub)
+    wrong = []
+    if (nm_, ns, ni) != (tm + 1, ts + 1, ti + 1) or nl != tl + ["glos_version"]:
+        wrong.append("guishl.h: %d.%d, %d slots, %d imports ending %s (the toolkit's %d, %d, %d)" % (
+            1, nm_, ns, ni, nl[-2:], tm, ts, ti))
+    val = {k: syms.get(k, (None, None))[1] for k in ("___gui_imp_fallback", "___gui_fb_glos_version", "___gui_imp_count",
+                                                      "___gui_lib_minor", "_glos_call", "___imp_glos_call",
+                                                      "_glos_version", "___imp_glos_version", "_gui_next_probe")}
+    if None in val.values():
+        wrong.append("symbols missing: %s" % [k for k, v in val.items() if v is None])
+    else:
+        table = [word(data, secs, val["___gui_imp_fallback"] + 4 * i) for i in range(ni)]
+        if table[:-1] != [0] * (ni - 1) or table[-1] != val["___gui_fb_glos_version"]:
+            wrong.append("the fallbacks' table: %d not 0 of the toolkit's %d; its last %r, not __gui_fb_glos_version's "
+                         "%08x" % (sum(1 for x in table[:-1] if x), ni - 1, table[-1], val["___gui_fb_glos_version"]))
+        if word(data, secs, val["___gui_imp_count"]) != ni or word(data, secs, val["___gui_lib_minor"]) != nm_:
+            wrong.append("__gui_imp_count %r, __gui_lib_minor %r" % (word(data, secs, val["___gui_imp_count"]),
+                                                                     word(data, secs, val["___gui_lib_minor"])))
+        for stub, slotsym in (("_glos_call", "___imp_glos_call"), ("_glos_version", "___imp_glos_version")):
+            if word(data, secs, val[stub]) & 0xFFFF != 0x25FF or word(data, secs, val[stub] + 2) != val[slotsym]:
+                wrong.append("%s in the library isn't `jmp *%s`" % (stub[1:], slotsym[1:]))
+        fb, probe = calls(dj, cof, syms, "___gui_fb_glos_version"), calls(dj, cof, syms, "_gui_next_probe")
+        if [c[1] for c in fb] != ["_glos_call"]:
+            wrong.append("__gui_fb_glos_version calls %s, not glos_call's import alone" % fb)
+        if [c[1] for c in probe] != ["_glos_version"]:
+            wrong.append("gui_next_probe calls %s, not glos_version's import alone" % probe)
+    if wrong:
+        bad("next-imports", "; ".join(wrong), [])
+    else:
+        print("shlib_test: next-imports: the toolkit's %d imports, then glos_version: its fallback the library's own "
+              "(%08x, its one call glos_call's import stub), the others' 0; gui_next_probe's one call glos_version's "
+              "import stub" % (ti, val["___gui_fb_glos_version"]))
+
+    # (SHLTEST linked with each stub: what it needs, and how it reaches the new export)
+    for label, inc, lib, more in (("tree", os.path.join(tree, "shlib"), os.path.join(tree, "libguis.a"), []),
+                                  ("next", os.path.join(nxt, "shlib"), os.path.join(nxt, "libguis.a"),
+                                   ["-DSHLTEST_NEXT"])):
+        exe = os.path.join(work, "SHL%s.EXE" % label.upper())
+        p = subprocess.run([dj.tool("gcc"), "-O1", "-Wall", "-Wextra", "-Werror", "-I" + os.path.join(ROOT, "include"),
+                            "-I" + inc, "-I" + os.path.join(ROOT, "tests/dos/shlib")] + more +
+                           ["-o", exe, os.path.join(ROOT, "tests/dos/shltest.c"), lib,
+                            os.path.join(ROOT, "build/sdk/libglos.a"), "@" + os.path.join(ROOT, "build/sdk/gloswrap.opt")],
+                           env=dj.env, capture_output=True, text=True, cwd=ROOT)
+        if p.returncode:
+            bad("next-stub-" + label, "SHLTEST didn't link with %s" % os.path.relpath(lib, ROOT),
+                p.stderr.splitlines()[:10])
+            continue
+        app = mkshlib.link_symbols(dj, exe)
+        minor = exe_word(dj, exe, app.get("___gui_need_minor", (None, 0))[1] or 0)
+        want = (tm if label == "tree" else nm_)
+        wrong = []
+        if minor != want:
+            wrong.append("it needs 1.%r, not 1.%d" % (minor, want))
+        probe = app.get("_gui_next_probe")
+        if label == "tree" and probe:
+            wrong.append("it has gui_next_probe (%r): the toolkit's stub has no such export" % (probe,))
+        if label == "next" and probe != ("A", slot):
+            wrong.append("its gui_next_probe is %r, not the test library's slot %08x" % (probe, slot))
+        for k in ("_gui_window", "_gui_theme", "___gui_slot_gui_init"):
+            if app.get(k, (None, None))[1] != ta.get(k):
+                wrong.append("%s at %r, not %r" % (k[1:], app.get(k), ta.get(k)))
+        if wrong:
+            bad("next-stub-" + label, "SHLTEST with the %s stub: %s" % (label, "; ".join(wrong)), [])
+        else:
+            print("shlib_test: next-stub-%s: SHLTEST%s needs 1.%d%s" % (
+                label, " (SHLNEXT)" if label == "next" else "", minor,
+                ", gui_next_probe at %08x" % slot if label == "next" else ", no gui_next_probe"))
