@@ -130,21 +130,37 @@ int fsv_mount(struct fsv_vol *v, fat_read_fn read, fat_write_fn write, fat_time_
 static int node_out(struct fsv_vol *v, struct fsv_node *n)
 {
     struct fat_file ff;
-    int r;
+    int r = FAT_OK;
 
-    if (!n->changed)
+    if (!n->changed && !n->time_due)
         return FAT_OK;
-    memset(&ff, 0, sizeof ff);
-    ff.v = &v->fat;
-    ff.first = n->first;
-    ff.size = n->size;
-    ff.dir = n->dir;
-    ff.index = n->index;
-    ff.changed = 1;
-    r = fat_commit(&ff);
-    if (!r)
-        n->changed = 0;
+    if (n->changed) {
+        memset(&ff, 0, sizeof ff);
+        ff.v = &v->fat;
+        ff.first = n->first;
+        ff.size = n->size;
+        ff.dir = n->dir;
+        ff.index = n->index;
+        ff.changed = 1;
+        r = fat_commit(&ff);                    /* (its written time the clock's ...) */
+        if (!r)
+            n->changed = 0;
+    }
+    if (!r && n->time_fixed && n->dir != FAT_NO_ENTRY) {    /* (... or the one set: 5701h) */
+        r = fat_entry_settime(&v->fat, n->dir, n->index, n->fixed_date, n->fixed_time);
+        if (!r)
+            n->time_due = 0;
+    }
     return r;
+}
+
+int fsv_file_settime(struct fsv_file *f, unsigned short date, unsigned short time)
+{
+    if (!f->n)
+        return FAT_EINVAL;
+    f->n->fixed_date = date, f->n->fixed_time = time;
+    f->n->time_fixed = f->n->time_due = 1;
+    return FAT_OK;
 }
 
 int fsv_dirty(const struct fsv_vol *v)
@@ -154,7 +170,7 @@ int fsv_dirty(const struct fsv_vol *v)
     if (v->fat.dirty)
         return 1;
     for (i = 0; i < FSV_NODES; i++)
-        if (v->node[i].refs && v->node[i].changed)
+        if (v->node[i].refs && (v->node[i].changed || v->node[i].time_due))
             return 1;
     return 0;
 }
