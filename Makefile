@@ -936,7 +936,7 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/mixer.c \
          kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c \
          kernel/drv/fmtab.c kernel/drv/softopl.c kernel/drv/softfm.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c \
-         kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c kernel/wm/deskdrv.c kernel/wm/drvwords.c kernel/wm/deskcrash.c kernel/wm/crashwords.c \
+         kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c kernel/wm/deskdrv.c kernel/wm/drvwords.c kernel/wm/deskcrash.c kernel/wm/crashwords.c kernel/wm/deskupd.c kernel/wm/updwords.c \
          kernel/wm/saver.c kernel/wm/deskshell.c kernel/wm/deskpass.c kernel/wm/desk.c kernel/wm/deskin.c \
          kernel/wm/deskapp.c kernel/wm/vnc.c kernel/wm/pstate.c kernel/wm/present.c
 KOBJS := $(patsubst kernel/%,build/kernel/%.o,$(KSRCS)) build/kernel/kexports.o build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/kernel/sdk_cp.o build/kernel/sdk_cp_tables.o build/kernel/sdk_assoc.o build/kernel/sdk_sched.o \

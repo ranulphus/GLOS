@@ -12,7 +12,9 @@
  *   the pads      a press: which joystick each is, and Game controllers; twice: the Joystick page.
  *   a remote session   a press: who is looking (PRD D35's note, as an icon).
  *   safely remove (U7)  there while a USB stick is mounted (deskdrv.c): a press, its menu (each drive's Eject or
- *                 Unmount, Disk Tools); twice: Disk Tools. */
+ *                 Unmount, Disk Tools); twice: Disk Tools.
+ *   an update     there while one is staged, to install at the next start (deskupd.c): a press, its menu (Restart to
+ *                 install, What's new..., Later); twice: the Control Panel's Updates page. */
 #include <string.h>
 
 #include "app.h"
@@ -28,13 +30,13 @@
 #include "timer.h"
 #include "trayart.h"
 
-static u32 id_vol, id_net, id_pad, id_rem, id_drv;
+static u32 id_vol, id_net, id_pad, id_rem, id_drv, id_upd;
 static u32 last_check, ink;
 static u8 started;                      /* the first look is over: what was there at the start is no news */
 static u8 keep;                         /* the volume is to be kept in GLOS.CFG (desktray_keep) */
 static u32 seen_v = ~0u, seen_pads;
 static int seen_mute = -1, seen_net = -1;       /* seen_net: 0 no card, 1 a card with no address, 2 an address */
-static char seen_ip[20], seen_note[16], seen_drv[64];
+static char seen_ip[20], seen_note[16], seen_drv[64], seen_upd[64];
 static u32 hung_told[8];
 
 /* The icon `*id` there (with that picture and tooltip) or not. */
@@ -120,17 +122,26 @@ void desktray_turn(struct wm *m, int screen, int again)
     theme_look(desk_theme(), &c);
     if (again || ink != c.bar_text) {           /* another theme: every picture again */
         ink = c.bar_text;
-        seen_v = ~0u, seen_mute = -1, seen_net = -1, seen_pads = ~0u, seen_note[0] = 1, seen_drv[0] = 1;
+        seen_v = ~0u, seen_mute = -1, seen_net = -1, seen_pads = ~0u, seen_note[0] = 1, seen_drv[0] = 1, seen_upd[0] = 1;
         last_check = 0;
     }
     deskdrv_turn(m, started);                   /* (U7: the drives' news, as it comes) */
     deskcrash_turn();                           /* (crash reports: asked about, sent or left; deskcrash.c) */
+    deskupd_turn(m);                            /* (an update staged, installed or put back: deskupd.c) */
     {                                           /* (U7) safely remove: there while a USB stick is mounted */
         char tip[64];
         int there = deskdrv_tip(tip, sizeof tip);
         if (there != (id_drv != 0) || strcmp(tip, seen_drv)) {
             icon(m, &id_drv, there, art_eject, tip);
             strcpy(seen_drv, tip);
+        }
+    }
+    {                                           /* an update: there while one is staged */
+        char tip[64];
+        int there = deskupd_tip(tip, sizeof tip);
+        if (there != (id_upd != 0) || strcmp(tip, seen_upd)) {
+            icon(m, &id_upd, there, art_update, tip);
+            strcpy(seen_upd, tip);
         }
     }
     if (last_check && now - last_check < 256)
@@ -292,6 +303,8 @@ void desktray_press(struct wm *m, u32 id, int what, const struct gfx_rect *r)
         deskpop_show(m, r->x, edge, !below, go);
     } else if (id == id_drv) {
         deskdrv_press(m, what, r, edge, below);
+    } else if (id == id_upd) {
+        deskupd_press(m, what, r, edge, below);
     } else if (id == id_rem) {
         pm = deskpop_begin(m);
         line(pm, "Someone is looking at this screen (%s).", desk_note_text(), "");
@@ -312,3 +325,5 @@ void desktray_wheel(struct wm *m, u32 id, int notches)
     vol_set((u32)(n < 0 ? 0 : n > 256 ? 256 : n), mute);
     keep = 1;
 }
+
+int desktray_update_at(struct wm *m, struct gfx_rect *r) { return id_upd && wm_bar_part(m, WB_TRAY, id_upd, r); }

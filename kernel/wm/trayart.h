@@ -48,6 +48,13 @@ static const char *const art_eject[16] = {     /* (U7: "Safely remove", a remova
     "................", "................", "................", "................",
 };
 
+static const char *const art_update[16] = {    /* (an update staged: deskupd.c. The glyph set's "download", Font
+                                                   Awesome's, CC BY 4.0: sdk/gui/glyphs.c, THIRD_PARTY.md) */
+    "................", ".......XX.......", ".......XX.......", ".......XX.......", ".......XX.......", ".......XX.......",
+    "....XX.XX.XX....", "....XX.XXXXX....", ".....XXXXXX.....", "......XXXX......", "..XXXX.XX.XXXX..", ".XXXXXX..XXXXXX.",
+    ".XXXXXXXXXXX.XX.", ".XXXXXXXXXXXXXX.", "................", "................",
+};
+
 /* A picture's 256 pixels, its shape in `ink` (00RRGGBBh), the rest clear. */
 static inline void trayart_picture(u32 *out, const char *const *art, u32 ink)
 {

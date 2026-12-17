@@ -12,6 +12,11 @@ void desk_kick(void);                   /* something changed (from anywhere, int
 struct app;
 int desk_app_full(const struct app *a);  /* (N6g.5) its window the focus and full-screen */
 void desk_note(const char *note);       /* the task bar's note: a remote session's (PRD D35), or "" */
+/* (kernel/wm/deskupd.c) An app's notification, before it is shown (api2shell.c's NOTIFY; any context): the update
+   service's "GLOS V is ready" (apps/update's SERVICE, UPDATE.EXE in GLOS's folder: prog, "" for a program elsewhere)
+   is the desktop's signal to look at UPDATE now, its own notice (with its Restart) in its place: a nonzero id for the
+   app's handle, never shown nor told of. 0: any other, shown as it is. */
+u32 desk_update_heard(const char *prog, const char *title);
 u32 desk_frames(void);                  /* how many composes have drawn something (glos rec: M10) */
 /* Input, from the 8042's code (vm/vkbc.c; interrupts off): a keyboard byte
    (set 1); a byte of the mouse's (b: its packets have a fourth byte, a

@@ -76,6 +76,15 @@ void deskdrv_poll(void);                /* (after the turn, the manager unlocked
    sent (REPORT) or left, by [report] send. */
 void deskcrash_turn(void);              /* each turn */
 
+/* deskupd.c: GLOS's updates (docs/v1/update-plan.md 3): an update staged (UPDATE\PENDING.TXT) as the tray's icon, its
+   menu (restart to install, what's new, later) and its notice; after a restart, the update installed or put back. */
+void deskupd_turn(struct wm *m);        /* each turn: UPDATE looked at on a thread of its own, when due; its news */
+int deskupd_tip(char *tip, u32 room);   /* the icon's tooltip: 1 if it is to be there (an update staged) */
+void deskupd_press(struct wm *m, int what, const struct gfx_rect *r, s32 edge, int below);  /* its icon pressed (1
+                                                   a press, 2 twice, 3 right): its menu at the bar's edge */
+int desktray_update_at(struct wm *m, struct gfx_rect *r);       /* (desktray.c) where its icon is on the bar: 1, or 0
+                                                   (behind the ^, or none) */
+
 /* deskpop.c: the desktop's own pop-up menus (phase D). */
 enum { DP_NONE, DP_WINDOW, DP_GROUP, DP_CUSTOM };       /* a window's menu (restore, minimise, maximise, close); a
                                                            group's windows; one made by deskpop_begin and _show */

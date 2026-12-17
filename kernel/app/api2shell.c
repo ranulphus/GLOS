@@ -203,7 +203,9 @@ static int notify(struct app *a, struct trapframe *tf)
         kfree(n);
         return a2_fail(tf, GLOS_E_ARGUMENT);
     }
-    id = desk_notify_add(a, n);
+    if (!(id = desk_update_heard(a->own ? a->prog : "", n->title)))     /* (the update service's "GLOS V is ready":
+                                                   the desktop's own notice in its place, kernel/wm/deskupd.c) */
+        id = desk_notify_add(a, n);
     kfree(n);
     if (!id)
         return a2_fail(tf, GLOS_E_MEMORY);      /* (too many wait their turn) */
