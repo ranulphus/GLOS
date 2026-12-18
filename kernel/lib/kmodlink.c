@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "kmod.h"
+#include "../../loader/inflate.h"
 
 #define ET_REL       1
 #define EM_386       3
@@ -230,7 +231,7 @@ int kpack_trailer(const struct kpack_trailer *t, u32 file_len, u32 stamp, const 
         *why = "no-pack";
         return -1;
     }
-    if (t->flags || t->off > file_len - sizeof *t || t->len != file_len - sizeof *t - t->off
+    if ((t->flags & ~KPACK_DEFLATED) || t->off > file_len - sizeof *t || t->len != file_len - sizeof *t - t->off
         || t->len < sizeof(struct kpack_head)) {
         *why = "bad-trailer";
         return -1;
@@ -292,4 +293,59 @@ int kpack_check(const u8 *pack, u32 len, const char **why)
 const struct kpack_entry *kpack_entry(const u8 *pack, u32 i)
 {
     return (const struct kpack_entry *)(pack + sizeof(struct kpack_head) + i * sizeof(struct kpack_entry));
+}
+
+/* ---- (2026-12-18, kpackz) a pack stored deflated */
+
+u32 kpack_raw_size(const u8 *stored, u32 len)
+{
+    struct kpack_zhead z;
+    if (len < sizeof z)
+        return 0;
+    memcpy(&z, stored, sizeof z);
+    return z.magic == KPACK_ZMAGIC && z.bytes == len ? z.raw : 0;
+}
+
+struct unpack { const u8 *in; u32 in_n; u8 *out; u32 room, got; u8 *win; };
+
+static unsigned un_fill(const unsigned char **p, void *ctx)
+{
+    struct unpack *u = ctx;
+    unsigned n = u->in_n;
+    *p = u->in;
+    u->in_n = 0;                                /* (all of it at once: the stored pack is in memory) */
+    return n;
+}
+
+static int un_flush(unsigned n, void *ctx)
+{
+    struct unpack *u = ctx;
+    if (n > u->room - u->got)
+        return 1;                               /* (more than the head said: stop) */
+    memcpy(u->out + u->got, u->win, n);
+    u->got += n;
+    return 0;
+}
+
+int kpack_unpack(const u8 *stored, u32 len, u8 *out, u32 room, void *state, u8 *window, const char **why)
+{
+    struct kpack_zhead z;
+    struct unpack u;
+    u32 raw = kpack_raw_size(stored, len);
+    if (!raw || raw > room || raw < sizeof(struct kpack_head)) {
+        *why = "bad-zhead";
+        return -1;
+    }
+    memcpy(&z, stored, sizeof z);
+    u.in = stored + sizeof z, u.in_n = len - sizeof z, u.out = out, u.room = raw, u.got = 0, u.win = window;
+    if (inflate_stream_r(state, un_fill, un_flush, &u, window) != 0) {
+        *why = "bad-deflate";
+        return -1;
+    }
+    if (u.got != raw || kpack_adler(out, raw) != z.raw_adler) {
+        *why = "bad-raw";
+        return -1;
+    }
+    *why = "";
+    return 0;
 }

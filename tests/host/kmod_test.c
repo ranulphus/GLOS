@@ -9,6 +9,7 @@
 #include <sys/mman.h>
 
 #include "kmod.h"
+#include "../../loader/inflate.h"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -146,6 +147,26 @@ int main(int argc, char **argv)
         CHECK(kpack_trailer(&t, klen - 4, 0x12345678u, &why) == -1 && !strcmp(why, "bad-trailer"));
         pack = k + t.off;
         CHECK(kpack_adler(pack, t.len) == t.adler);
+        CHECK(t.flags == KPACK_DEFLATED);       /* (kpackz: mkpack.py append stores it deflated) */
+        if (t.flags & KPACK_DEFLATED) {
+            u32 raw = kpack_raw_size(pack, t.len);
+            u8 *out = malloc(raw ? raw : 1), *win = malloc(INFL_WINDOW), *st = malloc(inflate_state_size());
+            CHECK(raw > sizeof(struct kpack_head) && kpack_unpack(pack, t.len, out, raw, st, win, &why) == 0);
+            CHECK(kpack_unpack(pack, t.len, out, raw - 1, st, win, &why) == -1 && !strcmp(why, "bad-zhead"));
+            {
+                u8 *bad = malloc(t.len);
+                memcpy(bad, pack, t.len);
+                bad[t.len - 3] ^= 0x55;         /* (the stream's tail: its bytes or its length wrong) */
+                CHECK(kpack_unpack(bad, t.len, out, raw, st, win, &why) == -1
+                      && (!strcmp(why, "bad-raw") || !strcmp(why, "bad-deflate")));
+                free(bad);
+            }
+            kpack_unpack(pack, t.len, out, raw, st, win, &why);
+            free(win);
+            free(st);
+            pack = out;                         /* (kept to the end: freed with the file) */
+            t.len = raw;
+        }
         CHECK(kpack_check(pack, t.len, &why) == 0);
         if (kpack_check(pack, t.len, &why) == 0) {
             const struct kpack_entry *e = kpack_entry(pack, 0);

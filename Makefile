@@ -169,7 +169,7 @@ host-test-run: build/host/libpdfbr32.a
 	@cp build/host/kmod_kernel.bin build/host/kmod_kernel_pack.bin
 	@python3 tools/mkpack.py append build/host/kmod_kernel_pack.bin build/host/kmod_pack.bin build/host/kmod_kernel.bin >/dev/null
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/kmod_test \
-	  tests/host/kmod_test.c kernel/lib/kmodlink.c && build/host/kmod_test build/host/kmod_sample.o \
+	  tests/host/kmod_test.c kernel/lib/kmodlink.c loader/inflate.c && build/host/kmod_test build/host/kmod_sample.o \
 	  build/host/kmod_sample_abi.o build/host/kmod_kernel_pack.bin
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/vsb_test \
 	  tests/host/vsb_test.c kernel/vm/vsb.c kernel/vm/vdma.c && build/host/vsb_test
@@ -930,7 +930,13 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/wm/deskapp.c kernel/wm/vnc.c kernel/wm/pstate.c kernel/wm/present.c
 KOBJS := $(patsubst kernel/%,build/kernel/%.o,$(KSRCS)) build/kernel/kexports.o build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/kernel/sdk_cp.o build/kernel/sdk_cp_tables.o build/kernel/sdk_assoc.o build/kernel/sdk_sched.o \
          build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/sdk_shell_digest.o build/kernel/gui_vt.o \
-         build/kernel/sdk_vgapix.o
+         build/kernel/sdk_vgapix.o build/kernel/loader_inflate.o
+# (kpackz, 2026-12-18) The loader's inflater, for the drivers' pack stored deflated (kernel/lib/kmodlink.c
+# kpack_unpack): inflate_stream_r alone (INFL_R_ONLY: its 4 KB state kmalloc'd, not in the image).
+build/kernel/loader_inflate.o: loader/inflate.c loader/inflate.h
+	@mkdir -p $(dir $@)
+	$(Q)echo "  KCC     $<"
+	$(Q)$(HOST_CC) $(KCFLAGS) -DINFL_R_ONLY -MMD -MP -c -o $@ $<
 # The toolkit's xterm screen (sdk/gui/vt.c, the terminal widget's; toolkit 2, C8) for the prompt on the PC's own text screen (kernel/shell/lcon.c,
 # S2d), at a text screen's sizes: 132 by 60 cells at most (two screens of them: about 127 KB, taken when the prompt
 # starts).
