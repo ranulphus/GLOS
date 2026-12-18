@@ -3474,6 +3474,14 @@ def cli_case(profile, card):
         checks["sys-refused"] = rc != 0 or "would" in out.lower() or "/y" in out.lower()
         rc, out = run("fdisk")
         checks["fdisk"] = "DISK" in out
+        # (2026-12-18) a glos command with a pipe or a redirection: the shell's line (sshd.c k_exec), its GLOS
+        # built-in the command; it said "no such command" before (DOS-Ports' `glos log | find ...`)
+        rc, out = run("glos log | find \"GLOS-SSH exec\"")
+        lines = [l for l in out.replace("\r", "").split("\n") if l.strip()]
+        checks["glos-pipe"] = rc == 0 and len(lines) >= 2 and all("GLOS-SSH exec" in l for l in lines)
+        rc, out = run("glos ver > c:\\test\\ver.txt")
+        rc2, out2 = run("type c:\\test\\ver.txt")
+        checks["glos-redirect"] = rc == 0 and "GLOS" not in out and rc2 == 0 and "GLOS" in out2 and "API" in out2
         checks["net"] = agent.ssh("glos ver")[0] == 0
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
