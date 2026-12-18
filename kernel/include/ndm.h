@@ -58,6 +58,7 @@ int ndm_cache(void *m, struct dpmi_ctx *c, u32 lin, u32 bytes, int wc);  /* (N6g
                                                    0; -1 not such a range; -2 this CPU can't */
 int ndm_cache_query(void *m, u32 lin, u32 bytes);
 void ndm_cache_client_end(void *m, struct dpmi_ctx *c);     /* (N6g.6c) its client ends: its WC range given back */   /* (... 2.19's query) 1 all WC, 0 none, 2 some; -1 not its own */
+int ndm_stopping(const void *m);                /* (2026-12-17) a kill of it asked for (its session's waits end) */
 int ndm_client_marked(void *m);                  /* (N6g.6b) its client's program carries GLOS's app mark (1Ch) */           /* (N6g.6b) 1 if its program was ever made an app (INIT) */
 const char *ndm_prog(const void *m);            /* its program's name ("APITEST.EXE") */
 int ndm_on_dos_drives(const void *m);

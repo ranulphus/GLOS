@@ -169,7 +169,7 @@ host-test-run: build/host/libpdfbr32.a
 	@cp build/host/kmod_kernel.bin build/host/kmod_kernel_pack.bin
 	@python3 tools/mkpack.py append build/host/kmod_kernel_pack.bin build/host/kmod_pack.bin build/host/kmod_kernel.bin >/dev/null
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/kmod_test \
-	  tests/host/kmod_test.c kernel/lib/kmodlink.c && build/host/kmod_test build/host/kmod_sample.o \
+	  tests/host/kmod_test.c kernel/lib/kmodlink.c loader/inflate.c && build/host/kmod_test build/host/kmod_sample.o \
 	  build/host/kmod_sample_abi.o build/host/kmod_kernel_pack.bin
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/vsb_test \
 	  tests/host/vsb_test.c kernel/vm/vsb.c kernel/vm/vdma.c && build/host/vsb_test
@@ -219,6 +219,9 @@ host-test-run: build/host/libpdfbr32.a
 	  $(TINYSSH_SRCS) && build/host/sshpw_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/gfx_test \
 	  tests/host/gfx_test.c tests/host/qdev.c $(GFX_SRCS) kernel/lib/png.c && build/host/gfx_test
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -DRGDESK_HOST_TEST -Ikernel/include -Iinclude \
+	  -I$(RETROGPU)/hal/include -I$(RETROGPU)/tests/hal -o build/host/rgdesk_test tests/host/rgdesk_test.c \
+	  kernel/gfx/rgdesk.c $(RETROGPU)/tests/hal/sw2d.c $(GFX_SRCS) kernel/lib/png.c && build/host/rgdesk_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/wm_test \
 	  tests/host/wm_test.c tests/host/qdev.c $(WM_SRCS) kernel/wm/theme.c $(GFX_SRCS) kernel/lib/png.c && build/host/wm_test
 	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
@@ -885,24 +888,61 @@ KCFLAGS := -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protecto
            -isystem $(shell $(HOST_CC) -m32 -print-file-name=include) -Ikernel/include/libc -Ikernel/net/port \
            -Ithird_party/lwip/src/include -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Ithird_party/mlkem -Ikernel/ssh \
            -I$(RETROGPU)/hal/include
-KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c kernel/arch/pmc.c kernel/core/main.c kernel/core/timer.c kernel/core/starts.c kernel/core/update.c kernel/lib/sha256s.c kernel/core/cpurate.c \
-         kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c kernel/drv/hwmon.c kernel/drv/hwmchip.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c kernel/vm/ndscreen.c kernel/vm/vgasave.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c kernel/ndos/fucase.c kernel/drv/nic.c kernel/core/kmod.c kernel/lib/kmodlink.c kernel/drv/rtl8139.c kernel/drv/e100.c kernel/drv/e1000.c kernel/drv/igb.c kernel/drv/bge.c \
-         kernel/net/net.c kernel/net/ipconf.c kernel/net/ping.c kernel/net/pingfmt.c kernel/net/nettab.c kernel/net/tabfmt.c kernel/net/dnsq.c kernel/net/dnsfmt.c kernel/net/route.c kernel/net/routefmt.c kernel/net/sock.c kernel/lib/libc.c \
-         kernel/core/random.c kernel/core/kat.c kernel/ssh/ssh.c kernel/ssh/sshbuf.c kernel/ssh/sshkeys.c \
-         kernel/ssh/sshd.c kernel/ssh/sshpw.c kernel/ssh/sshauth.c \
-         kernel/drv/serial.c kernel/lib/kprintf.c kernel/mm/pmm.c kernel/mm/heap.c kernel/mm/vmm.c kernel/mm/kslots.c kernel/mm/umapage.c \
-         kernel/dbg/gdbstub.c kernel/dbg/gdbprog.c kernel/vm/v86.c kernel/vm/session.c kernel/vm/v86dec.c kernel/vm/vpic.c kernel/vm/vcom.c kernel/vm/vdev.c kernel/vm/vcon.c \
-         kernel/vm/vkbc.c kernel/vm/vmouse.c kernel/vm/vkeyb.c kernel/vm/mscdex.c kernel/vm/ems.c kernel/vm/vds.c kernel/vm/emsvm.c kernel/vm/int15.c kernel/vm/vjoy.c kernel/vm/vdma.c kernel/vm/vsb.c kernel/vm/vsbdev.c kernel/drv/uhci.c kernel/drv/usbser.c kernel/drv/usbline.c kernel/drv/usbnet.c kernel/drv/line.c kernel/drv/lineassign.c kernel/drv/ehci.c kernel/drv/cmi8738.c kernel/drv/es1371.c kernel/drv/ess.c kernel/drv/opti.c kernel/drv/isapnp.c kernel/drv/pnpbus.c kernel/drv/ich97.c kernel/drv/via686.c kernel/drv/ac97.c kernel/drv/uhcitd.c kernel/drv/msc.c kernel/drv/ohci.c kernel/drv/ohcitd.c kernel/drv/ehcitd.c kernel/drv/hidparse.c kernel/drv/xpad.c kernel/drv/usbkbd.c kernel/vm/xms.c kernel/dos/agent.c kernel/dos/watch.c \
-         kernel/dos/shot.c kernel/lib/png.c kernel/dos/dos.c kernel/dos/dosnat.c kernel/ssh/sftp.c \
-         kernel/disk/bdisk.c kernel/disk/letters.c kernel/disk/mbr.c kernel/disk/mbrboot.S kernel/disk/fatfmt.c kernel/disk/fdboot.S \
-         kernel/disk/diskcmd.c kernel/drv/uart.c kernel/net/slip.c kernel/net/member.c kernel/drv/plip.c kernel/drv/lpt.c kernel/drv/rhine.c kernel/drv/pcnet.c kernel/drv/tulip.c kernel/drv/rtl8169.c kernel/drv/hda.c \
-         kernel/shell/shsess.c kernel/shell/cmdcom.c kernel/shell/lcon.c kernel/shell/scon.c kernel/ndos/started.c \
-         kernel/dpmi/host.c kernel/dpmi/ldt.c kernel/dpmi/mem.c kernel/dpmi/rmcall.c kernel/dpmi/int31.c \
-         kernel/dpmi/deliver.c kernel/dpmi/level.c kernel/dpmi/dosx.c kernel/dpmi/shlib.c kernel/dbg/crash.c kernel/dbg/panicsave.c \
-         kernel/app/app.c kernel/app/api.c kernel/app/api2.c kernel/app/api2win.c kernel/app/api2in.c kernel/app/api2thr.c kernel/app/api2set.c kernel/app/api2clip.c kernel/app/api2fs.c kernel/app/api2shell.c kernel/app/api2start.c kernel/app/api2job.c kernel/app/api2sys.c kernel/app/api2audio.c kernel/app/api2net.c kernel/app/api2sess.c kernel/app/api2cap.c kernel/app/api2dbg.c kernel/app/api2sec.c kernel/app/fslist.c kernel/app/clipstore.c kernel/app/tsync.c kernel/app/handle.c kernel/app/dev.c kernel/app/clip.c kernel/app/stat.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/own.c kernel/gfx/radeon.c kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/crystal.c kernel/drv/mixer.c kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c kernel/drv/fmtab.c kernel/drv/softopl.c kernel/drv/softfm.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c kernel/wm/saver.c kernel/wm/deskshell.c kernel/wm/deskpass.c kernel/wm/desk.c kernel/wm/deskin.c kernel/wm/deskapp.c kernel/wm/vnc.c kernel/wm/pstate.c kernel/wm/present.c
+KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c kernel/arch/pmc.c \
+         kernel/core/main.c kernel/core/timer.c kernel/core/starts.c kernel/core/update.c kernel/lib/sha256s.c \
+         kernel/core/cpurate.c kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c \
+         kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c \
+         kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c \
+         kernel/drv/hwmon.c kernel/drv/hwmchip.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c \
+         kernel/vm/ndscreen.c kernel/vm/vgasave.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c \
+         kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c \
+         kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c \
+         kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c \
+         kernel/ndos/fucase.c kernel/drv/nic.c kernel/core/kmod.c kernel/lib/kmodlink.c kernel/net/net.c \
+         kernel/net/ipconf.c kernel/net/ping.c kernel/net/pingfmt.c kernel/net/nettab.c kernel/net/tabfmt.c \
+         kernel/net/dnsq.c kernel/net/dnsfmt.c kernel/net/route.c kernel/net/routefmt.c kernel/net/sock.c \
+         kernel/lib/libc.c kernel/core/random.c kernel/core/kat.c kernel/ssh/ssh.c kernel/ssh/sshbuf.c \
+         kernel/ssh/sshkeys.c kernel/ssh/sshd.c kernel/ssh/sshpw.c kernel/ssh/sshauth.c kernel/drv/serial.c \
+         kernel/lib/kprintf.c kernel/mm/pmm.c kernel/mm/heap.c kernel/mm/vmm.c kernel/mm/kslots.c \
+         kernel/mm/umapage.c kernel/dbg/gdbstub.c kernel/dbg/gdbprog.c kernel/vm/v86.c kernel/vm/session.c \
+         kernel/vm/v86dec.c kernel/vm/vpic.c kernel/vm/vcom.c kernel/vm/vdev.c kernel/vm/vcon.c kernel/vm/vkbc.c \
+         kernel/vm/vmouse.c kernel/vm/vkeyb.c kernel/vm/mscdex.c kernel/vm/ems.c kernel/vm/vds.c kernel/vm/emsvm.c \
+         kernel/vm/int15.c kernel/vm/vjoy.c kernel/vm/vdma.c kernel/vm/vsb.c kernel/vm/vsbdev.c kernel/drv/uhci.c \
+         kernel/drv/usbser.c kernel/drv/usbline.c kernel/drv/usbnet.c kernel/drv/line.c kernel/drv/lineassign.c \
+         kernel/drv/ehci.c kernel/drv/ess.c kernel/drv/isapnp.c kernel/drv/pnpbus.c kernel/drv/ac97.c \
+         kernel/drv/uhcitd.c kernel/drv/msc.c kernel/drv/ohci.c kernel/drv/ohcitd.c kernel/drv/ehcitd.c \
+         kernel/drv/hidparse.c kernel/drv/xpad.c kernel/drv/usbkbd.c kernel/vm/xms.c kernel/dos/agent.c \
+         kernel/dos/watch.c kernel/dos/shot.c kernel/lib/png.c kernel/dos/dos.c kernel/dos/dosnat.c \
+         kernel/ssh/sftp.c kernel/disk/bdisk.c kernel/disk/letters.c kernel/disk/mbr.c kernel/disk/mbrboot.S \
+         kernel/disk/fatfmt.c kernel/disk/fdboot.S kernel/disk/diskcmd.c kernel/drv/uart.c kernel/net/slip.c \
+         kernel/net/member.c kernel/drv/plip.c kernel/drv/lpt.c kernel/shell/shsess.c kernel/shell/cmdcom.c \
+         kernel/shell/lcon.c kernel/shell/scon.c kernel/ndos/started.c kernel/dpmi/host.c kernel/dpmi/ldt.c \
+         kernel/dpmi/mem.c kernel/dpmi/rmcall.c kernel/dpmi/int31.c kernel/dpmi/deliver.c kernel/dpmi/level.c \
+         kernel/dpmi/dosx.c kernel/dpmi/shlib.c kernel/dbg/crash.c kernel/dbg/panicsave.c kernel/app/app.c \
+         kernel/app/api.c kernel/app/api2.c kernel/app/api2win.c kernel/app/api2in.c kernel/app/api2thr.c \
+         kernel/app/api2set.c kernel/app/api2clip.c kernel/app/api2fs.c kernel/app/api2shell.c \
+         kernel/app/api2start.c kernel/app/api2job.c kernel/app/api2sys.c kernel/app/api2audio.c \
+         kernel/app/api2net.c kernel/app/api2sess.c kernel/app/api2cap.c kernel/app/api2dbg.c kernel/app/api2sec.c \
+         kernel/app/fslist.c kernel/app/clipstore.c kernel/app/tsync.c kernel/app/handle.c kernel/app/dev.c \
+         kernel/app/clip.c kernel/app/stat.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c \
+         kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c \
+         kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/rgdesk.c kernel/gfx/vdsrefuse.c \
+         kernel/gfx/own.c kernel/gfx/radeon.c \
+         kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/mixer.c \
+         kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c \
+         kernel/drv/fmtab.c kernel/drv/softopl.c kernel/drv/softfm.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c \
+         kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c \
+         kernel/wm/saver.c kernel/wm/deskshell.c kernel/wm/deskpass.c kernel/wm/desk.c kernel/wm/deskin.c \
+         kernel/wm/deskapp.c kernel/wm/vnc.c kernel/wm/pstate.c kernel/wm/present.c
 KOBJS := $(patsubst kernel/%,build/kernel/%.o,$(KSRCS)) build/kernel/kexports.o build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/kernel/sdk_cp.o build/kernel/sdk_cp_tables.o build/kernel/sdk_assoc.o build/kernel/sdk_sched.o \
          build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/sdk_shell_digest.o build/kernel/gui_vt.o \
-         build/kernel/sdk_vgapix.o
+         build/kernel/sdk_vgapix.o build/kernel/loader_inflate.o
+# (kpackz, 2026-12-18) The loader's inflater, for the drivers' pack stored deflated (kernel/lib/kmodlink.c
+# kpack_unpack): inflate_stream_r alone (INFL_R_ONLY: its 4 KB state kmalloc'd, not in the image).
+build/kernel/loader_inflate.o: loader/inflate.c loader/inflate.h
+	@mkdir -p $(dir $@)
+	$(Q)echo "  KCC     $<"
+	$(Q)$(HOST_CC) $(KCFLAGS) -DINFL_R_ONLY -MMD -MP -c -o $@ $<
 # The toolkit's xterm screen (sdk/gui/vt.c, the terminal widget's; toolkit 2, C8) for the prompt on the PC's own text screen (kernel/shell/lcon.c,
 # S2d), at a text screen's sizes: 132 by 60 cells at most (two screens of them: about 127 KB, taken when the prompt
 # starts).
@@ -1021,15 +1061,69 @@ build/kmod/obj/%.o: kernel/% $(wildcard kernel/include/*.h include/glos/*.h)
 	$(Q)$(HOST_CC) $(KCFLAGS) -fno-common -MMD -MP -c -o $@ $<
 # Each driver: build/kmod/NAME.o from its objects, and its pack entry NAME:KIND:ORDER (its turn among its kind's:
 # today's probe order).
-build/kmod/ne2k.o: build/kmod/obj/drv/ne2k.c.o build/kmod/obj/drv/ne2k_kmod.c.o
+# The network cards (K3), in the turn nic.c's chain gave them when they were in the image: NAME:ORDER, each NAME's
+# kernel/drv/NAME.c with its probe NAME_probe, and its descriptor kernel/drv/net_kmod.c built for it.
+NET_KMODS := e1000:1 igb:2 rtl8169:3 rtl8139:4 e100:5 rhine:6 pcnet:7 tulip:8 bge:9 ne2k:10
+define NET_KMOD
+build/kmod/obj/drv/$(1)_kmod.o: kernel/drv/net_kmod.c kernel/include/kmod.h kernel/include/nic.h
+	@mkdir -p $$(dir $$@)
+	$$(Q)echo "  KMODCC  $$@"
+	$$(Q)$$(HOST_CC) $$(KCFLAGS) -fno-common -DKMOD_NAME='"$(1)"' -DKMOD_PROBE=$(1)_probe -DKMOD_ORDER=$(2) -c -o $$@ $$<
+build/kmod/$(1).o: build/kmod/obj/drv/$(1).c.o build/kmod/obj/drv/$(1)_kmod.o
+	$$(Q)echo "  KMODLD  $$@"
+	$$(Q)ld -m elf_i386 -r -S -o $$@ $$^
+endef
+$(foreach k,$(NET_KMODS),$(eval $(call NET_KMOD,$(word 1,$(subst :, ,$(k))),$(word 2,$(subst :, ,$(k))))))
+# The sound cards (K4), in mixer.c's chain's turn: NAME:ORDER:OBJECTS (its kernel/drv/OBJECT.c's, '+' between them),
+# the descriptor kernel/drv/snd_kmod.c built for each with -DSND_<NAME>. The ESS AudioDrive (turn 2's place in the
+# chain) and the Sound Blaster 16 stay built in: BLASTER's ISA cards, and the PnP look last of all.
+SND_KMODS := crystal:1:crystal+opti cmi8738:3:cmi8738 es1371:4:es1371 ich97:5:ich97 via686:6:via686 hda:7:hda
+define SND_KMOD
+build/kmod/obj/drv/snd_$(1)_kmod.o: kernel/drv/snd_kmod.c kernel/include/kmod.h kernel/include/mixer.h
+	@mkdir -p $$(dir $$@)
+	$$(Q)echo "  KMODCC  $$@"
+	$$(Q)$$(HOST_CC) $$(KCFLAGS) -fno-common -DSND_$(4) -DKMOD_NAME='"$(1)"' -DKMOD_ORDER=$(2) -c -o $$@ $$<
+build/kmod/$(1).o: $(foreach o,$(subst +, ,$(3)),build/kmod/obj/drv/$(o).c.o) build/kmod/obj/drv/snd_$(1)_kmod.o
+	$$(Q)echo "  KMODLD  $$@"
+	$$(Q)ld -m elf_i386 -r -S -o $$@ $$^
+endef
+$(foreach k,$(SND_KMODS),$(eval $(call SND_KMOD,$(word 1,$(subst :, ,$(k))),$(word 2,$(subst :, ,$(k))),$(word 3,$(subst :, ,$(k))),$(shell echo $(word 1,$(subst :, ,$(k))) | tr a-z A-Z))))
+# The card families' 2D (K5, docs/v1/desktop-2d-plan.md): NAME:ORDER, each RetroGPU's attach and its family's 2D
+# (KMOD_<NAME>_SRCS, DOS-GL's list of its files, built here with the kernel's flags into build/kmod/obj/rgpu: never by
+# RetroGPU's own `make kmod-s3`, which writes into its tree) and GLOS's glue, kernel/gfx/NAME_kmod.c (its struct
+# gfx_mod: start by PCI ids, attach, detach, the engine's limits). Linked when the PC's card is the family's.
+GFX_KMODS := s3:1 3dlabs:2 radeon:3
+KMOD_S3_SRCS := hal/src/rg/s3_attach.c hal/src/s3/chip.c hal/src/s3/cursor.c hal/src/s3/engine2d.c
+KMOD_3DLABS_SRCS := hal/src/rg/3dlabs_attach.c hal/src/3dlabs/chip.c hal/src/3dlabs/wait.c hal/src/3dlabs/fifo.c \
+                    hal/src/3dlabs/dma.c hal/src/3dlabs/width.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c
+KMOD_RADEON_SRCS := hal/src/rg/radeon_attach.c hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/nocp.c
+build/kmod/obj/rgpu/%.c.o: $(RETROGPU)/%.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  KMODCC  $<"
+	$(Q)$(HOST_CC) $(KCFLAGS) -DMGA_GLOS=1 -fno-common -MMD -MP -c -o $@ $<
+build/kmod/obj/gfx/s3_kmod.c.o: KCFLAGS += -DMGA_GLOS=1
+build/kmod/s3.o: $(KMOD_S3_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/s3_kmod.c.o
 	$(Q)echo "  KMODLD  $@"
 	$(Q)ld -m elf_i386 -r -S -o $@ $^
-KMOD_OBJS := build/kmod/ne2k.o
-KMOD_ARGS := ne2k:net:9:build/kmod/ne2k.o
-build/kernel/kpack.bin: $(KMOD_OBJS) tools/mkpack.py
-	$(Q)python3 tools/mkpack.py pack $@ $(KMOD_ARGS) >/dev/null
-build/kernel/kpack-net.bin: $(KMOD_OBJS) tools/mkpack.py
-	$(Q)python3 tools/mkpack.py pack $@ --kinds net $(KMOD_ARGS) >/dev/null
+-include $(KMOD_S3_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
+build/kmod/obj/gfx/3dlabs_kmod.c.o: KCFLAGS += -DMGA_GLOS=1
+build/kmod/3dlabs.o: $(KMOD_3DLABS_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/3dlabs_kmod.c.o
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
+-include $(KMOD_3DLABS_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
+build/kmod/obj/gfx/radeon_kmod.c.o: KCFLAGS += -DMGA_GLOS=1
+build/kmod/radeon.o: $(KMOD_RADEON_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/radeon_kmod.c.o
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
+-include $(KMOD_RADEON_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
+KMOD_OBJS := $(foreach k,$(NET_KMODS) $(SND_KMODS) $(GFX_KMODS),build/kmod/$(word 1,$(subst :, ,$(k))).o)
+KMOD_ARGS := $(foreach k,$(NET_KMODS),$(word 1,$(subst :, ,$(k))):net:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o) \
+             $(foreach k,$(SND_KMODS),$(word 1,$(subst :, ,$(k))):sound:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o) \
+             $(foreach k,$(GFX_KMODS),$(word 1,$(subst :, ,$(k))):gfx:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o)
+build/kernel/kpack.bin: $(KMOD_OBJS) tools/mkpack.py kernel/kexports.list
+	$(Q)python3 tools/mkpack.py pack $@ --exports kernel/kexports.list $(KMOD_ARGS) >/dev/null
+build/kernel/kpack-net.bin: $(KMOD_OBJS) tools/mkpack.py kernel/kexports.list
+	$(Q)python3 tools/mkpack.py pack $@ --kinds net --exports kernel/kexports.list $(KMOD_ARGS) >/dev/null
 -include $(wildcard build/kmod/obj/drv/*.d)
 
 # Touched only when the build id (git describe) changes, so the loader is
@@ -1254,7 +1348,8 @@ loopa-m10: loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc lo
 loopa-input: all dos-tests build/dj/DIRTEST.EXE check-deps
 	$(Q)python3 tests/loopa/jobs.py input -j $(JOBS)
 # M4a: the DPMI host's checks (DPMIMINI, DPMICONF-32 against CWSDPMI and HDPMI32i).
-loopa-dpmi: all dos-tests build/dj/DPMICONF.EXE build/dj/LAZYCHK.EXE build/dj/CACHEWC.EXE build/dj/RMDEEP.EXE build/dj/IFTEST.EXE check-deps
+loopa-dpmi: all dos-tests build/dj/DPMICONF.EXE build/dj/LAZYCHK.EXE build/dj/CACHEWC.EXE build/dj/RMDEEP.EXE build/dj/IFTEST.EXE \
+            build/dj/LARPROBE.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py dpmi -j $(JOBS)
 loopa-m4a: loopa-dpmi
 # M4b: DJGPP 2.05's tests and CRASHME against CWSDPMI; MGA-Glide's STACKPG, MOUSETST, JOYTEST, SBBEEP.
@@ -1298,6 +1393,11 @@ build/dj/IFTEST.EXE: tests/dos/iftest.c
 	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
 survey-tools: build/dj/IFTEST.EXE
 # DPMICONF-32 (tests/dos/dpmiconf.c, its handlers in dpmiconf_h.S): the DPMI host's conformance checks, DJGPP (M4a, M4b).
+# LARPROBE (tests/dos/larprobe.c): every LDT selector probed by LAR and LSL, as DOS/4GW's start does (2026-12-17)
+build/dj/LARPROBE.EXE: tests/dos/larprobe.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
 build/dj/DPMICONF.EXE: tests/dos/dpmiconf.c tests/dos/dpmiconf_h.S
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $<"

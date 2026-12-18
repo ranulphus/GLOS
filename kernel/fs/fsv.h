@@ -48,6 +48,9 @@ struct fsv_node {
     int gone;                           /* deleted while open: no entry (dir FAT_NO_ENTRY), its chain freed at the
                                            last close */
     int changed;                        /* written since its entry was last brought up to date */
+    int time_fixed, time_due;           /* (5701h) its written date and time set: every write-back of its entry
+                                           keeps them (not the clock's) until a write; due: not yet written */
+    unsigned short fixed_date, fixed_time;
 };
 
 struct fsv_vol {
@@ -117,6 +120,10 @@ int fsv_mkdir(struct fsv_vol *v, const char *path);
 int fsv_rmdir(struct fsv_vol *v, const char *path);
 int fsv_setattr(struct fsv_vol *v, const char *path, unsigned char attr);
 int fsv_settime(struct fsv_vol *v, const char *path, unsigned short date, unsigned short time);
+/* An open file's written date and time (INT 21h 5701h, MS-DOS's way): its entry has them from its next write-back
+   on (fsv_flush, the last close); a write or a cut after it (fsv_write, fsv_truncate) ends them, the clock's
+   then, as MS-DOS 7.1's close does (DOSDIFF); writes before it don't. */
+int fsv_file_settime(struct fsv_file *f, unsigned short date, unsigned short time);
 int fsv_opendir(struct fsv_vol *v, const char *path, struct fat_dir *d);
 int fsv_readdir(struct fsv_vol *v, struct fat_dir *d, struct fat_ent *e);
 int fsv_free(struct fsv_vol *v, unsigned long *clusters);

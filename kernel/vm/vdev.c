@@ -456,6 +456,15 @@ static void watchdog(struct trapframe *tf, u32 now)
         struct trapframe *f = vm_frame();       /* the same frame as tf when the tick hit V86 code */
         (void)tf;
         vm.stuck_warned = 1;
+        if ((vm.stuck_v86 && vm.stuck_cs >= 0xC000 && vm.stuck_cs < 0xC800)
+            || ((f->eflags & FL_VM) && (f->cs & 0xFFFF) >= 0xC000 && (f->cs & 0xFFFF) < 0xC800)) {
+            /* (2026-12-18, bench E's Permedia 2: every return to text) The video BIOS's own code, its interrupts off
+               for a mode set it makes: its way, not a program stuck. Said, not warned of (the sessions' checks take
+               any GLOS-WARN for a fault); a video BIOS that never comes back still shows here. */
+            kprintf("GLOS-VM ints-off in the video BIOS began=%s%04x:%08x at=%04x:%08x\n", vm.stuck_v86 ? "v86 " : "pm ",
+                    vm.stuck_cs, vm.stuck_ip, f->cs & 0xFFFF, f->eip);
+            return;
+        }
         if (f->eflags & FL_VM) {
             kprintf("GLOS-WARN vif-stuck at=%04x:%04x%s state=%u lockw=%u work=%u\n", f->cs, f->eip & 0xFFFF,
                     vm.waiting ? " hlt" : "", vm.thread->state, vm.lock_wait, vm_work_running());

@@ -19,7 +19,7 @@
  *   NETTEST udpraw HOST PORT
  *                     the datagram sockets in a program made an app by an INIT
  *                     call of its own, not glos_init (as DOS-GL and SDL do)
- *   NETTEST udpsess HOST UDPPORT TCPPORT [hold | block]
+ *   NETTEST udpsess HOST UDPPORT TCPPORT [hold | block] [machine]
  *                     the network from a program that is not an app (API 2.3,
  *                     a full-screen program's case): the datagram cases, a
  *                     TCP connection; hold: sockets left open at its end;
@@ -44,6 +44,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/farptr.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -228,6 +229,79 @@ static void case_events(unsigned port)
     glos_net_close(id, 0);
 }
 
+/* (2026-12-17, libglos's BSD layer: the DOS ports' servers, NFS II's and ClassiCube's) A TCP port listened on,
+   GLOS's choice of number (bind to 0), a connection to it from 127.0.0.1, accepted; ioctl's FIONBIO and FIONREAD,
+   ioctlsocket's; gethostname. */
+static void case_bsd_listen(void)
+{
+    struct sockaddr_in a, own, mine, peer;
+    struct timeval tv;
+    fd_set rd;
+    socklen_t len;
+    char name[64], buf[16];
+    unsigned long nb = 1, avail = 0;
+    int l, c, s = -1, r, r2, e, ready, avail2 = 0, on = 1;
+    l = socket(AF_INET, SOCK_STREAM, 0);
+    memset(&a, 0, sizeof a);
+    memset(&own, 0, sizeof own);
+    a.sin_family = AF_INET;                             /* (port 0: GLOS's choice) */
+    r = bind(l, (struct sockaddr *)&a, sizeof a);
+    r2 = listen(l, 4);
+    e = errno;
+    len = sizeof own;
+    getsockname(l, (struct sockaddr *)&own, &len);
+    report("bsd-listen", l >= 0 && r == 0 && r2 == 0 && ntohs(own.sin_port) != 0, "bind=%d listen=%d port=%u errno=%d",
+           r, r2, ntohs(own.sin_port), e);
+    r = ioctlsocket(l, FIONBIO, &nb);
+    r2 = accept(l, 0, 0);
+    e = errno;
+    report("bsd-accept-eagain", r == 0 && r2 == -1 && e == EAGAIN, "ioctlsocket=%d accept=%d errno=%d", r, r2, e);
+    c = socket(AF_INET, SOCK_STREAM, 0);
+    a.sin_addr.s_addr = htonl(0x7F000001u);
+    a.sin_port = own.sin_port;
+    r = connect(c, (struct sockaddr *)&a, sizeof a);
+    memset(&mine, 0, sizeof mine);
+    len = sizeof mine;
+    getsockname(c, (struct sockaddr *)&mine, &len);
+    FD_ZERO(&rd);
+    FD_SET(l, &rd);
+    tv.tv_sec = 5, tv.tv_usec = 0;
+    ready = select(l + 1, &rd, 0, 0, &tv);
+    memset(&peer, 0, sizeof peer);
+    len = sizeof peer;
+    s = accept(l, (struct sockaddr *)&peer, &len);
+    report("bsd-accept", r == 0 && ready == 1 && s >= 0 && peer.sin_addr.s_addr == htonl(0x7F000001u)
+           && peer.sin_port != 0 && peer.sin_port != own.sin_port
+           && peer.sin_port == mine.sin_port && mine.sin_addr.s_addr != 0,     /* (2.39: getsockname of the
+                                                   connecting end its own port, NEAR_PORT, and the PC's address) */
+           "connect=%d select=%d accept=%d peer=%08lx:%u own=%u",
+           r, ready, s, (unsigned long)ntohl(peer.sin_addr.s_addr), ntohs(peer.sin_port), ntohs(mine.sin_port));
+    r = send(c, "hello", 5, 0);
+    FD_ZERO(&rd);
+    FD_SET(s, &rd);
+    tv.tv_sec = 5, tv.tv_usec = 0;
+    ready = s >= 0 ? select(s + 1, &rd, 0, 0, &tv) : -1;
+    r2 = s >= 0 ? ioctlsocket(s, FIONREAD, &avail) : -1;
+    e = s >= 0 ? ioctl(s, FIONREAD, &avail2) : -1;
+    report("bsd-fionread", r == 5 && ready == 1 && r2 == 0 && avail == 5 && e == 0 && avail2 == 5,
+           "send=%d select=%d ioctlsocket=%d avail=%lu ioctl=%d avail=%d", r, ready, r2, avail, e, avail2);
+    memset(buf, 0, sizeof buf);
+    r = s >= 0 ? recv(s, buf, sizeof buf, 0) : -1;
+    r2 = s >= 0 ? ioctl(s, FIONBIO, &on) : -1;
+    e = 0;
+    if (r2 == 0 && recv(s, buf + 8, 4, 0) == -1)
+        e = errno;
+    report("bsd-accepted-io", r == 5 && !memcmp(buf, "hello", 5) && r2 == 0 && e == EAGAIN, "recv=%d ioctl=%d errno=%d",
+           r, r2, e);
+    if (s >= 0)
+        close(s);
+    close(c);
+    close(l);
+    memset(name, 0, sizeof name);
+    r = gethostname(name, sizeof name);
+    report("bsd-hostname", r == 0 && name[0] && strlen(name) < sizeof name, "r=%d name=%s", r, name);
+}
+
 static void case_bsd(const char *hosts, unsigned port, unsigned closed)
 {
     struct addrinfo hints, *ai = 0;
@@ -296,11 +370,13 @@ static void case_bsd(const char *hosts, unsigned port, unsigned closed)
     }
     r = gethostbyname("no-such-name.invalid") == 0 && h_errno == HOST_NOT_FOUND;
     report("bsd-noname", r, "h_errno=%d", h_errno);
+    case_bsd_listen();
 }
 
 /* ---- datagram ports (API 2.2) */
 
 static int no_app;                      /* the program is not an app (NETTEST udpsess): no events, no SLEEP */
+static int in_machine;                  /* ... and in a machine (udpsess's last word "machine", 2026-12-17) */
 
 static void nap(unsigned ms)
 {
@@ -320,6 +396,36 @@ static int dg_echo(glos_handle h, unsigned port, unsigned n, unsigned seed)
         return -100;
     r = glos_net_recvfrom(h, in, sizeof in, 3000, &from, &fport, &len);
     return r == (int)n && len == n && from == host && fport == port && !memcmp(in, out, n) ? 0 : r < 0 ? r : -200;
+}
+
+/* (2026-12-17, the DOS ports' net play) Datagrams that come in IP fragments, reassembled: 3000 bytes (a Quake
+   server's signon is 2 to 3 KB), the most a port takes (GLOS_NET_DATAGRAM_IN_MAX, 16376: its ring less a header;
+   twelve frames), and one byte more, dropped. A frame lost on the way loses the whole: asked for up to 3 times. */
+static void case_dg_big(unsigned port)
+{
+    static unsigned char big[GLOS_NET_DATAGRAM_IN_MAX + 64];
+    static const unsigned size[3] = { 3000, GLOS_NET_DATAGRAM_IN_MAX, GLOS_NET_DATAGRAM_IN_MAX + 1 };
+    char ask[32];
+    unsigned len[3], i, k;
+    int r[3], ok[3], tries[3];
+    glos_handle h = glos_net_datagram(0, 0);
+    for (i = 0; i < 3; i++) {
+        r[i] = -1, ok[i] = 0, tries[i] = 0, len[i] = 0;
+        for (k = 0; h && k < (i < 2 ? 3u : 1u) && !ok[i]; k++) {
+            sprintf(ask, "burst 1 %u", size[i]);
+            tries[i]++;
+            if (glos_net_sendto(h, ask, strlen(ask), 1000, host, port) != 0)
+                break;
+            r[i] = glos_net_recvfrom(h, big, sizeof big, i < 2 ? 3000 : 1500, 0, 0, &len[i]);
+            ok[i] = i < 2 ? r[i] == (int)size[i] && len[i] == size[i] && !memcmp(big, "0000", 4)
+                            && big[size[i] - 1] == '.'
+                          : r[i] == -GLOS_E_NET_TIMEOUT;
+        }
+    }
+    report("dg-big", ok[0] && ok[1] && ok[2], "3000: %d length %u tries %d; %u: %d length %u tries %d; %u: %d",
+           r[0], len[0], tries[0], size[1], r[1], len[1], tries[1], size[2], r[2]);
+    if (h)
+        glos_close(h);
 }
 
 static void case_udp(unsigned port)
@@ -420,6 +526,7 @@ static void case_udp(unsigned port)
     if (h)
         glos_close(h);
 
+    case_dg_big(port);
     if (no_app)                                         /* (events are an app's) */
         return;
     /* events: one when a datagram comes in */
@@ -479,6 +586,30 @@ static void case_udp_bsd(unsigned port)
     report("dgbsd-echo", r == 5 && r2 == 1 && r3 == 5 && !memcmp(buf, "hello", 5) && from.sin_addr.s_addr == (in_addr_t)host
            && ntohs(from.sin_port) == port, "sendto=%d select=%d recvfrom=%d from=%s:%u", r, r2, r3,
            inet_ntoa(from.sin_addr), ntohs(from.sin_port));
+    {                                   /* (2026-12-18) FIONREAD: the next datagram's size (Linux's), and that datagram
+                                           still read whole after it, select saying so in between; 0 with none */
+        unsigned long avail = 1;
+        int got = -1, r4, r5, r6 = -1, e3;
+        r = (int)sendto(fd, "fionread", 8, 0, (struct sockaddr *)&to, sizeof to);
+        FD_ZERO(&rd);
+        FD_SET(fd, &rd);
+        tv.tv_sec = 5, tv.tv_usec = 0;
+        r2 = select(fd + 1, &rd, 0, 0, &tv);
+        r3 = ioctl(fd, FIONREAD, &got);
+        FD_ZERO(&rd);
+        FD_SET(fd, &rd);
+        tv.tv_sec = 0, tv.tv_usec = 0;
+        r4 = select(fd + 1, &rd, 0, 0, &tv);            /* (still readable: taken, not gone) */
+        memset(buf, 0, sizeof buf);
+        r5 = (int)recvfrom(fd, buf, sizeof buf, 0, 0, 0);
+        e3 = ioctlsocket(fd, FIONREAD, &avail);
+        if (!e3)
+            r6 = (int)avail;
+        report("dgbsd-fionread", r == 8 && r2 == 1 && r3 == 0 && got == 8 && r4 == 1 && r5 == 8
+               && !memcmp(buf, "fionread", 8) && e3 == 0 && r6 == 0,
+               "sendto=%d select=%d ioctl=%d avail=%d select2=%d recvfrom=%d ioctlsocket=%d after=%d", r, r2, r3, got,
+               r4, r5, e3, r6);
+    }
 
     memset(buf, 'y', 300);
     sendto(fd, buf, 300, 0, (struct sockaddr *)&to, sizeof to);
@@ -771,6 +902,7 @@ static int udpsess(int argc, char **argv)
     if (argc < 5)
         return 2;
     no_app = 1;
+    in_machine = argc > 5 && !strcmp(argv[argc - 1], "machine");      /* (2026-12-17: a session in a machine) */
     host = addr_of(argv[2]);
     if (argc > 5 && !strcmp(argv[5], "block")) {
         glos_handle h = glos_net_datagram(0, 0);
@@ -782,6 +914,7 @@ static int udpsess(int argc, char **argv)
     }
     case_udp((unsigned)atoi(argv[3]));
     case_udp_bsd((unsigned)atoi(argv[3]));
+    case_bsd_listen();
     {                                   /* (2026-12-15) a wait that held its interrupts: the BIOS clock caught up after
                                            it (2 s: 36.4 of its ticks; Echoes' EV11 b lost all but one) */
         glos_handle d = glos_net_datagram(0, 0);
@@ -803,7 +936,8 @@ static int udpsess(int argc, char **argv)
         ev = glos_event(&e, sizeof e, 0, 0);
     }
     r = glos_sleep(1);
-    report("sess-not-app", !glos_is_app() && !glos_app() && r != 0 && glos_close(0) == GLOS_E_NOT_APP,
+    report("sess-not-app", !glos_is_app() && !glos_app() && r != 0
+           && glos_close(0) == (in_machine ? GLOS_E_REFUSED : GLOS_E_NOT_APP),     /* (a machine's: the rest refused) */
            "is_app=%d sleep=%d event=%d close0=%d", glos_is_app(), r, ev, glos_close(0));
     if (argc > 5 && !strcmp(argv[5], "hold")) {         /* (left open: GLOS closes them when the program has gone) */
         r = glos_net_datagram(0, 0) && glos_net_datagram(0, 0) && glos_net_datagram(47003, 0);

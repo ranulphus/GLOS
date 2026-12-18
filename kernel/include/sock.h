@@ -26,6 +26,7 @@ int sock_close(struct app *a, u32 id, int reset);       /* (reset -1: as sock_ha
 int sock_hard(struct app *a, u32 id, int v);            /* its close resets it: read (-1) or set; -1 none, -2 a port */
 int sock_state(struct app *a, u32 id, u32 *waiting, u32 *state, u32 *room);
 int sock_peer(struct app *a, u32 id, u32 *addr, u32 *port);
+int sock_near(struct app *a, u32 id, u32 *port);        /* (2026-12-18) its own port (a connection's near end) */
 int sock_dgram(struct app *a, u32 port, u32 flags, u32 *id);    /* a datagram port (UDP; 0: any) */
 /* (API 2.10) A COM port as a connection, and its wires (set 0: read; 1: DTR and RTS from v's bits 0 and 1;
    2: a break on or off): the wires as UART_LINE_ bits, or -1 (no such line). */

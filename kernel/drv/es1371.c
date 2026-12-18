@@ -559,4 +559,5 @@ void es1371_leave(void)                 /* glos exit: both channels stopped (a b
 }
 
 const struct sound_card es1371_card = { "es1371", es_start, es_stop, es_running, es_irqs, es_errors, es_chan, es_input,
-                                        es_rec_start, es_rec_stop, es_kick };
+                                        es_rec_start, es_rec_stop, es_kick,
+                                        es1371_leave, 0, 0, 0, 0, 0, 0 };

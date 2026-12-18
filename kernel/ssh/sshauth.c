@@ -24,7 +24,7 @@
 #include "ssh.h"
 #include "sshauth.h"
 
-static struct waitq q;
+static struct waitq q = WAITQ("randomness");
 static struct ssh_passwd pw;
 static volatile u8 pw_have;
 

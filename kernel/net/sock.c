@@ -50,6 +50,7 @@
 #include "uart.h"
 #include "line.h"
 #include "usbline.h"
+#include "ndm.h"
 #include "vm.h"
 
 #define NSOCK 32
@@ -58,6 +59,7 @@
 #define RING 16384u                             /* (a power of two, and more than TCP_WND) */
 #define DG_HDR 8u                               /* a datagram in a ring: its length, the port, the address */
 #define DG_MAX GLOS_NET_DATAGRAM_MAX
+#define DG_IN_MAX GLOS_NET_DATAGRAM_IN_MAX     /* (RING less a header: a fragmented one, reassembled by lwIP) */
 #define DG_QUEUE GLOS_NET_DATAGRAM_QUEUE
 
 static struct sock {
@@ -74,6 +76,8 @@ static struct sock {
     struct tcp_pcb *pcb;                        /* the net thread's; 0 once lwIP has freed it */
     ip_addr_t ip;
     u16 port;
+    u16 near;                                   /* (2026-12-18) a connection's own port, its pcb's local_port: set by
+                                                   the net thread as it opens (GLOS_PROP_NET_NEAR_PORT) */
     u8 *rx, *tx;
     volatile u32 rx_in, rx_out, tx_in, tx_out;  /* counts, never wrapped by hand: `in` the writer's, `out` the reader's */
     volatile u32 unacked;                       /* read by the app, lwIP not yet told */
@@ -175,10 +179,10 @@ static void notify(struct sock *s, int ev)
     if (a) {
         if (ev && (s->flags & GLOS_NETF_EVENTS) && a->v2 && !a->session)
             api2_net_event(a, id_of(s), s->state, waiting_of(s), room_of(s));
-        if (a->session)
+        if (a->session && !a->machine)
             vm_kick();                          /* (a full-screen program's: it waits on the VM's thread) */
         else
-            thread_wake(&a->wq);
+            thread_wake(&a->wq);                /* (an app's; a machine's session's, 2026-12-17) */
     }
     irq_restore(f);
 }
@@ -275,8 +279,9 @@ static void on_err(void *arg, err_t err)
 static err_t on_connected(void *arg, struct tcp_pcb *pcb, err_t err)
 {
     struct sock *s = arg;
-    (void)pcb;
     (void)err;
+    if (pcb)
+        s->near = pcb->local_port;
     s->state = GLOS_NETS_OPEN;
     notify(s, 1);
     return ERR_OK;
@@ -360,6 +365,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     s->rx_in = s->rx_out = s->tx_in = s->tx_out = s->unacked = 0;
     ip_addr_copy(s->ip, pcb->remote_ip);
     s->port = pcb->remote_port;
+    s->near = pcb->local_port;
     s->pcb = pcb;
     s->parent = l;
     s->seq = ++accept_seq;
@@ -420,7 +426,7 @@ static void on_udp(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr
     u32 n = p->tot_len, at, first, f;
     int was_empty;
     (void)pcb;
-    if (!s || !s->rx || s->closing || n > DG_MAX || s->rx_n >= DG_QUEUE
+    if (!s || !s->rx || s->closing || n > DG_IN_MAX || s->rx_n >= DG_QUEUE
         || RING - (s->rx_in - s->rx_out) < DG_HDR + n) {
         if (s)
             s->dropped++;
@@ -726,8 +732,13 @@ static u32 ticks_of(u32 ms)
 
 /* Where a call waits, and whether its program is being ended: an app's thread on the app's queue; a full-screen
    program's calls (api2sess.c) on the VM's thread, on the VM's queue, which the net thread's news kicks. */
-static struct waitq *wq_of(struct app *a) { return a->session ? &vm.waitq : &a->wq; }
-static int killed(const struct app *a) { return a->session ? vm.kill_req != 0 : a->kill != 0; }
+static int vm_session(const struct app *a) { return a->session && !a->machine; }    /* (a machine's session: as
+                                                   a machine's app, its own queue, its waits cut, 2026-12-17) */
+static struct waitq *wq_of(struct app *a) { return vm_session(a) ? &vm.waitq : &a->wq; }
+static int killed(const struct app *a)
+{
+    return vm_session(a) ? vm.kill_req != 0 : a->session ? ndm_stopping(a->machine) : a->kill != 0;
+}
 
 /* Waits until ok(s), the time is up, or the app is killed: 1 if ok(s). cut (RECEIVE, RECVFROM, ACCEPT: nothing
    of theirs done yet): a machine's app's first thread's wait is cut short for its machine's interrupt (-1, the ms
@@ -735,7 +746,7 @@ static int killed(const struct app *a) { return a->session ? vm.kill_req != 0 : 
 static int wait_for(struct app *a, struct sock *s, int (*ok)(const struct sock *), u32 ms, int cut)
 {
     u32 until = ms == 0xFFFFFFFFu ? 0 : timer_ticks() + ticks_of(ms);
-    cut = cut && !a->session;
+    cut = cut && !vm_session(a);
     for (;;) {
         u32 f = irq_save(), to;
         if (ok(s)) {
@@ -752,7 +763,7 @@ static int wait_for(struct app *a, struct sock *s, int (*ok)(const struct sock *
             return -1;
         }
         to = until ? until : timer_ticks() + 1024;      /* (for ever: a second at a time) */
-        thread_wait(wq_of(a), cut ? app_wait_cap(a, to) : to);
+        thread_wait(waitq_named(wq_of(a), "network"), cut ? app_wait_cap(a, to) : to);
         irq_restore(f);
     }
 }
@@ -783,7 +794,7 @@ int sock_resolve_cut(struct app *a, const char *name, u32 ms, u32 *addr, int *lk
     u8 ip[4];
     u32 until;
     int k = *lk, r;
-    cut = cut && !a->session;
+    cut = cut && !vm_session(a);
     if (k < 0) {
         if (!net_up())
             return GLOS_E_NET_DOWN;
@@ -799,7 +810,7 @@ int sock_resolve_cut(struct app *a, const char *name, u32 ms, u32 *addr, int *lk
             *lk = k;                            /* (running on: the call made again asks it) */
             return SOCK_AGAIN;
         }
-        thread_wait(wq_of(a), cut ? app_wait_cap(a, timer_ticks() + 32) : timer_ticks() + 32);     /* (the
+        thread_wait(waitq_named(wq_of(a), "network"), cut ? app_wait_cap(a, timer_ticks() + 32) : timer_ticks() + 32);     /* (the
                                                    resolver wakes its own queue: looked at often) */
         irq_restore(f);
     }
@@ -876,6 +887,7 @@ int sock_connect_cut(struct app *a, u32 addr, u32 port, u32 ms, u32 flags, u32 *
     s->closing = s->reset = s->tx_ev = s->listen = s->pending = s->hard = s->dgram = s->serial = 0;
     s->pcb = s->lpcb = 0;
     s->parent = 0;
+    s->near = 0;                                /* (its own port: on_connected's) */
     s->rx_in = s->rx_out = s->tx_in = s->tx_out = s->unacked = 0;
     IP_ADDR4(&s->ip, addr & 0xFF, (addr >> 8) & 0xFF, (addr >> 16) & 0xFF, addr >> 24);
     s->port = (u16)port;
@@ -1113,6 +1125,15 @@ int sock_peer(struct app *a, u32 id, u32 *addr, u32 *port)
         return GLOS_E_ARGUMENT;
     *addr = s->listen || s->dgram ? 0 : ip4_addr_get_u32(ip_2_ip4(&s->ip));
     *port = s->port;
+    return 0;
+}
+
+int sock_near(struct app *a, u32 id, u32 *port)
+{
+    struct sock *s = find(a, id);
+    if (!s)
+        return GLOS_E_ARGUMENT;
+    *port = s->listen || s->dgram ? s->port : s->near;  /* (a port listened on and a datagram port: their own) */
     return 0;
 }
 

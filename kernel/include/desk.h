@@ -167,6 +167,8 @@ int desk_tray_tip(u32 id, char *out, u32 room);         /* its tooltip: its leng
 void desk_tray_remove(struct app *a, u32 id);           /* gone (id 0: every one of a's) */
 u32 desk_notify_add(struct app *a, const struct note *n);       /* a notification of a's: its id, 0 if too many wait */
 void desk_notify_remove(struct app *a, u32 id);         /* taken away, shown or waiting (id 0: every one of a's) */
+void desk_notify_app_gone(struct app *a);               /* (2026-12-18) a ended: its notes with no actions outlive it,
+                                                           the rest taken away */
 int desk_point(int what, struct gfx_rect *r);           /* where a part of the task bar is (wm.h's WB_): 1, or 0 */
 int desk_launcher(void);                                /* (2.14) the shell's launcher shown: 1, or 0 (no shell) */
 struct app *desk_shell_app(void);       /* the desktop's shell, or NULL */

@@ -23,6 +23,7 @@ enum { R_NONE, R_TAKE, R_GIVE, R_INT, R_RUN };
 static struct {
     u32 owner;                                  /* the machine with the screen, 0: none */
     u8 had_desk;                                /* the desktop was up when it took it */
+    u8 away;                                    /* (2026-12-18) R_GIVE for a machine switched away from */
     struct kmutex mx;
     volatile u8 kind, done, busy;               /* (busy: the VM thread is making it; it is then waited out) */
     u8 vec, where;
@@ -47,7 +48,7 @@ static int ask(int kind)
     s.kind = (u8)kind;
     vm_kick();
     while (!s.done)
-        if (!thread_wait(&s.q, s.busy ? 0 : until) && !s.busy)
+        if (!thread_wait(waitq_named(&s.q, "screen"), s.busy ? 0 : until) && !s.busy)
             break;
     r = s.done ? s.result : -1;
     if (!s.done)
@@ -80,6 +81,18 @@ void nds_give(u32 id)
     kmutex_lock(&s.mx);
     s.id = id;
     ask(R_GIVE);
+    kmutex_unlock(&s.mx);
+}
+
+void nds_give_away(u32 id)
+{
+    if (!id || s.owner != id)
+        return;
+    kmutex_lock(&s.mx);
+    s.id = id;
+    s.away = 1;                                 /* (R_GIVE drains a Radeon's CP, not stops it: it comes back) */
+    ask(R_GIVE);
+    s.away = 0;
     kmutex_unlock(&s.mx);
 }
 
@@ -229,7 +242,8 @@ void nds_vm_turn(void)
            stopped, the Savage4's reset, the SiS 6326's extended registers the BIOS's again (display.c). A program
            in a machine left them as the system VM's would; without this every machine's end skipped them (DOS-GL's
            unmarked SISTRI in a machine, the P3, 2026-12-11). A card stuck past its resets: no mode set, as there. */
-        if (display_card_settle() != 0) {
+        if ((s.away ? display_card_drain() : display_card_settle()) != 0) {     /* (a machine switched away from:
+                                                   its command processor kept for its return, 2026-12-18) */
             kprintf("GLOS-NDOS screen id=%u given back: the card is stuck, no mode set\n", s.owner);
             s.owner = 0;
             break;

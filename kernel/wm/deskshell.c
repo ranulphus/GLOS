@@ -330,6 +330,13 @@ void desk_notify_remove(struct app *a, u32 id)
     desk_unlock();                      /* (the desktop's turn takes its window away) */
 }
 
+void desk_notify_app_gone(struct app *a)
+{
+    desk_lock();
+    notes_orphan(&notes, app_id(a));    /* (2026-12-18: its notes with no actions stay, nobody's, their time) */
+    desk_unlock();
+}
+
 static void note_hide(struct wm *m)
 {
     struct wm_window *w = note_win ? wm_find(m, note_win) : 0;

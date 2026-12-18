@@ -38,8 +38,13 @@ void ldt_init(struct dpmi_ctx *c)
 }
 
 /* The current context's LDT made `cap` entries (more than now): the pages for the new entries given frames (the
-   LDT stays where it is, its limit as it was: LDTR is untouched), and its owners' table made bigger. -1 without
-   memory (nothing changed that matters: pages backed early read as zeros as before). */
+   LDT stays where it is), its owners' table made bigger, and LDTR's limit raised to them. -1 without memory
+   (nothing changed that matters: pages backed early read as zeros as before).
+   (2026-12-17) LDTR's limit is the backed entries', not the whole window's: a selector past them is past the limit,
+   and LAR, LSL, VERR and VERW answer "not valid" without the CPU reading its descriptor. With the whole window's
+   limit, a real 486 (bench C) page-faulted in LAR of 1007h (DOS/4GW's selector probe at its start: GLPLAY; and
+   LARPROBE), reading the window's unbacked page, the zero frame mapped read-only; 86Box reads it. The zero frames
+   stay mapped past the limit: 86Box's VERR reads a descriptor there all the same. */
 static int ldt_grow(u32 cap)
 {
     u32 old_cap = dctx->ldt_cap, f;
@@ -55,6 +60,7 @@ static int ldt_grow(u32 cap)
     memcpy(used, old_used, old_cap);
     dctx->ldt_used = used;
     dctx->ldt_cap = cap;
+    cpu_set_ldt(dctx->ldt, cap * 8 - 1);        /* (the loaded context's: dctx is the one loaded) */
     irq_restore(f);
     kfree(old_used);
     return 0;

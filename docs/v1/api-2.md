@@ -649,6 +649,55 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   drive and a serial adapter's COM number. The tree is the caller's to draw from parent and port. Every record fits
   the call's own room (8 controllers and 16 devices at most). Tests: APITEST's sys-usb-list (each record well
   formed, the controllers first, each device's parent in the list, GLOS_E_ROOM with the whole count).
+- **2.37 (2026-12-17): USB_LIST's maker and name** (Desktop's ask, for the Task Manager and the Control Panel where
+  USBIDS.DAT doesn't know a device: cheap sticks and pads). `struct glos_sys_usb` grows at its end: `maker[32]` and
+  `name[48]`, the device's own iManufacturer and iProduct strings (UTF-8, read once as it is enumerated, US English;
+  "" where it has none or doesn't answer: nothing retried or reset for them). A composite device's interfaces carry
+  its strings too. Tests: APITEST's sys-usb-list (the strings NUL ended); `APITEST usblist` (each record a line on
+  COM1) in tools/qemu/usbtest.py, whose usb-list check wants the stick's maker "QEMU" and a name on uhci, ohci and
+  ehci.
+- **2.38 (2026-12-17): SYS STAT's THREAD_LIST, STREAM_LIST and GPU** (stat kinds stage two; the Task Manager's
+  Threads page, Sound page and the Performance page's graphics card). `GLOS_STAT_THREAD_LIST` (10): a `struct
+  glos_sys_thread` for each of GLOS's own threads: its id (its own number while it lives; the idle thread's 0), name,
+  kind (kernel, the system VM's, an app's, a machine's), scheduling class, state (running, ready, sleeping, waiting),
+  CPU in ms, times switched to, its kernel stack and the deepest it has gone in it (stacks are painted as they are
+  made), its app's or machine's id, and why it waits in a word: its wait queue's ("keys", "network", "disk",
+  "usb", "lock", "app", "machine", "desktop" ...), else the name of the kernel function that waits or sleeps
+  ("" for a thread never yet waited, and for a running or ready one).
+  `GLOS_STAT_STREAM_LIST` (11): a `struct glos_sys_stream` for each sound stream open: id, app, the machine it is in,
+  rate, channels, periods, underruns, volume, its peak in the period played last (0 to 255, a level meter's), the
+  mixer's period in the mixer's frames, its sample size, and its frames written but not played yet. `GLOS_STAT_GPU` (12): one `struct glos_sys_gpu`: the card lock's holder (an app, the
+  kernel's HAL, nobody) and for how long, who had it last, apps waiting, turns, the watchdog's faults, limit overruns
+  and hangs, its limit, how many apps asked for the card, and every holder's time all told (the card's busy share).
+  DRIVES' `struct glos_sys_drive` grows at its end (the Task Manager's disk part: DOS's reads and writes by drive):
+  `reads` and `writes` (the calls asked of its device, everybody's: DOS programs', apps', GLOS's own), `read_kb` and
+  `write_kb` (their sectors), `errors` (the calls that failed), since GLOS started (a USB disk's: since it was mounted);
+  asked, not necessarily the device's own work (the disk cache, a stick's read-ahead); 0 for a CD drive and an
+  unmounted disk. MEMORY's `struct glos_sys_memory` grows by `cache_writes`, the disk cache's writes (it writes
+  through: each goes to the disk at once). NETIFS' `struct glos_sys_netif` grows by `link` (GLOS_LINK_ unknown,
+  down, up), where the card's driver reads its PHY (Intel's PRO/1000 and igb, Realtek's 8169, Broadcom's, the
+  AX88179; a cable's: up while it carries frames); and its `tx_errors`, 0 until now, counts the frames the card
+  refused or failed to send, which `drops` counted before (drops: what came with no room for it). Tests: APITEST's
+  sys-stat-k2, sys-drive-counts (C:'s writes and write_kb grown by an 8 KB file's, no new errors) and the NETIFS
+  checks (link in range, never down with a speed known or on a card with its address); `APITEST netifs` in
+  tools/qemu/usbtest.py, whose netif-link check wants QEMU's e1000 up at 1000 Mbit/s.
+- **With 2.38, no new functions (2026-12-18): the DOS ports' net play** (DOS-Ports' QuakeSpasm and Quake III).
+  A datagram that comes in is taken up to `GLOS_NET_DATAGRAM_IN_MAX` (16376 bytes), reassembled from IP fragments
+  (a Quake server's signon is 2 to 3 KB in one datagram); one that big only while nothing else waits in the port.
+  SENDTO's stays 1472 (`GLOS_NET_DATAGRAM_MAX`). A program in a machine that is not an app (no GLOSAPP mark, no
+  INIT) gets NET's calls as the system VM's full-screen ones have since 2.3, through a session of its own; AUDIO's
+  OUT stays the system VM's. A wait it makes may end with `GLOS_E_AGAIN` for its machine's interrupt, as a
+  machine's app's (libglos makes the call again). libglos's BSD layer gains `listen`, `accept`, `ioctl` and
+  `ioctlsocket` (FIONBIO, FIONREAD) and `gethostname` (`include/glos/net.h`). As built: supervisor.md §17.11.
+- **2.39 (2026-12-18): NET's NEAR_PORT** (DOS-Ports: NFS II's TCP mode asks getsockname of a connected socket).
+  `GLOS_PROP_NET_NEAR_PORT` (CONNECTION property 9, read): this end's own port: a connection's near port (lwIP's,
+  kept as it opens, outgoing or accepted), a port listened on's and a datagram port's own (as PORT). libglos's
+  getsockname of a connected socket says it and the PC's own address, as Linux does (on an older GLOS it falls back
+  to PORT, the far end's). Tests: NETTEST bsd-accept (the connecting end's getsockname port the accepted peer's).
+  ("May we end?", proposed as 2.39 in docs/v1/end-session.md, becomes 2.40 when its kernel half lands.)
+  2.39 is also the first minor whose kernel is sure to settle a Radeon or Rage 128 through RetroGPU's layer when a
+  machine is switched away from or ends (radeonhal: away drains its CP before its AGP goes off, an end quiets it;
+  landed in 2.38's last build, which 2.38 can't tell apart): DOS-GL gates its Radeon AGP default under GLOS on it.
 
 ### 0Ch SETTINGS
 

@@ -1075,6 +1075,34 @@ def api_net_machine_case(profile, vcard, card):
     return api_net_case(profile, vcard, card, True)
 
 
+def larprobe_case(profile, card):
+    """LARPROBE (tests/dos/larprobe.c): LAR and LSL of every LDT selector, as DOS/4GW's start probes them, in a
+    machine and in the system VM: each past what the host gave says "not valid", never a fault (2026-12-17: a real
+    486, bench C, page-faulted in LAR of 1007h, the LDT window's unbacked page, until LDTR's limit was the backed
+    entries'; 86Box never did: this case keeps the semantics, bench C's LARPROBE the silicon)."""
+    tag = "%s-%s" % (profile, card)
+    agent = Agent("larprobe-" + tag, profile, card, ["--file", "build/dj/LARPROBE.EXE=/TEST/LARPROBE.EXE",
+                  "--cmd", "SERSAY HX-START larprobe", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            for where, cmd in (("machine", "C:\\TEST\\LARPROBE.EXE"), ("sysvm", "glos run C:\\TEST\\LARPROBE.EXE")):
+                rc, o, e = agent.ssh(cmd, timeout=300)
+                o = (o + e).replace("\r", "")
+                m = re.search(r"LARPROBE lar=(\d+) lsl=(\d+)", o)
+                checks[where] = rc == 0 and "LARPROBE ok" in o and bool(m) and 0 < int(m.group(1)) < 8192
+                info += " %s=%s" % (where, m.group(0) if m else repr(o[-120:]))
+            checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-CRASH" not in text and "GLOS-PANIC" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("larprobe-" + tag, "PASS" if not bad else "FAIL", info,
+                               " failed: " + " ".join(bad) if bad else ""), not bad
+
+
 def dos4g_case(profile, card):
     """(2026-12-10) A DOS/4GW program (tests/dos/d4ghi.c: Open Watcom's 32-bit C bound to DOS4GW.EXE's stub, as games
     that use DOS/4GW are) as a plain line, in a machine (natively), and by glos run (the system VM): its output and
@@ -2857,6 +2885,54 @@ def xmodem_send(sk, data, limit=120):
     return False
 
 
+def netrescue_case(profile, card):
+    """K3's bench proofs' safety net (kernel/core/starts.c's rescue_check; docs/v1/loadable-drivers-plan.md): a new
+    kernel that drives no network card on the PC must bring the PC back by itself. GLOSK.BIN here is the image without
+    its pack and of a build of its own (GLOSK.IMG with four zero bytes more, its sum made again: a stamp no pack has,
+    where the same build's would find GLOSK.PRV's pack, as a usual kernel may), so no driver and no card at all;
+    GLOSK.PRV the whole kernel; NETRESC.TXT 40 seconds.
+    Each of the first two starts arms the rescue and, no card claimed by 40 s, restarts the PC; the loader, two starts
+    never up, starts GLOSK.PRV, which has its card, arms nothing (the usual kernel's alone) and answers SSH."""
+    import time
+    tag = "%s-%s" % (profile, card)
+    name = "netrescue-" + tag
+    import struct
+    raw = bytearray(open(os.path.join(ROOT, "build/kernel/GLOSK.IMG"), "rb").read()) + bytearray(4)
+    struct.pack_into("<I", raw, 8, len(raw))    # (the header's file size; its sum next, by kernelsum.py)
+    img = os.path.join(ROOT, "out", name + "-GLOSK.BIN")
+    os.makedirs(os.path.dirname(img), exist_ok=True)
+    open(img, "wb").write(raw)
+    subprocess.run([sys.executable, os.path.join(ROOT, "tools", "kernelsum.py"), img], check=True)
+    whole = os.path.join(ROOT, "build/kernel/GLOSK.BIN")
+    resc = batfile(name + "/NETRESC.TXT", ["40"])
+    starts = os.path.join(ROOT, "out", name + "-STARTS")    # (a PC's own STARTS, at 0: a first start that made it
+    open(starts, "wb").write(b"GLOS-STARTS count=0" + b" " * (510 - 19) + b"\r\n")    # would go uncounted)
+    agent = Agent(name, profile, card, ["--file", img + "=/TEST/GLOSK.BIN", "--file", whole + "=/TEST/GLOSK.PRV",
+                                        "--file", resc + "=/TEST/NETRESC.TXT", "--file", starts + "=/TEST/STARTS",
+                                        "--cmd", "SERSAY HX-START netrescue", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    b = ""
+    try:
+        if agent.listening(limit=900):
+            _, b, _ = agent.ssh("glos boot")
+            agent.ssh("DEL C:\\TEST\\NETRESC.TXT")
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    text = agent.wait()
+    checks = {
+        "armed-twice": text.count("GLOS-NET rescue armed: a restart at 40s") == 2,
+        "restarted-twice": text.count("GLOS-NET rescue: no network card claimed in 40s: restarting") == 2,
+        "fallback": "GLOS-BOOT fallback kernel=GLOSK.PRV" in text,
+        "prv-up": b.startswith("boot kernel=other"),
+        "prv-unarmed": text.count("GLOS-NET rescue armed") == 2,
+        "clean": "GLOS-PANIC" not in text,
+    }
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) + " %r" % b.strip()
+                             if bad else ""), not bad
+
+
 def kernelrx_case(profile, card):
     """A kernel received over the serial line by the loader (the native rescue's last way in: loader/xmrecv.c, F8's R).
     GLOSK.RCV is there (the image's, as a start's two minutes make it: kernel/core/starts.c); GLOS.CFG's cable link set
@@ -3398,6 +3474,14 @@ def cli_case(profile, card):
         checks["sys-refused"] = rc != 0 or "would" in out.lower() or "/y" in out.lower()
         rc, out = run("fdisk")
         checks["fdisk"] = "DISK" in out
+        # (2026-12-18) a glos command with a pipe or a redirection: the shell's line (sshd.c k_exec), its GLOS
+        # built-in the command; it said "no such command" before (DOS-Ports' `glos log | find ...`)
+        rc, out = run("glos log | find \"GLOS-SSH exec\"")
+        lines = [l for l in out.replace("\r", "").split("\n") if l.strip()]
+        checks["glos-pipe"] = rc == 0 and len(lines) >= 2 and all("GLOS-SSH exec" in l for l in lines)
+        rc, out = run("glos ver > c:\\test\\ver.txt")
+        rc2, out2 = run("type c:\\test\\ver.txt")
+        checks["glos-redirect"] = rc == 0 and "GLOS" not in out and rc2 == 0 and "GLOS" in out2 and "API" in out2
         checks["net"] = agent.ssh("glos ver")[0] == 0
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
@@ -6890,6 +6974,10 @@ def sess(profile, boot, how):
     else:
         checks.update({"kept-" + k: v for k, v in (left or {}).items()})
         checks.update(sess_checks(serial))
+        # (2026-12-18) GLOS's INT 21h 2Ch's hundredths move (DJGPP's gettimeofday is made of them): TIMECHK's count
+        # over ~0.55 s, ~10 from a BIOS tick's; GLOS's native DOS gave one, 00 (not the base's: not SESSTEST's)
+        hund = re.findall(r"HX-TIME rtc=\S+ dos=\S+ diff=\d+ vec60=\w+ kbd=\w+ hund=(\d+)", serial)
+        checks["dos-hundredths"] = bool(hund) and all(int(h) >= 3 for h in hund)
         if how == "run":
             checks["exit0"] = "GLOS-EXIT code=0" in serial
     bad = [k for k, v in checks.items() if not v]
@@ -7949,7 +8037,7 @@ def display_case(profile, vcard, card, cfg_mode, accel="on"):
         rc, o, _ = agent.ssh("C:\\TEST\\APPTEST.EXE run A 2", timeout=600)     # (it writes to the console, and files)
         checks["app"] = rc == 40 and "APP-OK" in o and agent.log().count("GLOS-DISPLAY on ") == n \
             and same(shot("after-app"), card(32, line), "the card after an app")
-        rc, _, err = agent.ssh("glos display on 640x480x24")
+        rc, _, err = agent.ssh("glos display on 640x480x12")    # (no such depth: 24 is one since K5)
         checks["usage"] = rc == 2 and "usage" in err
         agent.ssh("glos display on 1234x567x8")         # (no such mode on any card)
         time.sleep(3)
@@ -8392,7 +8480,9 @@ def dosvbe_case(profile, vcard, card, how):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
-VIRGE_CASES = [("bf6", "virge", "ne2kpci", "1280x768x8"), ("bf6", "virge", "ne2kpci", "640x384x16")]
+VIRGE_CASES = [("bf6", "virge", "ne2kpci", "1280x768x8"), ("bf6", "virge", "ne2kpci", "640x384x16"),
+               ("bf6", "virge", "ne2kpci", "1280x768x24")]     # (2026-12-17: GLOS's own 24-bit packed mode, the
+                                                                 # streams processor's: the owner's choice)
 
 
 def virge_case(profile, vcard, card, mode):
@@ -8402,7 +8492,7 @@ def virge_case(profile, vcard, card, mode):
     of the depth. 640x384x16: the quarter, half the clock across and each line scanned twice (zoom=2). Either way
     the monitor's own rate (60.0 Hz) counted by the retraces, glos display's size, the shot's."""
     import time
-    tag = "%s-%s-%s" % (profile, vcard, mode.split("x")[0])
+    tag = "%s-%s-%s" % (profile, vcard, mode.split("x")[0] + ("-24" if mode.endswith("x24") else ""))
     w, h = (int(x) for x in mode.split("x")[:2])
     cfg = ["--file", batfile("virgeown-%s/GLOS.CFG" % tag, ["[display]", "mode = " + mode]) + "=/TEST/GLOS.CFG"]
     edid = made_edid("GLS", 0x1280, "GLOS WXGA 15", (68250, 1280, 48, 32, 80, 768, 3, 7, 12, 1, 0), ())
@@ -8419,6 +8509,10 @@ def virge_case(profile, vcard, card, mode):
             time.sleep(0.5)
         log = agent.log()
         checks["family"] = re.search(r"GLOS-DISPLAY own-modes=[1-9]\d* max-pclk=\d+ family=s3", log) is not None
+        # (K5) the s3 module from the drivers' pack, attached to the desktop's screen: the engine draws it
+        m2d = re.search(r"GLOS-DISPLAY 2d engine=(\S+)", log)
+        info += " 2d=%s" % (m2d.group(1) if m2d else "none")
+        checks["2d"] = "GLOS-KMOD linked name=s3 kind=3" in log and m2d is not None and "attach refused" not in log
         checks["set"] = ("GLOS-DISPLAY own %s total=1440x790 pclk=68250" % mode) in log \
             and (" ref=14318 " in log) and ("zoom=%d" % (1280 // w)) in log
         m = re.search(r"hz=(\d+)\.(\d+)", agent.ssh("glos display hz")[1])
@@ -8431,6 +8525,17 @@ def virge_case(profile, vcard, card, mode):
         pic = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
         info += " shot=%s" % ("%dx%d" % (pic[0], pic[1]) if pic else "none")
         checks["shot"] = pic is not None and pic[0] == w and pic[1] == h
+        if mode.endswith("x24"):                # (GLOS's own 24-bit packed mode, its desktop drawn at 3 bytes a
+            # pixel: the mode on, the shot's middle the desktop's colour, as a 32-bit reading would scramble)
+            checks["on24"] = re.search(r"GLOS-DISPLAY on mode=\w+ 1280x768x24 ", agent.log()) is not None \
+                and "GLOS-VIRGE own refused" not in agent.log()
+            agent.ssh("glos display card")      # (the test card, drawn at 3 bytes a pixel: glos shot sees it,
+            time.sleep(8)                       # the framebuffer GLOS opened read, not the BIOS's banked window)
+            p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+            card = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
+            n = len(set(card[2][i:i + 3] for i in range(0, len(card[2]), 3 * 31))) if card else 0
+            info += " card-colours=%d" % n
+            checks["card"] = n >= 20
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
@@ -8440,6 +8545,63 @@ def virge_case(profile, vcard, card, mode):
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % ("virgeown-" + tag, "PASS" if not bad else "FAIL", info,
                                "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
+def shotturn_case(profile, card, vcard, mode):
+    """glos shot doesn't hold GLOS's SSH server (2026-12-17: bench C's 486 encoded a 1280x720x24 shot in one turn of
+    sshd's, 29 s, every other connection held: GLOS-WARN ssh-stuck). A shot of the desktop on a 486, its PNG read
+    at once, while another channel of the same connection asks glos tick every half second: each answered within
+    SHOTTURN_MAX seconds, the shot whole (the mode's size), no ssh-stuck."""
+    import threading
+    tag = "%s-%s-%s" % (profile, vcard, mode)
+    cfg = ["--file", batfile("shotturn-%s/GLOS.CFG" % tag, ["[display]", "mode = " + mode]) + "=/TEST/GLOS.CFG"]
+    agent = Agent("shotturn-" + tag, profile, card, ["--card", vcard] + cfg + [
+        "--cmd", "SERSAY HX-START shotturn", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+        timeout=1200)
+    agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
+                   "-o", "ControlPersist=600"]
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            t0 = time.time()
+            while time.time() - t0 < 300 and "GLOS-DISPLAY on mode" not in agent.log():
+                time.sleep(1)
+            agent.ssh("glos tick")              # (the connection's master up before the shot)
+            got = {}
+
+            def shot():
+                p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=600)
+                got["pic"] = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
+                got["done"] = time.time()
+            th = threading.Thread(target=shot, daemon=True)
+            start = time.time()
+            th.start()
+            worst = 0.0
+            while th.is_alive() and time.time() - start < 600:
+                a = time.time()
+                agent.ssh("glos tick", timeout=120)
+                worst = max(worst, time.time() - a)
+                time.sleep(0.5)
+            th.join(10)
+            pic = got.get("pic")
+            took = got.get("done", time.time()) - start
+            w, h = (int(x) for x in mode.split("x")[:2])
+            info += " shot=%.1fs worst-tick=%.1fs" % (took, worst)
+            checks["shot"] = pic is not None and (pic[0], pic[1]) == (w, h)
+            checks["long-enough"] = took > 2 * SHOTTURN_MAX     # (a shot shorter proves nothing)
+            checks["ticks"] = worst < SHOTTURN_MAX
+            checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["no-stuck"] = "ssh-stuck" not in text
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-26s %s%s%s" % ("shotturn-" + tag, "PASS" if not bad else "FAIL", info,
+                               " failed: " + " ".join(bad) if bad else ""), not bad
+
+
+SHOTTURN_MAX = 3.0                                # (seconds: a tick's answer on a 486 while a shot is encoded)
 
 
 CENTRE_CASES = [("bf6", "g400", "ne2kpci", "1024x768x16"), ("bf6", "g400", "ne2kpci", "640x480x16"),
@@ -9812,10 +9974,16 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
         if share:                               # (docs/devices.md, step D2: the network card took the line with the
             # sound chip made quiet; the sound driver's handler then chained to the network's; the whole case
             # after this is both of them at work on the one line)
+            # Since K4 the sound driver is in the drivers' pack and may take the line first: then the network card
+            # finds it GLOS's already, chains to it and makes nothing quiet (2026-12-18, statk2's gate: which comes
+            # first is the mixer's thread against the network's probe). Either way both drivers end on the line.
             lg = agent.log()
             m_sh = re.search(r"GLOS-PCI shareirq irq=(\d+) was=\d+", lg)
-            checks["share"] = (m_sh is not None and re.search(r"GLOS-DEV quiet \S+ id=1274:1371 class=es1371 irq=%s how="
-                                                              % m_sh.group(1), lg) is not None
+            es_first = "GLOS-ES start " in lg and "GLOS-NET card=" in lg \
+                and lg.index("GLOS-ES start ") < lg.index("GLOS-NET card=")
+            checks["share"] = (m_sh is not None
+                               and (re.search(r"GLOS-DEV quiet \S+ id=1274:1371 class=es1371 irq=%s how="
+                                              % m_sh.group(1), lg) is not None or es_first)
                                and "GLOS-DEV line irq=%s drivers=2" % m_sh.group(1) in lg)
             if not checks["share"]:
                 print("    %s share: %r" % (tag, re.findall(r"GLOS-(?:PCI shareirq|DEV)[^\n]*", lg)[:8]))
@@ -17207,7 +17375,10 @@ def thr_machine_case(profile, card):
         return ids[n - 1] if len(ids) >= n else None
 
     def kill(n, p):
-        m = machine_of(n)
+        t0, m = time.time(), machine_of(n)
+        while not m and time.time() - t0 < 30:  # (2026-12-18: the app's GLOS-APP start line comes by the serial log,
+            time.sleep(0.5)                     # which a loaded host writes later than SSH brings "THR spinning": ROSS's
+            m = machine_of(n)                   # gate's 486 kill-spin, 4 of 4 here unloaded)
         return bool(m) and agent.ssh("glos ndos kill " + m)[0] == 0 and p.wait(timeout=300) == 255
 
     try:
@@ -18229,6 +18400,8 @@ class GuiDriver:
         self.bad, self.notes, self.procs, self.expects, self.unset = [], [], [], [], []
         self.heard = {}                         # said: how many of each line have been waited for already
         self.before = None                      # the settings at the script's start (put_back)
+        self.restore = False                    # put_back after each script: gui_case's series of scripts alone (a case
+                                                # that reads the settings after its script, control_case, must not)
 
     @staticmethod
     def _listen(p):
@@ -18371,7 +18544,8 @@ class GuiDriver:
         self.script = os.path.splitext(os.path.basename(script))[0]     # (its goldens: build/host/gui/SCRIPT/)
         self.log0, self.logged = len(self.agent.log()), {}     # (logged: GLOS's log from this script's start on)
         text = open(os.path.join(ROOT, script)).read()          # (a script that may change settings: what they were)
-        self.before = self.settings() if re.search(r"^(run CONTROL|set |config |theme |text )", text, re.M) else None
+        self.before = self.settings() if self.restore and re.search(r"^(run CONTROL|set |config |theme |text )", text,
+                                                                    re.M) else None
         for n, line in enumerate(open(os.path.join(ROOT, script)), 1):
             if line.lstrip().startswith("#"):   # (a comment: not split into words, whatever quotes it has)
                 continue
@@ -19170,7 +19344,15 @@ def netapp_case(profile, card):
     tag = "%s-%s" % (profile, card)
     echo = EchoServer()
     closed = free_port()
+    # (2026-12-17, the DOS ports' net play) NETTEST unmarked: a plain DOS program to the shell, which runs it in a
+    # machine of its own ([dos] machines' default); NETTEST's own mark (--system) keeps it in the system VM
+    plain = os.path.join(ROOT, "out", "netapp-%s-NETTESTM.EXE" % tag)
+    os.makedirs(os.path.dirname(plain), exist_ok=True)        # (a fresh tree has no out/ yet)
+    exe = bytearray(open(os.path.join(ROOT, "build/dj/NETTEST.EXE"), "rb").read())
+    exe[0x1C:0x24] = bytes(8)                   # (tools/glosmark.py's mark, cleared)
+    open(plain, "wb").write(exe)
     agent = Agent("netapp-" + tag, profile, card, ["--file", "build/dj/NETTEST.EXE=/TEST/NETTEST.EXE",
+        "--file", plain + "=/TEST/NETTESTM.EXE",
         "--cmd", "SERSAY HX-START netapp", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=2400)
     checks, notes = {"listen": agent.listening()}, []
     try:
@@ -19257,6 +19439,55 @@ def netapp_case(profile, card):
         checks["sess-kill-clean"] = "sockets=0" in agent.ssh("glos net")[1]
         if not all(checks[k] for k in ("sess-closed", "sess-blocked", "sess-kill", "sess-killed", "sess-kill-clean")):
             notes.append("session sockets: net=%r blocked=%r" % (agent.ssh("glos net")[1][-200:], bout[-200:]))
+        # ... and in a machine (2026-12-17): a session of its own there, its waits cut for the machine's interrupts
+        # (sess-clock: the machine's BIOS clock kept going through a 2 s wait), what it leaves open closed at its end,
+        # and one blocked in a wait ended by glos kill N
+        before = echo.open
+        mark = len(agent.log())
+        rc, o, e = agent.ssh("C:\\TEST\\NETTESTM.EXE udpsess 10.0.2.2 %d %d hold machine" % (udp.port, echo.port),
+                             timeout=300)
+        open(os.path.join(ROOT, "out", "netapp-%s-msess.out" % tag), "w").write(o + e)
+        for line in o.replace("\r", "").split("\n"):
+            m = re.match(r"NETTEST (sess-\S+|dg-\S+|dgbsd-\S+|bsd-\S+) (ok|FAIL) ?(.*)", line)
+            if m:
+                checks["msess:" + m.group(1)] = m.group(2) == "ok"
+                if m.group(2) != "ok":
+                    notes.append("machine udpsess %s: %s" % (m.group(1), m.group(3)))
+        checks["nt-msess-done"] = rc == 0 and "NETTEST-SESS-DONE failures=0" in o and "NETTEST holding 1" in o \
+            and all("msess:" + k in checks for k in ("sess-tcp", "sess-clock", "dg-queue", "dg-big", "bsd-accept"))
+        mlog = agent.log()[mark:]
+        checks["msess-machine"] = bool(re.search(r"GLOS-NDOS start prog=NETTESTM", mlog)) \
+            and "GLOS-NET session psp=" in mlog and "GLOS-APP implicit" not in mlog
+        t0 = time.time()
+        while time.time() - t0 < 30 and (echo.open > before or "sockets=0" not in agent.ssh("glos net")[1]):
+            time.sleep(0.5)
+        checks["msess-closed"] = echo.open == before and "sockets=0" in agent.ssh("glos net")[1]
+        blocked = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\NETTESTM.EXE udpsess 10.0.2.2 %d %d block "
+                                                 "machine" % (udp.port, echo.port)],
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        t0, mseq = time.time(), None
+        while time.time() - t0 < 60 and (mseq is None or "sockets=1" not in agent.ssh("glos net")[1]):
+            m = re.search(r"^job (\d+) running machine \S*NETTESTM", agent.ssh("glos ps")[1].replace("\r", ""),
+                          re.M | re.I)
+            mseq = int(m[1]) if m else mseq
+            time.sleep(0.5)
+        checks["msess-blocked"] = mseq is not None and "sockets=1" in agent.ssh("glos net")[1]
+        checks["msess-kill"] = mseq is not None and agent.ssh("glos kill %d" % mseq)[0] == 0
+        try:
+            blocked.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            blocked.kill()
+            checks["msess-kill"] = False
+        bout = blocked.stdout.read().decode("latin-1")
+        checks["msess-killed"] = "NETTEST blocking 1" in bout and "unblocked" not in bout
+        t0 = time.time()
+        while time.time() - t0 < 30 and "sockets=0" not in agent.ssh("glos net")[1]:
+            time.sleep(0.5)
+        checks["msess-kill-clean"] = "sockets=0" in agent.ssh("glos net")[1]
+        if not all(checks[k] for k in ("msess-machine", "msess-closed", "msess-blocked", "msess-kill", "msess-killed",
+                                       "msess-kill-clean")):
+            notes.append("machine session: net=%r ps=%r blocked=%r" % (agent.ssh("glos net")[1][-200:],
+                                                                         agent.ssh("glos ps")[1][-200:], bout[-200:]))
         checks["table-empty"] = "sockets=0" in agent.ssh("glos net")[1]
         # an app killed with connections open
         before = echo.open
@@ -22281,7 +22512,7 @@ def config_case(profile, vcard, card):
             checks["%s.%s" % (sec.split(":")[0], key)] = ok
             if not ok:
                 notes.append("set %s %s %s: rc=%d %r %r" % (sec, key, val, rc, o.strip(), e.strip()))
-        rc, o, e = agent.ssh("glos config set display mode 800x600x24")
+        rc, o, e = agent.ssh("glos config set display mode 800x600x12")    # (no such depth: 24 is one since K5)
         checks["refused"] = rc == 1 and "WIDTHxHEIGHTxBITS" in e
         rc, o, e = agent.ssh("glos config set display colour red")
         checks["unknown"] = rc == 2
@@ -23025,6 +23256,7 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
                              % (open(st).read().strip() if os.path.exists(st) else "?", name))
                 break
             g = GuiDriver(agent, out, bits, " dac=6" in line, appdir)
+            g.restore = True                    # (each script leaves the settings as it found them, for the next)
             g.play(os.path.join("tests", "gui", os.path.basename(script)))
             with open(os.path.join(out, name + ".out"), "w") as f:
                 f.write(g.finish())
@@ -23572,6 +23804,8 @@ def main():
                 print("    %s-%s XMSTEST: %s" % (p, b, "; ".join(l[11:] for l in r[2])))
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "ssh":
+        if os.environ.get("SSH_ONLY") == "shotturn":    # (SSH_ONLY=shotturn: a shot doesn't hold the SSH server)
+            return 0 if all(r[1] for r in matrix(shotturn_case, [("486dx2", "ne2k", "vbe", "1024x768x16")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "nc":          # (SSH_ONLY=nc: C3d's nc)
             return 0 if all(r[1] for r in matrix(nc_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "sshreset":    # (SSH_ONLY=sshreset: glos ssh, and its reset)
@@ -23603,7 +23837,8 @@ def main():
             return 0 if all(r[1] for r in matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
                             + matrix(badnext_case, [("bf6", "ne2kpci")], a.jobs)
                             + matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
-                            + matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)) else 1
+                            + matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)
+                            + matrix(netrescue_case, [("bf6", "ne2kpci")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "cpurate":     # (SSH_ONLY=cpurate: the CPU's rating, 2026-12-10)
             return 0 if all(r[1] for r in matrix(cpurate_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "temp":        # (SSH_ONLY=temp: glos temp, CPU power management's first step)
@@ -23641,12 +23876,14 @@ def main():
             res += matrix(cpurate_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(temp_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (glos temp, 2026-12-13)
             res += matrix(longline_case, [("bf6", "ne2kpci")], a.jobs)    # (a batch file's 240-character line)
+            res += matrix(shotturn_case, [("486dx2", "ne2k", "vbe", "1024x768x16")], a.jobs)  # (a shot holds no turn)
             res += matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(softno_case, [("bf6", "ne2kpci")], a.jobs)      # (refused: not GLOS's own boot code)
             res += matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(badnext_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)
+            res += matrix(netrescue_case, [("bf6", "ne2kpci")], a.jobs)     # (K3's safety net: NETRESC.TXT)
             res += matrix(sshkeys_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(sshkeys_busy_case, [("486dx2", "ne2k")], a.jobs)    # (a key in use while DOS is held)
             res += matrix(devices_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
@@ -23961,6 +24198,8 @@ def main():
         res += matrix(dpmi_hello, [(b,) for b in a.boot or BOOTS], a.jobs)
         res += matrix(dos4g_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
                                    if not a.profile or c[0] in a.profile], a.jobs)
+        res += matrix(larprobe_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
+                                      if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(vifdirect_case, [c for c in [("bf6", "ne2kpci", "machine"), ("bf6", "ne2kpci", "sysvm"),
                                                     ("bf6", "ne2kpci", "batch"), ("bf6", "ne2kpci", "mbatch"),
                                                     ("486dx2", "ne2k", "machine"), ("486dx2", "ne2k", "sysvm")]

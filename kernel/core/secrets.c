@@ -47,7 +47,7 @@ static void lock(void)
 {
     u32 f = irq_save();
     while (s.busy)
-        thread_block(&s.lq);
+        thread_block(waitq_named(&s.lq, "secrets"));
     s.busy = 1;
     irq_restore(f);
 }

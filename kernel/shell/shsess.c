@@ -194,7 +194,7 @@ static void stream_bytes(struct shsess *s, int stream, const u8 *d, u32 n)
     while (n) {
         u32 f = irq_save(), room, k, at;
         while ((room = size - (*tail - *head)) == 0 && !s->closing)
-            thread_wait(&s->wq, timer_ticks() + 256);
+            thread_wait(waitq_named(&s->wq, "keys"), timer_ticks() + 256);
         if (s->closing) {                       /* (nobody to read it) */
             irq_restore(f);
             return;
@@ -319,7 +319,7 @@ static int h_clear(void *ctx)
             return 1;
         f = irq_save();
         while (!cmdcom_cleared(s->via, s) && !s->closing)
-            thread_block(&s->wq);
+            thread_block(waitq_named(&s->wq, "keys"));
         irq_restore(f);
         return 0;
     }
@@ -2592,7 +2592,7 @@ static int key(struct shsess *s)
         while ((s->ih == s->it || s->ext_on || fg_full(s)) && !s->closing && !s->resized
                && !((s->job_on || s->nbeside) && s->job_evt) && !(s->ext_on && s->ext_evt)   /* (while a command of the server's runs, what is typed waits) */
                && !((s->nnotes || s->redraw) && s->editing && !s->job_on && !s->ext_on))
-            thread_block(&s->wq);
+            thread_block(waitq_named(&s->wq, "keys"));
         if (s->closing) {
             irq_restore(f);
             return EV_GONE;

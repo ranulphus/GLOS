@@ -977,12 +977,104 @@ static void redirection(void)
     call_dx(0x4100, "RECHO.TXT", 0);
 }
 
+/* 57h: a file's written date and time, 5700h read and 5701h set (2026-12-17, branch ftime: Desktop's Files sets a
+   date by DJGPP's utime, an open and 5701h). Set dates are fixed ones; what the close or a later write makes of
+   a set date is said as kept or changed (the PC's clock isn't the reference's). */
+#define FT_DATE(y, m, d) ((unsigned)(((y) - 1980) << 9 | (m) << 5 | (d)))
+#define FT_TIME(h, m, s) ((unsigned)((h) << 11 | (m) << 5 | (s) / 2))
+
+static void set57(unsigned h, unsigned date, unsigned time)
+{
+    r.x.ax = 0x5701, r.x.bx = h, r.x.cx = time, r.x.dx = date;
+    dos();
+}
+
+static void get57(const char *name, unsigned h)
+{
+    r.x.ax = 0x5700, r.x.bx = h;
+    dos();
+    if (r.x.cflag)
+        printf("%-22s cf=1 ax=%04X\n", name, r.x.ax);
+    else
+        printf("%-22s cf=0 cx=%04X dx=%04X\n", name, r.x.cx, r.x.dx);
+}
+
+static void found(const char *name, const char *file)
+{
+    static unsigned char d[64];
+    ds_es();
+    r.x.ax = 0x1A00, r.x.dx = (unsigned)d;
+    dos();
+    call_dx(0x4E00, file, 0);
+    if (r.x.cflag)
+        printf("%-22s cf=1 ax=%04X\n", name, r.x.ax);
+    else
+        printf("%-22s time=%04X date=%04X\n", name, d[0x16] | d[0x17] << 8, d[0x18] | d[0x19] << 8);
+}
+
+static void write4(unsigned h)
+{
+    ds_es();
+    r.x.ax = 0x4000, r.x.bx = h, r.x.cx = 4, r.x.dx = (unsigned)"date";
+    dos();
+}
+
+static void ftimes(void)
+{
+    unsigned h, a_d = FT_DATE(1999, 12, 31), a_t = FT_TIME(23, 58, 30), b_d = FT_DATE(2001, 2, 3),
+             b_t = FT_TIME(4, 5, 6), c_d = FT_DATE(1985, 7, 4), c_t = FT_TIME(12, 0, 0);
+
+    /* a new file written, its date set, closed */
+    h = handle("T.TXT", 0x3C00);
+    write4(h);
+    set57(h, a_d, a_t);
+    line("5701h new file");
+    get57("5700h before close", h);
+    close_(h);
+    found("4Eh after close", "T.TXT");
+    h = handle("T.TXT", 0x3D00);
+    get57("5700h reopened", h);
+    /* on a read-only handle (the open's mode 0) */
+    set57(h, b_d, b_t);
+    line("5701h read-only");
+    close_(h);
+    found("4Eh after it", "T.TXT");
+    /* set, then written: does the close keep the set date */
+    h = handle("T.TXT", 0x3D02);
+    set57(h, c_d, c_t);
+    write4(h);
+    close_(h);
+    h = handle("T.TXT", 0x3D00);
+    r.x.ax = 0x5700, r.x.bx = h;
+    dos();
+    printf("5701h then a write     %s\n", !r.x.cflag && r.x.dx == c_d && r.x.cx == c_t ? "kept" : "changed");
+    close_(h);
+    /* written after a set date was closed in: the next session's write changes it (as any write) */
+    h = handle("T.TXT", 0x3D02);
+    write4(h);
+    close_(h);
+    h = handle("T.TXT", 0x3D00);
+    r.x.ax = 0x5700, r.x.bx = h;
+    dos();
+    printf("write in a new open    %s\n", !r.x.cflag && r.x.dx == c_d && r.x.cx == c_t ? "kept" : "changed");
+    close_(h);
+    /* a device's handle, and a handle not open */
+    h = handle("NUL", 0x3D02);
+    set57(h, a_d, a_t);
+    line("5701h NUL");
+    close_(h);
+    set57(99, a_d, a_t);
+    line("5701h not open");
+    get57("5700h not open", 99);
+    call_dx(0x4100, "T.TXT", 0);
+}
+
 int main(int argc, char **argv)
 {
     unsigned h, h2, seg, cur;
     unsigned char dta[64];
 
-    printf("DOSDIFF 6\n");
+    printf("DOSDIFF 7\n");
     /* the version */
     r.x.ax = 0x3000;
     r.x.bx = 0x1234, r.x.cx = 0x5678;
@@ -1181,6 +1273,7 @@ int main(int argc, char **argv)
     call_dx(0x4100, "SUB\\F.TXT", 0);
     call_dx(0x3A00, "SUB", 0);
     line("3Ah");
+    ftimes();
     /* names */
     truename("c:sub\\..\\x.txt");
     truename("x.txt");

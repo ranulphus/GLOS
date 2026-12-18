@@ -26,6 +26,8 @@ static int rd(void *c, unsigned long lba, unsigned char *b, unsigned n) { (void)
 static int wr(void *c, unsigned long lba, const unsigned char *b, unsigned n) { (void)c; memcpy(disk + lba * 512, b, n * 512UL); return 0; }
 static void con(void *c, const char *s, unsigned n) { (void)c; memcpy(out + outn, s, n); outn += n; out[outn] = 0; }
 static unsigned long now(void *c) { (void)c; return now_secs; }
+static unsigned now_hundredths;
+static unsigned long now_h(void *c, unsigned *h) { (void)c; *h = now_hundredths; return now_secs; }
 static int no_more(void *c) { (void)c; return -1; }
 
 /* (2026-12-11) A printer (dos21.h: print): what each port was given, and what it says next (0, or a critical error's
@@ -241,9 +243,40 @@ int main(void)
     r.bx = h;
     call(&r, 0x5700);
     CHECK(r.dx == ((2026 - 1980) << 9 | 11 << 5 | 22) || r.dx == 0, "57h date %x (the volume's clock)", r.dx);
+    r.bx = h, r.cx = (12u << 11) | (34u << 5) | 28u, r.dx = (20u << 9) | (6u << 5) | 15u;  /* 5701h: 2000-06-15 12:34:56 */
+    call(&r, 0x5701);
+    CHECK(!(r.flags & 1), "5701h cf=%u ax=%x", r.flags & 1, r.ax);
+    r.bx = h, r.cx = r.dx = 0;
+    call(&r, 0x5700);
+    CHECK(r.cx == ((12u << 11) | (34u << 5) | 28u) && r.dx == ((20u << 9) | (6u << 5) | 15u), "5700h after 5701h: %x %x",
+          r.cx, r.dx);
+    r.bx = h;
+    call(&r, 0x3E00);                           /* (closed with the date set: the entry has it) */
+    CHECK(!(r.flags & 1), "3Eh");
+    {
+        struct fat_ent fe;
+        CHECK(fsv_lookup(&vol, "\\OUT.TXT", &fe) == 0 && fe.wtime == ((12u << 11) | (34u << 5) | 28u)
+              && fe.wdate == ((20u << 9) | (6u << 5) | 15u), "OUT.TXT's entry after 5701h: %x %x", fe.wtime, fe.wdate);
+    }
+    r.dx = 0x300;                               /* (OUT.TXT again, still at 300h: set, then a write, the same byte
+                                                   back at 16, "...pro[g]ram"; the close the clock's, as MS-DOS 7.1's:
+                                                   DOSDIFF 7) */
+    call(&r, 0x3D02);
+    CHECK(!(r.flags & 1), "3Dh OUT.TXT again %x", r.ax);
+    h = r.ax;
+    r.bx = h, r.cx = (12u << 11) | (34u << 5) | 28u, r.dx = (20u << 9) | (6u << 5) | 15u;
+    call(&r, 0x5701);
+    r.bx = h, r.cx = 0, r.dx = 16;
+    call(&r, 0x4200);
+    r.bx = h, r.cx = 1, r.dx = 0x410;
+    call(&r, 0x4000);
     r.bx = h;
     call(&r, 0x3E00);
-    CHECK(!(r.flags & 1), "3Eh");
+    {
+        struct fat_ent fe;
+        CHECK(fsv_lookup(&vol, "\\OUT.TXT", &fe) == 0 && !(fe.wtime == ((12u << 11) | (34u << 5) | 28u)
+              && fe.wdate == ((20u << 9) | (6u << 5) | 15u)), "OUT.TXT after 5701h and a write: %x %x", fe.wtime, fe.wdate);
+    }
     r.bx = h;
     call(&r, 0x3E00);
     CHECK((r.flags & 1) && r.ax == 6, "3Eh twice: %x", r.ax);
@@ -539,6 +572,13 @@ int main(void)
     CHECK(r.cx == 2026 && r.dx == (11 << 8 | 22) && (r.ax & 0xFF) == 0, "2Ah %u-%x dow %u", r.cx, r.dx, r.ax & 0xFF);
     call(&r, 0x2C00);
     CHECK(r.cx == (12 << 8 | 34) && (r.dx >> 8) == 56, "2Ch %x %x", r.cx, r.dx);
+    m.now_h = now_h, now_hundredths = 47;      /* (2026-12-18: DL the second's hundredths, not 0) */
+    call(&r, 0x2C00);
+    CHECK(r.cx == (12 << 8 | 34) && r.dx == (56 << 8 | 47), "2Ch with hundredths %x %x", r.cx, r.dx);
+    now_hundredths = 99;
+    call(&r, 0x2C00);
+    CHECK((r.dx & 0xFF) == 99, "2Ch hundredths 99: %x", r.dx);
+    m.now_h = 0;
     r.cx = 2000, r.dx = 1 << 8 | 1;
     call(&r, 0x2B00);
     CHECK((r.ax & 0xFF) == 0, "2Bh");

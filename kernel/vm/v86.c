@@ -711,11 +711,7 @@ static void vm_irq_line(struct trapframe *tf);
 void vm_quiet_for_reset(void)
 {
     nic_leave();
-    cmi8738_leave();
-    es1371_leave();
-    ich97_leave();
-    via686_leave();
-    hda_leave();
+    mixer_card_leave();
     usb_leave();
 }
 
@@ -1074,13 +1070,9 @@ static void vm_leave(u32 code)
     lcon_leave();                               /* (the prompt on the PC's own screen: DOS's again) */
     mtrr_leave();                               /* (a write-combining range of GLOS's: off) */
     nic_leave();
-    cmi8738_leave();                            /* (a bus master's channels stopped before DOS has its memory back) */
+    mixer_card_leave();                         /* (a bus master's channels stopped before DOS has its memory back;
+                                                   the claimed card's: K4, its driver maybe a loadable one) */
     ess_leave();
-    opti_leave();
-    es1371_leave();
-    ich97_leave();
-    via686_leave();
-    hda_leave();
     usb_leave();                                /* (its controllers stopped, reset, given back) */
     cache_end();
     if (vm.bi->flags & BI_F_SELFTEST)

@@ -146,7 +146,7 @@ static int io(struct app *a, struct trapframe *tf, int write)
                 irq_restore(f);
                 return 2;
             }
-            thread_wait(&a->wq, app_wait_cap(a, until ? until : timer_ticks() + 1024));
+            thread_wait(waitq_named(&a->wq, "debugger"), app_wait_cap(a, until ? until : timer_ticks() + 1024));
             irq_restore(f);
         }
         while (q.done < q.count && d.in != d.out) {

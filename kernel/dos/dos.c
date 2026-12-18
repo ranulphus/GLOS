@@ -110,7 +110,7 @@ int dos_call(struct dos_req *q)
         return -1;
     f = irq_save();
     while (q->state != DR_DONE)
-        thread_block(&wq);
+        thread_block(waitq_named(&wq, "dos"));
     irq_restore(f);
     return 0;
 }

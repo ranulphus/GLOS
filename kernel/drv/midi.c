@@ -78,7 +78,7 @@ static struct {
 } md;
 
 static struct softfm *soft;                     /* (SF2) port FM is soft FM: its chip, queue and ring (kmalloc'd) */
-static struct waitq soft_wq;                    /* ... its renderer's: woken by the mixer and by a write */
+static struct waitq soft_wq = WAITQ("sound");                    /* ... its renderer's: woken by the mixer and by a write */
 
 static u32 now_ms(void) { return (u32)(((unsigned long long)timer_ticks() * 125) >> 7); }
 
@@ -357,15 +357,12 @@ void midi_init(const struct bootinfo *bi)
 
 void midi_late(void)
 {
-    if (!md.fm && crystal_fm())
-        fm_find(crystal_fm());
-    if (!md.mpu && crystal_mpu())
-        mpu_find(crystal_mpu(), 0);
-    if (!md.fm && cmi8738_fm()) {               /* (phase H: a CMI8738's, in its own I/O space; an older chip's at
-                                                   the legacy address, now that the driver has turned it on) */
-        fm_find(cmi8738_fm());
-        if (!md.fm)
-            fm_find(cmi8738_fm_legacy());
+    if (!md.fm && mixer_card_fm()) {            /* (the card's FM: a Crystal chip's, a CMI8738's in its own I/O
+                                                   space, an older CMI8738's at the legacy address now that the
+                                                   driver has turned it on; K4: the claimed card's hooks) */
+        fm_find(mixer_card_fm());
+        if (!md.fm && mixer_card_fm_legacy())
+            fm_find(mixer_card_fm_legacy());
     }
     if (!md.mpu && sb16_legacy()) {             /* (a native boot's jumpered SB16, BLASTER's P unsaid: its MPU-401
                                                    where Creative's are, 330h, then 300h unless a network card is) */
@@ -373,10 +370,10 @@ void midi_late(void)
         if (!md.mpu && !(nic0 && nic0->base && nic0->base <= 0x301 && nic0->base + 0x1F >= 0x300))
             mpu_find(0x300, 1);
     }
-    if (!md.mpu && cmi8738_mpu()) {
-        mpu_find(cmi8738_mpu(), 0);
-        if (!md.mpu)
-            mpu_find(cmi8738_mpu_legacy(), 0);
+    if (!md.mpu && mixer_card_mpu()) {          /* (a Crystal chip's MPU-401, a CMI8738's and its legacy one) */
+        mpu_find(mixer_card_mpu(), 0);
+        if (!md.mpu && mixer_card_mpu_legacy())
+            mpu_find(mixer_card_mpu_legacy(), 0);
     }
     if (!md.fm && !soft) {                      /* (SF2) no FM chip anywhere: soft FM, if it may */
         const char *why = "memory";

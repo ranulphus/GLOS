@@ -36,6 +36,7 @@
 #include "arch.h"
 #include "io.h"
 #include "kprintf.h"
+#include "midi.h"
 #include "mixer.h"
 #include "mm.h"
 #include "pci.h"
@@ -565,4 +566,5 @@ static int crystal_input(int set, int *input)
 
 const struct sound_card crystal_card = { "crystal", crystal_start, crystal_stop, crystal_running, crystal_irqs,
                                          crystal_errors, crystal_chan, crystal_input, crystal_rec_start,
-                                         crystal_rec_stop, 0 };
+                                         crystal_rec_stop, 0,
+                                        0, crystal_fm, 0, crystal_mpu, 0, crystal_sb, crystal_blaster };

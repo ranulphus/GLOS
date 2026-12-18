@@ -1857,13 +1857,15 @@ static int netifs(struct glos_sys_netif *nf, unsigned *nn, const struct glos_net
     int r = glos_sys_stat(GLOS_STAT_NETIFS, nf, 2 * sizeof nf[0], &len, nn), ok = r == 0 && *nn <= 2 && len == *nn * sizeof nf[0];
     for (k = 0; ok && k < *nn; k++)
         ok = nf[k].size == sizeof nf[0] && nf[k].name[0] && !nf[k].name[sizeof nf[k].name - 1]
-             && nf[k].kind <= GLOS_NETIF_CABLE && nf[k].up <= 1 && nf[k].duplex <= 2;
+             && nf[k].kind <= GLOS_NETIF_CABLE && nf[k].up <= 1 && nf[k].duplex <= 2
+             && nf[k].link <= GLOS_LINK_UP && (!nf[k].speed || nf[k].link != GLOS_LINK_DOWN);   /* (2.38) */
     if (ok && want)
         ok = *nn >= 1 && nf[0].kind == GLOS_NETIF_CARD && !strcmp(nf[0].name, want->card) && nf[0].up == 1
              && nf[0].ip == want->address && nf[0].mask == want->mask && nf[0].gateway == want->gateway
              && nf[0].dns == want->dns[0] && !memcmp(nf[0].mac, want->mac, 6) && nf[0].rx_frames >= want->rx_frames
              && nf[0].rx_bytes >= nf[0].rx_frames * 60 && nf[0].tx_frames && nf[0].tx_bytes >= nf[0].tx_frames * 42
-             && nf[0].io && nf[0].irq != 0xFF && (!base || (nf[0].rx_bytes - base->rx_bytes >= more
+             && nf[0].io && nf[0].irq != 0xFF && nf[0].link != GLOS_LINK_DOWN
+             && (!base || (nf[0].rx_bytes - base->rx_bytes >= more
                                                            && nf[0].tx_bytes - base->tx_bytes >= more));
     if (ok && *nn)                              /* (too little room: none, length both) */
         ok = glos_sys_stat(GLOS_STAT_NETIFS, nf + 1, 5, &len, &k) == GLOS_E_ROOM && k == 0 && len == *nn * sizeof nf[0];
@@ -1916,6 +1918,46 @@ static void services_case(void)
    parent one of the list's ids, a controller's id a PCI address and its hc and speed in range; a room for one
    record says GLOS_E_ROOM with the whole count. (Loop A's PCs have a UHCI and nothing plugged in, mostly: the case
    holds for any tree.) */
+/* (2.37) APITEST usblist: USB_LIST's records, a line each on COM1 (HX-USB kind= id= parent= is= vendor:product
+   maker="" name=""): tools/qemu/usbtest.py reads the stick's. */
+static int usblist_mode(void)
+{
+    static struct glos_sys_usb u[24];
+    char line[200];
+    unsigned len = 0, n = 0, k;
+    int r = glos_init("API test", "apitest", "Tests");
+    if (r == 0)
+        r = glos_sys_stat(GLOS_STAT_USB_LIST, u, sizeof u, &len, &n);
+    for (k = 0; r == 0 && k < n; k++) {
+        snprintf(line, sizeof line, "HX-USB kind=%u id=%s parent=%s is=%s id=%04x:%04x maker=\"%s\" name=\"%s\"\r\n",
+                 u[k].kind, u[k].id, u[k].parent, u[k].is, u[k].vendor, u[k].product, u[k].maker, u[k].name);
+        com1(line);
+    }
+    snprintf(line, sizeof line, "HX-USB done r=%d count=%u\r\n", r, n);
+    com1(line);
+    return r != 0;
+}
+
+/* (2.38) APITEST netifs: NETIFS' records, a line each on COM1 (HX-NETIF name= kind= up= link= speed= duplex=
+   tx_errors= drops=): tools/qemu/usbtest.py wants QEMU's e1000 with its link up. */
+static int netifs_mode(void)
+{
+    static struct glos_sys_netif nf[2];
+    char line[160];
+    unsigned len = 0, n = 0, k;
+    int r = glos_init("API test", "apitest", "Tests");
+    if (r == 0)
+        r = glos_sys_stat(GLOS_STAT_NETIFS, nf, sizeof nf, &len, &n);
+    for (k = 0; r == 0 && k < n; k++) {
+        snprintf(line, sizeof line, "HX-NETIF name=%s kind=%u up=%u link=%u speed=%u duplex=%u tx_errors=%u drops=%u\r\n",
+                 nf[k].name, nf[k].kind, nf[k].up, nf[k].link, nf[k].speed, nf[k].duplex, nf[k].tx_errors, nf[k].drops);
+        com1(line);
+    }
+    snprintf(line, sizeof line, "HX-NETIF done r=%d count=%u\r\n", r, n);
+    com1(line);
+    return r != 0;
+}
+
 static void usblist_case(void)
 {
     static struct glos_sys_usb u[24];
@@ -1926,7 +1968,8 @@ static void usblist_case(void)
         const struct glos_sys_usb *e = &u[k];
         int found = 0;
         if (e->size != sizeof *e || e->id[sizeof e->id - 1] || e->parent[sizeof e->parent - 1]
-            || e->is[sizeof e->is - 1] || e->drive[sizeof e->drive - 1] || e->hc < GLOS_USBHC_UHCI
+            || e->is[sizeof e->is - 1] || e->drive[sizeof e->drive - 1] || e->maker[sizeof e->maker - 1]
+            || e->name[sizeof e->name - 1] || e->hc < GLOS_USBHC_UHCI
             || e->hc > GLOS_USBHC_EHCI || e->speed < GLOS_USBSPEED_LOW || e->speed > GLOS_USBSPEED_HIGH)
             bad++;
         if (e->kind == GLOS_USBR_CONTROLLER) {
@@ -1948,11 +1991,61 @@ static void usblist_case(void)
           "r=%d count=%u controllers=%u devices=%u bad=%u small=%d/%u", r, n, ctl, devs, bad, r2, n2);
 }
 
+/* (2.38) SYS STAT's THREAD_LIST, STREAM_LIST and GPU: well formed; the idle thread there (id 0, the idle class), one
+   thread running (the caller's own, as its call runs), every id once, no stack deeper than itself; a stream's peak at
+   most 255; GPU one record, its holder nobody, the kernel or an app. */
+static void statk2_case(void)
+{
+    static struct glos_sys_thread t[128];
+    static struct glos_sys_stream s[16];
+    struct glos_sys_gpu g;
+    unsigned len = 0, n = 0, k, j, bad = 0, idle = 0, running = 0, sn = 0, gn = 0, waiting = 0, worded = 0;
+    char some[240] = "", info[260];
+    int r, rs, rg;
+    r = glos_sys_stat(GLOS_STAT_THREAD_LIST, t, sizeof t, &len, &n);
+    for (k = 0; r == 0 && k < n; k++) {
+        if (t[k].size != sizeof t[k] || t[k].name[sizeof t[k].name - 1] || t[k].wait[sizeof t[k].wait - 1]
+            || t[k].kind > GLOS_THR_MACHINE || t[k].klass > GLOS_THRC_IDLE || t[k].state > GLOS_THRS_WAITING
+            || !t[k].stack_kb || t[k].stack_used_kb > t[k].stack_kb)
+            bad++;
+        idle += t[k].id == 0 && t[k].klass == GLOS_THRC_IDLE;
+        running += t[k].state == GLOS_THRS_RUNNING;
+        if (t[k].state == GLOS_THRS_WAITING || t[k].state == GLOS_THRS_SLEEPING) {     /* (2.38: why, in a word) */
+            waiting++;
+            if (t[k].wait[0]) {
+                worded++;
+                if (strlen(some) + strlen(t[k].name) + strlen(t[k].wait) + 3 < sizeof some)
+                    snprintf(some + strlen(some), sizeof some - strlen(some), "%s%s:%s", some[0] ? "," : "",
+                             t[k].name, t[k].wait);
+            }
+        }
+        if ((t[k].state == GLOS_THRS_RUNNING || t[k].state == GLOS_THRS_READY) && t[k].wait[0])
+            bad++;                              /* (only a thread that waits has a reason) */
+        for (j = 0; j < k; j++)
+            bad += t[j].id == t[k].id;
+    }
+    rs = glos_sys_stat(GLOS_STAT_STREAM_LIST, s, sizeof s, &len, &sn);
+    for (k = 0; rs == 0 && k < sn; k++)
+        if (s[k].size != sizeof s[k] || s[k].peak > 255 || !s[k].period_frames)
+            bad++;
+    memset(&g, 0, sizeof g);
+    rg = glos_sys_stat(GLOS_STAT_GPU, &g, sizeof g, &len, &gn);
+    check("sys-stat-k2", r == 0 && n >= 4 && idle == 1 && running == 1 && rs == 0 && rg == 0 && gn == 1
+          && g.size == sizeof g && !bad && worded >= 3 && worded + 1 >= waiting,
+          "threads=%u idle=%u running=%u waiting=%u worded=%u streams=%u gpu=%u/%x turns=%u bad=%u r=%d/%d/%d",
+          n, idle, running, waiting, worded, sn, gn, g.holder, g.turns, bad, r, rs, rg);
+    snprintf(info, sizeof info, "HX-THREAD-WAITS %s\r\n", some);       /* (the words, for the log) */
+    com1(info);
+}
+
 static void drives_case(void)
 {
     static struct glos_sys_drive dr[40];
     static struct glos_sys_open op[96];
     unsigned len = 0, n = 0, k, c_ok = 0, bad = 0, seen = 0, n2 = 0, letters = 0, seen_after = 0;
+    unsigned c_writes = 0, c_wkb = 0, c_reads = 0, c_errors = 0, wrote = 0;
+    static char block[8192];
+    struct glos_sys_memory m;
     int r, r2, f;
     glos_handle w;
     r = glos_sys_stat(GLOS_STAT_DRIVES, dr, sizeof dr, &len, &n);
@@ -1962,6 +2055,8 @@ static void drives_case(void)
             || d->kind < GLOS_DRIVE_FLOPPY || d->kind > GLOS_DRIVE_RAM || d->label[sizeof d->label - 1]
             || d->device[sizeof d->device - 1] || ((d->flags & GLOS_DRVS_EJECTABLE) && !(d->flags & GLOS_DRVS_REMOVABLE)))
             bad++;
+        if (d->letter == 'C')
+            c_writes = d->writes, c_wkb = d->write_kb, c_reads = d->reads, c_errors = d->errors;
         if (d->letter == 'C')
             c_ok = d->kind == GLOS_DRIVE_HARD && (d->flags & GLOS_DRVS_MOUNTED) && !(d->flags & GLOS_DRVS_REMOVABLE)
                    && d->total_kb && d->total_kb != 0xFFFFFFFFu && (d->bus == GLOS_BUS_IDE || d->bus == GLOS_BUS_BIOS);
@@ -1975,14 +2070,29 @@ static void drives_case(void)
         if (op[k].size == sizeof op[k] && op[k].drive == 'C' && strstr(op[k].path, "HELD.TXT")
             && (op[k].mode & GLOS_OPEN_WRITE) && op[k].holder[sizeof op[k].holder - 1] == 0)
             seen++;
-    if (f >= 0)
+    memset(block, 'd', sizeof block);
+    if (f >= 0) {
+        wrote = (unsigned)write(f, block, sizeof block);
         close(f);
+    }
     r2 = glos_sys_stat(GLOS_STAT_OPEN_FILES, op, sizeof op, &len, &n2);
     for (k = 0; r2 == 0 && k < n2; k++)
         if (strstr(op[k].path, "HELD.TXT"))
             seen_after++;
     check("sys-open-files", f >= 0 && r == 0 && seen == 1 && r2 == 0 && seen_after == 0,
           "open=%d r=%d count=%u seen=%u after=%d/%u", f, r, n, seen, r2, seen_after);
+    /* (2.38) C:'s counters: the 8 KB written (its data sectors go out by the close at the latest) */
+    r = glos_sys_stat(GLOS_STAT_DRIVES, dr, sizeof dr, &len, &n);
+    for (k = 0, seen = 0; r == 0 && k < n; k++)
+        if (dr[k].letter == 'C')
+            seen = 1, n2 = k;
+    memset(&m, 0, sizeof m);
+    r2 = glos_sys_stat(GLOS_STAT_MEMORY, &m, sizeof m, &len, &k);
+    check("sys-drive-counts", r == 0 && seen && wrote == sizeof block && dr[n2].writes - c_writes >= 1
+          && dr[n2].write_kb - c_wkb >= 8 && dr[n2].reads >= c_reads && dr[n2].reads && dr[n2].errors == c_errors
+          && r2 == 0 && m.size == sizeof m, "writes=%u+%u kb=%u+%u reads=%u errors=%u cache_writes=%u wrote=%u r=%d/%d",
+          c_writes, seen ? dr[n2].writes - c_writes : 0, c_wkb, seen ? dr[n2].write_kb - c_wkb : 0,
+          seen ? dr[n2].reads : 0, seen ? dr[n2].errors : 0, m.cache_writes, wrote, r, r2);
     r = glos_fs_drive(GLOS_DRIVE_EJECT, 'C', 0, &letters);
     r2 = glos_fs_drive(GLOS_DRIVE_MOUNT, 0, 99, &letters);
     w = glos_fs_watch("*:");
@@ -2166,6 +2276,7 @@ static void sys(void)
         devlist_case(0);
         drives_case();                          /* (2.35, U7) */
         usblist_case();
+        statk2_case();                          /* (2.38) */
     }
 
     /* The programs: this one among them. */
@@ -4672,6 +4783,10 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcmp(argv[1], "machine"))
         return machine_mode(argc > 2 && !strcmp(argv[2], "hold"));
+    if (argc > 1 && !strcmp(argv[1], "usblist"))         /* (2.37: usbtest.py's look at USB_LIST) */
+        return usblist_mode();
+    if (argc > 1 && !strcmp(argv[1], "netifs"))          /* (2.38: usbtest.py's look at NETIFS' link) */
+        return netifs_mode();
     if (argc > 1 && !strcmp(argv[1], "drivewatch"))      /* (2.35, U7: usbtest.py's watcher) */
         return drivewatch_mode(argc > 2 ? (unsigned)atoi(argv[2]) : 0);
     if (argc > 1 && !strcmp(argv[1], "mods")) {     /* (2.32, the shlib suite) MODULES' cases alone, before INIT:

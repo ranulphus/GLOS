@@ -284,4 +284,5 @@ static int ess_chan(int chan, int set, u8 *left, u8 *right, u8 *mute)
 }
 
 const struct sound_card ess_card = { "ess", ess_start, ess_stop, ess_running, ess_irqs, ess_errors, ess_chan, 0, 0, 0,
-                                     0 };
+                                     0,
+                                        0, 0, 0, 0, 0, 0, 0 };

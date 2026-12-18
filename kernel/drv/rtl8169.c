@@ -23,6 +23,7 @@
 #include "nic.h"
 #include "pci.h"
 #include "vm.h"
+#include "kmod.h"
 
 #define IDR0     0x00
 #define MAR0     0x08
@@ -93,6 +94,7 @@ static void link_say(void)                      /* the PHY's link (the 8169's PH
     link_was = s;
     rtl.speed = (u16)(cplus ? 100u : !(s & 2) ? 0u : (s & 0x10) ? 1000u : (s & 0x08) ? 100u : (s & 0x04) ? 10u : 0u);
     rtl.duplex = (u8)(!(s & 2) ? 0 : cplus || (s & 1) ? 2 : 1);
+    rtl.link = (u8)((s & 2) ? NIC_LINK_UP : NIC_LINK_DOWN);
     kprintf("GLOS-NET %s link=%s speed=%u %s\n", rtl.name, (s & 2) ? "up" : "down", rtl.speed,
             rtl.duplex == 1 ? "half" : "full");
 }
@@ -227,7 +229,7 @@ static struct pci_dev *find(void)
     static const u16 ids[][2] = { { 0x10EC, 0x8169 }, { 0x10EC, 0x8167 }, { 0x1186, 0x4300 } };
     struct pci_dev *d;
     u32 i;
-    if (vm.bi->flags & BI_F_RTLCPLUS) {
+    if (boot_flags() & BI_F_RTLCPLUS) {
         cplus = 1;
         return pci_find(0x10EC, 0x8139, 0);
     }

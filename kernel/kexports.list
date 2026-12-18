@@ -29,5 +29,78 @@ vdev_hide
 
 # network cards (K3)
 nic_pci
+nic_pci_on
 nic_claimed
 net_rx
+# the cards' own memory, BARs, interrupt line and the start's flags (K3)
+dma_alloc
+mm_dev_map
+pci_at
+vm_irq_mine
+boot_flags
+
+# sound cards (K4): their lines, PCI, ISA Plug and Play, the AC'97 codec's helpers (kernel/drv/ac97.c, shared by three),
+# the mixer's claim and the start's bootinfo and settings
+ksnprintf
+strncmp
+vm_claim_irq
+vm_unclaim_irq
+pci_claim
+pci_where
+dev_pci_off
+pnpbus_find
+pnpbus_on
+midi_mpu_drain
+mixer_pci_line
+mixer_card_set
+ac97_chan
+ac97_input
+ac97_rate
+ac97_rates
+ac97_start
+kcfg_get
+boot_info
+
+# the card families' 2D (K5): RetroGPU's HAL port API by name (hal/port/glos.c), its mode helpers, the C library's
+# formatting, VDS's refusals (kernel/gfx/vdsrefuse.c), the graphics module's hand-over (rgdesk.c, kmod.c)
+sys_inb
+sys_inw
+sys_inl
+sys_outb
+sys_outw
+sys_outl
+sys_map_phys
+sys_unmap_phys
+sys_time_us
+sys_delay_us
+sys_alloc
+sys_free
+sys_rm_int
+sys_dos_alloc
+sys_dos_free
+sys_real_ptr
+sys_hook_faults
+sys_unhook_faults
+sys_hook_exit
+sys_unhook_exit
+sys_cache_wc
+sys_cache_type
+sys_cache_query
+sys_cache_wc_err
+sys_linear
+sys_wc_fb
+sys_wc_text
+sys_wc_release
+sys_wc_again
+sys_wc_at_exit
+hal_div64
+hal_timing_dmt
+snprintf
+strncpy
+vds_present
+vds_lock
+vds_unlock
+vds_lock_pages
+vds_unlock_pages
+vds_lock_life
+vds_exit

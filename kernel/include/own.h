@@ -36,6 +36,7 @@ void own_zoom_reset(void);              /* ... off again */
    own_bios_mode_done follows every BIOS mode set GLOS makes (the window; Matrox's zoom off). */
 void own_lfb_fix(u8 *info, u32 vram_bytes);
 u32 own_bios_bx(u32 bx);
+void own_bios_mode_before(u32 ax);              /* (2026-12-17) before every BIOS mode set: the ViRGE's 24-bit streams off */
 void own_bios_mode_done(u32 ax, u32 bx);
 
 u32 display_pll_ref(void);              /* (display.c) Matrox's pixel PLL's reference, measured once */

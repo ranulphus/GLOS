@@ -40,7 +40,9 @@
 #include "kcfg.h"
 #include "kprintf.h"
 #include "midi.h"
+#include "kmod.h"
 #include "mixer.h"
+#include "glos/api.h"
 #include "ndm.h"
 #include "mixgain.h"
 #include "mm.h"
@@ -142,32 +144,40 @@ void mixer_late(void)
     vsbdev_init(mx.bi);                         /* the virtual Sound Blaster, where the mixer has a card (vsbdev.c) */
 }
 
+/* (K4) A loadable driver's card, its start's claim (kernel/drv/snd_kmod.c). */
+void mixer_card_set(const struct sound_card *c) { mx.card = c; }
+
+void mixer_card_leave(void)
+{
+    if (mx.card && mx.card->leave)
+        mx.card->leave();
+}
+u16 mixer_card_fm(void) { return mx.card && mx.card->fm ? mx.card->fm() : 0; }
+u16 mixer_card_fm_legacy(void) { return mx.card && mx.card->fm_legacy ? mx.card->fm_legacy() : 0; }
+u16 mixer_card_mpu(void) { return mx.card && mx.card->mpu ? mx.card->mpu() : 0; }
+u16 mixer_card_mpu_legacy(void) { return mx.card && mx.card->mpu_legacy ? mx.card->mpu_legacy() : 0; }
+u16 mixer_card_sb(void) { return mx.card && mx.card->sb ? mx.card->sb() : 0; }
+const char *mixer_card_blaster(void) { return mx.card && mx.card->blaster ? mx.card->blaster() : 0; }
+
 static void late(void)
 {
-    char v[96];
-    if (mx.card)
+    if (mx.card) {
+        kmod_sound_done();
         return;
-    v[0] = 0;                                   /* (kcfg_get leaves it alone for a key the schema lacks) */
-    kcfg_get("sound", "crystal", v, sizeof v);
-    if (opti_init(mx.bi) == 0)                  /* (phase H: an OPTi 82C929 (MAD16 Pro), its codec through crystal.c:
-                                                   opti.c. First: its password protocol is its own, and its codec at
-                                                   534h answers Crystal's automatic look too, unset) */
-        mx.card = &opti_card;
-    else if (crystal_init(v) == 0)
-        mx.card = &crystal_card;
+    }
+    kmod_wait_read(5000);                       /* (the loadable drivers' pack: kmod's thread reads it at the start) */
+    /* The loadable cards (docs/v1/loadable-drivers-plan.md K4), in the order the chain had them: OPTi's 82C929 and
+       the Crystal chips first (one module: opti.c works its codec through crystal.c; [sound] crystal read there),
+       then BLASTER's ESS AudioDrive (built in: ess.c, its PnP look below too), then the PCI cards: the CMI8738, the
+       ES1371 family, Intel's ICH AC'97, VIA's 686 and 8233, High Definition Audio (snd_kmod.c's, each its card set
+       by mixer_card_set) */
+    if (kmod_probe_range(KMOD_SOUND, 1, 1) == 0 && mx.card)
+        ;
     else if (ess_init(mx.bi) == 0)              /* (phase H: BLASTER's card an ESS AudioDrive, a Sound Blaster Pro
                                                    to sb16.c: ess.c) */
         mx.card = &ess_card;
-    else if (cmi8738_init() == 0)               /* (... a PCI CMI8738, cmi8738.c) */
-        mx.card = &cmi8738_card;
-    else if (es1371_init() == 0)                /* (... an ES1371, ES1373 or CT5880, es1371.c) */
-        mx.card = &es1371_card;
-    else if (ich97_init() == 0)                 /* (... Intel's ICH AC'97, ich97.c) */
-        mx.card = &ich97_card;
-    else if (via686_init() == 0)                /* (... VIA's VT82C686 AC'97, or its VT8233 family's: via686.c) */
-        mx.card = via686_is8233() ? &via8233_card : &via686_card;
-    else if (hda_init() == 0)                   /* (... High Definition Audio's controller and codec: hda.c) */
-        mx.card = &hda_card;
+    else if (kmod_probe_range(KMOD_SOUND, 2, 255) == 0 && mx.card)
+        ;
     /* Last, on a PC with no BLASTER and none of the above: the ISA Plug and Play cards are looked for (pnpbus.c:
        the only place a scan of them is made by itself), for an AudioDrive, then a Sound Blaster 16 or ALS100. */
     else if (!mx.bi->sb_port && ess_init_pnp() == 0)
@@ -177,7 +187,8 @@ static void late(void)
     /* ... and last of all (no DOS to set BLASTER), a jumpered Sound Blaster 16 where one can be */
     else if (!mx.bi->sb_port && sb16_init_legacy() == 0)
         mx.card = &sb16_card;
-    else
+    kmod_sound_done();
+    if (!mx.card)
         return;
     if (mx.bi->sound_flags & BI_SOUND_OFF)
         return;
@@ -420,7 +431,7 @@ static void card_want(void)
 void mixer_refresh(void) { card_want(); }      /* (the virtual Sound Blaster has come on) */
 
 /* BLASTER for the programs GLOS starts: the virtual card's, or else a Crystal chip's own; 0: none of GLOS's. */
-const char *mixer_blaster(void) { return vsbdev_blaster() ? vsbdev_blaster() : crystal_blaster(); }
+const char *mixer_blaster(void) { return vsbdev_blaster() ? vsbdev_blaster() : mixer_card_blaster(); }
 
 /* The mixer is the desktop's: it plays while the desktop has the screen. */
 void mixer_desktop(int on)
@@ -691,6 +702,36 @@ u32 mixer_stat(char *buf, u32 max)
     if (vsbdev_blaster() && n < max)            /* (the virtual Sound Blaster: where programs find it) */
         n += (u32)ksnprintf(buf + n, max - n, "blaster virtual %s\n", vsbdev_blaster());
     return n + midi_stat(buf + n, n < max ? max - n : 0);
+}
+
+/* (2.38, SYS STAT's STREAM_LIST) The streams open as records (at most max): how many there are. peak: the loudest
+   channel's level in the period played last (level[], 0 to 32767), as 0 to 255. */
+u32 mixer_stream_records(struct glos_sys_stream *r, u32 max)
+{
+    u32 i, n = 0, f = irq_save();
+    for (i = 0; i < STREAMS; i++) {
+        struct glos_sys_stream *e = &r[n];
+        u32 pk;
+        if (!st[i].a)
+            continue;
+        if (n++ >= max)
+            continue;
+        memset(e, 0, sizeof *e);
+        e->size = sizeof *e;
+        e->id = st[i].id;
+        e->app = app_id(st[i].a);
+        e->machine = app_machine_id(st[i].a);
+        e->rate = st[i].h->rate, e->channels = st[i].h->channels;
+        e->periods = st[i].h->periods, e->underruns = st[i].h->underruns;
+        e->volume = st[i].h->volume;
+        pk = st[i].level[0] > st[i].level[1] ? st[i].level[0] : st[i].level[1];
+        e->peak = pk >= 32767 ? 255 : pk >> 7;
+        e->period_frames = PERIOD;
+        e->bits = st[i].frame_bytes ? st[i].frame_bytes * 8u / (st[i].h->channels ? st[i].h->channels : 1) : 16;
+        e->queued_frames = st[i].frame_bytes ? (st[i].h->write - st[i].h->read) / st[i].frame_bytes : 0;
+    }
+    irq_restore(f);
+    return n;
 }
 
 /* For GLOS_FN_STAT (M9): the rate, the streams open, and their underruns all told. */

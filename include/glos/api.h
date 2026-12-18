@@ -56,7 +56,10 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 36           /* (2.36: SYS STAT's USB_LIST, the USB controllers and their devices as records (stat
+#define GLOS_MINOR 39           /* (2.39: NET's NEAR_PORT, a connection's own port: getsockname's, for the DOS ports'
+                                   net play. 2.38: SYS STAT's THREAD_LIST, STREAM_LIST and GPU (stat kinds stage two).
+                                   2.37: USB_LIST's records grow a device's maker and name, its own strings.
+                                   2.36: SYS STAT's USB_LIST, the USB controllers and their devices as records (stat
                                    kinds stage two's first).
                                    2.35: the removable drives, U7's desktop half: SYS STAT's DRIVES and OPEN_FILES
                                    (each drive's bus, device, state and open files; every open file and its holder),
@@ -1624,7 +1627,10 @@ struct glos_ev_midi {
 #define GLOS_NETS_LISTENING  5  /* a port listened on */
 #define GLOS_NETS_DATAGRAM   6  /* a datagram port */
 
-#define GLOS_NET_DATAGRAM_MAX 1472      /* a datagram's bytes at most (what one Ethernet frame carries) */
+#define GLOS_NET_DATAGRAM_MAX 1472      /* a datagram's bytes at most (what one Ethernet frame carries); SENDTO's */
+#define GLOS_NET_DATAGRAM_IN_MAX 16376  /* (2026-12-17) a datagram that comes in, at most: reassembled from IP
+                                           fragments (a Quake server's signon, 2 to 3 KB, is one); one that big
+                                           only while nothing else waits in the port (its 16 KB, less a header) */
 #define GLOS_NET_DATAGRAM_QUEUE 64      /* datagrams that wait to be read at most (and 16 KB of them): more are
                                            dropped, as UDP allows */
 
@@ -1741,6 +1747,8 @@ struct glos_net_dgram {
                                                                    lets it go (write) */
 #define GLOS_PROP_NET_BROADCAST GLOS_PROP(GLOS_HK_CONNECTION, 6) /* a datagram port: 1: SENDTO may send to a
                                                                    broadcast address (2.2) */
+#define GLOS_PROP_NET_NEAR_PORT GLOS_PROP(GLOS_HK_CONNECTION, 9) /* (2.39) this end's own port (read): a connection's
+                                           near port (getsockname's); a port listened on and a datagram port: theirs */
 
 /* The network's state: the card GLOS drives, and the cable link if one is up (2.2: docs/cable.md), in that
    order. A cable link's `card` is its port ("COM2", "LPT1"); with DHCP in its flags the PC is a member of the
@@ -2692,6 +2700,9 @@ struct glos_sys_stat {
                                    unmounted (the Task Manager's planned DISKS: its counters grow these at the end) */
 #define GLOS_STAT_OPEN_FILES 8  /* (2.35) a struct glos_sys_open for each file open on any drive, and who holds it */
 #define GLOS_STAT_USB_LIST 9    /* (2.36) a struct glos_sys_usb for each USB controller GLOS drives, then each device */
+#define GLOS_STAT_THREAD_LIST 10        /* (2.38) a struct glos_sys_thread for each of GLOS's own threads */
+#define GLOS_STAT_STREAM_LIST 11        /* (2.38) a struct glos_sys_stream for each sound stream open */
+#define GLOS_STAT_GPU     12    /* (2.38) one struct glos_sys_gpu: the card's lock (DOS-GL's and the HAL's turns) */
 /* (2.33) The structure kinds' rules: records one after another, each GLOS's own size and beginning with it
    (`size`): a caller steps from one to the next by that size, and reads only the fields it knows (a record only grows
    at its end); as many whole records as fit (GLOS_E_ROOM, `length` the bytes there were, when they don't); strings
@@ -2747,6 +2758,8 @@ struct glos_sys_memory {
     unsigned dos_kb;            /* DOS programs': the native machines' and the system VM's sessions' (DPMI, XMS, EMS) */
     unsigned apps_kb;           /* GLOS apps' (their own memory, their windows' pixels) */
     unsigned cache_hits, cache_misses;  /* the disk cache's reads found and not found, since GLOS started */
+    unsigned cache_writes;      /* 2.38: the disk cache's writes since GLOS started (each goes to the disk at once,
+                                   and what it holds of those sectors is the written data from then on) */
 };
 
 struct glos_sys_pci {
@@ -2806,12 +2819,18 @@ struct glos_sys_netif {
     unsigned up;                /* 1: it carries frames (a card with its address; a cable with its far PC) */
     unsigned rx_frames, tx_frames;
     unsigned rx_bytes, tx_bytes;
-    unsigned rx_errors, tx_errors;
-    unsigned drops;             /* frames lost for want of room (a card's overruns, a cable's dropped) */
+    unsigned rx_errors, tx_errors;      /* tx_errors (2.38): frames the card refused or failed to send (busy, broken) */
+    unsigned drops;             /* frames lost for want of room as they came (a card's overruns, a cable's dropped);
+                                   before 2.38 a card's refused sends were counted here too */
     unsigned io, irq;           /* its registers and line (FFh: none, polled) */
     unsigned speed;             /* Mbit/s, where its driver knows it; 0 unknown */
     unsigned duplex;            /* 0 unknown, 1 half, 2 full */
+    unsigned link;              /* 2.38: GLOS_LINK_, where its driver reads its PHY (Intel's PRO/1000 and igb,
+                                   Realtek's 8169, Broadcom's, the AX88179); a cable's: up while it carries frames */
 };
+#define GLOS_LINK_UNKNOWN 0
+#define GLOS_LINK_DOWN    1
+#define GLOS_LINK_UP      2
 #define GLOS_NETIF_CARD  0      /* a PCI or ISA card */
 #define GLOS_NETIF_USB   1      /* a USB adapter */
 #define GLOS_NETIF_CABLE 2      /* the serial or parallel cable link (SLIP, PLIP) */
@@ -2860,6 +2879,12 @@ struct glos_sys_drive {
     unsigned total_kb, free_kb; /* FFFFFFFFh: not known without reading the disk */
     char label[12];             /* its volume's label, "" none or not known */
     char device[16];            /* the device it is on, as DEVICE_LIST names it ("usb1:2", "00:1f.1"); "" not known */
+    /* 2.38: what has been asked of its device, everybody's (DOS programs', apps', GLOS's own), since GLOS started (a
+       USB disk's: since it was mounted). Asked, not necessarily the device's own work: the disk cache may hold
+       a fixed disk's sectors, a stick's read-ahead its next ones. A CD drive's, and an unmounted disk's, are 0. */
+    unsigned reads, writes;     /* calls */
+    unsigned read_kb, write_kb; /* their sectors, in KB */
+    unsigned errors;            /* the calls that failed */
 };
 #define GLOS_BUS_BIOS   0       /* the BIOS's disk calls (a floppy, a disk GLOS has no driver for) */
 #define GLOS_BUS_IDE    1       /* GLOS's IDE/ATA driver (ATAPI CD drives too) */
@@ -2912,12 +2937,76 @@ struct glos_sys_usb {
     unsigned reports, errors;   /* its interrupt pipe's (wrapping); 0 none */
     char drive[4];              /* a storage device's first drive "E:", else "" */
     unsigned com;               /* a serial adapter's COM number, 0 none */
+    /* (2.37) */
+    char maker[32];             /* a device's own words for its maker (its iManufacturer string), UTF-8; "" none */
+    char name[48];              /* ... and for itself (iProduct): what to show where USBIDS.DAT doesn't know it */
 };
 #define GLOS_USBR_CONTROLLER 1
 #define GLOS_USBR_DEVICE     2
 #define GLOS_USBHC_UHCI 1
 #define GLOS_USBHC_OHCI 2
 #define GLOS_USBHC_EHCI 3
+/* (2.38, stat kinds stage two) GLOS's own threads: the Task Manager's Threads page. */
+struct glos_sys_thread {
+    unsigned size;
+    unsigned id;                /* its own number, the same as long as it lives (0: the idle thread) */
+    char name[16];              /* "net", "ssh", "vm", "desk", "usb", "kmod" ...: names repeat (an app's threads) */
+    unsigned kind;              /* GLOS_THR_ */
+    unsigned klass;             /* GLOS_THRC_: its scheduling class */
+    unsigned state;             /* GLOS_THRS_ */
+    unsigned ms;                /* the CPU it has run, in ms (wrapping) */
+    unsigned switches;          /* times it was switched to (wrapping): a busy thread with little time each turn */
+    unsigned stack_kb;          /* its kernel stack */
+    unsigned stack_used_kb;     /* the deepest it has gone in it (its stack is painted when made), 0 unknown */
+    unsigned app;               /* kind APP: its app's id; kind MACHINE: its machine's id; else 0 */
+    char wait[12];              /* a waiting or sleeping thread's reason in a word: its queue's ("keys", "network",
+                                   "disk", "lock" ...), else the kernel function that waits (cut to fit); "" not
+                                   known, and for a running or ready thread */
+};
+#define GLOS_THR_KERNEL  0
+#define GLOS_THR_VM      1      /* the system VM's DOS */
+#define GLOS_THR_APP     2      /* an app's own thread */
+#define GLOS_THR_MACHINE 3      /* a native machine's */
+#define GLOS_THRC_URGENT 0
+#define GLOS_THRC_NORMAL 1
+#define GLOS_THRC_BULK   2
+#define GLOS_THRC_IDLE   3
+#define GLOS_THRS_RUNNING  0
+#define GLOS_THRS_READY    1    /* waiting for the processor */
+#define GLOS_THRS_SLEEPING 2    /* until a time */
+#define GLOS_THRS_WAITING  3    /* for something to happen */
+
+/* (2.38) The sound streams open: the Task Manager's Sound page. */
+struct glos_sys_stream {
+    unsigned size;
+    unsigned id;                /* AUDIO's stream id */
+    unsigned app;               /* whose: the app's id */
+    unsigned machine;           /* ... and the machine it is in (a Sound Blaster machine's stream), 0 none */
+    unsigned rate, channels;
+    unsigned periods;           /* mixer periods since it began (wrapping) */
+    unsigned underruns;         /* ... in which it ran short (wrapping) */
+    unsigned volume;            /* 0 to 256 (GLOS_PROP_STREAM_VOLUME: 256 as it is) */
+    unsigned peak;              /* 0 to 255: its loudest sample in the period played last (a level meter's) */
+    unsigned period_frames;     /* the mixer's period, in the mixer's frames (SYSTEM's mixer_rate a second) */
+    unsigned bits;              /* its samples' size (16) */
+    unsigned queued_frames;     /* frames it has written that are not played yet (with rate: its own latency) */
+};
+
+/* (2.38) The card's lock: who has the GPU, who waits, what its watchdog did (the Performance page). */
+struct glos_sys_gpu {
+    unsigned size;
+    unsigned holder;            /* the app holding it now (its id), 0 nobody, FFFFFFFFh the kernel's HAL */
+    unsigned held_ms;           /* ... for how long */
+    unsigned last;              /* who had it last, as holder (the one a fault or a hang is put down to) */
+    unsigned waiting;           /* apps waiting for it now */
+    unsigned turns;             /* turns given since GLOS started (wrapping) */
+    unsigned faults, watchdogs, hangs;  /* an app's fault on the card, a turn over its limit, a hang reset */
+    unsigned limit_ms;          /* the watchdog's limit ([display] gpu_watchdog), 0 none */
+    unsigned apps;              /* apps that have asked for the card (GLOS_FN_GPU) */
+    unsigned held_total_ms;     /* every holder's time since GLOS started, the turn now included (wrapping): the
+                                   card's busy share between two looks */
+};
+
 #define GLOS_USBSPEED_LOW  1
 #define GLOS_USBSPEED_FULL 2
 #define GLOS_USBSPEED_HIGH 3

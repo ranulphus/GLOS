@@ -122,9 +122,6 @@ int nic_probe_own(void)
         refused = "packet-driver";
         return -1;
     }
-    return e1000_probe() == 0 || igb_probe() == 0 || rtl8169_probe() == 0 || rtl8139_probe() == 0
-           || e100_probe() == 0 || rhine_probe() == 0
-           || pcnet_probe() == 0 || tulip_probe() == 0
-           || bge_probe() == 0 || kmod_probe(KMOD_NET) == 0 ? 0 : -1;   /* (the loadable ones last: the NE2000,
-                                                   docs/v1/loadable-drivers-plan.md K3) */
+    return kmod_probe(KMOD_NET) == 0 ? 0 : -1;  /* (K3: every card's driver a loadable one, in the turn the
+                                                   chain here gave them: docs/v1/loadable-drivers-plan.md) */
 }

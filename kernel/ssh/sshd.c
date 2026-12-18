@@ -117,7 +117,7 @@ static u8 hostkey_wanted, hostkey_seeded;
 static volatile u8 net_listening;               /* (a network, and port 22 listened on) */
 void kcfg_writer_kick(void);
 static struct ssh_server srv;
-static struct waitq sshq;
+static struct waitq sshq = WAITQ("network");
 static struct thread *ssh_thread;
 static volatile u8 ssh_kick;
 static void (*kick_net)(void);
@@ -679,6 +679,10 @@ static void streams_gone(struct ssh_chan *ch)
    turn on this thread alone. (Two static ones took 12 of the kernel image's 768 pages: its one page table; the
    diet, 2026-12-14.) */
 static u8 *shot_buf;
+/* A turn's encoding at most (ticks, ~100 ms): the rest at the next turns. A client that reads at once kept the
+   whole picture one turn's (bench C's 486, 2026-12-17: 1280x720x24 encoded in 29 s, every other connection held:
+   GLOS-WARN ssh-stuck in=streams). */
+#define SHOT_TURN 102u
 
 static u8 *shot_piece(void)
 {
@@ -706,7 +710,7 @@ static int shot_turn(struct ssh_chan *ch, void *arg)
     }
     {
         u32 t0 = timer_ticks();                 /* (a turn's encoding over a second: said, with why it may be) */
-        while (ssh_chan_pending(ch) < ROOM) {
+        while (ssh_chan_pending(ch) < ROOM && timer_ticks() - t0 < SHOT_TURN) {
             if (!(n = shot_read(sh, piece))) {
                 ssh_chan_exit(ch, 0);
                 break;
@@ -774,25 +778,32 @@ static int rec_turn(struct ssh_chan *ch, void *arg)
                 r->due = now + r->every;
                 break;
             }
-            while ((n = shot_read(r->sh, piece)) != 0) {
-                if (r->len + n > r->room) {
-                    u32 room = (r->len + n) * 2;
-                    u8 *p = kmalloc(room);
-                    if (!p) {
-                        shot_free(r->sh);
-                        r->sh = 0;
-                        say(ch, 1, "glos rec: no memory\n");
-                        ssh_chan_exit(ch, 1);
-                        return 1;
+            {
+                u32 t0 = timer_ticks();         /* (SHOT_TURN's bound: the frame goes on at the next turns) */
+                for (n = 1; n && timer_ticks() - t0 < SHOT_TURN;) {
+                    if (!(n = shot_read(r->sh, piece)))
+                        break;
+                    if (r->len + n > r->room) {
+                        u32 room = (r->len + n) * 2;
+                        u8 *p = kmalloc(room);
+                        if (!p) {
+                            shot_free(r->sh);
+                            r->sh = 0;
+                            say(ch, 1, "glos rec: no memory\n");
+                            ssh_chan_exit(ch, 1);
+                            return 1;
+                        }
+                        if (r->png) {
+                            memcpy(p, r->png, r->len);
+                            kfree(r->png);
+                        }
+                        r->png = p, r->room = room;
                     }
-                    if (r->png) {
-                        memcpy(p, r->png, r->len);
-                        kfree(r->png);
-                    }
-                    r->png = p, r->room = room;
+                    memcpy(r->png + r->len, piece, n);
+                    r->len += n;
                 }
-                memcpy(r->png + r->len, piece, n);
-                r->len += n;
+                if (n)
+                    return 0;
             }
             shot_free(r->sh);
             r->sh = 0;
@@ -3395,6 +3406,18 @@ static const struct ssh_ops ops;
 
 static void ssh_cmd(struct ssh_chan *ch, const char *cmd);
 
+/* (2026-12-18) A line with a pipe or a redirection outside quotes: |, < or >. */
+static int has_ops(const char *p)
+{
+    int quoted = 0;
+    for (; *p; p++)
+        if (*p == '"')
+            quoted = !quoted;
+        else if (!quoted && (*p == '|' || *p == '<' || *p == '>'))
+            return 1;
+    return 0;
+}
+
 static int k_exec(struct ssh_chan *ch, const char *cmd)
 {
     static char ver[80];
@@ -3402,6 +3425,22 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         ksnprintf(ver, sizeof ver, "GLOS %s (API %d.%d, built %s)\n", GLOS_RELEASE, GLOS_MAJOR, GLOS_MINOR, __DATE__);
     kprintf("GLOS-SSH exec=\"%s\"\n", !strncmp(cmd, "glos secrets ", 13) ? "glos secrets ..." : cmd);   /* (its words
                                                    may be a password: not for the log) */
+    if (!strncmp(cmd, "glos ", 5) && strncmp(cmd, "glos run", 8) && strncmp(cmd, "glos secrets ", 13)
+        && strncmp(cmd, "glos type ", 10) && strncmp(cmd, "glos echo ", 10) && strncmp(cmd, "glos key ", 9)
+        && strncmp(cmd, "glos mouse ", 11) && has_ops(cmd)) {      /* (glos type's text is keys to type, glos echo's
+                                                   words to say, key's and mouse's lists data: never the shell's |, <
+                                                   and >. Loop A sshc types "ssh ... || echo status %errorlevel%",
+                                                   which went to the shell as an || of its own, 12-18) */
+        /* (2026-12-18, DOS-Ports': `glos log | find "GLOS-SSH refuse"` said "no such command") A glos command with a
+           pipe or a redirection: the shell's line, whose GLOS built-in runs the command as below, with |, < and >
+           around it as around any command (S4b). Not glos run's (its command line the program's, as typed), nor
+           glos secrets' (its words may be a password: never a temporary file's). */
+        if (shell_line(ch, cmd) != 0) {
+            say(ch, 1, "glos: busy\n");
+            ssh_chan_exit(ch, 126);
+        }
+        return 0;
+    }
     if (strncmp(cmd, "glos ", 5) && strcmp(cmd, "glos")) {
         const char *p;
         for (p = cmd; *p && *p != '<' && *p != '>' && *p != '|' && *p != '&' && *p != '%'; p++)
@@ -3728,7 +3767,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             q++;
         if (what > DISPLAY_OFF && *q
             && (number(&q, &w) != 0 || *q++ != 'x' || number(&q, &h) != 0 || *q++ != 'x' || number(&q, &bits) != 0 || *q
-                || w < 320 || w > 4096 || h < 200 || h > 4096 || (bits != 8 && bits != 16 && bits != 32)))
+                || w < 320 || w > 4096 || h < 200 || h > 4096 || (bits != 8 && bits != 16 && bits != 24 && bits != 32)))
             what = -2;
         if ((what < 0 && *q) || what == -2) {
             say(ch, 1, "glos display: usage: glos display [on [WxHxBITS] | card [WxHxBITS] | off | vram KB | hz | monitor"

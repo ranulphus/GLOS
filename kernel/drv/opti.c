@@ -31,6 +31,7 @@
 #include "arch.h"
 #include "io.h"
 #include "kprintf.h"
+#include "midi.h"
 #include "mixer.h"
 
 #define MC1 0xF8D
@@ -283,4 +284,5 @@ void opti_leave(void)                           /* glos exit */
 }
 
 const struct sound_card opti_card = { "opti", opti_start, opti_stop, opti_running, opti_irqs, opti_errors, opti_chan,
-                                      opti_input, opti_rec_start, opti_rec_stop, 0 };
+                                      opti_input, opti_rec_start, opti_rec_stop, 0,
+                                        opti_leave, crystal_fm, 0, crystal_mpu, 0, crystal_sb, crystal_blaster };

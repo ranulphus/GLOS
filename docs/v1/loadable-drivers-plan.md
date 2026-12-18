@@ -80,6 +80,15 @@ about 25 pages (network cards ~33 KB for eleven, sound cards ~42 KB for ten, the
 Each step behind a full gate (the start and the drivers' probes are shared ground), K3-K5 one family at a time.
 Before K3 too: every network driver checked for static DMA buffers whose physical address it takes from the image's
 fixed mapping (a driver in kmalloc'd memory has no such mapping: its rings from dma_alloc, as most already are).
+Checked 2026-12-16: none has one (each driver's rings and buffers from dma_alloc; .bss at most 228 bytes, its state).
+
+**K3 as built (branch k3net, 2026-12-16):** the nine PCI cards' drivers (e1000, igb, rtl8169, rtl8139, e100, rhine,
+pcnet, tulip, bge) join the NE2000 in the pack, in nic.c's old chain's turn (the Makefile's NET_KMODS, NAME:ORDER;
+one descriptor, kernel/drv/net_kmod.c, built per driver); nic.c's chain is kmod_probe(KMOD_NET) alone. The exports
+gain dma_alloc, mm_dev_map, pci_at, nic_pci_on, vm_irq_mine and boot_flags (rtl8169's BI_F_RTLCPLUS: a function, not
+vm's layout); mkexports.py binds each by an asm label (kx_NAME), so a header's own declaration never clashes. mkpack
+--exports refuses, at build, an object naming what the kernel doesn't export. The image: 709.6 pages (from 718.5);
+the pack 67 KB, GLOSK.PAK 1,050,520 bytes. Owed before it lands: loopa-net's cards and the benches' own (above).
 
 ## Who does what
 
