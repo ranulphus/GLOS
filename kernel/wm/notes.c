@@ -53,6 +53,24 @@ int notes_remove(struct notes *s, u32 owner, u32 id)
     return changed;
 }
 
+/* (2026-12-18, the shared toolkit's S5) An app has ended: its notes with no actions outlive it (nobody's: owner 0,
+   each its time as it had), so a program refused at its start (a GUI.SHL too old: its notice, then its end) is seen
+   saying why; those with actions go, nobody left to answer them. 1 if the one shown went. */
+int notes_orphan(struct notes *s, u32 owner)
+{
+    u32 i;
+    int changed = 0;
+    for (i = 0; i < s->n; i++)
+        if (s->q[i].owner == owner && !s->q[i].nactions)
+            s->q[i].owner = 0;
+    for (i = 0; i < s->n; )
+        if (s->q[i].owner == owner && owner)
+            changed |= notes_remove(s, owner, s->q[i].id);
+        else
+            i++;
+    return changed;
+}
+
 int notes_turn(struct notes *s, u32 now, int can, int over, struct note_news *news)
 {
     news->id = 0;
