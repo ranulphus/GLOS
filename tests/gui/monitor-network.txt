@@ -5,7 +5,7 @@
 # minute and then the last hour, and its figures: what it is and its MAC, its address, gateway and DNS, its link,
 # what it received and sent (its send errors beside, 2.38's tx_errors), its ports and line. (Its parts come after the
 # drives', 2.38's: Disk C:, E:, F:.) The card's cable pulled out (`link nic0 down`: NETIFS' link, 2.38 as statk2
-# bf4a1fc5 grew it): "Cable unplugged" in the error colour, "unplugged" in the list of parts; plugged in again.
+# bf4a1fc5 grew it): "Cable unplugged" in the error colour, "no cable" in the list of parts; plugged in again.
 run MONITOR.EXE
 wait "Monitor"
 key ctrl+tab

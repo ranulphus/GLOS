@@ -272,7 +272,7 @@ bar, the graphs). A page shown again within half a second of its last look shows
   second anyway, so they have their minute and hour as the reads have.
 - **Performance, the network's card: its link and send errors** (monperf.c, NETIFS' link and tx_errors, 2.38): where
   the card's driver reads its PHY and finds no link, its Link line says "Cable unplugged" in the theme's error colour
-  and its figure in the list of parts "unplugged"; with the link up, or not known (a driver that reads no PHY), the
+  and its figure in the list of parts "no cable"; with the link up, or not known (a driver that reads no PHY), the
   line is as before (up or down, its speed and duplex). Sent has its send errors beside it always on a 2.38 record
   (frames the card refused or failed to send), as Received has its errors and drops (now arrivals lost for want of
   room alone). A cable link's own record is there only while it is up, so it never says unplugged.

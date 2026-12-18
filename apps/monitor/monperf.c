@@ -709,7 +709,7 @@ static void fill_parts(void)
         k = net_order[i];
         snprintf(t[n][0], 24, "%s", net[k].n.name);
         if (unplugged(&net[k]))
-            snprintf(t[n][1], 24, "%s", GUI_T("unplugged"));
+            snprintf(t[n][1], 24, "%s", GUI_T("no cable"));     /* ("unplugged" is cut) */
         else if (net[k].n.up)
             mon_rate(t[n][1], 24, net[k].rx_rate + net[k].tx_rate);
         else
