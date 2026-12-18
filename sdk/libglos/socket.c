@@ -4,7 +4,17 @@
  * reach GLOS's connection.
  *
  * A datagram socket (SOCK_DGRAM, API 2.2) is GLOS's datagram port, made at bind() or, with a port of GLOS's
- * choosing, at the first call that needs one. */
+ * choosing, at the first call that needs one.
+ *
+ * (2026-12-17, the DOS ports' net play: DOS-Ports' asks) A stream socket also listens: bind() keeps its port,
+ * listen() makes GLOS's listening port (NET LISTEN; backlog 1 to 8), accept() takes the next connection as a new
+ * socket (NET ACCEPT; at once if non-blocking, EAGAIN when none). ioctl() on a socket (DJGPP routes it here,
+ * __FSEXT_ioctl) and ioctlsocket(): FIONBIO sets non-blocking, FIONREAD says the bytes waiting (a listening socket:
+ * 0; a datagram socket: the next datagram's size, as Linux has it: libglos takes it to measure, and the next read
+ * has it first; 0 if none waits).
+ * recvfrom() takes datagrams up to GLOS_NET_DATAGRAM_IN_MAX (16376: IP fragments reassembled); sendto() sends
+ * GLOS_NET_DATAGRAM_MAX (1472) at most.
+ * gethostname(): GLOS's name on the network (NET STATE's host, as HOST.local answers). */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +23,7 @@
 #include <io.h>
 #include <unistd.h>
 #include <sys/fsext.h>
+#include <sys/ioctl.h>
 
 #include <glos/glos.h>
 #include <glos/net.h>
@@ -32,6 +43,12 @@ struct sk {
     int dgram;                          /* SOCK_DGRAM: id is a datagram port, 0 before bind() or the first use */
     int connected;                      /* ... with a peer set by connect() */
     int bcast, reuse;                   /* SO_BROADCAST, SO_REUSEADDR */
+    int listening;                      /* a stream socket after listen(): id is GLOS's listening port */
+    unsigned bound;                     /* a stream socket's port from bind() (0: none; 0xFFFF0000: any) */
+    unsigned char *stash;               /* (a datagram socket) the next datagram, taken for FIONREAD to measure (malloc'd
+                                           at the first; GLOS_NET_DATAGRAM_IN_MAX bytes) */
+    int stashed, stash_n;               /* ... one is there; its length */
+    unsigned stash_addr, stash_port;    /* ... and whence */
 };
 
 int h_errno;
@@ -67,6 +84,7 @@ static int err_of(int g)
 }
 
 static struct sk *sk_of(int fd);
+static int sk_ioctl(struct sk *k, int cmd, int *arg);
 
 /* A datagram socket's port, made if it has none yet: 0, or -1 with errno. */
 static int dg_open(struct sk *k, unsigned port)
@@ -100,19 +118,53 @@ static int dg_send(struct sk *k, const void *buf, size_t n, int dontwait, const 
     return (int)n;
 }
 
-/* The next datagram (a connected socket: the next from its peer; others are dropped, as BSD does). */
+static int dg_from(int r, unsigned length, int flags, unsigned addr, unsigned port, struct sockaddr_in *from);
+
+/* The next datagram (a connected socket: the next from its peer; others are dropped, as BSD does). One FIONREAD
+   took into the stash first. */
 static int dg_recv(struct sk *k, void *buf, size_t n, int flags, struct sockaddr_in *from)
 {
     unsigned addr = 0, port = 0, length = 0;
     int r;
     if (dg_open(k, 0) != 0)
         return -1;
-    do {
+    if (k->stashed) {
+        r = k->stash_n < (int)n ? k->stash_n : (int)n;
+        memcpy(buf, k->stash, (size_t)r);
+        addr = k->stash_addr, port = k->stash_port, length = (unsigned)k->stash_n;
+        k->stashed = 0;
+    } else do {
         r = glos_net_recvfrom(k->id, buf, (unsigned)n, k->nonblock || (flags & MSG_DONTWAIT) ? 0 : k->rcv_ms,
                               &addr, &port, &length);
         if (r < 0)
             return fail(-r == GLOS_E_NET_TIMEOUT ? EAGAIN : err_of(-r));
     } while (k->connected && (addr != (unsigned)k->peer.sin_addr.s_addr || port != ntohs(k->peer.sin_port)));
+    return dg_from(r, length, flags, addr, port, from);
+}
+
+/* (2026-12-18) FIONREAD on a datagram socket: the next datagram's size, as Linux says it (DOS-Ports: NFS II's EA code
+   reads that many; Winsock's all-pending is never less than the next, but one read takes one datagram). Taken into
+   the socket's stash to be measured: the next recv, recvfrom or select has it first. 0 if none waits (or no memory
+   for the stash). */
+static int dg_peek(struct sk *k)
+{
+    unsigned addr = 0, port = 0, length = 0;
+    int r;
+    if (k->stashed)
+        return k->stash_n;
+    if (!k->id || (!k->stash && !(k->stash = malloc(GLOS_NET_DATAGRAM_IN_MAX))))
+        return 0;
+    do {
+        r = glos_net_recvfrom(k->id, k->stash, GLOS_NET_DATAGRAM_IN_MAX, 0, &addr, &port, &length);
+        if (r < 0)
+            return 0;
+    } while (k->connected && (addr != (unsigned)k->peer.sin_addr.s_addr || port != ntohs(k->peer.sin_port)));
+    k->stashed = 1, k->stash_n = r, k->stash_addr = addr, k->stash_port = port;
+    return r;
+}
+
+static int dg_from(int r, unsigned length, int flags, unsigned addr, unsigned port, struct sockaddr_in *from)
+{
     if (from) {
         memset(from, 0, sizeof *from);
         from->sin_family = AF_INET;
@@ -161,6 +213,13 @@ static int ready(struct sk *k)
     int r = 0;
     if (!k->id)
         return k->dgram ? __FSEXT_ready_write : __FSEXT_ready_write | __FSEXT_ready_error;
+    if (k->stashed)                             /* (a datagram FIONREAD took: there to be read) */
+        return __FSEXT_ready_read | __FSEXT_ready_write;
+    if (k->listening) {                         /* (readable: a connection waits for accept()) */
+        if (glos_get(k->id, GLOS_PROP_NET_WAITING, &avail) != 0)
+            return __FSEXT_ready_error;
+        return avail ? __FSEXT_ready_read : 0;
+    }
     if (glos_get(k->id, GLOS_PROP_NET_WAITING, &avail) != 0 || glos_get(k->id, GLOS_PROP_NET_STATE, &st) != 0
         || glos_get(k->id, GLOS_PROP_NET_ROOM, &room) != 0)
         return __FSEXT_ready_read | __FSEXT_ready_write | __FSEXT_ready_error;
@@ -198,11 +257,18 @@ static int handler(__FSEXT_Fnumber fn, int *rv, va_list ap)
     case __FSEXT_close:
         if (k->id)
             glos_net_close(k->id, 0);
+        free(k->stash);
         free(k);
         __FSEXT_set_data(fd, 0);
         __FSEXT_set_function(fd, 0);
         *rv = _close(fd);
         return 1;
+    case __FSEXT_ioctl: {                       /* (ioctl(fd, FIONBIO or FIONREAD, &int)) */
+        int cmd = va_arg(ap, int);
+        int *arg = va_arg(ap, int *);
+        *rv = sk_ioctl(k, cmd, arg);
+        return 1;
+    }
     case __FSEXT_lseek:
     case __FSEXT_llseek:
         *rv = fail(ESPIPE);
@@ -236,6 +302,20 @@ int glos_fcntl(int fd, int cmd, ...)
         return 0;
     }
     return fcntl(fd, cmd, arg);
+}
+
+#undef ioctl                                    /* (glos/net.h's: DJGPP's own below) */
+int glos_ioctl(int fd, int cmd, ...)
+{
+    struct sk *k = sk_of(fd);
+    va_list ap;
+    void *arg;
+    va_start(ap, cmd);
+    arg = va_arg(ap, void *);                   /* (a pointer or an int: one word either way; none, if none given) */
+    va_end(ap);
+    if (k)
+        return sk_ioctl(k, cmd, arg);
+    return ioctl(fd, cmd, arg);
 }
 
 glos_handle glos_socket_handle(int fd)
@@ -355,12 +435,15 @@ int bind(int fd, const struct sockaddr *addr, socklen_t len)
     const struct sockaddr_in *in = (const struct sockaddr_in *)addr;
     if (!k)
         return fail(ENOTSOCK);
-    if (!k->dgram)
-        return fail(EOPNOTSUPP);                /* (a stream socket that listens: GLOS's own calls, glos_net_listen) */
-    if (!addr || len < sizeof *in || k->id)
+    if (!addr || len < sizeof *in || k->id || k->bound)
         return fail(EINVAL);                    /* (bound already) */
     if (in->sin_family != AF_INET)
         return fail(EAFNOSUPPORT);
+    if (!k->dgram) {                            /* (a stream socket's port, kept for listen(): any address of this
+                                                   PC's; 0 there, GLOS's choice) */
+        k->bound = ntohs(in->sin_port) ? ntohs(in->sin_port) : 0xFFFF0000u;
+        return 0;
+    }
     return dg_open(k, ntohs(in->sin_port));     /* (any address of this PC's: the port is what is bound) */
 }
 
@@ -373,10 +456,10 @@ int getsockname(int fd, struct sockaddr *addr, socklen_t *len)
         return fail(ENOTSOCK);
     if (!addr || !len)
         return fail(EINVAL);
-    if (!k->dgram)
-        return fail(EOPNOTSUPP);
     if (k->id)
-        glos_get(k->id, GLOS_PROP_NET_PORT, &port);
+        glos_get(k->id, GLOS_PROP_NET_PORT, &port);     /* (a datagram's, a listening port's, a connection's own) */
+    else if (!k->dgram && k->bound && k->bound != 0xFFFF0000u)
+        port = (int)k->bound;
     memset(&in, 0, sizeof in);
     in.sin_family = AF_INET;
     in.sin_port = htons((unsigned short)port);
@@ -418,6 +501,123 @@ ssize_t recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *addr, 
         *len = sizeof in;
     }
     return r;
+}
+
+int listen(int fd, int backlog)
+{
+    struct sk *k = sk_of(fd);
+    glos_handle id;
+    if (!k)
+        return fail(ENOTSOCK);
+    if (k->dgram)
+        return fail(EOPNOTSUPP);
+    if (k->listening)
+        return 0;                               /* (listening already: the backlog stays) */
+    if (k->id)
+        return fail(EISCONN);
+    backlog = backlog < 1 ? 1 : backlog > 8 ? 8 : backlog;     /* (GLOS takes 1 to 8) */
+    id = glos_net_listen(k->bound == 0xFFFF0000u ? 0 : k->bound, (unsigned)backlog, 0);
+    if (!id)
+        return fail(glos_error() == GLOS_E_REFUSED ? EADDRINUSE : err_of(glos_error()));
+    k->id = id;
+    k->listening = 1;
+    return 0;
+}
+
+int accept(int fd, struct sockaddr *addr, socklen_t *len)
+{
+    struct sk *k = sk_of(fd), *n;
+    unsigned ip = 0, port = 0;
+    glos_handle id;
+    int nfd;
+    if (!k)
+        return fail(ENOTSOCK);
+    if (!k->listening)
+        return fail(EINVAL);
+    id = glos_net_accept(k->id, k->nonblock ? 0 : k->rcv_ms, k->nagle ? GLOS_NETF_NAGLE : 0, &ip, &port);
+    if (!id)
+        return fail(glos_error() == GLOS_E_NET_TIMEOUT ? (k->nonblock ? EAGAIN : ETIMEDOUT) : err_of(glos_error()));
+    if (!(n = calloc(1, sizeof *n))) {
+        glos_net_close(id, 0);
+        return fail(ENOMEM);
+    }
+    n->id = id;
+    n->rcv_ms = n->snd_ms = 0xFFFFFFFFu;
+    n->peer.sin_family = AF_INET;
+    n->peer.sin_addr.s_addr = ip;               /* (network order, as GLOS keeps an address) */
+    n->peer.sin_port = htons((unsigned short)port);
+    if (__glos_lock_hook)
+        __glos_lock_hook(1);
+    nfd = __FSEXT_alloc_fd(handler);
+    if (nfd >= 0)
+        __FSEXT_set_data(nfd, n);
+    if (__glos_lock_hook)
+        __glos_lock_hook(0);
+    if (nfd < 0) {
+        glos_net_close(id, 0);
+        free(n);
+        return -1;
+    }
+    if (addr && len) {
+        memcpy(addr, &n->peer, *len < sizeof n->peer ? *len : sizeof n->peer);
+        *len = sizeof n->peer;
+    }
+    return nfd;
+}
+
+static int sk_ioctl(struct sk *k, int cmd, int *arg)
+{
+    int w = 0;
+    if (!arg)
+        return fail(EINVAL);
+    if ((unsigned)cmd == FIONBIO) {
+        k->nonblock = *arg != 0;
+        return 0;
+    }
+    if ((unsigned)cmd != FIONREAD)
+        return fail(EINVAL);
+    if (k->dgram) {
+        *arg = dg_peek(k);                      /* (the next datagram's size: 2026-12-18) */
+        return 0;
+    }
+    if (k->id && !k->listening && glos_get(k->id, GLOS_PROP_NET_WAITING, &w) != 0)
+        w = 0;
+    *arg = k->listening ? 0 : w;
+    return 0;
+}
+
+int ioctlsocket(int fd, long cmd, unsigned long *argp)
+{
+    struct sk *k = sk_of(fd);
+    int v, r;
+    if (!k)
+        return fail(ENOTSOCK);
+    if (!argp)
+        return fail(EINVAL);
+    v = (int)*argp;
+    r = sk_ioctl(k, (int)cmd, &v);
+    if (r == 0)
+        *argp = (unsigned long)v;
+    return r;
+}
+
+int gethostname(char *name, int len)
+{
+    struct glos_net_if f[2];
+    unsigned n = 0;
+    int i;
+    if (!name || len < 1)
+        return fail(EINVAL);
+    memset(f, 0, sizeof f);
+    f[0].size = f[1].size = sizeof f[0];
+    if (glos_net_state(f, sizeof f, &n) != 0 && !n)        /* (room in bytes, as GLOS counts it) */
+        return fail(ENOSYS);
+    for (i = 0; i + 1 < len && i < (int)sizeof f[0].host && f[0].host[i]; i++)
+        name[i] = f[0].host[i];
+    name[i] = 0;
+    if (!name[0])
+        snprintf(name, (size_t)len, "glos");            /* (no name set: GLOS's own default) */
+    return 0;
 }
 
 int shutdown(int fd, int how)

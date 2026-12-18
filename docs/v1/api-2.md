@@ -681,6 +681,14 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   sys-stat-k2, sys-drive-counts (C:'s writes and write_kb grown by an 8 KB file's, no new errors) and the NETIFS
   checks (link in range, never down with a speed known or on a card with its address); `APITEST netifs` in
   tools/qemu/usbtest.py, whose netif-link check wants QEMU's e1000 up at 1000 Mbit/s.
+- **With 2.38, no new functions (2026-12-18): the DOS ports' net play** (DOS-Ports' QuakeSpasm and Quake III).
+  A datagram that comes in is taken up to `GLOS_NET_DATAGRAM_IN_MAX` (16376 bytes), reassembled from IP fragments
+  (a Quake server's signon is 2 to 3 KB in one datagram); one that big only while nothing else waits in the port.
+  SENDTO's stays 1472 (`GLOS_NET_DATAGRAM_MAX`). A program in a machine that is not an app (no GLOSAPP mark, no
+  INIT) gets NET's calls as the system VM's full-screen ones have since 2.3, through a session of its own; AUDIO's
+  OUT stays the system VM's. A wait it makes may end with `GLOS_E_AGAIN` for its machine's interrupt, as a
+  machine's app's (libglos makes the call again). libglos's BSD layer gains `listen`, `accept`, `ioctl` and
+  `ioctlsocket` (FIONBIO, FIONREAD) and `gethostname` (`include/glos/net.h`). As built: supervisor.md §17.11.
 
 ### 0Ch SETTINGS
 

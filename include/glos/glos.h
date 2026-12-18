@@ -267,7 +267,8 @@ int glos_net_receive(glos_handle h, void *buffer, unsigned room, unsigned ms, un
                                                            (0 and *state CLOSED: the other end is done), or -GLOS_E_ */
 glos_handle glos_net_listen(unsigned port, unsigned backlog, unsigned flags);
 glos_handle glos_net_accept(glos_handle listener, unsigned ms, unsigned flags, unsigned *address, unsigned *port);
-int glos_net_state(struct glos_net_if *out, unsigned room, unsigned *count);
+int glos_net_state(struct glos_net_if *out, unsigned room, unsigned *count);    /* room: out's BYTES (sizeof),
+                                           not its entries; *count the interfaces (GLOS_E_ROOM: more than fit) */
 glos_handle glos_net_datagram(unsigned port, unsigned flags);          /* a datagram port (UDP; API 2.2); 0: glos_error() */
 /* (API 2.10) A COM port (1 to 4) as a connection: glos_net_send, glos_net_receive and glos_net_close are its;
    its wires are GLOS_PROP_NET_LINES. parity GLOS_SERIAL_PARITY_, flow GLOS_SERIAL_FLOW_. 0: glos_error()

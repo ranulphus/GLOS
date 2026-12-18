@@ -1167,6 +1167,12 @@ int ndm_kill_code(u32 id, u8 code)
     return ndm_kill(id);
 }
 
+int ndm_stopping(const void *mv)
+{
+    const struct ndm *m = mv;
+    return m && m->stop;
+}
+
 int ndm_kill(u32 id)
 {
     u32 f = irq_save();
