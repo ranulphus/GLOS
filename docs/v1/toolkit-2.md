@@ -1376,13 +1376,14 @@ WinForms has no Help menu of its own; every GLOS app's is the same one, made by 
   line, Send a Report and About), so what is added goes before them; `gui_menu_clear` drops it with the items.
 - **About's second form** (`struct gui_about2`, the app's: frozen, its size first, less refused): the app's icon
   (NULL: its window's own picture), its name (bold) and version (NULL: "Part of GLOS, build X", GLOS's git name for
-  its build: GLOS's own apps come with GLOS), a line or two of what it is, the copyright, the licence, "It uses:"
-  and the third-party code the app names, then the toolkit's own (DejaVu, FatCow's icons, Font Awesome's glyphs) and,
-  once the program has made a scaled font, the Liberation fonts' changed copies (Sans, Serif and Mono); OK, the
-  default and the cancel button. Its lines wrap at two alphabets' width of the UI's font (some fifty characters), so
-  it is as many characters wide at every text size; a banner across the top (`banner`, an app's style: a picture,
-  colours, a font; `banner_h` its height at least) holds the icon, name and version. `gui_about` (the first form)
-  stays as it was.
+  its build: GLOS's own apps come with GLOS), a line or two of what it is, the copyright, the licence, "It uses:" and
+  the third-party code the app names, then the toolkit's own (DejaVu, FatCow's icons, Font Awesome's glyphs) and, once
+  the program has made a scaled font, the Liberation fonts' changed copies (Sans, Serif and Mono); OK, the default and
+  the cancel button. Its lines wrap at two alphabets' width of the UI's font (some fifty characters), so it is as many
+  characters wide at every text size; a box taller than the screen less the title bar, the frame and the task bar has
+  its credits in a scrolling area that leaves room for the rest (640 by 480 and a long list); a banner across the top
+  (`banner`, an app's style: a picture, colours, a font; `banner_h` its height at least) holds the icon, name and
+  version. `gui_about` (the first form) stays as it was.
 - **GLOS's apps:** the Calculator, Notepad, Paint, Images, the Terminal, Controls and Help (their own Help menus were
   About alone, or Help's main menu), and (the owner, 2026-12-17) Files' folder windows, the Control Panel (a menu bar
   for it alone), Chat, Disk Tools, Games, the PDF Viewer, the Player, the Sound Recorder, Fall Line, MIDI Studio and

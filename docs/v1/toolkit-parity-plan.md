@@ -4412,34 +4412,49 @@ wasn't taken: this step ran no Loop A.
 
 1. **Every app without a Help menu gets the standard one,** with an About of its own (a line of what it is, the
    third-party code it uses): written (the table above), Files' folder windows (its desktop has no menu bar) and the
-   Control Panel (a menu bar for it) among them. **Committed unbuilt** (the PC's builds were held for other sessions'
-   load-sensitive tests): no DOS build, host test or golden of it has run yet. Below, what is owed and expected.
+   Control Panel (a menu bar for it) among them. Committed unbuilt first (5045a947: the PC's builds were held for
+   other sessions' tests), then built and put right (below).
 2. **F1 in the Terminal stays its program's** while a tab has the keyboard (an xterm's F1, as before): no change.
 3. **A label that fits its text** (drawn a size smaller, or two, when it is wider than its place, its measured height
    the largest size's), which the Calculator's display does by hand: a later toolkit item, not built here. It would
    want the label's scaled face and the sizes to step through (a style's font in pixels, or `gui_font_scaled`'s),
    and would replace calc.c's `display_fit` and `display_sizes`.
 
-**The eleven, as committed (unbuilt):**
+**The eleven, as built** (5045a947 committed unbuilt; built after, and three things put right):
+- **Put right:** web.c's About (its statics had landed inside an `#ifdef __DJGPP__`: the host's build failed);
+  control-updates.txt's Alt+H for the channel (Alt+U now: H opened the Help menu); and About itself: the Files
+  browser's box was 498 pixels tall, more than a 640 by 480 screen holds, so `gui_about2` measures the box first and,
+  when it is taller than the screen less the title bar, the frame and the task bar, puts the credits in a scrolling
+  area as tall as leaves room for the rest (the Control Panel's, Files', the PDF Viewer's and the Web Reader's: 377 by
+  432 at 640 by 480; the first five's, the Calculator's to the Terminal's, fit and are as they were).
 - **Code:** apps/files/folder.c (every folder window's menus: Help after Go; About with Files' icon), control.c (a
   menu bar made for the Help menu alone), chat.c (Cha&nnel), disks.c, games.c, pdf.c, player.c, recorder.c, ski.c,
   studio.c, web.c (Help after the last menu), each with a file-scope `struct gui_about2` and its credits; the schema's
   four labels (sdk/config/cfg.c).
 - **Scripts:** an About shot in chat, disks, games, pdf, player, recorder, ski, studio, web, control and files-address
-  .txt (Alt+H, A; the build line masked, 54 28 285 14, as the first five's); control-devices.txt' and
-  control-drives.txt' presses 20 pixels lower (the menu bar's height at the normal text size: the font's and 6).
-- **Pictures expected to change by design** (to be counted when built): every shot of these apps' windows that shows
-  the menu bar row (its new "Help" title at the row's end), in the scripts of Files' folder windows (files*.txt,
-  fm*.txt, grip.txt, wall*.txt and the others that open one), Chat (chat*.txt), Disk Tools (disks*.txt, defrag*.txt),
-  Games (games*.txt), the PDF Viewer (pdf*.txt), the Player (player*.txt), the Sound Recorder (recorder.txt), Fall
-  Line (ski*.txt), MIDI Studio (studio*.txt) and the Web Reader (web*.txt); and every Control Panel shot (control*.txt
-  and the scripts that open it), wholly: its menu bar new and the pages 20 pixels lower and shorter (a page taller
-  than its room scrolls sooner). Dialogs and pop-ups are the same. The shots of a menu bar too narrow for its titles
-  (none known) would show the last ones cut: the bar is one row.
-- **Owed before it merges:** `make all apps dos-tests`, `mkshlib.py --check` (no export changed), `host-test-run`,
-  `gui-goldens-run` and the pictures counted against 81fb2314's, the About boxes'
-  sizes (each mask's width assumes a box at least 339 pixels wide, as the first five's 351 and 352), the Control
-  Panel's presses checked against its new pictures, and the sizes (each app's About and credits: some 300 bytes and
-  helpmenu.o and about.o linked, 2.6 KB, in the static ones; GUI.SHL only the schema's
-  labels, 12 bytes longer: cfg.o is its private code); then Loop A as for the
-  first five, and the control case's sweep (its letters come from the schema: the four new ones).
+  .txt (Alt+H, A; the build line masked, 54 28 285 14: every box is 351 or 377 wide); control-devices.txt' and
+  control-drives.txt' presses 20 pixels lower (the menu bar's height: they choose the same rows, the pictures show);
+  control-updates.txt's Alt+U.
+- **Tests:** `make all apps dos-tests` clean; `mkshlib.py --check` PASS (no export or import changed);
+  `host-test-run` and helpmenu_test pass; `gui-goldens-run` passes.
+- **Pictures** (against 81fb2314's, the step's first four commits, kept from its run; 3,294 there, 3,327 here): 2,514
+  byte for byte the same; 780 differ, by design; 33 new (the eleven About boxes, 3 depths each).
+  - **The menu bar row alone** (its "Help" title; rows 5 to 16): Files' folder windows 231 (files 12, files-address
+    12, -arc 15, -attrs 21, -big 6, -bin 6, -browse 9, -clash 6, -eject 18, -end 15, -find 3, -img 9, -lzh 18,
+    -rename 33, -thumbs 15, -tree 18, -zip 15), grip 6 (and its files' times, as ever), Chat 21 (chat 15, chat-again
+    6), Disk Tools 39 (disks 24, of which 12 also differ in their files' dates, the run being after midnight;
+    disks-eject 15), Games 18, the PDF Viewer 33 (pdf 15, pdf-cont 15, pdf-select 3), the Player 18 (player 15,
+    player-kinds 3), the Sound Recorder 21, Fall Line 57 (ski 21, -attract 3, -figures 9, -full 3, -pad 3, -view 6,
+    -weather 9, -wind 3), MIDI Studio 42 (studio 12, -arrange 9, -lane 6, -meter 3, -record 3, -step 9), the Web
+    Reader 60 (web 18, -find 12, -form 3, -login 9, -marks 3, -reader 6, -tabs 9).
+  - **The Control Panel's every shot,** its new menu bar and its pages 20 pixels lower and shorter (rows 5 to about
+    340; the OK row stays): 234 (control 66, -apply 27, -devices 15, -drives 6, -errors 27, -find 15, -grants 6,
+    -padmap 3, -report 3, -reveal 6, -services 6, -startup 6, -update-ready 3, -update-states 12, -updates 27, -zone 6).
+  - The dialogs and pop-ups of all of them, Files' desktop (wall*.txt and the others) and every other app's shots are
+    the same.
+- **Sizes** (DJGPP, against 81fb2314's): GUI.SHL's code 628,832 to 629,200 (+368: About's scrolling credits 352, the
+  four labels 16); FILES.EXE +4,181, CONTROL.EXE, CHAT.EXE, DISKS.EXE, GAMES.EXE, PDF.EXE, PLAYER.EXE and WEB.EXE
+  +3,669, RECORDER.EXE +3,637, SKI.EXE and STUDIO.EXE +3,125 (about.o, helpmenu.o and its About); PAINT, IMAGES, TERM
+  and HELP.EXE +530 (about.o's scrolling); CALC.EXE and NOTEPAD.EXE (shared) the same.
+- **Owed:** Loop A as for the first five (these apps' scripts natively, the masks' build line), and the control
+  case's sweep with the four new letters (it reads them from the schema).
