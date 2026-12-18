@@ -1413,8 +1413,8 @@ void gui_about(struct gui_window *owner, const struct gui_about *a);  /* (toolki
 /* (parity plan S7) About, the second form: the app's icon, name and version, a line or two of what it is, its
    copyright and licence, the third-party code it uses (the toolkit's own fonts and icons added, and the scaled fonts'
    when the program has made one), OK. Laid out by the text's size: its lines wrap at some fifty characters of the
-   UI's font. The app's (5.4): frozen once released, its size first; read while the box shows (and, given to
-   gui_help_menu, whenever About is chosen: kept, not copied). */
+   UI's font; taller than the screen holds, the credits scroll. The app's (5.4): frozen once released, its size
+   first; read while the box shows (and, given to gui_help_menu, whenever About is chosen: kept, not copied). */
 struct gui_about2 {
     unsigned size;                      /* sizeof (struct gui_about2): less is refused */
     const char *name;                   /* the app's name ("Calculator"): the box's title is "About NAME" */

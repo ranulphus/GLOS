@@ -4,6 +4,7 @@
 # will refuse it (lower-case letters, digits and hyphens): marked as it is left, its reason on the status bar when the
 # keyboard is back in it, and Apply refused, the field revealed; put right, it is unmarked; the check box and the list
 # changed, Apply writes the three. Esc: nothing more is set.
+# (The parity plan's S7: the channel's letter is U, H being the Help menu's.)
 run CONTROL.EXE report
 wait "Control Panel"
 shot page "Control Panel"
@@ -14,7 +15,7 @@ key f3
 shot found-channel "Control Panel"
 key f3
 shot found-send "Control Panel"
-key alt+h home shift+end
+key alt+u home shift+end
 type Stable!
 key tab
 shot left "Control Panel"

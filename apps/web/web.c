@@ -33,9 +33,10 @@
 #include "../shared/url.h"
 #include "../shared/webget.h"
 #include "../shared/gemtext.h"
+#include "../shared/glosabout.h"
 #ifdef __DJGPP__
 #include "../shared/smallweb.h"
-#include "../shared/glosabout.h"
+#endif
 
 /* (parity plan S7) About's: the third-party code it uses (THIRD_PARTY.md) */
 static const char *const help_credits[] = {
@@ -45,7 +46,6 @@ static const char *const help_credits[] = {
     GUI_N("stb_image 2.30 by Sean Barrett: pictures read; MIT or public domain"),
     NULL };
 static struct gui_about2 help_about;   /* (its Help menu's About: kept while the menu bar lasts) */
-#endif
 
 enum { C_BACK = 1, C_FORWARD, C_RELOAD, C_STOP, C_HOME, C_ADDRESS, C_OPEN, C_EXIT, C_FIND, C_FINDNEXT, C_FINDPREV, C_MARK,
        C_MARKS, C_READER, C_MARK_RENAME, C_NEWTAB, C_CLOSETAB, C_PENDING, C_MARK_GO = 100 /* (C_MARK_GO + n: the Bookmarks menu's nth) */ };
