@@ -9945,10 +9945,16 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
         if share:                               # (docs/devices.md, step D2: the network card took the line with the
             # sound chip made quiet; the sound driver's handler then chained to the network's; the whole case
             # after this is both of them at work on the one line)
+            # Since K4 the sound driver is in the drivers' pack and may take the line first: then the network card
+            # finds it GLOS's already, chains to it and makes nothing quiet (2026-12-18, statk2's gate: which comes
+            # first is the mixer's thread against the network's probe). Either way both drivers end on the line.
             lg = agent.log()
             m_sh = re.search(r"GLOS-PCI shareirq irq=(\d+) was=\d+", lg)
-            checks["share"] = (m_sh is not None and re.search(r"GLOS-DEV quiet \S+ id=1274:1371 class=es1371 irq=%s how="
-                                                              % m_sh.group(1), lg) is not None
+            es_first = "GLOS-ES start " in lg and "GLOS-NET card=" in lg \
+                and lg.index("GLOS-ES start ") < lg.index("GLOS-NET card=")
+            checks["share"] = (m_sh is not None
+                               and (re.search(r"GLOS-DEV quiet \S+ id=1274:1371 class=es1371 irq=%s how="
+                                              % m_sh.group(1), lg) is not None or es_first)
                                and "GLOS-DEV line irq=%s drivers=2" % m_sh.group(1) in lg)
             if not checks["share"]:
                 print("    %s share: %r" % (tag, re.findall(r"GLOS-(?:PCI shareirq|DEV)[^\n]*", lg)[:8]))
