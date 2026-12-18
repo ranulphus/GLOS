@@ -34,7 +34,7 @@ shot device-other "Monitor" 0 342 620 18
 key up up up up up up up up up up up
 shot device-port "Monitor" 0 342 620 18
 key home
-key down down down down down down down down down down down down down down down down down
+key down down down down down down down down down down down down down down down down down down
 shot usb-controller "Monitor" 0 342 620 18
 key down down down down down
 shot usb-pad "Monitor" 0 342 620 18
