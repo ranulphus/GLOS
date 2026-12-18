@@ -22440,7 +22440,7 @@ def config_case(profile, vcard, card):
             checks["%s.%s" % (sec.split(":")[0], key)] = ok
             if not ok:
                 notes.append("set %s %s %s: rc=%d %r %r" % (sec, key, val, rc, o.strip(), e.strip()))
-        rc, o, e = agent.ssh("glos config set display mode 800x600x24")
+        rc, o, e = agent.ssh("glos config set display mode 800x600x12")    # (no such depth: 24 is one since K5)
         checks["refused"] = rc == 1 and "WIDTHxHEIGHTxBITS" in e
         rc, o, e = agent.ssh("glos config set display colour red")
         checks["unknown"] = rc == 2
