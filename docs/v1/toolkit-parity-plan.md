@@ -4668,3 +4668,83 @@ host's resident peak, 11.7 MB both before and after, is its start's and says not
 - **Owed** (this step ran no Loop A, gate or bench, the task's rules): tour.txt in loopa-gui (GUITEST, 8, 16 and 32
   bits), help-tour.txt and controls-dialogs.txt natively, at the large text size and in Synthwave as scripted; the 486
   bench's first tour (the pictures' unpacking timed).
+
+## As built (V5, 2026-12-18)
+
+Step V5 on branch setup-v5 (from gate11, d2ca073a): SETUP.EXE's typed fields checked by GLOS's own checks. SETUP is
+not a toolkit app (Open Watcom, real mode, text, before GLOS), so the step is its own `tui_ask` and a link to
+sdk/config's C; nothing of the toolkit or of GLOS changed. Its screens are as they were but for the reason's line: the
+owner's "a better SETUP is owed, not now" (2026-12-16) kept it to the checks.
+
+**SETUP's fields** (setup/fields.c, new, 44 lines; fields.h): each a `tui_check_fn`, 0 or -1 with the reason.
+
+| Field | Check | Reasons |
+|---|---|---|
+| The PC's name (`field_name`) | `cfg_check(cfg_find("net", "hostname"), ...)`: the schema's row, 1 to 15 characters of the host class, exactly as the kernel's SET and the Control Panel's field (`gui_check_setting`) check it; the reason begun with a capital, as checks.c's `said` does for the marks | "Letters, digits and hyphens only", "Can't begin with a hyphen", "Empty" ("Too long" can't be typed: the field holds 15) |
+| The password (`field_password`) | at least 6 characters: SETUP's own floor (GLOS's SSH server takes any length, and sdk/config has no password class) | "Too short: at least 6 characters" |
+
+- **`tui_ask(..., check)`** (setup/tui.c, tui.h; `tui_check_fn`, 0 for none): Enter goes on only when the check finds
+  the value right. While it doesn't, the reason shows in A_WARN (red on the dialog's grey) on the dialog's empty line
+  under the field, from the field's first column, and `/LOG` says `HX-SETUP refused=TITLE why=REASON`; the field keeps
+  its text and the keyboard. Once refused, the value is checked again at each key, the reason changing with it and gone
+  as soon as it is right (V3's rule for a marked widget). Esc goes back as before, refused or not. No dialog is laid out
+  again: a dialog with no reason showing is the picture it was.
+- **`ask_name`'s own copy of the host rule is gone,** and with it the message box after Enter ("Use letters, digits
+  and hyphens only, not starting with a hyphen."), and `ask_password`'s "That is too short" box. The second password
+  ("Again") has no check: a mismatch is still the message after Enter, then both typed again, since the first may be
+  the one mistyped.
+- **Not linked: mask.c.** None of SETUP's fields has one fixed shape (a name of 1 to 15 characters, a password), as
+  none of the Control Panel's had (V4), so no template; mask.c is still built by the loader's compiler, unlinked
+  (the Makefile's note now says SETUP doesn't link it either).
+
+**How SETUP links the checks** (the Makefile's SETUP part):
+- `build/ow/setup/cfg_setup.c`: sdk/config/cfg.c by `tools/cfgstrip.py --keep $(SETUP_CFG_KEEP)` (net.hostname), the
+  loader's stripping (labels and descriptions 0) with a new option: only the rows named are kept, the others left out
+  with their commas (a row named that isn't there stops the build; without `--keep` the loader's copy is byte for byte
+  as before). Every function of cfg.c is the same C; only the table is shorter.
+- `c_cfg.obj` from it and `c_tz.obj` from sdk/config/tz.c (cfg_check_class's tz class calls `tz_parse`), built with
+  SETUP's flags (`-ml -3 -os -we`) and `-zm` (each function its own segment); SETUP.EXE linked with `option
+  eliminate`, which leaves out the segments nothing calls (cfg_text_set, cfg_section_ok, tz_offset, tz_split ...).
+  setup/*.c are built with `-i=include` now (fields.c includes glos/config.h).
+- **Size** (build/ow/SETUP.EXE, against gate11's, built the same day from the same objects but setup.c and tui.c):
+  69,994 to 79,036 bytes (+9,042): cfg's code 5,873 (cfg_check 1,427 and cfg_check_class 1,398 the most), tz_parse's
+  1,223, fields.c 270, tui.c +309, setup.c -139, the C library's -33 (eliminate), DGROUP's constants +1,426 (cfg's
+  reasons, the sections' names, the one row), the header +112 (27 relocations more). DGROUP 39,828 bytes with its BSS
+  and the 8 KB stack (38,402 before), under its 64 KB. The ways there, measured: the loader's copy (the whole
+  schema, labels out) linked as it is, +20,676; with -zm and eliminate, +17,028; the schema's one row, +9,042 (taken).
+  `cfg_check_class("host", ...)` alone, with SETUP's own "Empty", would be +7,034: 2 KB less, but the length rule
+  would be SETUP's copy again, so the row and cfg_check were kept (the owner may prefer the 2 KB on the 1200 KB
+  floppy: fields.c's one call).
+
+**Tests:**
+- **tests/host/setupfld_test.c** (in `make host-test`), built twice, with sdk/config/cfg.c and with SETUP's copy
+  (`build/host/cfg_setup.c`, made by the same `cfgstrip.py --keep`): right names taken (glos, setuppc, a, PC-1, 15
+  characters, x-); wrong ones refused with their reasons (empty, setup.pc, "my pc", pc_1, -pc, 16 characters), each the
+  same as `cfg_check`'s on [net] hostname begun with a capital (the Control Panel's); every byte 1-255 alone and after
+  a letter taken exactly when SETUP's own rule before V5 took it (so no name SETUP took is refused now, nor the reverse:
+  the rules were the same, the reasons weren't); a reason cut to the room, nothing written past it (room 4, room 0);
+  the password's 6 characters. A mutant (the floor 5, no capital) fails 15 checks.
+- **Loop A** (tests/loopa/jobs.py; not run: the task's rule): `setupexe_native` gains `wrong=`: at the name's screen,
+  four backspaces, the wrong name typed and Enter, then the next keys wait for `HX-SETUP refused=The PC's name why=`
+  on COM1 (an act beginning "@" in its list), the wrong name backspaced over, the right one typed. The SETUP text case
+  (`nboot_setup_text_case`) types setup.pc first; its new check `name-refused`: "HX-SETUP refused=The PC's name
+  why=Letters, digits and hyphens only" said, the name's screen said once (not left), no "hostname=setup.pc" anywhere,
+  and DISK's command with `/SET:net.hostname=setuppc`. The CD case and the plain-DOS cases are as they were (their names
+  are right: setup1, setup2, cdpc).
+- `make all apps dos-tests`, `build/ow/SETUP.EXE` (not in `all`), `host-test-run` and `gui-goldens-run` pass.
+
+**What the plan got wrong or left open:**
+- **"`tui_ask` gains a template and a check":** a check only; no field of SETUP's has a template's shape, and mask.c on
+  the floppy would be bytes for nothing (above).
+- **"The PC's name by cfg's host class":** by cfg_check against the schema's [net] hostname row, the host class and its
+  length both, which is "the same rule as the Control Panel's [net] hostname" to the letter (the Control Panel's
+  field is `gui_check_setting`, cfg_check).
+- **"SETUP links it (mask.c) at V5"** (V1's note): it links cfg.c and tz.c instead, a copy of cfg.c with the rows it
+  asks about alone, and not mask.c.
+- **"The reason is shown ... as it is typed or left":** SETUP's dialogs have one field each, so "left" is Enter: the
+  reason shows at a refused Enter, then follows the typing, as V3's marks do once shown. A field never refused shows no
+  reason while typed (V3's rule against marking a field only passed through).
+- **Cost:** "mask.c ... 3 KB in SETUP's build; SETUP about 150 changed": mask.c not linked; SETUP +9 KB (cfg's and
+  tz's code and strings, measured above); setup/ 54 new lines (fields.c, fields.h) and about 45 changed in setup.c and
+  tui.c; cfgstrip.py's `--keep` about 30.
+- **Owed:** the SETUP text case natively (loopa-nboot's `nsetupt`), with the gate.
