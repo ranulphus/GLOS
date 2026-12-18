@@ -18484,13 +18484,14 @@ class GuiDriver:
             rgb = bytes((((v >> 2) << 2) | (v >> 6)) for v in rgb)
         return w, h, rgb
 
-    def shot(self, name, title, mask=None, tries=10):
+    def shot(self, name, title, mask=None, tries=10, park=True):
         want = self.golden(name)
         if not want:
             self.bad.append("golden-" + name)
             return
         got = None
-        self.park()
+        if park:                                # (not for a shot of what the pointer is over: `shot ... pointer`)
+            self.park()
         for i in range(tries):
             w = self.window(title)
             p = subprocess.run(self.agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
@@ -18743,9 +18744,13 @@ class GuiDriver:
                         f.write(p.stdout)
                 else:
                     self.bad.append("picture-%d" % n)
-            elif cmd == "shot":
-                v = [int(x) for x in args[2:]]
-                self.shot(args[0], args[1], [tuple(v[i:i + 4]) for i in range(0, len(v) - 3, 4)])
+            elif cmd == "shot":                 # shot NAME "TITLE" [pointer] [X Y W H]...: the pointer parked first
+                # (out of the picture, what it lit gone out), or with `pointer` left where the script put it: what it
+                # is over shown lit, its arrow (12 by 19 from where it points, in GLOS's picture) among the masks
+                keep = args[2:3] == ["pointer"]
+                v = [int(x) for x in args[3 if keep else 2:]]
+                self.shot(args[0], args[1], [tuple(v[i:i + 4]) for i in range(0, len(v) - 3, 4)], park=not keep)
+
             elif cmd == "expect":
                 self.expects.append(line.split(None, 1)[1].rstrip("\n"))
             elif cmd == "file":                 # a file's bytes, fetched over SFTP once the app has written it

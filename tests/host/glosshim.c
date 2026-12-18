@@ -27,6 +27,8 @@
  *   shot NAME "TITLE" [X Y W H]   OUTDIR/NAME-BPP.png: that window's client area (the rectangle, if given,
  *                              black: what differs from run to run, a date, a count); the pointer first parked on
  *                              the task bar, as Loop A's shot has it (the window it was in told it left: park)
+ *   shot NAME "TITLE" pointer [X Y W H]   ... the pointer left where it is: what it lights shown (its arrow, in
+ *                              GLOS's picture, 12 by 19 from where it points, among the masks)
  *   gone "TITLE"               (Loop A: until it is gone)
  *   expect TEXT                (Loop A: a line the app wrote, checked when it has ended)
  *   file PATH TEXT             the file's bytes are TEXT (C escapes: \r \n \t \\ \xNN)
@@ -3128,6 +3130,17 @@ static void park(void)
         ptr_leave();
 }
 
+/* A shot line's `pointer` (after its title): not parked, the pointer left where the script put it, so that what it is
+   over shows as it lights it (Controls' pop-up-look button). GLOS's picture has its arrow there (12 by 19 from where
+   it points: the script masks it); the host draws none. */
+static int shot_pointer(const char *line)
+{
+    char copy[1024], w[256], *p = copy;
+    snprintf(copy, sizeof copy, "%s", line);
+    return word(&p, w, sizeof w) && word(&p, w, sizeof w) && word(&p, w, sizeof w) && word(&p, w, sizeof w)
+           && !strcmp(w, "pointer");
+}
+
 static void press(unsigned button)
 {
     struct hwin *w = at_point(H.px, H.py);
@@ -3226,7 +3239,8 @@ static int step(void)
         H.line++;
         if (!strncmp(line, "shot", 4) && !H.settled) {     /* half a second first, as Loop A's shot has: the */
             H.settled = 1;                      /* app's timers run and it draws what they changed (the pointer */
-            park();                             /* parked first, as Loop A's: what it lit goes out) */
+            if (!shot_pointer(line))            /* parked first, as Loop A's: what it lit goes out; `pointer`: */
+                park();                         /* left where it is) */
             fseek(H.script, at, SEEK_SET);
             H.line--;
             H.clock += 500;
@@ -3610,6 +3624,8 @@ static int step(void)
             if (!word(&p, a, sizeof a) || !word(&p, title, sizeof title) || !(w = by_title(title)))
                 fail("shot: no window \"%s\"", title);
             for (nmask = 0; nmask < 8 && word(&p, b, sizeof b); nmask++) {
+                if (!nmask && !strcmp(b, "pointer") && !word(&p, b, sizeof b))
+                    break;                      /* (shot_pointer's: not parked) */
                 masks[nmask][0] = atoi(b);
                 masks[nmask][1] = atoi(word(&p, b, sizeof b) ? b : "0");
                 masks[nmask][2] = atoi(word(&p, b, sizeof b) ? b : "0");

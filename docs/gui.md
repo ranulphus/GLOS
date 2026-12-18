@@ -367,7 +367,9 @@ agent job, keys through `glos key`, text through `glos type`, the pointer moved 
 times while the app catches up. Lines the app writes are checked when it has ended (`expect`). Before each shot the
 pointer is parked in the screen's bottom-left corner, on the task bar, out of the picture (`GuiDriver.park`, and the
 shim's `park` on the host, since gate10): the window it was in is told it left (API 2.34's GLOS_EV_LEAVE), so what it
-lit, a toolbar's button, a pop-up-look button, has gone out on both.
+lit, a toolbar's button, a pop-up-look button, has gone out on both. A shot of what the pointer lights says
+`pointer` after its title (`shot NAME "TITLE" pointer X Y W H ...`): it isn't parked but left where the script's
+`move` put it, and GLOS's picture has its arrow there, 12 by 19 pixels from where it points, which the shot masks.
 
 The pictures are the same on both because they are drawn by the same code from the same fonts into the same
 formats; what differs between a host and a GLOS desktop (where a window is put, the time) is kept out of them.

@@ -25,7 +25,8 @@
 # (flat), a toggle and one with rounded corners; pictures beside a button's text, above it, alone (no face or edge),
 # and a disabled one (its picture's shape dimmed); a round button, its play arrow alone; a panel whose deep bevel its
 # button and spin box inherit (the keyboard on its button). Alt+L: the toggle held in (`toggled`). The pointer over
-# Pop-up: the theme's look (`popup-hot`); moved off it, flat again (`popup-left`, the same as `toggled`). A click in
+# Pop-up: the theme's look (`popup-hot`, shot with the pointer left there, not parked: `pointer`, its arrow masked);
+# moved off it, flat again (`popup-left`, the same as `toggled`). A click in
 # the round button's top left corner, inside its rectangle but outside its circle, is the row's: nothing said, the
 # keyboard taken from the toggle (`corner`), the rest as `toggled` but for where the keyboard was (blacked out: `same
 # toggled-page corner-page`), the status bar the toggle's (a click counted would say "Round button: clicked 1" there);
@@ -114,7 +115,7 @@ said CONTROLS ToggleButton clicked on
 shot toggled "Controls"
 shot toggled-page "Controls" 0 60 440 300
 move "Controls" 320 105
-shot popup-hot "Controls"
+shot popup-hot "Controls" pointer 320 105 12 19
 move "Controls" 560 150
 shot popup-left "Controls"
 same toggled popup-left
