@@ -59,6 +59,8 @@
 #include "timer.h"
 #include "vm.h"
 #include "rg/settle.h"
+#include "rage/r128.h"
+#include "radeon/radeon.h"
 
 void gfx_testcard(struct gfx_surface *s);
 
@@ -1383,34 +1385,62 @@ static int radeon_marker(volatile u32 *regs, u32 *reason)
 }
 
 /* (2026-12-18, DOS-GL's review: GLOS's own list knew R100/RV200/RV280 alone, and t42pro's RV350 was never settled)
-   Any ATI display card RetroGPU's layer settles: a Radeon, R100 to R500, or a Rage 128 (rg_engine_drain, which
-   writes nothing, says UNKNOWN for any other). Its register BAR (BAR 2) mapped whole, as the layer wants it: 64 KB on
-   the R100-R200 and the R500, 32 KB on the R300/R400 (the RV350's RB3D_DSTCACHE_CTLSTAT at 4E4Ch, which its reset
-   writes), the Rage 128's 16 KB. */
+   An ATI display card's register BAR (BAR 2) mapped whole, as RetroGPU's layer wants it: 64 KB on the R100-R200 and
+   the R500, 32 KB on the R300/R400 (the RV350's RB3D_DSTCACHE_CTLSTAT at 4E4Ch, which its reset writes), the Rage
+   128's 16 KB. The chip known by its ID alone (the layer's own tables, header-only: no register read): a Radeon,
+   R100 to R500 (RADEON_CHIP_LIST), for radeon_lookup; a Rage 128 (R128_IS_CHIP) for r128_lookup, kept apart: its
+   CCE's registers (PM4_*) aren't the Radeon's CP's, nor its surfaces, so radeon.c's helpers never see it. */
+static int radeon_known(u16 dev)
+{
+    int known = 0;
+#define CHIP_KNOWN(id, f, n) if (dev == (id)) known = 1;
+    RADEON_CHIP_LIST(CHIP_KNOWN)
+#undef CHIP_KNOWN
+    return known;
+}
+
+static volatile u32 *ati_map(int r128, const struct pci_dev **out)
+{
+    struct pci_dev *pd;
+    int k;
+    for (k = 0; (pd = pci_at(k)) != 0; k++) {
+        u32 len = pd->bar_size[2];
+        volatile u32 *r;
+        if (pd->vendor != 0x1002 || pd->class != 0x03 || (pd->bar[2] & 1) || !(pd->bar[2] & ~15u)
+            || (r128 ? !R128_IS_CHIP(pd->device) : !radeon_known(pd->device)))
+            continue;
+        len = len < 0x4000 ? 0x4000 : len > 0x10000 ? 0x10000 : len;
+        if (!(r = mm_dev_map(pd->bar[2] & ~15u, len)))
+            continue;
+        kprintf("GLOS-DISPLAY %s %04x at %02x:%02x.%u regs=%08x+%xh: settled by RetroGPU's layer\n",
+                r128 ? "rage128" : "radeon", pd->device, pd->bus, pd->dev, pd->fn, pd->bar[2] & ~15u, len);
+        *out = pd;
+        return r;
+    }
+    return 0;
+}
+
 static volatile u32 *radeon_lookup(void)
 {
     static volatile u32 *regs;
     static int looked;
     if (!looked) {
-        struct pci_dev *pd;
-        int k;
+        const struct pci_dev *pd = 0;
         looked = 1;
-        for (k = 0; !regs && (pd = pci_at(k)) != 0; k++) {
-            u32 len = pd->bar_size[2];
-            volatile u32 *r;
-            if (pd->vendor != 0x1002 || pd->class != 0x03 || (pd->bar[2] & 1) || !(pd->bar[2] & ~15u))
-                continue;
-            len = len < 0x4000 ? 0x4000 : len > 0x10000 ? 0x10000 : len;
-            if (!(r = mm_dev_map(pd->bar[2] & ~15u, len)))
-                continue;
-            if (rg_engine_drain(0x1002, pd->device, r) == RG_SETTLE_UNKNOWN) {
-                mm_dev_unmap((void *)r, len);   /* (a Mach64, a Rage Pro: not the layer's) */
-                continue;
-            }
-            regs = r, radeon_pd = pd;
-            kprintf("GLOS-DISPLAY radeon %04x at %02x:%02x.%u regs=%08x+%xh: settled by RetroGPU's layer\n",
-                    pd->device, pd->bus, pd->dev, pd->fn, pd->bar[2] & ~15u, len);
-        }
+        if ((regs = ati_map(0, &pd)) != 0)
+            radeon_pd = (struct pci_dev *)pd;
+    }
+    return regs;
+}
+
+static const struct pci_dev *r128_pd;
+static volatile u32 *r128_lookup(void)
+{
+    static volatile u32 *regs;
+    static int looked;
+    if (!looked) {
+        looked = 1;
+        regs = ati_map(1, &r128_pd);
     }
     return regs;
 }
@@ -1938,12 +1968,34 @@ int display_card_watched(void) { return radeon_regs != 0; }
      program's since (its CP's set-up rewrote them): not touched, neither settled (it may be busy: a settle could
      reset it) nor quieted.
    0, or -1 if the engine had to be reset. */
+/* A Rage 128 leaving with its machine (DOS-GL's review): switched away, drained (nothing written, its CCE kept;
+   still busy after ~1 s: settled); ended in front, settled (its CCE stopped); ended while away: left alone (no
+   check of whose its CCE is now: another program's may be running). */
+static int r128_leave(int end, int owner)
+{
+    volatile u32 *regs = r128_lookup();
+    int d = RG_SETTLE_IDLE, i;
+    if (!regs || (end && !owner))
+        return 0;
+    if (!end) {
+        for (i = 0; i < 10 && (d = rg_engine_drain(0x1002, r128_pd->device, regs)) == RG_SETTLE_DEAD; i++)
+            ;
+        if (d != RG_SETTLE_DEAD) {
+            kprintf("GLOS-DISPLAY machine away rage128 drain=%d tries=%d\n", d, i + 1);
+            return 0;
+        }
+    }
+    d = rg_engine_settle(0x1002, r128_pd->device, regs, 0);
+    kprintf("GLOS-DISPLAY machine %s rage128 settle=%d\n", end ? "end" : "away", d);
+    return d == RG_SETTLE_IDLE || d == RG_SETTLE_DRAINED ? 0 : -1;
+}
+
 int display_radeon_leave(int end, int owner, u32 mark[4])
 {
     volatile u32 *regs = radeon_lookup();
     int how;
     if (!regs)
-        return 0;
+        return r128_leave(end, owner);
     if (!owner) {
         u32 now[4];
         if (!mark[3])
@@ -1959,9 +2011,12 @@ int display_radeon_leave(int end, int owner, u32 mark[4])
     if (!end) {                                 /* (switched away: left to finish, nothing written, its CP kept for
                                                    its return; still busy after the wait: settled. UNKNOWN: the
                                                    layer has no drain for it: nothing done, never a settle) */
-        int d = rg_engine_drain(0x1002, radeon_pd->device, regs);
+        int d = RG_SETTLE_IDLE, i;
+        for (i = 0; i < 10 && (d = rg_engine_drain(0x1002, radeon_pd->device, regs)) == RG_SETTLE_DEAD; i++)
+            ;                                   /* (~1 s: away isn't in a hurry, and a settle stops the CP the machine
+                                                   expects back, which DOS-GL then takes for a stuck ring) */
         how = d == RG_SETTLE_UNKNOWN ? RADEON_IDLE : d == RG_SETTLE_DEAD ? radeon_settle(0) : rg_how(d);
-        kprintf("GLOS-DISPLAY machine away radeon drain=%d how=%d\n", d, how);
+        kprintf("GLOS-DISPLAY machine away radeon drain=%d tries=%d how=%d\n", d, i + 1, how);
         if (radeon_regs && how != RADEON_DEAD)
             radeon_cp_mark(radeon_regs, mark);
         return how == RADEON_IDLE || how == RADEON_SETTLED ? 0 : -1;
