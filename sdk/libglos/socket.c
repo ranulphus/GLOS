@@ -304,6 +304,20 @@ int glos_fcntl(int fd, int cmd, ...)
     return fcntl(fd, cmd, arg);
 }
 
+#undef ioctl                                    /* (glos/net.h's: DJGPP's own below) */
+int glos_ioctl(int fd, int cmd, ...)
+{
+    struct sk *k = sk_of(fd);
+    va_list ap;
+    void *arg;
+    va_start(ap, cmd);
+    arg = va_arg(ap, void *);                   /* (a pointer or an int: one word either way; none, if none given) */
+    va_end(ap);
+    if (k)
+        return sk_ioctl(k, cmd, arg);
+    return ioctl(fd, cmd, arg);
+}
+
 glos_handle glos_socket_handle(int fd)
 {
     struct sk *k = sk_of(fd);

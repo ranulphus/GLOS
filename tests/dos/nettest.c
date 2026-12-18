@@ -271,7 +271,10 @@ static void case_bsd_listen(void)
     len = sizeof peer;
     s = accept(l, (struct sockaddr *)&peer, &len);
     report("bsd-accept", r == 0 && ready == 1 && s >= 0 && peer.sin_addr.s_addr == htonl(0x7F000001u)
-           && peer.sin_port == mine.sin_port && mine.sin_port != 0, "connect=%d select=%d accept=%d peer=%08lx:%u own=%u",
+           && peer.sin_port != 0 && peer.sin_port != own.sin_port,   /* (the connecting end's own port: libglos's
+                                                   getsockname of a connection says the far end's: GLOS has no near
+                                                   port for it) */
+           "connect=%d select=%d accept=%d peer=%08lx:%u own=%u",
            r, ready, s, (unsigned long)ntohl(peer.sin_addr.s_addr), ntohs(peer.sin_port), ntohs(mine.sin_port));
     r = send(c, "hello", 5, 0);
     FD_ZERO(&rd);

@@ -19309,6 +19309,7 @@ def netapp_case(profile, card):
     # (2026-12-17, the DOS ports' net play) NETTEST unmarked: a plain DOS program to the shell, which runs it in a
     # machine of its own ([dos] machines' default); NETTEST's own mark (--system) keeps it in the system VM
     plain = os.path.join(ROOT, "out", "netapp-%s-NETTESTM.EXE" % tag)
+    os.makedirs(os.path.dirname(plain), exist_ok=True)        # (a fresh tree has no out/ yet)
     exe = bytearray(open(os.path.join(ROOT, "build/dj/NETTEST.EXE"), "rb").read())
     exe[0x1C:0x24] = bytes(8)                   # (tools/glosmark.py's mark, cleared)
     open(plain, "wb").write(exe)

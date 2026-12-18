@@ -160,6 +160,11 @@ unsigned glos_socket_handle(int fd);    /* GLOS's connection behind a socket (it
    command. Other descriptors and commands go on to DJGPP's. */
 int glos_fcntl(int fd, int cmd, ...);
 #define fcntl glos_fcntl
+/* (2026-12-18) ioctl() likewise: DJGPP's ioctl hands a file-system extension the descriptor alone (its
+   __FSEXT_func_wrapper: the va_list a copy of fd, cmd and the argument lost), so a socket's FIONBIO and FIONREAD
+   are glos_ioctl's, which gives any other descriptor to DJGPP's ioctl(). (NETTEST bsd-fionread: ioctl -1 before) */
+int glos_ioctl(int fd, int cmd, ...);
+#define ioctl glos_ioctl
 
 /* Names. */
 struct addrinfo {
