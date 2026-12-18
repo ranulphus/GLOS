@@ -32,8 +32,12 @@ struct endask {
 /* An asking begins (now: ticks): its number (never 0), or 0 if one is on already ("already asking"). The members
    are those given (at most ENDASK_MAX: the rest aren't asked, as if they'd said YES). */
 u32 endask_begin(struct endask *e, u32 *next_ask, u32 why, u32 now, const u32 *ids, const char (*names)[16], u32 n);
-/* An app's answer (CORE END): 0, or -1 (no asking on, not its number, not a member, not an answer, or already
-   final: YES and NO are). ASKING after ASKING is taken (its 5 minutes from the first). */
+/* An app's answer (CORE END): 0, or CORE END's error (docs/v1/end-session.md): ENDASK_E_HANDLE (no asking on, or not
+   its number), ENDASK_E_REFUSED (not a member, or its answer already final: YES and NO are), ENDASK_E_ARGUMENT (not
+   an answer). ASKING after ASKING is taken (its 5 minutes from the first). */
+#define ENDASK_E_HANDLE   (-1)
+#define ENDASK_E_REFUSED  (-2)
+#define ENDASK_E_ARGUMENT (-3)
 int endask_answer(struct endask *e, u32 id, u32 ask, u32 answer, u32 now);
 /* An app ended meanwhile: YES. */
 void endask_gone(struct endask *e, u32 id);

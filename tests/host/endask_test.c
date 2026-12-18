@@ -36,7 +36,7 @@ int main(void)
     CHECK(endask_turn(&e, t + 10, modified) == EA_ON, "one still asked: on");
     CHECK(endask_answer(&e, 13, ask, 1, t + 20) == 0, "yes");
     CHECK(endask_turn(&e, t + 30, modified) == EA_ENDING, "all yes: ending");
-    CHECK(endask_answer(&e, 13, ask, 0, t + 40) == -1, "a final answer changed: refused");
+    CHECK(endask_answer(&e, 13, ask, 0, t + 40) == ENDASK_E_REFUSED, "a final answer changed: refused");
     endask_end(&e);
 
     /* one NO: refused, named, once nobody is still open */
@@ -49,7 +49,7 @@ int main(void)
     CHECK(endask_turn(&e, t + 30, modified) == EA_REFUSED, "a no, the rest yes: refused");
     n = endask_names(&e, EA_NO, names, sizeof names);
     CHECK(n == 1 && !strcmp(names, "PAINT.EXE"), "refused by %u: %s", n, names);
-    CHECK(endask_answer(&e, 11, 1, 1, t + 40) == -1, "an earlier asking's number: ignored");
+    CHECK(endask_answer(&e, 11, 1, 1, t + 40) == ENDASK_E_HANDLE, "an earlier asking's number: ignored");
     endask_end(&e);
 
     /* silence: YES at 5 s, unless a window is modified (then ASKING, and NO at 5 min more) */
@@ -93,10 +93,10 @@ int main(void)
 
     /* wrong answers: not a member, not an answer, no asking on */
     ask = begin(&e, &next, t, 1);
-    CHECK(endask_answer(&e, 99, ask, 1, t) == -1, "not a member");
-    CHECK(endask_answer(&e, 11, ask, 3, t) == -1, "not an answer");
+    CHECK(endask_answer(&e, 99, ask, 1, t) == ENDASK_E_REFUSED, "not a member");
+    CHECK(endask_answer(&e, 11, ask, 3, t) == ENDASK_E_ARGUMENT, "not an answer");
     endask_end(&e);
-    CHECK(endask_answer(&e, 11, ask, 1, t) == -1, "no asking on");
+    CHECK(endask_answer(&e, 11, ask, 1, t) == ENDASK_E_HANDLE, "no asking on");
     CHECK(endask_turn(&e, t, modified) == EA_ENDING, "no asking on: nothing to wait for");
 
     /* no apps at all: ending at once; the ask number wraps past 0 */

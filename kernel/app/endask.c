@@ -41,9 +41,12 @@ static struct endask_member *member(struct endask *e, u32 id)
 int endask_answer(struct endask *e, u32 id, u32 ask, u32 answer, u32 now)
 {
     struct endask_member *m;
-    if (!e->ask || ask != e->ask || !(m = member(e, id)) || answer > END_ASKING
-        || m->state == EA_YES || m->state == EA_NO)
-        return -1;
+    if (!e->ask || ask != e->ask)
+        return ENDASK_E_HANDLE;                 /* (no asking now, or an earlier one's number) */
+    if (!(m = member(e, id)) || m->state == EA_YES || m->state == EA_NO)
+        return ENDASK_E_REFUSED;                /* (not asked, or its answer final) */
+    if (answer > END_ASKING)
+        return ENDASK_E_ARGUMENT;
     if (answer == END_ASKING) {
         if (m->state == EA_ASKED)
             m->state = EA_ASKING, m->since = now;
