@@ -64,7 +64,7 @@
                                                    last over the rest) */
 
 static struct pstate ps;                        /* (interrupts off around each use) */
-static struct waitq gate;                       /* waiters for a present's end */
+static struct waitq gate = WAITQ("present");                       /* waiters for a present's end */
 static u32 users;                               /* screen_enter's now */
 static struct app *holder;                      /* whose present is open or settling */
 static u32 gpuwin_app;                          /* the app holding the card for windowed GL (DRAW_GPU's gpuwin) */

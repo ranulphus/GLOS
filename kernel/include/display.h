@@ -40,6 +40,8 @@ u32 display_stat(char *buf, u32 max);
 #define DISPLAY_TEXT_NATIVE 0xFFFFu
 int display_own_now(u32 *w, u32 *h, u32 *pitch);   /* (display modes M3) the desktop in a mode GLOS times itself:
                                                    its size and pitch (glos shot's: the BIOS knows only its base) */
+u32 display_own_bpp(void);                      /* (2026-12-17) the own mode's depth (24: packed), else 0 */
+u32 display_phys_now(void);                     /* (2026-12-17) the desktop's framebuffer while it has the screen */
 u32 display_monitor(char *buf, u32 max);        /* (M1) the monitor as its EDID says: lines; 0 if none read */
 u32 display_edid_text(char *buf, u32 max);      /* (M1) its EDID's bytes in hex, 16 a line; 0 if none */
 /* (M5) The EDID in use (own 0), or the monitor's own (own 1): its bytes (the first room of them) and their count;

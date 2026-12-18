@@ -1057,7 +1057,7 @@ void ndm_idle(void)
     struct ndm *m = machine();
 
     if (!vpic_pending(&m->pic) && !m->owed && !cmdcom_host_pending(&m->ch))
-        thread_wait(&m->wq, timer_ticks() + idle_ticks(m));
+        thread_wait(waitq_named(&m->wq, "machine"), timer_ticks() + idle_ticks(m));
     if (m->sw_req)
         screen_req(m);
 }
@@ -1808,7 +1808,7 @@ static void answer_(struct ndm *m, struct trapframe *tf, u32 n)
 
         sti();
         while ((s32)(until - timer_ticks()) > 0 && !m->stop)
-            thread_wait(&m->wq, until);
+            thread_wait(waitq_named(&m->wq, "machine"), until);
         cli();
         tf->eflags &= ~EFL_CF;
     } else if (n == 0x2F && (tf->eax & 0xFFFF) == 0x1680) {
@@ -3500,7 +3500,7 @@ static void full_switch(struct ndm *m)
     kprintf("GLOS-NDOS full prog=%s id=%u away\n", m->name, m->id);
     for (;;) {
         while (!m->sw_req && !m->stop)
-            thread_wait(&m->pq, 0);
+            thread_wait(waitq_named(&m->pq, "machine"), 0);
         if (m->stop)
             break;
         m->sw_req = 0;
@@ -5906,7 +5906,7 @@ void ndm_exception(struct trapframe *tf)
                                                    COMMAND.COM's wait ends at once when it has something to do) */
             tf->eip = (tf->eip + in.len) & 0xFFFF;
             if (!vpic_pending(&m->pic) && !m->owed && !cmdcom_host_pending(&m->ch))
-                thread_wait(&m->wq, timer_ticks() + idle_ticks(m));
+                thread_wait(waitq_named(&m->wq, "machine"), timer_ticks() + idle_ticks(m));
             return;
         case V86_IN:
             v = port_in(m, in.port_dx ? tf->edx & 0xFFFF : in.imm, in.width);
@@ -5959,7 +5959,7 @@ static void park(struct ndm *m)
     sti();
     m->parked = 1;
     while (m->park_req && timer_ticks() - t0 < 2048)
-        thread_wait(&m->wq, timer_ticks() + 16);
+        thread_wait(waitq_named(&m->wq, "machine"), timer_ticks() + 16);
     m->parked = 0;
     cli();
     irq_restore(fl);
@@ -6262,7 +6262,7 @@ static int key_wait(void *ctx)
                                                    (one the console's wait doesn't take waits for its next return);
                                                    the console's call the only one open (not under an INT 24h's) */
         app_machine_turn(m->app, 1, dos_cur_psp(&m->dos));
-    thread_wait(&m->kq, timer_ticks() + (m->seq_n ? 31 : 1024));
+    thread_wait(waitq_named(&m->kq, "keys"), timer_ticks() + (m->seq_n ? 31 : 1024));
     if (m->sw_req)
         screen_req(m);                          /* (its INT 16h's wait: a safe point too, N6f) */  /* (a second at most: then it looks again; a
                                                    held Esc's key in 30 ms) */

@@ -143,6 +143,14 @@ static void wait_ms(u32 ms)
 void usb_wait_ms(u32 ms) { wait_ms(ms); }
 
 static void port_write(struct hc *h, int p, u16 v) { outw((u16)(h->io + PORTSC(p)), v); }
+
+static void spin_us(u32 us)                     /* (a port read takes about a microsecond) */
+{
+    while (us--)
+        inb(0x80);
+}
+
+static int fail_td = -1;                        /* uhci_control's failed TD: 0 the setup, the last the status */
 static u16 port_read(struct hc *h, int p) { return inw((u16)(h->io + PORTSC(p))); }
 
 static int stop(struct hc *h)
@@ -180,7 +188,7 @@ static void take_lock(volatile u8 *busy, struct waitq *q)
             return;
         }
         irq_restore(f);
-        thread_wait(q, timer_ticks() + 2);
+        thread_wait(waitq_named(q, "usb"), timer_ticks() + 2);
     }
 }
 
@@ -229,6 +237,7 @@ static int uhci_control(struct hc *h, u32 addr, u32 maxp, int low, const u8 setu
             if (c & UHCI_TD_ERRORS) {
                 h->qh_ctrl->elem = UHCI_LP_T;
                 *status = c;
+                fail_td = (int)i;
                 return -1;
             }
             if (in && i > 0 && UHCI_TD_ACTLEN(c) < (((h->td[i].token >> 21) + 1) & 0x7FFu)) {
@@ -246,6 +255,7 @@ static int uhci_control(struct hc *h, u32 addr, u32 maxp, int low, const u8 setu
     h->qh_ctrl->elem = UHCI_LP_T;
     if (h->td[n - 1].ctrl & UHCI_TD_ERRORS) {
         *status = h->td[n - 1].ctrl;
+        fail_td = (int)(n - 1);
         return -1;
     }
     for (i = 1; i + 1 < n; i++)
@@ -263,6 +273,41 @@ static int get_desc(struct hc *h, u32 addr, u32 maxp, int low, u8 type, u8 index
 {
     u8 s[8] = { 0x80, 6, index, type, 0, 0, (u8)len, (u8)(len >> 8) };
     return control(h, addr, maxp, low, s, out, got, status);
+}
+
+/* (2.37) A string descriptor (index: the device descriptor's iManufacturer or iProduct), US English, as UTF-8 into
+   out (room bytes, NUL ended): "" for none, or where the device refuses or doesn't answer (cheap ones stall it; no
+   retry, nothing reset: a name is never worth a device). */
+static void get_string(struct hc *h, const struct usb_dev *d, u8 index, char *out, u32 room)
+{
+    u8 s[8] = { 0x80, 6, index, 3, 0x09, 0x04, 64, 0 }, b[64];
+    u32 got = 0, status, i, o = 0;
+
+    out[0] = 0;
+    if (!index || control(h, d->addr, d->maxp0, d->low, s, b, &got, &status) != 0 || got < 4 || b[1] != 3)
+        return;
+    if (b[0] < got)
+        got = b[0];
+    for (i = 2; i + 1 < got; i += 2) {
+        u32 c = b[i] | (u32)b[i + 1] << 8, k = c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
+        if (o + k + 1 > room)
+            break;
+        if (c < 0x20)
+            out[o++] = '?';
+        else if (k == 1)
+            out[o++] = (char)c;
+        else if (k == 2) {
+            out[o++] = (char)(0xC0 | c >> 6);
+            out[o++] = (char)(0x80 | (c & 0x3F));
+        } else {
+            out[o++] = (char)(0xE0 | c >> 12);
+            out[o++] = (char)(0x80 | ((c >> 6) & 0x3F));
+            out[o++] = (char)(0x80 | (c & 0x3F));
+        }
+    }
+    while (o && out[o - 1] == ' ')              /* (makers pad their strings with spaces) */
+        o--;
+    out[o] = 0;
 }
 
 /* ---- devices */
@@ -1041,6 +1086,8 @@ static void more_interfaces(struct hc *h, int owner, const u8 *c, u32 len)
         e->hc_i = dev[owner].hc_i, e->port = dev[owner].port, e->parent = dev[owner].parent;
         e->hport = dev[owner].hport, e->low = dev[owner].low, e->addr = dev[owner].addr;
         e->maxp0 = dev[owner].maxp0, e->vendor = dev[owner].vendor, e->product = dev[owner].product;
+        memcpy(e->maker, dev[owner].maker, sizeof e->maker);    /* (2.37: the device's own strings, its interface's too) */
+        memcpy(e->name, dev[owner].name, sizeof e->name);
         e->owner = (u8)(owner + 1);
         parse_config(e, c, len, k);
         if (e->iclass != 0x03)
@@ -1238,7 +1285,7 @@ void usb_nap(void)
    still ends after USB_DOZE ticks at most: a cause that doesn't interrupt (an EHCI transfer that came in short
    before its last qTD) is found then. A controller whose interrupt never comes is polled again (irq_check). */
 #define USB_DOZE 4                      /* ticks */
-static struct waitq usb_q;
+static struct waitq usb_q = WAITQ("usb");
 static volatile u32 usb_gen_n;          /* the controllers' interrupts taken, and pokes */
 static volatile u8 vm_naps;             /* the VM's thread in a transfer's wait: its own wait queue woken too */
 
@@ -1651,9 +1698,22 @@ static int enumerate(struct hc *h, int root, int parent, int hport, int low)
     d->parent = (u8)parent;
     d->hport = (u8)hport;
     d->low = (u8)low;
-    if (get_desc(h, 0, 8, low, 1, 0, 8, buf, &got, &status) != 0 || got < 8) {
-        fail(d, "device8", status);
-        return -1;
+    /* The device descriptor's first read, at address 0. A full-speed device is asked for 64 bytes in packets of 64,
+       as Windows asks, and the first packet it sends (8 bytes or more: its maxp0's worth, short of 64) ends the data
+       stage; an 8-byte request in packets of 8 is the fallback, and a low-speed device's only way (its maxp0 is 8).
+       The owner's ITE stick (048d:1167) answers 8 of 8 and then fails the transfer (status 00450007 on every try,
+       every reset recovery, 2026-12-17 on t42pro): many full-speed sticks want the 64 first. */
+    fail_td = -1;
+    if (low || get_desc(h, 0, 64, low, 1, 0, 64, buf, &got, &status) != 0 || got < 8) {
+        if (!low)       /* (td: UHCI's failed TD, 0 the setup stage's; -1 another controller's or none) */
+            kprintf("GLOS-USB port=%d first=64 got=%u status=%08x td=%d: 8 next\n", root + 1, got, status, fail_td);
+        got = 0;
+        fail_td = -1;
+        if (get_desc(h, 0, 8, low, 1, 0, 8, buf, &got, &status) != 0 || got < 8) {
+            kprintf("GLOS-USB port=%d first=8 td=%d\n", root + 1, fail_td);
+            fail(d, "device8", status);
+            return -1;
+        }
     }
     d->maxp0 = buf[7] ? buf[7] : 8;
     d->addr = next_addr;
@@ -1673,6 +1733,13 @@ static int enumerate(struct hc *h, int root, int parent, int hport, int low)
     d->release = (u16)(buf[12] | buf[13] << 8);
     d->dclass = buf[4], d->dsub = buf[5], d->dproto = buf[6];
     nconf = buf[17];
+    {                                           /* (2.37, USB_LIST's maker and name: the Task Manager's and the Control
+                                                   Panel's words where USBIDS.DAT doesn't know the device) */
+        u8 im = buf[14], ip = buf[15];
+        d->low = (u8)low;
+        get_string(h, d, im, d->maker, sizeof d->maker);
+        get_string(h, d, ip, d->name, sizeof d->name);
+    }
     if (get_desc(h, d->addr, d->maxp0, low, 2, 0, 9, buf, &got, &status) != 0 || got < 9) {
         fail(d, "config9", status);
         return -1;
@@ -1820,7 +1887,10 @@ static int uhci_port_reset(struct hc *h, int p, int *low)
     port_write(h, p, (u16)((v & PS_RW & ~PS_PE) | PS_PR));
     wait_ms(50);
     port_write(h, p, (u16)(port_read(h, p) & PS_RW & ~(PS_PR | PS_PE)));
-    wait_ms(1);
+    /* Enabled within microseconds of the reset's end, as Linux's uhci-hub.c (10 us): a disabled port carries no
+       SOFs, and a device that sees 3 ms of idle bus suspends. wait_ms(1) here was 2-3 ticks and more: the owner's
+       ITE stick (048d:1167) then never answered its first SETUP at full speed (2026-12-17, t42pro). */
+    spin_us(20);
     for (i = 0; i < 10; i++) {                  /* enabled, its change bits cleared */
         v = port_read(h, p);
         if (!(v & PS_CCS))
@@ -1828,7 +1898,10 @@ static int uhci_port_reset(struct hc *h, int p, int *low)
         if (v & PS_PE)
             break;
         port_write(h, p, (u16)((v & PS_RW) | PS_PE | PS_CSC | PS_PEC));
-        wait_ms(10);
+        if (i)
+            wait_ms(10);
+        else
+            spin_us(50);
     }
     if (!(port_read(h, p) & PS_PE)) {
         kprintf("GLOS-USB port=%d error=enable status=%08x\n", p + 1, port_read(h, p));
@@ -2351,6 +2424,8 @@ u32 usb_records(struct glos_sys_usb *r, u32 max)
         u->dclass = d->dclass, u->dsub = d->dsub, u->dproto = d->dproto;
         u->iclass = d->iclass, u->isub = d->isub, u->iproto = d->iproto;
         ksnprintf(u->is, sizeof u->is, "%s", is);
+        ksnprintf(u->maker, sizeof u->maker, "%s", d->maker);
+        ksnprintf(u->name, sizeof u->name, "%s", d->name);
         u->state = !strcmp(is, "other") ? GLOS_DEVS_NO_DRIVER : GLOS_DEVS_OK;
         u->reports = d->reports, u->errors = d->errors;
         if (d->store && stores[d->store - 1].letters && stores[d->store - 1].where[0])

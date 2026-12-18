@@ -209,7 +209,7 @@ static int password_ask(struct app *a)
                 irq_restore(f);
                 return -2;
             }
-            thread_wait(&pw.q, app_wait_cap(a, timer_ticks() + 512));
+            thread_wait(waitq_named(&pw.q, "desktop"), app_wait_cap(a, timer_ticks() + 512));
         }
         irq_restore(f);
         if (!mine)
@@ -289,7 +289,7 @@ static int confirm_ask(struct app *a, const char *line1, const char *line2)
                 irq_restore(f);
                 return -2;
             }
-            thread_wait(&pw.q, app_wait_cap(a, timer_ticks() + 512));
+            thread_wait(waitq_named(&pw.q, "desktop"), app_wait_cap(a, timer_ticks() + 512));
         }
         irq_restore(f);
         if (!mine)
@@ -356,7 +356,7 @@ static int change(const char *old, const char *now)
     for (;;) {
         u32 f = irq_save();
         if (!job.done)
-            thread_wait(&pw.q, timer_ticks() + 512);
+            thread_wait(waitq_named(&pw.q, "desktop"), timer_ticks() + 512);
         irq_restore(f);
         if (job.done)
             return job.result;
@@ -400,7 +400,7 @@ static int password_change(struct app *a)
         for (;;) {                              /* an answer, the window's end, or the app's */
             f = irq_save();
             if (!(pw.entered || pw.cancelled))
-                thread_wait(&pw.q, timer_ticks() + 512);
+                thread_wait(waitq_named(&pw.q, "desktop"), timer_ticks() + 512);
             irq_restore(f);
             m = desk_lock();
             w = wm_find(m, pw.win);

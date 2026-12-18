@@ -120,4 +120,7 @@ int sb16_init(const struct bootinfo *bi);       /* the DSP found, version 4 or l
 const char *sb16_res(void);
 void sb16_left(const struct bootinfo *bi);      /* [devices] off names it: noted as DOS's, not looked at */             /* its ports, line and channels, as the Devices list writes them */
 
+struct glos_sys_stream;
+u32 mixer_stream_records(struct glos_sys_stream *r, u32 max);  /* (2.38) STREAM_LIST's */
+
 #endif

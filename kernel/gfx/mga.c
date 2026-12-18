@@ -30,6 +30,7 @@
 #include "gpu.h"
 #include "kcfg.h"
 #include "kprintf.h"
+#include "gfxmod.h"
 #include "mgadisp.h"
 #include "mm.h"
 #include "present.h"
@@ -856,8 +857,10 @@ u32 mga_display_stat(char *buf, u32 max)
     u32 largest, free_, n;
     if (m.off)
         return (u32)ksnprintf(buf, max, "accel off (GLOS.CFG)\n");
-    if (!m.found)
-        return (u32)ksnprintf(buf, max, "accel none (no Matrox card)\n");
+    if (!m.found) {                             /* (K5: a loadable family's engine, if one is linked) */
+        n = rgdesk_stat(buf, max);
+        return n ? n : (u32)ksnprintf(buf, max, "accel none (no Matrox card)\n");
+    }
     if (!m.up) {
         n = (u32)ksnprintf(buf, max, "accel idle %s\n", mga.name);
     } else {

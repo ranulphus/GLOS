@@ -150,7 +150,7 @@ static struct agent_job *jobs;
 static u32 njobs;
 static struct agent_job *running;
 static u32 next_seq;
-static struct waitq roomq;                      /* the VM thread, waiting for ring space */
+static struct waitq roomq = WAITQ("output");                      /* the VM thread, waiting for ring space */
 static struct agent_job *closer;                /* the job whose streams' files are being closed */
 static u16 ans_ax;                              /* what DOS answered the call made last for a job ... */
 static u8 ans_cf;                               /* ... and whether it refused */

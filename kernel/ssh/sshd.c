@@ -117,7 +117,7 @@ static u8 hostkey_wanted, hostkey_seeded;
 static volatile u8 net_listening;               /* (a network, and port 22 listened on) */
 void kcfg_writer_kick(void);
 static struct ssh_server srv;
-static struct waitq sshq;
+static struct waitq sshq = WAITQ("network");
 static struct thread *ssh_thread;
 static volatile u8 ssh_kick;
 static void (*kick_net)(void);
@@ -3739,7 +3739,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             q++;
         if (what > DISPLAY_OFF && *q
             && (number(&q, &w) != 0 || *q++ != 'x' || number(&q, &h) != 0 || *q++ != 'x' || number(&q, &bits) != 0 || *q
-                || w < 320 || w > 4096 || h < 200 || h > 4096 || (bits != 8 && bits != 16 && bits != 32)))
+                || w < 320 || w > 4096 || h < 200 || h > 4096 || (bits != 8 && bits != 16 && bits != 24 && bits != 32)))
             what = -2;
         if ((what < 0 && *q) || what == -2) {
             say(ch, 1, "glos display: usage: glos display [on [WxHxBITS] | card [WxHxBITS] | off | vram KB | hz | monitor"

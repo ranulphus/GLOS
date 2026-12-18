@@ -32,6 +32,7 @@ u32 cache_stat(char *b, u32 max);       /* glos cache: a line of JSON */
 u32 cache_lbas(char *b, u32 max);       /* glos cache lbas: count mode's sectors */
 u32 cache_kb(void);
 void cache_counts(u32 *hits, u32 *misses);      /* (2.33) the reads found and not found */
+u32 cache_writes(void);                         /* (2.38) the write calls, since GLOS started */
 void cache_end(void);                   /* GLOS leaves: the totals */
 
 /* For kernel/mm/vmm.c, with interrupts off. */

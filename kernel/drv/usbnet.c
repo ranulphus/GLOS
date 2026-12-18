@@ -369,6 +369,7 @@ void usbnet_service(void)
             }
         }
         u->link = (u8)up;
+        u->nic.link = (u8)(up ? NIC_LINK_UP : NIC_LINK_DOWN);  /* (2.38: NETIFS' link) */
         u->link_at = timer_ticks() + (up ? 2048 : 512);
     }
     for (; u->kind == 2;) {                     /* (the AX88179's: an aggregated transfer at a time, while its link

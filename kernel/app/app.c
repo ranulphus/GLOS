@@ -80,7 +80,7 @@ static struct app *adopted;                     /* the VM thread is making a cal
 static int base;                                /* ... which is the nested call at this depth ... */
 static u8 ending;                               /* ... its last */
 static u8 exclusive;                            /* ... or one that runs a program: the other apps wait */
-static struct waitq pauseq;
+static struct waitq pauseq = WAITQ("paused");
 static u32 next_id = 1, napps;
 static struct cwd dos_has, sys_cwd;             /* DOS's drive and directory now; the system VM's own */
 static struct {                                 /* the system VM's own, while the VM thread is an app's */
@@ -254,11 +254,11 @@ int app_thread_wait(struct app *a, u32 until)
                                                    in its other threads), as app_sleep's */
         u32 slice = timer_ticks() + ndm_wait_slice(a->machine);
         if (!until || (s32)(slice - until) < 0) {
-            thread_wait(&a->wq, slice);
+            thread_wait(waitq_named(&a->wq, "app"), slice);
             return 0;
         }
     }
-    thread_wait(&a->wq, until);
+    thread_wait(waitq_named(&a->wq, "app"), until);
     return 0;
 }
 
@@ -268,7 +268,7 @@ void app_thread_news(struct app *a) { thread_wake(&a->wq); }
 int app_api_lock(struct app *a)
 {
     while (a->api_owner && !a->kill)
-        thread_block(&a->tq);
+        thread_block(waitq_named(&a->tq, "app"));
     if (a->api_owner)
         return -1;
     a->api_owner = current;
@@ -296,7 +296,7 @@ static int dos_lock(struct app *a)
     if (mark && a->dos_owner)
         a->ctx->hs_owner_dos_wait = 1;
     while (!a->kill && a->dos_owner)
-        thread_wait(&a->tq, timer_ticks() + 2);
+        thread_wait(waitq_named(&a->tq, "app"), timer_ticks() + 2);
     if (mark && a->ctx)
         a->ctx->hs_owner_dos_wait = 0;
     if (a->dos_owner || !a->ctx || (a->kill && !first))
@@ -325,7 +325,7 @@ int app_exception(struct trapframe *tf)
         return 0;
     }
     while (!a->kill && hs_other(a))
-        thread_wait(&a->tq, timer_ticks() + 2);
+        thread_wait(waitq_named(&a->tq, "app"), timer_ticks() + 2);
     return !a->kill;
 }
 
@@ -349,7 +349,7 @@ void app_stop_threads(struct app *a)
             vm.kill_since = timer_ticks();
             vm_kick();
         }
-        thread_wait(&a->tq, timer_ticks() + 32);
+        thread_wait(waitq_named(&a->tq, "app"), timer_ticks() + 32);
     }
     irq_restore(f);
     if (a->dead)
@@ -366,7 +366,7 @@ static void app_park(struct app *a)
     dpmi_ctx_load(0);
     thread_wake(&a->tq);
     while (!a->dead || a->nthr)
-        thread_block(&a->tq);
+        thread_block(waitq_named(&a->tq, "app"));
     app_thread_end(a);
 }
 
@@ -400,7 +400,7 @@ void app_ctx_ending(struct app *a)
         a->kill = 1;
         a->parking = 1;
         wake_all(a);
-        thread_wait(&a->tq, timer_ticks() + 32);
+        thread_wait(waitq_named(&a->tq, "app"), timer_ticks() + 32);
     }
 }
 
@@ -714,7 +714,7 @@ void app_machine_gone(struct app *a)
         wake_all(a);
         thread_wake(&a->wq);
         if (a->nthr)
-            thread_wait(&a->tq, timer_ticks() + 32);
+            thread_wait(waitq_named(&a->tq, "app"), timer_ticks() + 32);
     }
     for (pp = &apps; *pp && *pp != a; pp = &(*pp)->next) ;
     if (*pp) {
@@ -786,12 +786,12 @@ static int app_wait(struct app *a, int what)
     callq_tail = a;
     vm_kick();
     while (a->call)
-        thread_block(&a->wq);
+        thread_block(waitq_named(&a->wq, "app"));
     if (a->dead) {                              /* DOS ended the program in the call: the context is gone */
         if (current != a->thread)
             app_thread_exit(a, 0xFF);           /* (the first thread, parked, ends the app) */
         while (a->nthr)
-            thread_block(&a->tq);
+            thread_block(waitq_named(&a->tq, "app"));
         app_thread_end(a);
     }
     return a->result;
@@ -808,7 +808,7 @@ static int app_wait_machine(struct app *a, int what)
     ndm_post_wake(a->machine);
     thread_wake(&a->wq);                        /* (its first thread in a GLOS wait: that wait ends for it) */
     while (a->call != AC_NONE)
-        thread_block(&a->wq);
+        thread_block(waitq_named(&a->wq, "app"));
     irq_restore(f);
     return a->result;
 }
@@ -1074,13 +1074,13 @@ u32 app_sleep(struct app *a, u32 ticks)
             ndm_serve_in_wait(a->machine);
             if ((left = (s32)(to - timer_ticks())) <= 0 || a->kill || irq_due(a) || a->wake != ev || a->kb_kt != key)
                 break;
-            thread_wait(&a->wq, to);            /* (a post wakes it; one it can't serve yet doesn't spin it) */
+            thread_wait(waitq_named(&a->wq, "app"), to);            /* (a post wakes it; one it can't serve yet doesn't spin it) */
         }
         left = (s32)(until - timer_ticks());
         return left > 0 ? (u32)left : 0;
     }
     while ((left = (s32)(until - timer_ticks())) > 0 && !a->kill && !irq_due(a) && a->wake == ev && a->kb_kt == key)
-        thread_wait(&a->wq, until);
+        thread_wait(waitq_named(&a->wq, "app"), until);
     return left > 0 ? (u32)left : 0;
 }
 
@@ -1129,7 +1129,7 @@ void app_idle(struct app *a)
     }
     gpu_safe_begin(a);
     while (!a->kill && !vpic_pending(&a->pic))
-        thread_block(&a->wq);
+        thread_block(waitq_named(&a->wq, "app"));
     gpu_safe_end(a);
 }
 
@@ -1541,6 +1541,8 @@ int app_alive(u32 id)
     irq_restore(f);
     return r;
 }
+
+u32 app_machine_id(const struct app *a) { return a && a->machine ? ndm_id((const struct ndm *)a->machine) : 0; }
 
 u32 app_began_as(u32 id)                        /* the agent's job an app began as (its number), or 0 */
 {

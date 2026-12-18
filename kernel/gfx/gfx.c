@@ -1,5 +1,6 @@
 /* The 2D library's drawing (kernel/include/gfx.h; PRD §9.3): fills, lines,
- * copies, 1-bit and true-colour pictures, at 8, 16 and 32 bits a pixel.
+ * copies, 1-bit and true-colour pictures, at 8, 16, 24 (packed: three bytes, the ViRGE's true colour, 2026-12-17)
+ * and 32 bits a pixel.
  * Each function cuts what it is asked for down to the surface's clip
  * rectangle first, then writes rows with a loop for the pixel size; on a
  * surface with a drawing engine (s->dev) it asks the engine first, and
@@ -12,6 +13,7 @@ const struct gfx_fmt gfx_fmt8 = { 8, 0, 0, 0, 0, 0, 0 };
 const struct gfx_fmt gfx_fmt565 = { 16, 11, 5, 5, 6, 0, 5 };
 const struct gfx_fmt gfx_fmt555 = { 16, 10, 5, 5, 5, 0, 5 };
 const struct gfx_fmt gfx_fmt888 = { 32, 16, 8, 8, 8, 0, 8 };
+const struct gfx_fmt gfx_fmt24 = { 24, 16, 8, 8, 8, 0, 8 };
 
 void gfx_clip(struct gfx_surface *s, const struct gfx_rect *r)
 {
@@ -76,7 +78,8 @@ u32 gfx_get(const struct gfx_surface *s, s32 x, s32 y)
         return 0;
     cpu(s);
     p = at(s, x, y);
-    return s->fmt.bpp == 8 ? *p : s->fmt.bpp == 16 ? *(const u16 *)p : *(const u32 *)p;
+    return s->fmt.bpp == 8 ? *p : s->fmt.bpp == 16 ? *(const u16 *)p
+         : s->fmt.bpp == 24 ? (u32)(p[0] | p[1] << 8 | p[2] << 16) : *(const u32 *)p;
 }
 
 /* n pixels of one value from p on. */
@@ -90,6 +93,9 @@ static void span(u8 *p, u32 n, u32 px, u32 bpp)
         u16 *q = (u16 *)p;
         for (i = 0; i < n; i++)
             q[i] = (u16)px;
+    } else if (bpp == 24) {
+        for (i = 0; i < n; i++, p += 3)
+            p[0] = (u8)px, p[1] = (u8)(px >> 8), p[2] = (u8)(px >> 16);
     } else {
         u32 *q = (u32 *)p;
         for (i = 0; i < n; i++)
@@ -141,13 +147,17 @@ void gfx_shade(struct gfx_surface *s, s32 x, s32 y, s32 w, s32 h, u32 keep, u32 
     for (j = 0; j < r.h; j++) {
         u8 *p = at(s, r.x, r.y + j);
         for (i = 0; i < r.w; i++) {
-            u32 v = f->bpp == 16 ? (u32)(p[0] | p[1] << 8) : (u32)(p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24);
+            u32 v = f->bpp == 16 ? (u32)(p[0] | p[1] << 8) : f->bpp == 24 ? (u32)(p[0] | p[1] << 8 | p[2] << 16)
+                  : (u32)(p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24);
             u32 rm = (1u << f->rsize) - 1, gm = (1u << f->gsize) - 1, bm = (1u << f->bsize) - 1;
             u32 rv = (v >> f->rpos & rm) * keep >> 8, gv = (v >> f->gpos & gm) * keep >> 8, bv = (v >> f->bpos & bm) * keep >> 8;
             v = rv << f->rpos | gv << f->gpos | bv << f->bpos;
             if (f->bpp == 16) {
                 p[0] = (u8)v, p[1] = (u8)(v >> 8);
                 p += 2;
+            } else if (f->bpp == 24) {
+                p[0] = (u8)v, p[1] = (u8)(v >> 8), p[2] = (u8)(v >> 16);
+                p += 3;
             } else {
                 p[0] = (u8)v, p[1] = (u8)(v >> 8), p[2] = (u8)(v >> 16), p[3] = 0;
                 p += 4;
@@ -272,6 +282,11 @@ static void convert(const struct gfx_surface *s, u8 *p, const u32 *row, s32 n, s
     } else if (s->fmt.bpp == 16) {
         for (i = 0; i < n; i++)
             ((u16 *)p)[i] = (u16)gfx_px(&s->fmt, row[i]);
+    } else if (s->fmt.bpp == 24) {
+        for (i = 0; i < n; i++, p += 3) {
+            u32 v = gfx_px(&s->fmt, row[i]);
+            p[0] = (u8)v, p[1] = (u8)(v >> 8), p[2] = (u8)(v >> 16);
+        }
     } else {
         for (i = 0; i < n; i++)
             ((u32 *)p)[i] = gfx_px(&s->fmt, row[i]);

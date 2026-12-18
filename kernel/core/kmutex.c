@@ -33,7 +33,7 @@ void kmutex_lock(struct kmutex *m)
             }
             continue;
         }
-        thread_block(&m->q);
+        thread_block(waitq_named(&m->q, "lock"));
     }
     if (vm.thread && current == vm.thread)
         vm.lock_wait = 0;

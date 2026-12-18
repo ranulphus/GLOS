@@ -28,7 +28,7 @@
 
 /* (state: 1 running, 2 ended badly, 3 that is in the log and the desktop is still to be told) */
 static struct { u32 seq; u8 state; u8 code; char name[24]; } runs[RUNS];
-static struct waitq wq;
+static struct waitq wq = WAITQ("timer");
 
 /* (The VM thread, or an app's: only noted here, and the runner woken.) */
 static void job_done(u32 seq, u32 code)

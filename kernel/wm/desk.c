@@ -51,7 +51,7 @@
 void wm_demo(struct wm *m);
 
 static struct wm desk;
-static struct waitq lockq, wakeq;
+static struct waitq lockq = WAITQ("desktop"), wakeq = WAITQ("desktop");
 static struct thread *owner;                    /* who has the manager */
 static volatile u8 changed, repaint;
 static u8 demo;                                 /* the demonstration's windows are up: its clock stands */

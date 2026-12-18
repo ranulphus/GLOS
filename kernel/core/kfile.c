@@ -20,7 +20,7 @@
 #include "vdos.h"
 #include "vm.h"
 
-static struct waitq kq;
+static struct waitq kq = WAITQ("file");
 static int last_error;
 
 int kfile_error(void) { return last_error; }
