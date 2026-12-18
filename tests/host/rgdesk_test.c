@@ -24,8 +24,13 @@ static int cx0, cy0, cx1, cy1, synced = 1;
 static unsigned long calls[6], declines;
 static unsigned rnd = 12345;
 #define LIM_COORD 150                           /* (inside the screen's 203: the right of it the CPU's) */
-static const struct gfx_mod vlim = { sizeof vlim, 0, 0, 8, 8, 4088, LIM_COORD };
+static const struct gfx_mod vlim = { sizeof vlim, 0, 0, 8, 8, 4088, LIM_COORD, 0 };
 static int limited;                             /* vlim given to rgdesk_use */
+/* (2026-12-18) A module's own pitch rule (the Permedia 2's TI widths): here it refuses one pitch, the off-screen
+   surface's, whose drawing is then all the CPU's */
+static unsigned pok_refuse;
+static int pok(uint32_t pitch_bytes, uint32_t bpp) { (void)bpp; return pitch_bytes != pok_refuse; }
+static const struct gfx_mod vpok = { sizeof vpok, 0, 0, 0, 0, 0, 0, pok };
 static unsigned long past_limits;               /* the fake handed a surface or a coordinate past them */
 
 static void lim_xy(int x, int y, int w, int h)
@@ -69,6 +74,8 @@ static sw_surf clipped(void)
 static void d_target(const rg_surface *s)
 {
     if (limited && (s->off % 8 || s->pitch_bytes % 8 || s->pitch_bytes > 4088))
+        past_limits++;
+    if (pok_refuse && (unsigned)s->pitch_bytes == pok_refuse)
         past_limits++;
     tgt = *s;
     cx0 = 0, cy0 = 0, cx1 = s->width, cy1 = s->height;
@@ -178,7 +185,7 @@ static int run(int fi, unsigned decline, int lim)
 
     if (lim)                                    /* (whole pixels and the engine's 8: a multiple of 24 bytes) */
         pitch = (pitch + 23) / 24 * 24, opitch = (opitch + 23) / 24 * 24;
-    limited = lim;
+    limited = lim == 1;
     vram_bytes = pitch * (unsigned)H + 64 + opitch * (unsigned)OH;
     vram = calloc(1, vram_bytes);
     cpix = calloc(1, pitch * (unsigned)H), opix = calloc(1, opitch * (unsigned)OH);
@@ -197,7 +204,8 @@ static int run(int fi, unsigned decline, int lim)
     gfx_init(&eo, vram + pitch * (unsigned)H + 64, OW, OH, opitch, f);
     gfx_init(&mem, mpix, 80, 50, (unsigned)(80 * bytes), f);
     es.dev = eo.dev = &rgdesk_dev;
-    rgdesk_use(&fake, vram, 0x10000000u, vram_bytes, lim ? &vlim : 0);
+    pok_refuse = lim == 2 ? opitch : 0;
+    rgdesk_use(&fake, vram, 0x10000000u, vram_bytes, lim == 2 ? &vpok : lim ? &vlim : 0);
 
     for (i = 0; i < 4000; i++) {
         int x, y, w, h, sx = 0, sy = 0, op = (int)rn(7), off = rn(5) == 0;
@@ -256,6 +264,7 @@ static int run(int fi, unsigned decline, int lim)
         return 1;
     rgdesk_use(0, 0, 0, 0, 0);
     limited = 0;
+    pok_refuse = 0;
     free(vram), free(cpix), free(opix), free(mpix);
     return 0;
 }
@@ -272,6 +281,7 @@ int main(void)
         fail |= run(fi, 0, 0);
         fail |= run(fi, 7, 0);
         fail |= run(fi, 0, 1);                  /* (a ViRGE's limits: windows at any pixel) */
+        fail |= run(fi, 0, 2);                  /* (a module's pitch rule refusing one surface: the CPU's) */
         fake.flags = RG_DEV_NO_MONO_TRANSPARENT;   /* (a family whose transparent ones the CPU draws) */
         fail |= run(fi, 0, 0);
         if (calls[0] == before[0] || calls[1] == before[1] || calls[2] == before[2] || calls[3] == before[3] ||

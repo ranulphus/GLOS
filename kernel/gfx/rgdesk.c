@@ -10,6 +10,7 @@
  * pitch_mult, pitch_max, coord_max): a surface's start moved back by whole pixels to the alignment, its x
  * coordinates moved on by as many (always possible: 1, 2, 3 or 4 bytes a pixel against a power of two); a pitch
  * or a coordinate past the rest, the CPU's. */
+#include <stddef.h>
 #include <string.h>
 
 #include "gfxmod.h"
@@ -23,13 +24,17 @@ static const rg_device *dev;
 static u8 *fb;
 static u32 fb_phys, fb_bytes;
 static u32 l_align, l_pmult, l_pmax, l_coord;   /* the module's limits (0: none) */
+static int (*l_pitch_ok)(u32 pitch_bytes, u32 bpp);     /* (2026-12-18) its own pitch rule (0: none) */
 
 void rgdesk_use(const rg_device *d, void *f, u32 phys, u32 bytes, const struct gfx_mod *m)
 {
     dev = d, fb = f, fb_phys = phys, fb_bytes = bytes;
     l_align = l_pmult = l_pmax = l_coord = 0;
-    if (m && m->size >= sizeof *m)
+    l_pitch_ok = 0;
+    if (m && m->size >= offsetof(struct gfx_mod, pitch_ok))    /* (K5's struct: the four limits) */
         l_align = m->align, l_pmult = m->pitch_mult, l_pmax = m->pitch_max, l_coord = m->coord_max;
+    if (m && m->size >= sizeof *m)
+        l_pitch_ok = m->pitch_ok;
 }
 
 static int bpp_of(const struct gfx_surface *s)
@@ -46,7 +51,8 @@ static int surf(const struct gfx_surface *s, rg_surface *r, int *dx)
     if (!dev || !fb || p < fb || p >= fb + fb_bytes
         || (s->fmt.bpp != 8 && s->fmt.bpp != 16 && s->fmt.bpp != 24 && s->fmt.bpp != 32))
         return -1;
-    if ((l_pmult && s->pitch % l_pmult) || (l_pmax && s->pitch > l_pmax))
+    if ((l_pmult && s->pitch % l_pmult) || (l_pmax && s->pitch > l_pmax)
+        || (l_pitch_ok && !l_pitch_ok(s->pitch, (u32)bpp_of(s))))
         return -1;
     off = (u32)(p - fb);
     b = s->fmt.bpp / 8u;

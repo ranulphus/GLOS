@@ -1084,8 +1084,10 @@ $(foreach k,$(SND_KMODS),$(eval $(call SND_KMOD,$(word 1,$(subst :, ,$(k))),$(wo
 # (KMOD_<NAME>_SRCS, DOS-GL's list of its files, built here with the kernel's flags into build/kmod/obj/rgpu: never by
 # RetroGPU's own `make kmod-s3`, which writes into its tree) and GLOS's glue, kernel/gfx/NAME_kmod.c (its struct
 # gfx_mod: start by PCI ids, attach, detach, the engine's limits). Linked when the PC's card is the family's.
-GFX_KMODS := s3:1
+GFX_KMODS := s3:1 3dlabs:2
 KMOD_S3_SRCS := hal/src/rg/s3_attach.c hal/src/s3/chip.c hal/src/s3/cursor.c hal/src/s3/engine2d.c
+KMOD_3DLABS_SRCS := hal/src/rg/3dlabs_attach.c hal/src/3dlabs/chip.c hal/src/3dlabs/wait.c hal/src/3dlabs/fifo.c \
+                    hal/src/3dlabs/dma.c hal/src/3dlabs/width.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c
 build/kmod/obj/rgpu/%.c.o: $(RETROGPU)/%.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KMODCC  $<"
@@ -1095,6 +1097,11 @@ build/kmod/s3.o: $(KMOD_S3_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/s3
 	$(Q)echo "  KMODLD  $@"
 	$(Q)ld -m elf_i386 -r -S -o $@ $^
 -include $(KMOD_S3_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
+build/kmod/obj/gfx/3dlabs_kmod.c.o: KCFLAGS += -DMGA_GLOS=1
+build/kmod/3dlabs.o: $(KMOD_3DLABS_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/3dlabs_kmod.c.o
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
+-include $(KMOD_3DLABS_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
 KMOD_OBJS := $(foreach k,$(NET_KMODS) $(SND_KMODS) $(GFX_KMODS),build/kmod/$(word 1,$(subst :, ,$(k))).o)
 KMOD_ARGS := $(foreach k,$(NET_KMODS),$(word 1,$(subst :, ,$(k))):net:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o) \
              $(foreach k,$(SND_KMODS),$(word 1,$(subst :, ,$(k))):sound:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o) \

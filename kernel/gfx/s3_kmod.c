@@ -42,6 +42,6 @@ static void detach(void)
     rg_s3_detach();
 }
 
-static const struct gfx_mod ops = { sizeof ops, attach, detach, 8, 8, 4088, 2048 };
+static const struct gfx_mod ops = { sizeof ops, attach, detach, 8, 8, 4088, 2048, 0 };
 
 const struct kmod glos_kmod = { KMOD_MAGIC, KMOD_ABI, KMOD_GFX, 1, 0, "s3", start, &ops };

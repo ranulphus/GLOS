@@ -34,6 +34,10 @@ struct gfx_mod {
        by whole pixels to it, its x coordinates moved on by as many); its pitch a multiple of pitch_mult and at most
        pitch_max; every coordinate, so moved, below coord_max. */
     u32 align, pitch_mult, pitch_max, coord_max;
+    /* (2026-12-18, the Permedia 2: its widths are TI's table's, not a multiple) 1 if the engine takes a surface of
+       pitch_bytes at bpp (8, 15, 16, 24, 32); 0 (the pointer): pitch_mult's and pitch_max's rule alone. A module
+       built with the struct before this field leaves it out (its size says so). */
+    int (*pitch_ok)(u32 pitch_bytes, u32 bpp);
 };
 
 /* The adapter (rgdesk.c): struct gfx_dev over an attached rg_device. */
