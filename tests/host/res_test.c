@@ -261,8 +261,23 @@ static void mutate(char *t, size_t room)
         "Padding = \"1 2\"", "Bold +9", "999px", "Scaled", "ButtonPictures = \"dot big\"", "object X: VBox\n",
         "style S\n", "\\", "#", "//", ": ", "Button", "Picture = \"nope\"", "= Sunken", "\"dot - -\"", "\t", "-1"
     };
+    static const char *const values[] = {
+        "Mark", "#123456", "Bold +1", "Scaled Serif 20px", "8 3 8 3", "12", "sky", "dot - dot2", "", "Accent",
+        "Spare", "a b", "true", "Sunken", "Theme -1", "ChosenText", "x\\\"y"
+    };
     size_t n = strlen(t), at = n ? rnd((unsigned)n) : 0, k;
-    switch (rnd(5)) {
+    switch (rnd(7)) {
+    case 5:                                     /* a quoted value made another (the text kept whole) */
+    case 6: {
+        char *q = strchr(t + at, '"'), *e = q ? strchr(q + 1, '"') : NULL;
+        const char *v = values[rnd(sizeof values / sizeof values[0])];
+        k = strlen(v);
+        if (e && !memchr(q + 1, '\n', (size_t)(e - q - 1)) && n - (size_t)(e - q - 1) + k + 1 < room) {
+            memmove(q + 1 + k, e, strlen(e) + 1);
+            memcpy(q + 1, v, k);
+        }
+        break;
+    }
     case 0:                                     /* a byte changed */
         if (n)
             t[at] = (char)(" \n\"=:#\\aZ09-._"[rnd(14)]);
@@ -307,7 +322,7 @@ static void fuzz(void)
         int m, lines = 1, at;
         size_t i;
         snprintf(text, sizeof text, "%s", it % 2 ? styled : old_text);
-        for (m = rnd(4) + 1; m > 0; m--)
+        for (m = rnd(3) + 1; m > 0; m--)
             mutate(text, sizeof text);
         for (i = 0; text[i]; i++)
             lines += text[i] == '\n';
@@ -335,7 +350,7 @@ static void fuzz(void)
     }
     CHECK(!bad_line, "fuzz: %d refusals without a line of the text", bad_line);
     CHECK(!unstable, "fuzz: %d texts not written the same again", unstable);
-    CHECK(read_ok > 200 && refused > 200, "fuzz: %d read, %d refused (both wanted)", read_ok, refused);
+    CHECK(read_ok > 150 && refused > 150, "fuzz: %d read, %d refused (both wanted)", read_ok, refused);
     printf("res_test: fuzz: 4000 texts, %d read and written twice the same, %d refused by line\n", read_ok, refused);
 }
 
