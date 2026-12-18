@@ -18,6 +18,7 @@ struct endask_member {
     u32 id;                             /* the app's */
     u8 state;
     u8 silent;                          /* YES by silence (5 s, no modified window), not by its answer */
+    u8 gone;                            /* YES by its end */
     u32 since;                          /* ticks: when asked, or when it said ASKING */
     char name[16];                      /* its program's, for "refused by" */
 };

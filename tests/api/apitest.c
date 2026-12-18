@@ -2918,6 +2918,9 @@ static void end_cases(void)
     check("end-refused", up && r.code == 2 && strstr(r.out, "glos exit: refused by APITEST.EXE") && r.why == GLOS_END_EXIT
           && r.yes == 0 && r.ask && r.cancelled == r.ask && code == 41, "up=%d code=%u why=%u yes=%d ask=%u cancelled=%u "
           "child=%u out=%.80s", up, r.code, r.why, r.yes, r.ask, r.cancelled, code, r.out);
+    /* (the progress lines the Start menu shows: Desktop, 12-18) */
+    check("end-lines", up && strstr(r.out, "glos exit: asking 2 programs\n") && strstr(r.out, "glos exit: APITEST.EXE said no\n")
+          && strstr(r.out, "glos exit: APITEST.EXE said yes\n"), "out=%.200s", r.out);
 
     snprintf(cmd, sizeof cmd, "%s endchild modno %u", hp("%s\\APITEST.EXE"), glos_app());
     c = glos_job_run(cmd, 0, 0, GLOS_RUN_HIDDEN, 0, 0);
@@ -2932,6 +2935,17 @@ static void end_cases(void)
     check("end-modified-waits", up && r.code == 2 && strstr(r.out, "refused by APITEST.EXE") && r.ms >= 6500
           && code == 41, "up=%d code=%u ms=%u child=%u out=%.80s", up, r.code, r.ms, code, r.out);
     check("end-already", up && r.code2 == 2 && strstr(r.out2, "already asking"), "code=%u out=%.80s", r.code2, r.out2);
+    check("end-waiting-line", up && strstr(r.out, "glos exit: waiting for APITEST.EXE (asking its user)\n"), "out=%.200s",
+          r.out);
+    {                                           /* --check: what would end unasked (this APITEST, a job) */
+        glos_handle j = glos_job_shell("glos exit --check", 0, 0);
+        out[0] = 0;
+        code = j && job_take(j, out, sizeof out, 0, 0, 0, 30000, &st) ? st.code : 999;
+        if (j)
+            glos_close(j);
+        check("end-check", code == 1 && strstr(out, "glos exit: running: ") && strstr(out, "APITEST") && strstr(out, "(job "),
+              "code=%u out=%.160s", code, out);
+    }
     v = glos_end_reply(r.ask, GLOS_END_YES);
     check("end-over", r.ask && v == GLOS_E_HANDLE, "ask=%u r=%d", r.ask, v);
     if (w)
