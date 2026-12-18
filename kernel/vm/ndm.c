@@ -3498,7 +3498,7 @@ static void full_switch(struct ndm *m)
         m->mouse_on = 0;
     }
     screen_map(m, 0);
-    nds_give(m->id);
+    nds_give_away(m->id);                       /* (its CP kept: it comes back, 2026-12-18) */
     if (display_radeon_leave(0, 1, m->cp_mark) != 0)    /* (2026-12-18: a Radeon's ring drained before its AGP goes
                                                    off, its CP marked: at its end while away, off if still its) */
         kprintf("GLOS-WARN radeon away prog=%s: the engine reset\n", m->name);

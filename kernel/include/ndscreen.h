@@ -17,6 +17,8 @@ int nds_take(u32 id);
 /* The screen back from machine id (no-op if it hasn't it): the desktop's mode and picture again if it was up when
    the machine took it, text mode 3 otherwise. */
 void nds_give(u32 id);
+void nds_give_away(u32 id);                     /* (2026-12-18) the same for a machine switched away from: a Radeon's
+                                                   CP kept (display_card_drain) */
 u32 nds_owner(void);                            /* the machine with the screen, 0 for none */
 /* Interrupt vec in the system VM with r (its ES and the register `where` says set to a buffer holding buf's len
    bytes, given back into buf afterwards): 0, or -1 (not answered in time). For the screen's owner only. */

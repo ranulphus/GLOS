@@ -15,6 +15,8 @@ int display_card_settle(void);           /* a stuck Radeon engine reset before a
 int display_radeon_leave(int end, int owner, u32 mark[4]);  /* (2026-12-18) a full-screen machine leaving a
                                            Radeon: switched away (end 0) its ring drained and its CP marked; ended (1)
                                            its CP and write-backs off if it is still its (owner, or as mark has it) */
+int display_card_drain(void);            /* (2026-12-18) display_card_settle for a machine switched away from: a
+                                           Radeon's or Rage 128's CP kept (drained, settled only if still busy) */
 int display_card_dirty(void);           /* a guard put the card back: the mode set after it not to be skipped (once) */
 void display_card_unblank(void);        /* after that mode set: a Permedia 2 its guard blanked shown again */
 int display_card_watched(void);         /* a Radeon is there: the session's end says each step it takes */

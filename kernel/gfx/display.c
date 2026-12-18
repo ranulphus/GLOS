@@ -1374,13 +1374,15 @@ static int radeon_marker(volatile u32 *regs, u32 *reason)
     }
     if (!tail)
         return 0;
-    for (i = 0; i < 4; i++)
-        w[i] = tail[0x3F0 / 4 + i];
+    for (i = 0; i < 4; i++)                     /* (the page's last 16 bytes, 0xFF0: the memory's end less 16,
+                                                   DOS-GL's place; 0x3F0 was read before 2026-12-18, so no marker
+                                                   was ever seen) */
+        w[i] = tail[0xFF0 / 4 + i];
     if (w[0] != 0x444C4744u || w[1] != 0x45444152u || w[3] != marker_crc((const u8 *)w, 12))   /* "DGLD" "RADE" */
         return 0;
     *reason = w[2];
     for (i = 0; i < 4; i++)
-        tail[0x3F0 / 4 + i] = 0;
+        tail[0xFF0 / 4 + i] = 0;
     return 1;
 }
 
@@ -1953,6 +1955,35 @@ int display_card_settle(void)
 }
 
 int display_card_watched(void) { return radeon_regs != 0; }
+
+/* (2026-12-18, t42pro's run: a machine switched away from came back to its CP stopped, DOS-GL called the engine stuck)
+   A machine switched away from gives the screen back (ndscreen.c's R_GIVE, then GLOS's mode): as display_card_settle,
+   but a Radeon's or a Rage 128's command processor kept for the machine's return: left to finish what it has queued,
+   nothing written (rg_engine_drain, up to ~1 s), settled only if it's still busy after (it would hold the BIOS's
+   mode set's writes). The other cards' settles as display_card_settle's. 0, or -1: stuck past its resets. */
+int display_card_drain(void)
+{
+    volatile u32 *regs = radeon_lookup(), *r128 = regs ? 0 : r128_lookup();
+    if (card_dead)
+        return -1;
+    if (regs || r128) {
+        u16 dev = regs ? radeon_pd->device : r128_pd->device;
+        int d = RG_SETTLE_IDLE, i;
+        for (i = 0; i < 10 && (d = rg_engine_drain(0x1002, dev, regs ? regs : r128)) == RG_SETTLE_DEAD; i++)
+            ;
+        kprintf("GLOS-DISPLAY away %s drain=%d tries=%d\n", regs ? "radeon" : "rage128", d, i + 1);
+        if (d == RG_SETTLE_DEAD) {
+            if (regs ? radeon_settle(0) == RADEON_DEAD
+                     : rg_engine_settle(0x1002, dev, r128, 0) == RG_SETTLE_DEAD)
+                return -1;
+        }
+    }
+    savage_settle();
+    sis_settle();
+    if (pm2_settle() < 0)
+        return -1;
+    return 0;
+}
 
 /* (2026-12-18, DOS-GL's review) A full-screen machine leaving the card, a Radeon's CP among what it may have left
    running (DOS-GL's rings: in the machine's own memory, a VDS-locked block under its AIC GART, or a block AGP reads
