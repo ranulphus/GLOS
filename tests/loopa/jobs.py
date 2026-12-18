@@ -6413,7 +6413,9 @@ def sshfull_case(profile, card):
     """Every SSH slot held by idle ssh masters (ControlPersist, no session: DOS Ports' helpers on the P3 and bench A,
     2026-12-09/10, taken for a dead sshd): a fifth connection is told why, in a line before the version string that
     `ssh -v` shows, and closed gracefully, not reset; the master with no channel open longest (30 s at least) then
-    gives way (GLOS-SSH idle-close), so that a try again gets in. kernel/ssh/sshd.c refuse_with, give_way_turn."""
+    gives way (GLOS-SSH idle-close), so that a try again gets in. kernel/ssh/sshd.c refuse_with, give_way_turn.
+    (2026-12-18) The fifth waits 5 s first (parked): with a master idle 30 s it gets that one's slot and runs, no
+    refusal (parked-in); with none (the first try, the masters new), it's told as before."""
     import time
     tag = "%s-%s" % (profile, card)
     agent = Agent("sshfull-" + tag, profile, card, ["--cmd", "SERSAY HX-START sshfull", "--cmd", "C:\\TEST\\GLOS.EXE",
@@ -6442,6 +6444,18 @@ def sshfull_case(profile, card):
             and "why=idle-gave-way" in log
         checks["again"] = again[0] == 0 and again[1].startswith("GLOS ")
         checks["masters-left"] = len([cp for cp in masters if os.path.exists(cp)]) == 3
+        # (2026-12-18) every slot held again, each idle past 30 s: a fifth connection now waits (GLOS-SSH parked)
+        # while the idlest gives way, and runs its command, with no refusal said
+        cp = os.path.join(agent.tmp, "m4")
+        masters.append(cp)
+        subprocess.run(base + ["-o", "ControlMaster=yes", "-o", "ControlPath=" + cp, "-o", "ControlPersist=600",
+                               "-N", "-f", "glos@127.0.0.1"], capture_output=True, timeout=120)
+        time.sleep(34)
+        refusals = agent.log().count("refuse reason=busy")
+        p2 = subprocess.run(base + ["glos@127.0.0.1", "glos ver"], capture_output=True, timeout=120)
+        log = agent.log()
+        checks["parked-in"] = p2.returncode == 0 and p2.stdout.decode("latin-1").startswith("GLOS ") \
+            and "GLOS-SSH parked connection in slot=" in log and log.count("refuse reason=busy") == refusals
         agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         pass
