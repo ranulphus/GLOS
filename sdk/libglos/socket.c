@@ -447,20 +447,35 @@ int bind(int fd, const struct sockaddr *addr, socklen_t len)
     return dg_open(k, ntohs(in->sin_port));     /* (any address of this PC's: the port is what is bound) */
 }
 
+/* (2026-12-18) The PC's own IPv4 address (its first interface's, network order as GLOS keeps it), 0 if none. */
+static unsigned own_addr(void)
+{
+    struct glos_net_if f[2];
+    unsigned n = 0;
+    memset(f, 0, sizeof f);
+    f[0].size = f[1].size = sizeof f[0];
+    return glos_net_state(f, sizeof f, &n) == 0 || n ? f[0].address : 0;
+}
+
 int getsockname(int fd, struct sockaddr *addr, socklen_t *len)
 {
     struct sk *k = sk_of(fd);
     struct sockaddr_in in;
-    int port = 0;
+    int port = 0, connection;
     if (!k)
         return fail(ENOTSOCK);
     if (!addr || !len)
         return fail(EINVAL);
-    if (k->id)
-        glos_get(k->id, GLOS_PROP_NET_PORT, &port);     /* (a datagram's, a listening port's, a connection's own) */
-    else if (!k->dgram && k->bound && k->bound != 0xFFFF0000u)
+    connection = k->id && !k->dgram && !k->listening;
+    if (k->id && glos_get(k->id, GLOS_PROP_NET_NEAR_PORT, &port) != 0)       /* (2.39: this end's own, a
+                                                   connection's too) */
+        glos_get(k->id, GLOS_PROP_NET_PORT, &port);     /* (before 2.39: a datagram's and a listening port's own,
+                                                   a connection's far end's) */
+    else if (!k->id && !k->dgram && k->bound && k->bound != 0xFFFF0000u)
         port = (int)k->bound;
     memset(&in, 0, sizeof in);
+    if (connection)
+        in.sin_addr.s_addr = (in_addr_t)own_addr();     /* (a connection's near address: the PC's, as Linux says) */
     in.sin_family = AF_INET;
     in.sin_port = htons((unsigned short)port);
     memcpy(addr, &in, *len < sizeof in ? *len : sizeof in);
