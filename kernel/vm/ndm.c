@@ -176,6 +176,8 @@ struct ndm {
     u32 kb_poll_tick, kb_polls;         /* (#86) INT 16h AH=1's empty answers in the timer's tick kb_poll_tick */
     u32 agp_bridge, agp_card;           /* (N6g.6c) its AGP commands, the bridge's and its card's, put back on its
                                            return (agp_again) */
+    u32 cp_mark[4];                     /* (2026-12-18) a Radeon's CP as it left it (display_radeon_leave): at its end
+                                           while away, still its own if these are unchanged */
     u16 lent_seg;                       /* (N6g.6c, no PAT) its WC range on frames the system VM lent: that DOS block
                                            (its segment; 0: none, the PAT's way or no range) */
     u32 lent_at;                        /* ... the range's place in it (its first 64 KB step: physical, below 640 KB) */
@@ -1382,6 +1384,8 @@ static void end(struct ndm *m, int code, const char *why)
         m->last_cursor = !(m->mem[0x461] & 0x20);
         memcpy(m->last, m->mem + TEXT_BASE, m->last_cols * m->last_rows * 2);
     }
+    if (m->away)                                /* (2026-12-18: a Radeon's CP it left, off if still its) */
+        display_radeon_leave(1, 0, m->cp_mark);
     agp_put_back(m, 1);                         /* (N6g.6c: a machine ended while away: its AGP given back) */
     cache_end(m);                               /* (N6g.6c: its DOS-GL rings write-back again, before its frames go) */
     kmutex_lock(&view_mx);                      /* (its viewer's copy done first: ndm_frame, N6e) */
@@ -3458,6 +3462,9 @@ static void full_give(struct ndm *m)
     }
     screen_map(m, 0);
     nds_give(m->id);
+    if (display_radeon_leave(1, 1, m->cp_mark) != 0)    /* (2026-12-18: a Radeon's CP and write-backs off before
+                                                   its memory goes: DOS-GL's rings are in it) */
+        kprintf("GLOS-WARN radeon end prog=%s: the engine reset\n", m->name);
     agp_put_back(m, 1);                         /* (N6g.6c) */
 }
 
@@ -3492,6 +3499,9 @@ static void full_switch(struct ndm *m)
     }
     screen_map(m, 0);
     nds_give(m->id);
+    if (display_radeon_leave(0, 1, m->cp_mark) != 0)    /* (2026-12-18: a Radeon's ring drained before its AGP goes
+                                                   off, its CP marked: at its end while away, off if still its) */
+        kprintf("GLOS-WARN radeon away prog=%s: the engine reset\n", m->name);
     agp_put_back(m, 0);                         /* (N6g.6c: its AGP off while it is away, the engine quiet first) */
     kprintf("GLOS-NDOS full prog=%s id=%u away\n", m->name, m->id);
     for (;;) {
