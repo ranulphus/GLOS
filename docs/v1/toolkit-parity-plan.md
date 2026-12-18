@@ -3971,3 +3971,227 @@ changed to say so):
   (the plan named none of them).
 - **No Loop A** was run (the task's rule): controls-owner.txt, the Task Manager's scripts and every Controls script are
   owed to the gate.
+
+## As built (S6, 2026-12-18)
+
+Step S6 on branch res-s6 (from gate10: main with S4, V4, G4, B4, M2, M3, M6, R1 and R2; S5 is on another branch, so
+owner-drawing has no resource property here). Styles in resource files, and Controls' property grid editing them.
+sdk/gui/resstyle.c (new, 622 lines: the style properties, their texts read and written, the pictures' names, a window's
+styles by name), res.c (the reader's style sections and refusals by line, the writer's sections, the grid's groups and
+its refusals), props.c (a refused value given back, marked), style.c (a style's name, its parts read back);
+apps/controls (the Styles page's resource dialog, the grid's refusals said); tests/dos/guitest.c (a styled dialog in
+code and from text); docs/v1/toolkit-2.md, "Styles in resource files" (every property's text); docs/gui.md;
+docs/v1/apps/controls.md.
+
+**The resource syntax.** Every widget's style is its own lines after its common properties; a style several widgets
+share, or one that is named, is a section of the window's, after the window's own properties and before its widgets,
+which name it; the window's own style (its root's, which what is in it inherits) is the outer object's lines.
+Controls' dialog, as the page has it and as `gui_save` writes it back, byte for byte:
+
+```
+object StyledDialog: Dialog
+  Title = "Styled Dialog"
+  style Key
+    Font = "Bold"
+    Colour.Face = "Mark"
+    Colour.FaceText = "MarkText"
+  end
+  object Body: VBox
+    object Heading: Label
+      Text = "A dialog from a resource"
+      Font = "Scaled Serif Italic 18px"
+    end
+    object Sky: VBox
+      Height = 44
+      Padding = "6"
+      Picture = "scene"
+      PictureLayout = Cover
+      object Note: Label
+        Text = "Its picture covers it"
+        Colour.FaceText = "#FFFFFF"
+      end
+    end
+    object Paper: Field
+      Chars = 18
+      Text = "On yellow paper"
+      Border = Sunken
+      Colour.Field = "#FFFFCC"
+      Colour.FieldText = "#003366"
+    end
+    object Keys: HBox
+      object Play: Button
+        Text = "&Play"
+        Style = "Key"
+      end
+      object Stop: Button
+        Text = "&Stop"
+        Style = "Key"
+      end
+      object Again: Button
+        Text = "&Again"
+        ButtonLook = Toggle
+        Shape = Rounded
+        ButtonPictures = "play"
+      end
+    end
+    object Buttons: HBox
+      Margin = "0 6 0 0"
+      object Fill: Space
+        Grow = 1
+      end
+      object Ok: Button
+        Text = "OK"
+        Default = true
+        Command = 1
+      end
+    end
+  end
+end
+```
+
+The properties, in their order (each a text; the default first, which `gui_save` leaves out): Style ("" or a section's
+name), Font ("" the theme's; Theme, Sans, Bold or Mono, the bitmap faces, or Scaled Sans, Serif or Mono then Bold and
+Italic, the TrueType faces; then a step +1, -1, +2 or pixels 16px), Border (Theme None Line Sunken Raised), Padding and
+Margin ("0", "8", or "8 3 8 3": left, top, right, bottom, 0 to 255), Transparent (false true), Picture ("" or a name),
+PictureLayout (Tile Centre Stretch Zoom Cover), Bevel (Theme Flat Raised Soft Deep), ButtonLook (Theme Flat Popup
+Toggle Picture), Shape (Rect Rounded Round Picture), ButtonPlace (Beside Above Alone), ButtonPictures ("" or one to four
+names: normal, pointed at, pressed, off; "-" made from the normal), and Colour.Face to Colour.Good, one a role in
+GLOS_ROLE_'s order ("" the theme's, a role's name such as Mark, which follows the theme, or #RRGGBB). Choices and yes
+or no are bare words; the rest are quoted (a colour's # would begin a comment).
+
+**The API** (exports.list 1.0, appended by hand in gui.h's order while the PC's builds were held, then `mkshlib.py
+--check` PASS: 622 functions, 12 variables, 108 imports, 56 structures; 623 slots, was 618; no new import):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_res_picture(name, px, w, h)`: a picture resources name, the program's pixels (kept, not copied); NULL forgets the name; -1 for a name (letters, digits, _ . -, 31 at most) or a size (1 to 16384) it can't have | (new function) |
+| `gui_style_name(s, name)`: a style's name in resource files (a letter, then letters, digits and _); NULL or "" none; -1 refused | (new function) |
+| `gui_style_named(win, name)`: the window's style of that name: a section of its resource (kept by the window whether a widget has it or not) or a named style a widget has; the window's, not counted for the caller | (new function) |
+| `gui_wprop_error()`: why the last property was refused (`gui_wprop_set`, `gui_props_apply`, a resource's line) | (new function) |
+| `gui_prop_refuse(grid, why)`: in the grid's GUI_ON_CHANGE, the change refused (`gui_props_apply` calls it) | (new function) |
+| `gui_wprop_set`: 0, or -1 with gui_wprop_error's reason (it gave the set function's answer, which was always 0) | the same slot and meaning |
+| `gui_wprop_count`, `gui_wprop_at`: every class 45 more (the style's, after the common ones) | the same slots: more of what they list |
+| `struct gui_wprop`: `items` at its end (a choice's words, NULL-ended) | grow-at-end (the toolkit's; no app makes one): 20 to 24 bytes; abi.txt by hand, which `--check` holds |
+| `struct gui_style` | (opaque) grew `name` |
+| `struct gui_ext`: `styles`, `nstyles` (a window's root's: its resource's sections, each counted once) | the toolkit's own (opaque) |
+| the property grid's record (props.c): `refused`, `filled` | the toolkit's own |
+
+**As built:**
+
+- **Reading** (res.c's `body`, resstyle.c's values): a style property on a widget sets the widget's own style, made at
+  the first; a section is read into a style the window keeps (its root's record) under its name, and `Style = "Key"`
+  gives a widget that style (counted). A value is read whole before anything changes: refused, nothing is set, and the
+  reading stops with its line, the property and why ("line 3: Colour.Face: Not a colour: #RRGGBB (six hexadecimal
+  digits) or a role's name (Face, FaceText, Field, Mark, Chosen ...)", "line 4: Font: 999px: pixels are 4px to
+  180px"). So do a section named before it is read, a section inside a widget, a second of one name, a section with
+  Style or a widget's property in it, and objects nested more than 64 deep (the reader's stack: none was bounded).
+  Every other property's set was ignored before: they all return 0, and a refusal of one is reported as the style's
+  are.
+- **Writing** (`gui_save`): sections first, the window's own in their order and then, as they come in the tree, the
+  styles its widgets have that are named or that two or more share (a shared one with no name is Style1, Style2 ...; a
+  second style of one name Name2); a widget with a section's style writes `Style = "Name"`, any other its own lines.
+  A text written, read and written again is the same bytes (res_test, GUITEST and Controls check it), and a style
+  section no widget has is kept and written as long as the window lives.
+- **On a widget** (its gui_wprop's set, the grid's): a property set changes the widget's own style, a copy when others
+  share it (`gui_own_style`'s): one widget's property never changes another's. A value the widget has already changes
+  nothing (a default makes no style; a shared one isn't copied). Style: a name the window has shares that style; ""
+  gives the widget its own copy, unnamed (the look kept); a new name names its own copy (a section when written).
+- **Pictures** (S3's open question): named by the program, `gui_res_picture`, before a resource naming them is read;
+  the toolkit reads no picture file (it has no decoder, and GUI.SHL would carry stb_image's). A style's picture the
+  program gave with no name reads "(unnamed)" and is written as a comment in its place ("# Picture: the program's
+  pixels, given no name (gui_res_picture): left out").
+- **The property grid** (`gui_props_fill`): after the class's own and the common ones, a Style group (Style to
+  ButtonPictures) and a Colours group of the 32 roles shown closed (props.c's `gui_prop_fold`, internal). Choices
+  (`items`) are stepped by Space; colours, fonts, pictures, padding and margins are typed. `gui_props_apply` sets the
+  widget's property, then shows every row as the widget has it now ("#ff8000" as #FF8000; a Style shared brings its
+  font and colours with it); refused, it calls `gui_prop_refuse`: the property is put back as it was and the value
+  typed is given back in its field, marked as V3's checks mark (the frame and the glyph in the error colour, why as its
+  tooltip and on the status bar while it has the keyboard: G2's grid's way), to be put right (the mark goes as it is
+  typed in) or left by Esc; leaving the grid with it refused keeps the field there, marked; a press elsewhere in the
+  grid isn't acted on while it is. A refused yes-or-no or choice marks the grid itself, until its next change. Every
+  other value of the grid's own kinds is as before.
+- **Writing names:** a widget's name the reader can't take back (a space in it, from the app or a Name property) is
+  written as one of the writer's (Button1 ...), not as it is: res_test's fuzzing found every such text refused when
+  read back.
+
+**Controls:** the grid on every page shows each widget's style (Style, and its colours under Colours) and edits it live;
+a refusal is said ("CONTROLS refused NAME PROP: why") and shown by the toolkit. The Styles page names its shared
+styles (Accent, OverPicture) and its pictures (scene, play, sun), and grows S6's part: Dialog from a R&esource makes
+the dialog above from the page's own text (its seven widgets join "Properties of" while it is open; pressed again, the
+dialog comes in front), Sa&ve as Resource writes it (the dialog if open, else the page's text made into one), reads
+that back and writes it again, says whether the two are the same and whether the text is the page's own, and shows it
+in the page's Resource text. `page_add_to`, `page_count`, `page_show`, `page_drop` (controls.c) for another window's
+widgets. Three widgets more (147).
+
+**Tests:**
+
+- **tests/host/res_test.c** (new, make host-test): every property's text taken, read back in the writer's form,
+  refused with why and changing nothing; a default making no style; a picture with no name; sharing (a section's
+  style shared, one widget's property its own copy, Style back to the section, "", a new name shared by another
+  widget, a section no widget has kept and written); a styled resource and GUITEST's old C9 dialog read and written
+  back byte for byte; a window made in code written (Style1, Dup and Dup2) and that read and written again the same;
+  sixteen refusals by line and why; the grid by keys (a choice stepped, padding typed wrong: the field kept, marked,
+  its why, the property as it was; put right; Esc; a colour in another form shown as the widget has it; refused and
+  left; a refused yes-or-no marking the grid); 4,000 texts fuzzed (mutated by bytes, spans gone, copied and put in,
+  pieces of the format, another value in quotes): none crashed, each refused one named a line of its text, and each of
+  the 567 read was written, read and written again the same. (It found the names' fault above.)
+- **tests/gui/resource.txt** grows: GUITEST's styled dialog made in code (`styled-coded`) and from text
+  (`styled-loaded`), the same picture; the coded one written is the text exactly, and the text read and written again
+  is itself; five wrong values refused by line; NameField's property line lists the style's properties after the
+  common ones (cut at its room, as before).
+- **tests/gui/controls-styles-res.txt** (new; 8 shots a depth): a button's font typed (Scaled Serif 16px: it grows
+  live), its border stepped, a wrong padding refused (`refused-padding`: the field marked, the reason on the status
+  bar) and put right, a wrong colour refused (`refused-colour`) and #336699 taken (`colour`), its Style named Accent
+  (`shared`); the dialog (`dialog`), its heading's font set from Controls' grid (`dialog-edited`), saved and read back
+  the same (`saved`: the text in the page), brought in front, closed by Enter, the page's own text saved exactly.
+
+**Pictures** (against gate10's, de1494c2, exported and run on /srv/bulk; 3,240 there, 3,270 here): 2,946 byte for
+byte the same. 288 are Controls' main window's, by design: every widget's grid has the Style group's 14 rows and the
+Colours row more, so its scroll bar's thumb is shorter (x 383 to 410 by the page's layout), and where the grid is tall
+(controls-find's `folded`) the Style group's first rows show; controls-styles.txt's 111 also differ in the page's own
+scroll bar (x 594 to 606: the page is longer by S6's part). 6 are grip.txt's, by their files' times (02:30 against
+02:16), as ever. New: 24 (controls-styles-res) and 6 (resource's `styled-coded`, `styled-loaded`). The start lines'
+count (144 to 147) in controls-buttons, -styles, -masks, -binding and -mdi.
+
+**The cost:** an unstyled tree pays nothing more: no drawing, measuring, layout or event path changed (style.c's
+additions are at its end and on the destroy path), so condition 5's timing of Files wasn't taken again (this step ran
+no timing: the PC was shared). A resource with no style lines reads as before, but for each property's set having its
+answer looked at. **Sizes** (DJGPP, against gate10's built from the export the same night): GUI.SHL's code 626,688 to
+647,776 bytes (+21,088: resstyle.o 13.2 KB, res.c 5.8 KB more, props.c and style.c 1 KB each), its bss +224 (the
+reason's room), its data the same; 618 to 623 slots. The first build was 26 KB: gcc -O2 had copied `wget` and `wset`
+into each of the 90 properties' wrappers; they are kept out of line (noinline, noclone). resstyle.c comes with res.c,
+so every static program with a resource (`gui_ask`'s or Find's dialog: FILES, the Control Panel, Chat, the Terminal
+and the rest) grows by 24,166 bytes as built (unstripped), CONTROLS.EXE by 35,325 (its page too); CALC and NOTEPAD
+(shared) by 174; EDIT, SSH, SFTP and the other programs without the toolkit not at all. (Below: left open.)
+
+**What the plan got wrong or left open:**
+
+- **"The common properties gain Font, Colour.ROLE, Border, Padding, Margin, Picture, PictureLayout, ButtonLook and
+  Shape":** they are the style's own group after the common ones, and with Style, Transparent, Bevel, ButtonPlace and
+  ButtonPictures besides (S2's and S4's parts the list left out); Colour.ROLE is 32 properties, one a role.
+- **"GUI_PK_COLOUR, _FONT and _PICTURE are used at last":** as the properties' kinds, and the writer quotes them; but
+  the grid edits them as text. The colour dialog has no roles, and the font dialog knows the bitmap faces alone (not
+  the scaled ones or pixels), so a colour by role or Scaled Serif 16px couldn't be chosen there.
+- **"The form designer and the property grid edit styles":** there is no form designer yet (the IDE's); Controls'
+  dialog from a resource, edited by its grid and saved, is the nearest. The grid edits a widget's style, not a shared
+  one: setting a property on a widget whose style others share makes its own copy, as WinForms' properties are a
+  control's own. Changing a shared section for all its widgets is the app's (`gui_style_named`) or the text's.
+- **Named styles shared in a resource** weren't in the plan; styles are counted and shared (S1), so a text that wrote
+  each widget's lines alone would lose the sharing on the way back. Sections keep it, and keep a style no widget has
+  (one the app applies at run time).
+- **Pictures from a file** (As built (S3)'s question): settled as names the program gives; the toolkit has no decoder.
+- **Owner-drawing** (S5) is code (hooks), not a property: no resource line for it.
+- **Scaled faces in a resource** are kept and written as read, but drawn in them only once the program has put the
+  scaled fonts to use (R1's rule that a program not using them doesn't link them): `gui_font_budget(0)`, or a scaled
+  font or style of its own; until then the nearest bitmap face. GUI.SHL has the code but follows the same rule.
+- **Every Controls picture with a grid changed** (its rows): the step's tests said "resource.txt round trip with
+  styles" alone.
+- **24 KB in every static program with a resource,** for style lines most of them never read: the reader has to know
+  the style's properties, and nothing an app calls before `gui_load_text` says it will want them. The shared toolkit's
+  migration (GUI.SHL: 21 KB once) makes it moot; until then two splits would cut it: `gui_save` and the grid's
+  `gui_props_fill`/`_apply` out of res.c (into files only a saver or a property grid links: some 5 KB), and the style
+  properties reached through an ops pointer that a styled resource can't set (an app would have to ask for them, which
+  breaks "any program reads any resource"). Not done here: for the owner's choice.
+- **The grid's narrow name column** in Controls cuts the longer names (ButtonPictures, Colour.FaceText): the line
+  between the columns is dragged wider, as before.
+- **No Loop A** was run (the task's rule): controls-styles-res.txt and resource.txt natively are owed to the gate.
