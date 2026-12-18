@@ -1,0 +1,18 @@
+#host-only (the host's made-up card and its link, `link nic0`: Loop A's network lines are its PC's own, and control.txt masks them)
+# The Control Panel's Network page, its lines of how the network is now (apps/control/status.c): the card, its
+# address, gateway and name server, its frames. Its driver reads no PHY (the link unknown): as before. Then its cable
+# pulled out (`link nic0 down`, SYS STAT NETIFS' link, 2.38 as statk2 bf4a1fc5 grew it): "No cable connected" in the
+# error colour in the address's place; plugged in again (`link nic0 up`): the address again, as before.
+run CONTROL.EXE net
+wait "Control Panel"
+pause 1500
+shot cp-net-now "Control Panel"
+link nic0 down
+pause 1500
+shot cp-net-unplugged "Control Panel"
+link nic0 up
+pause 1500
+shot cp-net-plugged "Control Panel"
+key esc
+gone "Control Panel"
+expect CONTROL end

@@ -1097,10 +1097,25 @@ void status_settings_sync(void)
     saver_sync();
 }
 
+/* (2.38, SYS STAT's NETIFS link) The card's driver reads its PHY and finds no link: its cable is out. NET's state
+   hasn't the link (its GLOS_NETIF_LINK flags are no driver's yet), so the card's NETIFS record says (GLOS has one
+   card: the first record of a card's or a USB adapter's kind). */
+static int card_unplugged(void)
+{
+    struct glos_sys_netif r[4];
+    int n = glos_sys_records(GLOS_STAT_NETIFS, r, sizeof r[0], 4), i;
+    for (i = 0; i < n; i++)
+        if (r[i].kind == GLOS_NETIF_CARD || r[i].kind == GLOS_NETIF_USB)
+            return GLOS_REC_HAS(struct glos_sys_netif, &r[i], link) && r[i].link == GLOS_LINK_DOWN;
+    return 0;
+}
+
 void status_poll(void)
 {
     static struct glos_net_if nif[4];
     static unsigned last;
+    static int was_unplugged;
+    int unplugged = 0;
     char t[LINES][96], a[16], b[16], c[16];
     unsigned count = 0, now = glos_ticks(), i;
     const struct glos_net_if *n = &nif[0];
@@ -1129,7 +1144,9 @@ void status_poll(void)
             }
         snprintf(t[0], sizeof t[0], n->kind == GLOS_NETIF_ETHERNET ? GUI_T("Card: %s, %02X:%02X:%02X:%02X:%02X:%02X")
                  : GUI_T("Cable link: %s"), n->card, n->mac[0], n->mac[1], n->mac[2], n->mac[3], n->mac[4], n->mac[5]);
-        if (!(n->flags & GLOS_NETIF_UP))
+        if ((unplugged = n->kind == GLOS_NETIF_ETHERNET && card_unplugged()) != 0)
+            snprintf(t[1], sizeof t[1], "%s", GUI_T("No cable connected"));
+        else if (!(n->flags & GLOS_NETIF_UP))
             snprintf(t[1], sizeof t[1], "%s", GUI_T("Address: none yet"));
         else if ((n->flags & GLOS_NETIF_DHCP) && n->lease)
             snprintf(t[1], sizeof t[1], GUI_T("Address: %s, mask %s (DHCP: %u h %02u min left)"), ip(n->address, a), ip(n->mask, b),
@@ -1146,6 +1163,12 @@ void status_poll(void)
     }
     for (i = 0; i < LINES; i++)
         put((int)i, t[i]);
+    if (unplugged != was_unplugged) {           /* (the cable's line in the error's colour) */
+        struct gui_style *st = gui_own_style(net[1]);
+        was_unplugged = unplugged;
+        if (st)
+            gui_style_colour(st, GLOS_ROLE_FACE_TEXT, unplugged ? GUI_STYLE_ROLE(GLOS_ROLE_ERROR) : GFX_NONE);
+    }
 }
 
 /* The Network page's lines, under its settings: the first beside "Now:" (C3c: room for [net] routes' row). */

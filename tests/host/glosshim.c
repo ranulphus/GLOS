@@ -2060,6 +2060,8 @@ static int shim_streams = 2;                    /* (2.38) the made-up sound stre
 static unsigned shim_gpu_holder = 2, shim_gpu_since, shim_gpu_last = 0xFFFFFFFFu;    /* (2.38) `gpu WHO` */
 static unsigned shim_gpu_total = 52000, shim_gpu_run_at;     /* (2.38) held_total_ms at the last `gpu`, and then */
 static unsigned shim_underrun_every = 1000, shim_underrun_from, shim_underruns = 4;  /* (2.38) `underruns N` */
+static unsigned shim_link = GLOS_LINK_UNKNOWN;  /* (2.38, statk2 bf4a1fc5) the card's link: `link nic0 up|down|unknown`
+                                                   (unknown at first: the made-up i8255x's driver reads no PHY) */
 static unsigned shim_nostat;                    /* (stat kinds stage two) the kinds `nostat KIND` took away: a bit
                                                    each, as a GLOS before them (GLOS_E_ARGUMENT) */
 
@@ -2662,12 +2664,13 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         n[0].rx_frames = 4800 + shim_run(rx), n[0].tx_frames = 310 + shim_run(tx);
         n[0].rx_bytes = 2350000 + shim_run(rxb), n[0].tx_bytes = 121000 + shim_run(txb);
         n[0].rx_errors = 2, n[0].drops = 1, n[0].io = 0x7C60, n[0].irq = 11, n[0].speed = 100, n[0].duplex = 2;
+        n[0].tx_errors = 3, n[0].link = shim_link;      /* (2.38: sends refused apart from drops; its link) */
         strcpy(n[1].name, "cable"), n[1].kind = GLOS_NETIF_CABLE;
         n[1].ip = 10 | 1u << 8 | 1u << 16 | 2u << 24, n[1].mask = 0xFCFFFFFFu;
         n[1].gateway = 10 | 1u << 8 | 1u << 16 | 1u << 24;
         n[1].up = 1, n[1].rx_frames = 40 + shim_run(crx), n[1].tx_frames = 35 + shim_run(ctx);
         n[1].rx_bytes = 5100 + shim_run(crxb), n[1].tx_bytes = 2300 + shim_run(ctxb);
-        n[1].io = 0x3F8, n[1].irq = 4;
+        n[1].io = 0x3F8, n[1].irq = 4, n[1].link = GLOS_LINK_UP;      /* (a cable's: up while it carries frames) */
         return shim_records(n, sizeof n[0], 2, out, room, length, count);
     }
     if (kind == GLOS_STAT_DEVICE_LIST) {        /* (2.33; made up: the PCI functions above, bench-g400's, with the
@@ -3841,6 +3844,12 @@ static int step(void)
             if (was && was != shim_gpu_holder)
                 shim_gpu_last = was;
             shim_gpu_since = H.clock;
+        } else if (!strcmp(cmd, "link")) {      /* link nic0 up|down|unknown: the card's link from here on (2.38's
+                                                   NETIFS link, statk2 bf4a1fc5; host-only): unknown at first */
+            if (!word(&p, a, sizeof a) || strcmp(a, "nic0") || !word(&p, b, sizeof b)
+                || (strcmp(b, "up") && strcmp(b, "down") && strcmp(b, "unknown")))
+                fail("link nic0 up|down|unknown");
+            shim_link = !strcmp(b, "up") ? GLOS_LINK_UP : !strcmp(b, "down") ? GLOS_LINK_DOWN : GLOS_LINK_UNKNOWN;
         } else if (!strcmp(cmd, "nostat")) {    /* nostat KIND: SYS STAT doesn't answer the kind from here on, as a
                                                    GLOS before it (usb_list, thread_list, stream_list, gpu) */
             if (!word(&p, b, sizeof b))

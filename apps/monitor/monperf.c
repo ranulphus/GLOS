@@ -14,8 +14,9 @@
  *                only while the page shows; shown again, the seconds it was away are drawn at the average of that
  *                time (the counters say how much in all, not when), the hour's points so too
  *   (a network   each one GLOS has (STAT NETIFS: the card, the cable link while it is up), by its name: its bytes
- *   interface)   a second in and out; what it is, its MAC, address, gateway and DNS, its link, what it received
- *                and sent (bytes, frames, errors, drops), its ports and line
+ *   interface)   a second in and out; what it is, its MAC, address, gateway and DNS, its link (2.38: "Cable
+ *                unplugged" in the error's colour where its driver reads its PHY and finds none), what it received
+ *                (bytes, frames, errors, drops) and sent (bytes, frames, send errors), its ports and line
  *   Graphics     (stat kinds stage two, API 2.38's STAT GPU) the card's lock: its busy share (the time it was held
  *   card         between the two looks, held_total_ms), who has the card now (an app, GLOS's own drawing, nobody)
  *                and for how long, how many wait, its turns a second and in all, who had it last, the watchdog's
@@ -239,6 +240,14 @@ static void read_nets(void)
     }
 }
 
+/* (2.38) A card whose driver reads its PHY and found no link: its cable is out (a cable link's own record isn't
+   there while it is down). */
+static int unplugged(const struct net *e)
+{
+    return e->listed && e->n.kind != GLOS_NETIF_CABLE && MON_HAS(struct glos_sys_netif, &e->n, link)
+           && e->n.link == GLOS_LINK_DOWN;
+}
+
 static const char *net_kind(const struct glos_sys_netif *n)
 {
     return n->kind == GLOS_NETIF_CARD ? GUI_T("Network card") : n->kind == GLOS_NETIF_USB ? GUI_T("USB adapter")
@@ -260,6 +269,7 @@ static void net_figures(int k)
 {
     const struct glos_sys_netif *n = &net[k].n;
     char t[NET_ROWS][96], a[20], b[20], c[20];
+    struct gui_style *st;
     size_t m;
     int i;
     snprintf(t[0], sizeof t[0], "%s", net_kind(n));
@@ -287,7 +297,9 @@ static void net_figures(int k)
         snprintf(t[1], sizeof t[1], "%s", GUI_T("none yet"));
     }
     snprintf(t[2], sizeof t[2], "%s", net[k].listed && n->up ? GUI_T("Up") : GUI_T("Down"));
-    if (net[k].listed && n->up && (n->speed || n->duplex == 1 || n->duplex == 2)) {
+    if (unplugged(&net[k]))                     /* (2.38: its driver read its PHY: no cable) */
+        snprintf(t[2], sizeof t[2], "%s", GUI_T("Cable unplugged"));
+    else if (net[k].listed && n->up && (n->speed || n->duplex == 1 || n->duplex == 2)) {
         m = strlen(t[2]);
         if (n->speed)
             m += (size_t)snprintf(t[2] + m, sizeof t[2] - m, GUI_T(", %u Mbit/s"), n->speed);
@@ -301,7 +313,7 @@ static void net_figures(int k)
     mon_bytes(a, sizeof a, n->tx_bytes);
     m = (size_t)snprintf(t[4], sizeof t[4], n->tx_frames == 1 ? GUI_T("%s, %u frame") : GUI_T("%s, %u frames"), a,
                          n->tx_frames);
-    if (n->tx_errors)
+    if (n->tx_errors || MON_HAS(struct glos_sys_netif, n, link))       /* (2.38 counts them: always said) */
         snprintf(t[4] + m, sizeof t[4] - m, GUI_T("; %u errors"), n->tx_errors);
     if (n->io && n->irq != 0xFF)
         snprintf(t[5], sizeof t[5], GUI_T("I/O %Xh, IRQ %u"), n->io, n->irq);
@@ -314,6 +326,8 @@ static void net_figures(int k)
     for (i = 0; i < NET_ROWS; i++)
         if (strcmp(gui_get_text(net_val[i]), t[i]))
             gui_set_text(net_val[i], t[i]);
+    if ((st = gui_own_style(net_val[2])) != NULL)       /* (unplugged: in the error's colour) */
+        gui_style_colour(st, GLOS_ROLE_FACE_TEXT, unplugged(&net[k]) ? GUI_STYLE_ROLE(GLOS_ROLE_ERROR) : GFX_NONE);
     snprintf(t[0], sizeof t[0], GUI_T("%s: bytes a second in and out:"), n->name);
     if (strcmp(gui_get_text(net_cap), t[0]))
         gui_set_text(net_cap, t[0]);
@@ -694,7 +708,9 @@ static void fill_parts(void)
     for (i = 0; i < nlisted && n < 3 + DISKS + NETS; i++, n++) {
         k = net_order[i];
         snprintf(t[n][0], 24, "%s", net[k].n.name);
-        if (net[k].n.up)
+        if (unplugged(&net[k]))
+            snprintf(t[n][1], 24, "%s", GUI_T("unplugged"));
+        else if (net[k].n.up)
             mon_rate(t[n][1], 24, net[k].rx_rate + net[k].tx_rate);
         else
             snprintf(t[n][1], 24, "%s", GUI_T("down"));
