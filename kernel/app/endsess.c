@@ -21,6 +21,7 @@
 static struct endask ea;
 static u32 next_ask, looked_at;
 static u8 mod_now[ENDASK_MAX];                  /* (end_poll's) each member's modified window, looked up before */
+static u8 told[ENDASK_MAX];                     /* (end_news's) each member's state as last told */
 
 static void tell(u32 id, u32 kind, u32 ask, u32 why)   /* (interrupts off) */
 {
@@ -44,7 +45,7 @@ static void cancelled(void)                     /* (interrupts off) the asked ap
     endask_end(&ea);
 }
 
-u32 end_ask(u32 why)
+u32 end_ask(u32 why, u32 *asked)
 {
     void *owners[64];
     u32 ids[ENDASK_MAX], n, ask, i, f, stale = 0;
@@ -62,9 +63,13 @@ u32 end_ask(u32 why)
     n = app_askable(owners, no, ids, names, ENDASK_MAX);
     ask = endask_begin(&ea, &next_ask, why, timer_ticks(), ids, (const char (*)[16])names, n);
     looked_at = timer_ticks();
-    for (i = 0; i < ea.n; i++)
+    for (i = 0; i < ea.n; i++) {
+        told[i] = EA_ASKED;
         tell(ea.m[i].id, GLOS_EV_QUERY_END, ask, why);
+    }
     irq_restore(f);
+    if (asked)
+        *asked = n < ENDASK_MAX ? n : ENDASK_MAX;
     if (stale)
         kprintf("GLOS-SESSION end-ask=%u dropped: its asker stopped looking\n", stale);
     kprintf("GLOS-SESSION end-ask=%u why=%u apps=%u\n", ask, why, n);
@@ -80,13 +85,46 @@ static int modified(u32 id)                     /* (endask_turn's: from mod_now,
     return 0;
 }
 
-int end_poll(u32 ask, char *names, u32 room)
+static void news_into(char *news, u32 room)    /* (interrupts off) */
+{
+    u32 i, at = 0;
+    if (!room)
+        return;
+    news[0] = 0;
+    for (i = 0; i < ea.n; i++) {
+        const struct endask_member *m = &ea.m[i];
+        char line[64];
+        u32 len;
+        if (m->state == told[i])
+            continue;
+        if (m->state == EA_ASKING)
+            ksnprintf(line, sizeof line, "waiting for %s (asking its user)\n", m->name);
+        else if (m->state == EA_NO)
+            ksnprintf(line, sizeof line, "%s said no\n", m->name);
+        else if (m->gone)
+            ksnprintf(line, sizeof line, "%s ended\n", m->name);
+        else if (m->silent)
+            ksnprintf(line, sizeof line, "%s didn't answer: taken as yes\n", m->name);
+        else
+            ksnprintf(line, sizeof line, "%s said yes\n", m->name);
+        len = (u32)strlen(line);
+        if (at + len + 1 > room)
+            break;                              /* (the rest next time) */
+        memcpy(news + at, line, len + 1);
+        at += len;
+        told[i] = m->state;
+    }
+}
+
+int end_poll(u32 ask, char *names, u32 room, char *news, u32 nroom)
 {
     void *who[ENDASK_MAX];
     u32 i, n, f;
     int r;
     if (room)
         names[0] = 0;
+    if (nroom)
+        news[0] = 0;
     f = irq_save();
     if (!ask || ea.ask != ask) {
         irq_restore(f);
@@ -106,6 +144,7 @@ int end_poll(u32 ask, char *names, u32 room)
     }
     looked_at = timer_ticks();
     r = endask_turn(&ea, timer_ticks(), modified);
+    news_into(news, nroom);                     /* (before an outcome ends the asking) */
     if (r == EA_REFUSED) {
         endask_names(&ea, EA_NO, names, room);
         cancelled();

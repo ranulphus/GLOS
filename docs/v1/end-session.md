@@ -127,6 +127,12 @@ bitmap gains function 13. GLOS_EV_END is unchanged.
   nothing; if a focus rule comes, asked apps (ASKED or ASKING) are its exception.
 - **Stale askings:** one whose asker hasn't looked for 60 s is dropped at the next `end_ask` (none should be:
   the channel's drop ends it).
+- **Progress lines (Desktop, 12-18: the Start menu's Files reads its job's output for its own "Waiting for..." and
+  End anyway = `--force`):** on stdout as they happen, `<cmd>: asking N programs` (only when some are asked), then
+  `<cmd>: waiting for X.EXE (asking its user)`, `X.EXE said yes`, `said no`, `ended`, `didn't answer: taken as
+  yes`; the refusal on stderr. `glos reboot`'s refusal for running jobs lists them first, `<cmd>: running: LINE (job
+  N)`; `glos reboot --check`, `glos restart --check` and `glos exit --check` print those lines alone, exit 1 if any
+  (0 if none), and end nothing (exit and restart end DOS programs unasked, as before).
 - **Log:** `GLOS-SESSION end-ask=N why=W apps=K`, then `end-ask=N may end`, `refused by ...` or `dropped: ...`.
 - **Tests:** tests/host/endask_test.c (the state machine); APITEST job's end-modified, end-none, end-refused,
   end-modified-waits, end-already, end-over (an APITEST endchild child that says NO, or is silent with a modified

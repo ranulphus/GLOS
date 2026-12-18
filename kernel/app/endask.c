@@ -60,8 +60,8 @@ int endask_answer(struct endask *e, u32 id, u32 ask, u32 answer, u32 now)
 void endask_gone(struct endask *e, u32 id)
 {
     struct endask_member *m = e->ask ? member(e, id) : 0;
-    if (m && m->state != EA_NO)
-        m->state = EA_YES;
+    if (m && m->state != EA_NO && m->state != EA_YES)
+        m->state = EA_YES, m->gone = 1;
 }
 
 int endask_turn(struct endask *e, u32 now, int (*modified)(u32 id))

@@ -3454,10 +3454,72 @@ static void end_go(struct ssh_chan *ch, u32 what)
     }
 }
 
+/* Lines from news ('\n' after each), each said as "<cmd>: LINE" on the command's output (Desktop, 12-18: the Start
+   menu's Files reads its job's output, for its own "Waiting for Notepad..." and End anyway = --force). */
+static void end_say_lines(struct ssh_chan *ch, u32 what, const char *news)
+{
+    char one[96], t[120];
+    while (*news) {
+        const char *nl = strchr(news, '\n');
+        u32 len = nl ? (u32)(nl - news) : (u32)strlen(news);
+        u32 k = len < sizeof one - 1 ? len : sizeof one - 1;    /* (ksnprintf has no precision) */
+        memcpy(one, news, k);
+        one[k] = 0;
+        ksnprintf(t, sizeof t, "%s: %s\n", end_cmd[what], one);
+        say(ch, 0, t);
+        news += len + (nl != 0);
+    }
+}
+
+/* The jobs that hold glos reboot back (agent_ps's and ndm_jobs's lines, "job N STATE[ app| machine][ killing] LINE"),
+   as "<cmd>: running: LINE (job N)", for the Start menu to name them before it asks "end them?" and runs --force.
+   How many. */
+static u32 end_running(struct ssh_chan *ch, u32 what)
+{
+    char *buf = kmalloc(0x1800), *p, *q, t[200];
+    u32 n = 0, k = 0;
+    if (!buf)
+        return 0;
+    n = agent_ps(buf, 0x0C00);
+    n += ndm_jobs(buf + n, 0x1800 - n - 1);
+    buf[n] = 0;
+    for (p = buf; *p; p = q) {
+        u32 job = 0;
+        char *line;
+        q = strchr(p, '\n');
+        if (q)
+            *q++ = 0;
+        else
+            q = p + strlen(p);
+        if (strncmp(p, "job ", 4))
+            continue;
+        for (line = p + 4; *line >= '0' && *line <= '9'; line++)
+            job = job * 10 + (u32)(*line - '0');
+        while (*line == ' ')
+            line++;
+        for (;;) {                              /* (the state words, then the command's line) */
+            static const char *const words[] = { "queued ", "running ", "app ", "machine ", "killing " };
+            u32 w;
+            for (w = 0; w < ARRAY_SIZE(words) && strncmp(line, words[w], strlen(words[w])); w++)
+                ;
+            if (w == ARRAY_SIZE(words))
+                break;
+            line += strlen(words[w]);
+        }
+        if (strlen(line) > 140)
+            line[140] = 0;                      /* (ksnprintf has no precision) */
+        ksnprintf(t, sizeof t, "%s: running: %s (job %u)\n", end_cmd[what], line, job);
+        say(ch, 0, t);
+        k++;
+    }
+    kfree(buf);
+    return k;
+}
+
 static int end_turn(struct ssh_chan *ch, void *arg)
 {
     u32 ask = (u32)arg >> 2, what = (u32)arg & 3;
-    char names[200], t[260];
+    char names[200], t[260], news[400];
     int r;
     if (stream_broken(ch)) {
         end_drop(ask);
@@ -3466,7 +3528,8 @@ static int end_turn(struct ssh_chan *ch, void *arg)
         ssh_chan_exit(ch, 130);
         return 1;
     }
-    r = end_poll(ask, names, sizeof names);
+    r = end_poll(ask, names, sizeof names, news, sizeof news);
+    end_say_lines(ch, what, news);
     if (r == END_ON) {
         stream_at(timer_ticks() + 128);         /* (an eighth of a second: the answers' deadlines are seconds) */
         return 0;
@@ -3488,7 +3551,7 @@ static void end_turn_drop(void *arg) { end_drop((u32)arg >> 2); }   /* (an askin
 
 static void end_begin(struct ssh_chan *ch, u32 why, u32 what)
 {
-    u32 ask = end_ask(why);
+    u32 asked = 0, ask = end_ask(why, &asked);
     char t[160];
     if (!ask) {
         ksnprintf(t, sizeof t, "%s: already asking the apps (another restart or exit waits for their answers)\n",
@@ -3503,6 +3566,10 @@ static void end_begin(struct ssh_chan *ch, u32 why, u32 what)
         say(ch, 1, t);
         ssh_chan_exit(ch, 1);
         return;
+    }
+    if (asked) {                                /* (none: nothing said, as before 2.40) */
+        ksnprintf(t, sizeof t, "%s: asking %u program%s\n", end_cmd[what], asked, asked == 1 ? "" : "s");
+        say(ch, 0, t);
     }
     stream_at(timer_ticks());                   /* (no app to ask: at once) */
 }
@@ -4781,10 +4848,17 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                   "at port %u here: ssh -W localhost:%u, or ssh -L\n", GDBP_PORT, GDBP_PORT);
         say(ch, 0, t);
         ssh_chan_exit(ch, 0);
+    } else if (!strcmp(cmd, "glos reboot --check") || !strcmp(cmd, "glos restart --check")
+               || !strcmp(cmd, "glos exit --check")) {
+        /* (2.40) what would be ended without asking: the jobs and machines' programs running ("running: LINE (job
+           N)"), for the Start menu to ask its user first. Exit 1 if any, 0 if none; nothing ends */
+        u32 what = cmd[5] == 'r' && cmd[7] == 'b' ? ENDGO_REBOOT : cmd[5] == 'r' ? ENDGO_RESTART : ENDGO_EXIT;
+        ssh_chan_exit(ch, end_running(ch, what) ? 1 : 0);
     } else if (!strcmp(cmd, "glos reboot") || !strcmp(cmd, "glos reboot --force")
                || !strcmp(cmd, "glos reboot --update")) {
         int force = !strcmp(cmd + 11, " --force");
         if (!force && (agent_busy() || ndm_busy())) {       /* (N6g.5: a machine's job too) */
+            end_running(ch, ENDGO_REBOOT);      /* (2.40: which, a line each, for the Start menu) */
             say(ch, 1, "glos reboot: a job is running or waiting (glos kill it, or glos reboot --force)\n");
             ssh_chan_exit(ch, 1);
         } else if (force) {
