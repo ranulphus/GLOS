@@ -522,6 +522,7 @@ static void info(const struct wm *m, const struct wm_window *w, struct desk_info
     o->cursor = w->cursor;
     o->flash = w->flash;
     o->progress = w->progress ? w->progress - 1 : -1;
+    o->modified = w->modified;
     memcpy(o->help, w->help, sizeof o->help);
     memcpy(o->title, w->title, sizeof o->title);
 }
@@ -534,6 +535,36 @@ int desk_win_info(struct app *a, u32 id, struct desk_info *out)
         info(m, w, out);
     desk_unlock();
     return w ? 0 : GLOS_E_HANDLE;
+}
+
+/* (2.40, "May we end?": kernel/app/endsess.c) The apps with a window, each once: those asked. */
+u32 desk_owners(void **out, u32 max)
+{
+    struct wm *m = desk_lock();
+    const struct wm_window *w;
+    u32 n = 0, i;
+    for (w = m->top; w; w = w->below) {
+        if (w == m->bar || !w->owner)
+            continue;
+        for (i = 0; i < n && out[i] != w->owner; i++) ;
+        if (i == n && n < max)
+            out[n++] = w->owner;
+    }
+    desk_unlock();
+    return n;
+}
+
+/* ... and whether one of an app's windows has a document not saved (WIN MODIFIED): silent, it's ASKING, not YES.
+   (owner compared, not followed: an app ended meanwhile has no windows left) */
+int desk_owner_modified(const void *owner)
+{
+    struct wm *m = desk_lock();
+    const struct wm_window *w;
+    int r = 0;
+    for (w = m->top; w && !r; w = w->below)
+        r = owner && w->owner == owner && w->modified;
+    desk_unlock();
+    return r;
 }
 
 u32 desk_win_list(struct desk_info *out, u32 max)
@@ -606,6 +637,13 @@ int desk_win_set(struct app *a, u32 id, int what, s32 v, const void *data, u32 l
     } else if (what == DW_FLASH) {
         w->flash = v && w != m->focus;          /* (the one with the focus has the attention) */
         wm_bar_again(m);
+    } else if (what == DW_MODIFIED) {           /* (2.40) */
+        if (v != 0 && v != 1)
+            r = GLOS_E_ARGUMENT;
+        else if (w->modified != (u8)v) {
+            w->modified = (u8)v;
+            wm_bar_again(m);
+        }
     } else if (what == DW_PROGRESS) {
         if (v < -1 || v > 100)
             r = GLOS_E_ARGUMENT;

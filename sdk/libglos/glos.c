@@ -258,6 +258,12 @@ int glos_random(void *buf, unsigned n)
     return raw(GLOS_CORE_RANDOM, &q, 0);
 }
 
+int glos_end_reply(unsigned ask, unsigned answer)      /* (2.40) */
+{
+    struct glos_end q = { sizeof q, ask, answer };
+    return raw(GLOS_CORE_END, &q, 0);
+}
+
 /* ---- windows and their pixels */
 
 static int last_error;

@@ -698,6 +698,19 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   2.39 is also the first minor whose kernel is sure to settle a Radeon or Rage 128 through RetroGPU's layer when a
   machine is switched away from or ends (radeonhal: away drains its CP before its AGP goes off, an end quiets it;
   landed in 2.38's last build, which 2.38 can't tell apart): DOS-GL gates its Radeon AGP default under GLOS on it.
+- **2.40 (2026-12-18): "May we end?"** (docs/v1/end-session.md, agreed with the Desktop session 12-17). GLOS asks
+  its apps before it ends: `glos reboot`, `glos restart` and `glos exit` (and so the shell's, the Start menu's Power
+  and the update's restart, which run them) first send GLOS_EV_QUERY_END (CORE event 4: `ask`, `why`) to every app
+  with a window or at a terminal; each answers with CORE's END (13, `struct glos_end`; libglos `glos_end_reply`):
+  YES, NO, or ASKING (its user: YES or NO within 5 minutes). Silence by 5 s is YES unless a window of the app's is
+  marked `GLOS_PROP_WIN_MODIFIED` (WIN property 25, set by the toolkit, readable), which makes it ASKING. Any NO:
+  nothing ends, every asked app gets GLOS_EV_END_CANCELLED (CORE event 5), and the command says
+  `glos exit: refused by NOTEPAD.EXE` and exits 2; a second ending meanwhile is told "already asking" (exit 2);
+  Ctrl+C or the command's close drops the asking. `--force` (`glos reboot --force`, `glos restart --force`,
+  `glos exit --force`) skips it; `glos reboot --update` asks with why = GLOS_END_UPDATE. END's errors: HANDLE (no
+  asking, or another's number), REFUSED (not asked, or a YES or NO given already), ARGUMENT, ROOM. The log:
+  `GLOS-SESSION end-ask=N why=W apps=K`, then `may end`, `refused by ...` or `dropped`. Kernel:
+  kernel/app/endsess.c (endask.c's state, tests/host/endask_test.c). Tests: APITEST job's end-* cases.
 
 ### 0Ch SETTINGS
 

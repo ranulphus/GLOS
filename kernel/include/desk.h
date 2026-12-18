@@ -63,6 +63,7 @@ struct desk_info {
     s32 step_w, step_h, base_w, base_h; /* (2.18) */
     int cursor;
     int flash, progress;                /* progress: 0 to 100, or -1 */
+    int modified;                       /* (2.40) WIN MODIFIED */
     char help[32];
     char title[WM_TITLE_MAX];
 };
@@ -70,13 +71,15 @@ int desk_win_new(struct app *a, const struct desk_new *n, u32 *id);
 int desk_win_state(struct app *a, u32 id, int state, int focus);       /* WS_; -1: hidden; -2: shown as it last was */
 int desk_win_place(struct app *a, u32 id, int move, s32 x, s32 y, int size, s32 w, s32 h);
 int desk_win_info(struct app *a, u32 id, struct desk_info *out);
+u32 desk_owners(void **out, u32 max);   /* (2.40) the apps with a window, each once: how many (as many as fit given) */
+int desk_owner_modified(const void *owner);     /* (2.40) 1 if a window of that app's is marked modified */
 u32 desk_win_list(struct desk_info *out, u32 max);      /* every window but the task bar, front to back: how many
                                                            there are (as many as fit given) */
 int desk_win_limit(struct app *a, u32 id, int which, s32 v);   /* 0 min_w, 1 min_h, 2 max_w, 3 max_h; (2.18) 4 step_w,
                                                                    5 step_h, 6 base_w, 7 base_h */
 int desk_win_cursor(struct app *a, u32 id, int shape);
 int desk_win_focus_id(u32 id);          /* any window, by its id */
-enum { DW_TOPMOST, DW_TASKBAR, DW_FLASH, DW_PROGRESS, DW_ICON, DW_CURSOR_IMG, DW_HELP, DW_ICON_BIG };
+enum { DW_TOPMOST, DW_TASKBAR, DW_FLASH, DW_PROGRESS, DW_ICON, DW_CURSOR_IMG, DW_HELP, DW_ICON_BIG, DW_MODIFIED };
 int desk_win_set(struct app *a, u32 id, int what, s32 v, const void *data, u32 len);
 int desk_win_icon(struct app *a, u32 id, u32 *out);
 int desk_win_icon_big(struct app *a, u32 id, u32 *out);        /* (4096 bytes) */     /* its picture (256 pixels): 1 if it has one, 0, or -1 */

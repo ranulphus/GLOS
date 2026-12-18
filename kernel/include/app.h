@@ -105,6 +105,7 @@ u32 app_stat(char *buf, u32 max);       /* glos stat: a JSON array */
 int app_alive(u32 id);                  /* there is a live app with this id */
 u32 app_began_as(u32 id);               /* the agent's job an app began as (its number), or 0 */
 int app_ask_end(u32 id);                /* API 2.0's GLOS_EV_END to an app: 0, or -1 */
+u32 app_askable(void *const *owners, u32 nowners, u32 *ids, char (*names)[16], u32 max);   /* (2.40; ints off) */
 void app_exit_turn(void);               /* glos exit with apps running: asked to end, then ended (the VM thread) */
 struct app *app_by_id(u32 id);          /* (interrupts off) the live app with this id, or NULL */
 int app_terminal(const struct app *a);  /* it said GLOS_INIT_TERMINAL: a program run at a terminal */

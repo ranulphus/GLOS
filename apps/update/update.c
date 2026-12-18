@@ -493,6 +493,33 @@ static void pending_version(char *out, unsigned room)
 }
 
 /* UP4: the check every so often, a release downloaded once, the user told it is ready. */
+/* Restart now (2.40, "May we end?"): glos reboot --update asks the apps first, so its job is kept to its end (closing
+   a shell job ends its session, which would drop the asking: nothing would restart). Refused (an app said NO, or a
+   job runs): what GLOS said, logged; the notice comes again at the next check. Up to 6 minutes: an app's user has
+   5 to answer. */
+static void restart_for_update(void)
+{
+    struct glos_job_status st;
+    char why[300];
+    unsigned t;
+    int n = 0;
+    glos_handle j = glos_job_shell("glos reboot --update", 0, 0);
+    if (!j)
+        return;
+    memset(&st, 0, sizeof st);
+    for (t = 0; t < 360 && glos_job_status(j, &st) == 0 && st.state != GLOS_JS_DONE; t++)
+        glos_sleep(1000);
+    if (st.state == GLOS_JS_DONE && st.code) {
+        n = glos_job_read(j, GLOS_JOB_ERR, why, sizeof why - 1);
+        if (n <= 0)
+            n = glos_job_read(j, GLOS_JOB_OUT, why, sizeof why - 1);
+        why[n > 0 ? n : 0] = 0;
+        printf("UPDATE service restart refused (%u): %s\n", st.code, why);
+        fflush(stdout);
+    }
+    glos_close(j);
+}
+
 static int service(unsigned first_min, unsigned every_h)
 {
     unsigned char ev[GLOS_EV_MAX];
@@ -511,7 +538,7 @@ static int service(unsigned first_min, unsigned every_h)
                 if (ne->what == GLOS_NOTIFY_ACTION1) {
                     printf("UPDATE service restart asked: the next start installs %s\n", pend);
                     fflush(stdout);
-                    glos_close(glos_job_shell("glos reboot", 0, 0));
+                    restart_for_update();
                 }
                 glos_close(note);
                 note = 0;

@@ -376,6 +376,8 @@ host-test-run: build/host/libpdfbr32.a
 	  && tests/host/disk_test.sh build/host/disk_test build/host/disk
 	@$(MAKE) -s fat-test-run
 	@$(MAKE) -s softopl-test-run
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -o build/host/endask_test tests/host/endask_test.c \
+	  kernel/app/endask.c && build/host/endask_test
 	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -o build/host/digest_test tests/host/digest_test.c sdk/shell/digest.c \
 	  && build/host/digest_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/shell_test tests/host/shell_test.c sdk/shell/shell.c sdk/shell/digest.c \
@@ -922,7 +924,7 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/app/api2start.c kernel/app/api2job.c kernel/app/api2sys.c kernel/app/api2audio.c \
          kernel/app/api2net.c kernel/app/api2sess.c kernel/app/api2cap.c kernel/app/api2dbg.c kernel/app/api2sec.c \
          kernel/app/fslist.c kernel/app/clipstore.c kernel/app/tsync.c kernel/app/handle.c kernel/app/dev.c \
-         kernel/app/clip.c kernel/app/stat.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c \
+         kernel/app/clip.c kernel/app/stat.c kernel/app/endask.c kernel/app/endsess.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c \
          kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c \
          kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/rgdesk.c kernel/gfx/vdsrefuse.c \
          kernel/gfx/own.c kernel/gfx/radeon.c \

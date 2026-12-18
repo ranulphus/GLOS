@@ -55,6 +55,8 @@ glos_handle glos_timer(unsigned ms, int repeat);        /* 0 if refused */
 unsigned glos_ticks(void);                              /* milliseconds since GLOS started (0 without GLOS) */
 int glos_sleep(unsigned ms);
 int glos_yield(void);
+int glos_end_reply(unsigned ask, unsigned answer);      /* (2.40) the answer to GLOS_EV_QUERY_END: GLOS_END_YES, _NO
+                                                           or _ASKING (docs/v1/end-session.md) */
 int glos_time(struct glos_time *t);                     /* t->size set by the caller */
 int glos_random(void *buf, unsigned n);                 /* n at most 256 (GLOS_E_ARGUMENT above it) */
 

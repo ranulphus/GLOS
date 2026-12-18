@@ -212,7 +212,7 @@ static void before(void)
     memset(&v, 0, sizeof v);
     v.size = sizeof v;
     check("version", glos_version(&v) == 0 && v.major == 2 && v.minor == GLOS_MINOR && v.build[0]
-          && v.functions[GLOS_AREA_CORE][0] == 0x1FFFu && GLOS_HAS(&v, GLOS_CORE_RANDOM)
+          && v.functions[GLOS_AREA_CORE][0] == 0x3FFFu && GLOS_HAS(&v, GLOS_CORE_RANDOM) && GLOS_HAS(&v, GLOS_CORE_END)
           && GLOS_HAS(&v, GLOS_WIN_CREATE) && GLOS_HAS(&v, GLOS_DRAW_SCREEN) && GLOS_HAS(&v, GLOS_WIN_EMBED)
           && GLOS_HAS(&v, GLOS_DRAW_MONITOR) && GLOS_HAS(&v, GLOS_DRAW_PRESENT_BEGIN) && GLOS_HAS(&v, GLOS_DRAW_PRESENT_END)
           && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_DRAW, 14))
@@ -2746,6 +2746,198 @@ static int file_is(const char *path, const char *want)  /* a text file's whole c
 
 static unsigned job_events, job_last;           /* the job's events seen while waiting, and the last one's state */
 
+/* APITEST endchild HOW ID (2.40, "May we end?", docs/v1/end-session.md): a window that answers GLOS_EV_QUERY_END as
+   HOW says (no: NO at once; modno: its window marked modified (WIN MODIFIED), silent past the 5 s, then NO at 7 s),
+   once it has told app ID (the case's APITEST, by POST 0xE5D) that its window is up. Exit 41: END_CANCELLED came for
+   the asking it answered, and every answer's result was as it should be; 50 and up: what wasn't. */
+static int endchild_mode(const char *how, unsigned to)
+{
+    unsigned char ev[GLOS_EV_MAX];
+    struct glos_ev *e = (struct glos_ev *)ev;
+    unsigned ask = 0, t0 = 0;
+    int modno = !strcmp(how, "modno"), late = 0, v = -1, n;
+    glos_handle w;
+    if (glos_init("End child", "apitest", "Tests") != 0)
+        return 98;
+    w = glos_window("ENDCHILD", 240, 140, 120, 80, GLOS_WK_NORMAL, 0, 0);
+    if (!w)
+        return 97;
+    glos_show(w, GLOS_WS_NORMAL);
+    if (modno && (glos_set(w, GLOS_PROP_WIN_MODIFIED, 1) != 0 || glos_get(w, GLOS_PROP_WIN_MODIFIED, &v) != 0 || v != 1))
+        return 60;
+    if (glos_post_to(to, 0xE5D, 0, 0, 0) != 0)
+        return 96;
+    for (;;) {
+        n = glos_event(ev, sizeof ev, late ? 100 : 60000, 0);
+        if (n < 0 || (n == 0 && !late))
+            return 95;                          /* (nobody came) */
+        if (late && glos_ticks() - t0 >= 7000) {        /* (silent past the 5 s, modified: still asked) */
+            late = 0;
+            if (glos_end_reply(ask, GLOS_END_NO) != 0)
+                return 51;
+            if (glos_end_reply(ask, GLOS_END_YES) != GLOS_E_REFUSED)
+                return 52;                      /* (a NO is final) */
+        }
+        if (n == 0)
+            continue;
+        if (e->kind == GLOS_EV_QUERY_END) {
+            struct glos_ev_query_end *q = (struct glos_ev_query_end *)ev;
+            ask = q->ask, t0 = glos_ticks();
+            if (glos_end_reply(ask, 7) != GLOS_E_ARGUMENT)
+                return 53;
+            if (glos_end_reply(ask + 1000, GLOS_END_NO) != GLOS_E_HANDLE)
+                return 54;
+            if (modno)
+                late = 1;
+            else if (glos_end_reply(ask, GLOS_END_NO) != 0)
+                return 55;
+        } else if (e->kind == GLOS_EV_END_CANCELLED) {
+            return ask && ((struct glos_ev_end_cancelled *)ev)->ask == ask ? 41 : 56;
+        } else if (e->kind == GLOS_EV_END) {
+            return 57;                          /* (GLOS ending: it said NO, nothing should) */
+        }
+    }
+}
+
+/* (2.40) glos exit run as a shell job (and with second, another 2 s into the asking), while this app answers its
+   GLOS_EV_QUERY_END with YES: what each said and its exit code, the asking's number and why, END_CANCELLED's
+   number, and how long the first took. */
+struct endrun {
+    unsigned code, code2, ask, why, cancelled, ms;
+    int yes;
+    char out[512], out2[256];
+};
+
+static void end_read(glos_handle j, char *out, unsigned room, unsigned *no)
+{
+    int n;
+    while (*no + 1 < room && (n = glos_job_read(j, GLOS_JOB_OUT, out + *no, room - 1 - *no)) > 0)
+        *no += (unsigned)n;
+    while (*no + 1 < room && (n = glos_job_read(j, GLOS_JOB_ERR, out + *no, room - 1 - *no)) > 0)
+        *no += (unsigned)n;
+    out[*no] = 0;
+}
+
+static int end_done(glos_handle j, unsigned *code)
+{
+    struct glos_job_status st;
+    if (!j || glos_job_status(j, &st) != 0)
+        return 1;
+    if (st.state != GLOS_JS_DONE || st.out || st.err)
+        return 0;
+    *code = st.code;
+    return 1;
+}
+
+static void end_run(struct endrun *r, int second)
+{
+    unsigned char ev[GLOS_EV_MAX];
+    struct glos_ev *e = (struct glos_ev *)ev;
+    glos_handle j, j2 = 0;
+    unsigned t0 = glos_ticks(), no = 0, no2 = 0, k;
+    int d1 = 0, d2 = !second;
+    memset(r, 0, sizeof *r);
+    r->code = r->code2 = 999;
+    r->yes = -1;
+    if (!(j = glos_job_shell("glos exit", 0, 0)))
+        return;
+    while (!(d1 && d2) && glos_ticks() - t0 < 60000) {
+        end_read(j, r->out, sizeof r->out, &no);
+        if (j2)
+            end_read(j2, r->out2, sizeof r->out2, &no2);
+        if (second && !j2 && r->ask && glos_ticks() - t0 > 2000)
+            j2 = glos_job_shell("glos exit", 0, 0);
+        if (!d1 && (d1 = end_done(j, &r->code)) != 0)
+            r->ms = glos_ticks() - t0;
+        if (j2 && !d2)
+            d2 = end_done(j2, &r->code2);
+        if (glos_event(ev, sizeof ev, 100, 0) <= 0)
+            continue;
+        if (e->kind == GLOS_EV_QUERY_END) {
+            struct glos_ev_query_end *q = (struct glos_ev_query_end *)ev;
+            r->ask = q->ask, r->why = q->why;
+            r->yes = glos_end_reply(q->ask, GLOS_END_YES);
+        } else if (e->kind == GLOS_EV_END_CANCELLED) {
+            r->cancelled = ((struct glos_ev_end_cancelled *)ev)->ask;
+        }
+    }
+    for (k = 0; k < 20 && !r->cancelled; k++)   /* (END_CANCELLED may come after the job's end) */
+        if (glos_event(ev, sizeof ev, 100, 0) > 0 && e->kind == GLOS_EV_END_CANCELLED)
+            r->cancelled = ((struct glos_ev_end_cancelled *)ev)->ask;
+    glos_close(j);
+    if (j2)
+        glos_close(j2);
+}
+
+static int end_up(unsigned ms)                  /* the child's POST: its window is up */
+{
+    unsigned char ev[GLOS_EV_MAX];
+    unsigned t0 = glos_ticks();
+    while (glos_ticks() - t0 < ms)
+        if (glos_event(ev, sizeof ev, 200, 1u << GLOS_AREA_CORE) > 0 && ((struct glos_ev *)ev)->kind == GLOS_EV_POST
+            && ((struct glos_ev_post *)ev)->code == 0xE5D)
+            return 1;
+    return 0;
+}
+
+static int job_take(glos_handle j, char *out, unsigned room, char *err, unsigned eroom, const char *until, unsigned ms,
+                    struct glos_job_status *st);
+
+/* (2.40) "May we end?": WIN MODIFIED set, read and refused; END with no asking; glos exit refused by a child that
+   says NO (this app, asked too, says YES), both told END_CANCELLED; a child silent past the 5 s with a modified
+   window still asked (NO at 7 s), and a second glos exit meanwhile told "already asking"; END after the asking. */
+static void end_cases(void)
+{
+    static char out[512];
+    struct glos_job_status st;
+    struct endrun r;
+    glos_handle w, c;
+    char cmd[160];
+    int v = -1, ok, up;
+    unsigned code;
+    w = glos_window("ENDASK", 20, 300, 100, 60, GLOS_WK_NORMAL, 0, 0);
+    if (w)
+        glos_show(w, GLOS_WS_NORMAL);
+    ok = w && glos_set(w, GLOS_PROP_WIN_MODIFIED, 1) == 0 && glos_get(w, GLOS_PROP_WIN_MODIFIED, &v) == 0 && v == 1
+         && glos_set(w, GLOS_PROP_WIN_MODIFIED, 2) == GLOS_E_ARGUMENT && glos_set(w, GLOS_PROP_WIN_MODIFIED, 0) == 0
+         && glos_get(w, GLOS_PROP_WIN_MODIFIED, &v) == 0 && v == 0;
+    check("end-modified", ok, "w=%x v=%d err=%d", w, v, glos_error());
+    v = glos_end_reply(1, GLOS_END_YES);
+    check("end-none", v == GLOS_E_HANDLE, "r=%d", v);
+
+    snprintf(cmd, sizeof cmd, "%s endchild no %u", hp("%s\\APITEST.EXE"), glos_app());
+    c = glos_job_run(cmd, 0, 0, GLOS_RUN_HIDDEN, 0, 0);
+    up = c && end_up(30000);
+    memset(&r, 0, sizeof r);
+    if (up)
+        end_run(&r, 0);
+    out[0] = 0;
+    code = c && job_take(c, out, sizeof out, 0, 0, 0, 30000, &st) ? st.code : 999;
+    if (c)
+        glos_close(c);
+    check("end-refused", up && r.code == 2 && strstr(r.out, "glos exit: refused by APITEST.EXE") && r.why == GLOS_END_EXIT
+          && r.yes == 0 && r.ask && r.cancelled == r.ask && code == 41, "up=%d code=%u why=%u yes=%d ask=%u cancelled=%u "
+          "child=%u out=%.80s", up, r.code, r.why, r.yes, r.ask, r.cancelled, code, r.out);
+
+    snprintf(cmd, sizeof cmd, "%s endchild modno %u", hp("%s\\APITEST.EXE"), glos_app());
+    c = glos_job_run(cmd, 0, 0, GLOS_RUN_HIDDEN, 0, 0);
+    up = c && end_up(30000);
+    memset(&r, 0, sizeof r);
+    if (up)
+        end_run(&r, 1);
+    out[0] = 0;
+    code = c && job_take(c, out, sizeof out, 0, 0, 0, 30000, &st) ? st.code : 999;
+    if (c)
+        glos_close(c);
+    check("end-modified-waits", up && r.code == 2 && strstr(r.out, "refused by APITEST.EXE") && r.ms >= 6500
+          && code == 41, "up=%d code=%u ms=%u child=%u out=%.80s", up, r.code, r.ms, code, r.out);
+    check("end-already", up && r.code2 == 2 && strstr(r.out2, "already asking"), "code=%u out=%.80s", r.code2, r.out2);
+    v = glos_end_reply(r.ask, GLOS_END_YES);
+    check("end-over", r.ask && v == GLOS_E_HANDLE, "ask=%u r=%d", r.ask, v);
+    if (w)
+        glos_close(w);
+}
+
 static int job_take(glos_handle j, char *out, unsigned room, char *err, unsigned eroom, const char *until, unsigned ms,
                     struct glos_job_status *st)
 {
@@ -3123,6 +3315,8 @@ static int job_mode(void)
         ok = ok && glos_job_start(&q) == 0 && glos_error() == GLOS_E_ARGUMENT;
     }
     check("shell-refused", ok, "j=%x r=%d e=%d err=%d", j, r, e, glos_error());
+
+    end_cases();                                /* (2.40: "May we end?", last: a wrong YES ends GLOS) */
 
     snprintf(line, sizeof line, "HX-APITEST done pass=%d fail=%d\r\n", pass, fails);
     com1(line);
@@ -4816,6 +5010,8 @@ int main(int argc, char **argv)
         return dbg_mode(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "capchild"))
         return capchild_mode();
+    if (argc > 3 && !strcmp(argv[1], "endchild"))      /* (2.40: "May we end?") */
+        return endchild_mode(argv[2], (unsigned)atoi(argv[3]));
     if (argc > 1 && !strcmp(argv[1], "cap"))
         return cap_mode();
     if (argc > 1 && !strcmp(argv[1], "net"))

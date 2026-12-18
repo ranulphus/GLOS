@@ -1566,6 +1566,26 @@ int app_ask_end(u32 id)
     return r;
 }
 
+/* (2.40, "May we end?": endsess.c; interrupts off) The apps to ask: the API's apps with a window (owners: the desk's
+   list, taken before) or at a terminal, not those ending; their ids and programs' names, at most max: how many. */
+u32 app_askable(void *const *owners, u32 nowners, u32 *ids, char (*names)[16], u32 max)
+{
+    struct app *a;
+    u32 n = 0, i;
+    for (a = apps; a && n < max; a = a->next) {
+        if (!a->ctx || a->kill || !a->v2 || a->session)
+            continue;
+        for (i = 0; i < nowners && owners[i] != a; i++) ;
+        if (i == nowners && !a->terminal)
+            continue;                           /* (a service: no window, no terminal, nothing of the user's) */
+        ids[n] = a->id;
+        memset(names[n], 0, 16);
+        memcpy(names[n], a->prog, sizeof a->prog < 15 ? sizeof a->prog : 15);
+        n++;
+    }
+    return n;
+}
+
 /* glos exit with apps running (the VM thread, each time it looks): the apps are asked to end and given five
    seconds to begin to (three were too few for two apps on a busy 486); those that have not by then, and
    programs made apps without asking at once, are ended. */

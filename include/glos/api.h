@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 39           /* (2.39: NET's NEAR_PORT, a connection's own port: getsockname's, for the DOS ports'
+#define GLOS_MINOR 40           /* (2.40: "May we end?": CORE END, GLOS_EV_QUERY_END and GLOS_EV_END_CANCELLED, WIN's
+                                   MODIFIED: GLOS asks its apps before it ends (docs/v1/end-session.md).
+                                   2.39: NET's NEAR_PORT, a connection's own port: getsockname's, for the DOS ports'
                                    net play. 2.38: SYS STAT's THREAD_LIST, STREAM_LIST and GPU (stat kinds stage two).
                                    2.37: USB_LIST's records grow a device's maker and name, its own strings.
                                    2.36: SYS STAT's USB_LIST, the USB controllers and their devices as records (stat
@@ -206,6 +208,8 @@ typedef unsigned glos_handle;
 #define GLOS_CORE_YIELD    GLOS_FN(GLOS_AREA_CORE, 10) /* (EBX 0) the rest of the app's turn to others */
 #define GLOS_CORE_TIME     GLOS_FN(GLOS_AREA_CORE, 11) /* struct glos_time; any program */
 #define GLOS_CORE_RANDOM   GLOS_FN(GLOS_AREA_CORE, 12) /* struct glos_random; any program */
+#define GLOS_CORE_END      GLOS_FN(GLOS_AREA_CORE, 13) /* (2.40: docs/v1/end-session.md) struct glos_end:
+                                                          an app's answer to GLOS_EV_QUERY_END */
 
 /* VERSION */
 struct glos_version {
@@ -298,6 +302,29 @@ struct glos_ev {
 #define GLOS_EV_POST   GLOS_EV(GLOS_AREA_CORE, 2)       /* struct glos_ev_post: the app's own (POST) */
 #define GLOS_EV_END    GLOS_EV(GLOS_AREA_CORE, 3)       /* (the header alone) GLOS asks the app to end: glos exit, a
                                                            shutdown, Task Manager's End */
+/* (2.40: docs/v1/end-session.md) "May we end?": GLOS asks before it ends (a restart, shutting down, glos
+   exit, an update's restart); the app answers with CORE END within 5 s: YES, NO, or ASKING (its user: then its YES
+   or NO within 5 minutes). Silence by 5 s is YES, unless a window of the app's is marked modified
+   (GLOS_PROP_WIN_MODIFIED): then it is ASKING. Meanwhile an asked app may bring its window to the front and take the
+   keyboard. Any NO: nothing ends, and the asked apps get GLOS_EV_END_CANCELLED. */
+#define GLOS_EV_QUERY_END     GLOS_EV(GLOS_AREA_CORE, 4)        /* struct glos_ev_query_end */
+#define GLOS_EV_END_CANCELLED GLOS_EV(GLOS_AREA_CORE, 5)        /* struct glos_ev_end_cancelled: someone said NO */
+#define GLOS_END_RESTART  1             /* why: a restart (glos reboot, the Start menu's Restart) */
+#define GLOS_END_POWEROFF 2             /* ... shutting down */
+#define GLOS_END_EXIT     3             /* ... GLOS leaves for DOS (glos exit) */
+#define GLOS_END_UPDATE   4             /* ... a restart to install an update */
+#define GLOS_END_NO       0             /* answer: not now (the user said Cancel) */
+#define GLOS_END_YES      1             /* ... may end (nothing unsaved, saved, or Don't Save) */
+#define GLOS_END_ASKING   2             /* ... asking my user: my YES or NO follows, within 5 minutes */
+struct glos_ev_query_end {
+    struct glos_ev ev;
+    unsigned ask;               /* this asking's number: CORE END gives it back */
+    unsigned why;               /* GLOS_END_RESTART ... */
+};
+struct glos_ev_end_cancelled {
+    struct glos_ev ev;
+    unsigned ask;
+};
 struct glos_ev_timer {
     struct glos_ev ev;
     unsigned count;             /* times it has fired, this one too */
@@ -348,6 +375,13 @@ struct glos_time {
 struct glos_random {
     unsigned size;
     unsigned buffer, length;    /* the offset in DS, and how many bytes (at most 256 a call) */
+};
+
+/* END (2.40) */
+struct glos_end {
+    unsigned size;
+    unsigned ask;               /* GLOS_EV_QUERY_END's */
+    unsigned answer;            /* GLOS_END_YES, GLOS_END_NO, GLOS_END_ASKING */
 };
 
 /* ================================================================== WIN (01h): windows
@@ -522,6 +556,9 @@ struct glos_win_drag {
                                    arguments of its own) hands the file to it (GLOS_EV_OPEN, the window brought to
                                    the front) rather than starting another copy. One window of an app has it: the
                                    last set. 0 again (or the window's end): copies are started as before */
+#define GLOS_PROP_WIN_MODIFIED GLOS_PROP(GLOS_HK_WINDOW, 25) /* (2.40) 1: the window's document has changes
+                                   not saved (the toolkit sets it). An app silent at GLOS_EV_QUERY_END's 5 s with
+                                   one is taken as ASKING, not YES; the task bar may mark its button */
 
 /* The pointer's shapes. */
 #define GLOS_CURSOR_ARROW  0
