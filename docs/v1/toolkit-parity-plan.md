@@ -4465,7 +4465,7 @@ Step S9 on branch tour-s9 (from gate11, d2ca073a: main with S1-S7, R1, R2, G1-G4
 another branch's). The tour's pictures: `gui_tour2` in the toolkit, a picture a step of Help's TOUR.MD, the guide's
 pictures packed into HELP.DAT. A commit for the toolkit (with GUITEST and Controls: 35450258), one for Help, its
 pictures and the guide's file (1a12fdf0), one for this section and toolkit-2.md's (143018ef); then, at the first
-report's review, one for the pictures' memory (below, "Memory").
+report's review, one for the pictures' memory (a4c73d3e; below, "Memory").
 
 **The API** (include/glos/gui.h; exports.list 1.0 by `mkshlib.py --append-exports`, 631 slots, was 630; abi.txt by
 `--write-abi`, 59 structures; no import; `mkshlib.py --check` PASS):
