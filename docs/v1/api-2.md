@@ -712,6 +712,22 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   `GLOS-SESSION end-ask=N why=W apps=K`, then `may end`, `refused by ...` or `dropped`. Kernel:
   kernel/app/endsess.c (endask.c's state, tests/host/endask_test.c). Tests: APITEST job's end-* cases.
 
+- **2.41 (2026-12-19): DEVICE_LIST's details, LOG_KINDS and LOG's prefixes** (the Task Manager's Devices and Log
+  pages: docs/v1/apps/task-manager.md's last "not in SYS's kinds yet"). `struct glos_sys_device` grows at its end by
+  what glos devices' lines said and the records left out: `why` (a refusal's or a setting's word), `flags`
+  (GLOS_DEVF_LISTED: [devices] off names it now; GLOS_DEVF_CAN_OFF: [devices] off can leave it to DOS), `parent`,
+  `io_ranges[4][2]` and `mem_ranges[4][2]` (first and last, inclusive), `dma` (a bit a channel) and `source` (what
+  feeds the game port: a USB pad's id, "ssh", "real"). The game port has its record whenever GLOS's virtual port
+  answers 201h (state on, driver vjoy), not only when the BIOS's equipment word has one. DEVICE_LIST's room is 128
+  records. `GLOS_STAT_LOG_KINDS` (13): a `struct glos_sys_log_kind` for each kind of line the log has had since
+  GLOS started: its prefix (a GLOS line's first word, "GLOS-NET"; "other" for the rest, what programs write to
+  COM1), its lines, those with WARN, and its last line's time. `struct glos_sys_log` grows by `prefixes[64]`: LOG
+  gives only the lines whose first word is one of them (comma-separated; "other" too), a line not yet ended given
+  whole by a later call, and a following app's GLOS_EV_LOG comes only for such lines (the kernel looks, so a 486
+  following one kind isn't woken for every line). libglos: `glos_sys_log_with()`. Tests: APITEST's sys-device-list
+  (the new fields; the keyboard's two port ranges) and sys-log-kinds (the kinds; the busiest GLOS kind's lines alone;
+  "other" has none of GLOS's).
+
 ### 0Ch SETTINGS
 
 | Call | What it does |

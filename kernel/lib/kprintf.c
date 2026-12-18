@@ -16,6 +16,8 @@
  * write nothing to COM1 themselves): so lines come out whole and in the
  * order they were made, and before any program's own line that starts
  * later (vdev.c flushes first). */
+#include <string.h>
+
 #include "io.h"
 #include "kprintf.h"
 #include "sched.h"
@@ -72,11 +74,126 @@ u8 kprintf_whole;                       /* (#90) 1 while a program may write COM
 static char log_ring[LOG_RING];
 static u32 log_head;
 
+/* (2.41, SYS STAT LOG_KINDS) The log's kinds: a line's first word when it begins "GLOS-" ("GLOS-NET"), every other
+   line (what programs write to COM1) "other"; each kind's lines, the lines with WARN in them, and when its last
+   came. Counted as the lines go into the ring (interrupts off, as every writer). */
+#define KINDS 48
+static struct { char name[16]; u32 lines, warnings, last; } kinds[KINDS];
+static u32 nkinds;
+static char line_word[16];
+static u8 line_len, line_word_done, line_warn, warn_at;
+
+static void kind_line_end(void)
+{
+    const char *w = line_len >= 6 && !memcmp(line_word, "GLOS-", 5) ? line_word : "other";
+    u32 i;
+    for (i = 0; i < nkinds && strcmp(kinds[i].name, w); i++)
+        ;
+    if (i == nkinds && nkinds == KINDS) {        /* (full: "other" takes the rest, the last slot made it if need be) */
+        for (i = 0; i < KINDS && strcmp(kinds[i].name, "other"); i++)
+            ;
+        if (i == KINDS) {
+            i = KINDS - 1;
+            memcpy(kinds[i].name, "other", 6);
+        }
+    } else if (i == nkinds) {
+        nkinds++;
+        memcpy(kinds[i].name, w, strlen(w) + 1);
+    }
+    kinds[i].lines++;
+    kinds[i].warnings += line_warn;
+    kinds[i].last = timer_ticks();
+    line_len = 0, line_word_done = 0, line_warn = 0, warn_at = 0;
+}
+
+static void kind_char(char c)
+{
+    if (c == '\n') {
+        line_word[line_len] = 0;
+        kind_line_end();
+        return;
+    }
+    if (!line_word_done) {
+        if (c == ' ' || c == '=' || c == ':' || (u32)line_len + 1 >= sizeof line_word)
+            line_word_done = 1;
+        else
+            line_word[line_len++] = c;
+        line_word[line_len] = 0;
+    }
+    warn_at = c == "WARN"[warn_at] ? warn_at + 1 : c == 'W' ? 1 : 0;
+    if (warn_at == 4)
+        line_warn = 1, warn_at = 0;
+}
+
 void klog_put(const char *s, u32 n)
 {
     for (; n; n--, s++)
-        if (*s != '\r')
+        if (*s != '\r') {
             log_ring[log_head++ & (LOG_RING - 1)] = *s;
+            kind_char(*s);
+        }
+}
+
+/* LOG_KINDS' records: kind i's name, lines, warnings and last tick; 0 past the last. */
+int klog_kind(u32 i, char name[16], u32 *lines, u32 *warnings, u32 *last)
+{
+    u32 f = irq_save();
+    int r = i < nkinds;
+    if (r) {
+        memcpy(name, kinds[i].name, 16);
+        *lines = kinds[i].lines, *warnings = kinds[i].warnings, *last = kinds[i].last;
+    }
+    irq_restore(f);
+    return r;
+}
+
+/* (2.41, LOG's prefixes) Whether a line (its first n bytes) is one a filter wants: prefixes comma-separated, each
+   the line's first word whole ("GLOS-NET" is not "GLOS-NETX"); "other": a line that isn't GLOS-'s; "" every line. */
+int klog_wanted(const char *l, u32 n, const char *prefixes)
+{
+    const char *p = prefixes;
+    if (!p || !*p)
+        return 1;
+    while (*p) {
+        u32 k = 0;
+        while (p[k] && p[k] != ',')
+            k++;
+        if (k == 5 && !memcmp(p, "other", 5)) {
+            if (n < 5 || memcmp(l, "GLOS-", 5))
+                return 1;
+        } else if (k && n >= k && !memcmp(l, p, k) && (n == k || l[k] == ' ' || l[k] == '=' || l[k] == ':'
+                                                       || l[k] == '\n'))
+            return 1;
+        p += k;
+        if (*p == ',')
+            p++;
+    }
+    return 0;
+}
+
+/* (2.41, a following app's GLOS_EV_LOG) Whether a line wanted by prefixes begins in [from, log_head): from taken as a
+   line's start; a line still being written counts once its first word is there. */
+int klog_has_line(u32 from, const char *prefixes)
+{
+    char w[24];
+    u32 f = irq_save(), pos = from, k;
+    int found = 0;
+    if (log_head - pos > LOG_RING)
+        pos = log_head - LOG_RING;
+    while (!found && pos != log_head) {
+        for (k = 0; k + 1 < sizeof w && pos + k != log_head; k++) {
+            w[k] = log_ring[(pos + k) & (LOG_RING - 1)];
+            if (w[k] == '\n')
+                break;
+        }
+        found = klog_wanted(w, k + (k + 1 < sizeof w && pos + k != log_head ? 1 : 0), prefixes);
+        while (pos != log_head && log_ring[pos & (LOG_RING - 1)] != '\n')
+            pos++;
+        if (pos != log_head)
+            pos++;
+    }
+    irq_restore(f);
+    return found;
 }
 
 u32 klog_read(char *out, u32 max)

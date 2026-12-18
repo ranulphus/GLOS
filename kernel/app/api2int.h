@@ -42,6 +42,7 @@ struct api2 {
     u8 pads_events;                     /* it asked for GLOS_EV_PAD */
     u8 log_follow;                      /* it follows the log (SYS's LOG): GLOS_EV_LOG when it has more ... */
     u32 log_told;                       /* ... than this place, the last it read to or was told of */
+    char log_prefixes[64];              /* (2.41) ... and only for lines with these first words (LOG's), "" any */
     struct glos_pad pad[GLOS_PADS];     /* each pad as it was last told of it */
     u32 ndrop, ndrop1x;                 /* events lost to a full queue; the kernel's events with no form in the API */
     char name[32];                      /* INIT's */

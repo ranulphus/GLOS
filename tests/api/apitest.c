@@ -2038,6 +2038,46 @@ static void statk2_case(void)
     com1(info);
 }
 
+/* (2.41) LOG_KINDS: each kind well formed, GLOS's own and lines in them; then LOG with prefixes: the busiest GLOS
+   kind's lines alone, and "other"'s none of GLOS's. */
+static void logkinds_case(void)
+{
+    static struct glos_sys_log_kind kd[48];
+    static char text[8192];
+    unsigned len = 0, n = 0, k, best = 0, bad = 0, glos = 0, lines = 0, wrong = 0, other_wrong = 0, next = 0;
+    int r = glos_sys_stat(GLOS_STAT_LOG_KINDS, kd, sizeof kd, &len, &n), m, mo;
+    const char *p;
+    for (k = 0; r == 0 && k < n; k++) {
+        if (kd[k].size != sizeof kd[k] || kd[k].prefix[sizeof kd[k].prefix - 1] || !kd[k].lines
+            || kd[k].warnings > kd[k].lines)
+            bad++;
+        if (!strncmp(kd[k].prefix, "GLOS-", 5)) {
+            glos++;
+            if (!best || kd[k].lines > kd[best - 1].lines)
+                best = k + 1;
+        }
+    }
+    m = best ? glos_sys_log_with(0, text, sizeof text - 1, &next, 0, kd[best - 1].prefix) : -1;
+    if (m > 0) {
+        size_t pl = strlen(kd[best - 1].prefix);
+        text[m] = 0;
+        for (p = text; *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : p + strlen(p)) {
+            lines++;
+            wrong += strncmp(p, kd[best - 1].prefix, pl) || (p[pl] != ' ' && p[pl] != '=' && p[pl] != ':'
+                                                              && p[pl] != '\n');
+        }
+    }
+    mo = glos_sys_log_with(0, text, sizeof text - 1, &next, 0, "other");
+    if (mo > 0) {
+        text[mo] = 0;
+        for (p = text; *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : p + strlen(p))
+            other_wrong += !strncmp(p, "GLOS-", 5);
+    }
+    check("sys-log-kinds", r == 0 && n >= 3 && glos >= 2 && !bad && m > 0 && lines && !wrong && mo >= 0 && !other_wrong,
+          "kinds=%u glos=%u bad=%u best=%s lines=%u wrong=%u other=%d/%u r=%d", n, glos, bad,
+          best ? kd[best - 1].prefix : "-", lines, wrong, mo, other_wrong, r);
+}
+
 static void drives_case(void)
 {
     static struct glos_sys_drive dr[40];
@@ -2162,12 +2202,18 @@ static void devlist_case(int net)
         ok = d->size == sizeof *d && l && l < sizeof d->id && !strncmp(p, d->id, l) && p[l] == ' '
              && !d->name[sizeof d->name - 1] && !d->driver[sizeof d->driver - 1] && d->kind <= GLOS_DEV_BRIDGE
              && d->state <= GLOS_DEVS_OFF && d->keeper <= GLOS_KEEPER_QUIET
-             && d->pci == (sscanf(d->id, "%2x:%2x.%u", &b, &dev, &fn) == 3 && l == 7 ? b << 8 | dev << 3 | fn : 0xFFFFu);
+             && d->pci == (sscanf(d->id, "%2x:%2x.%u", &b, &dev, &fn) == 3 && l == 7 ? b << 8 | dev << 3 | fn : 0xFFFFu)
+             /* (2.41) the rest of the line: words ended, flags known, each range first <= last, the first port's */
+             && !d->why[sizeof d->why - 1] && !d->parent[sizeof d->parent - 1] && !d->source[sizeof d->source - 1]
+             && !(d->flags & ~(GLOS_DEVF_LISTED | GLOS_DEVF_CAN_OFF)) && d->io_ranges[0][0] == d->io
+             && d->io_ranges[0][0] <= d->io_ranges[0][1] && d->io_ranges[3][0] <= d->io_ranges[3][1]
+             && d->mem_ranges[0][0] <= d->mem_ranges[0][1];
         for (j = 0; ok && j < k; j++)
             ok = strcmp(dv[j].id, d->id) != 0;
         if (!strcmp(d->id, "kbd"))
             have |= (d->kind == GLOS_DEV_INPUT && d->state == GLOS_DEVS_OK && d->keeper == GLOS_KEEPER_GLOS
-                     && !strcmp(d->driver, "8042") && d->io == 0x60 && d->irq == 1) ? 1 : 0;
+                     && !strcmp(d->driver, "8042") && d->io == 0x60 && d->irq == 1
+                     && d->io_ranges[1][0] == 0x64 && d->io_ranges[1][1] == 0x64) ? 1 : 0;   /* (2.41: io=0060,0064) */
         if (d->kind == GLOS_DEV_DISPLAY && d->pci != 0xFFFF)
             have |= 2;
         if (d->kind == GLOS_DEV_NET && d->driver[0] && d->state == GLOS_DEVS_OK
@@ -2277,6 +2323,7 @@ static void sys(void)
         drives_case();                          /* (2.35, U7) */
         usblist_case();
         statk2_case();                          /* (2.38) */
+        logkinds_case();                        /* (2.41) */
     }
 
     /* The programs: this one among them. */

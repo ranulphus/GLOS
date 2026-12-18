@@ -28,6 +28,7 @@ void joy_pad(int n, const struct joy_pad *p);   /* USB pad n (0, 1); NULL: unplu
 int joy_pad_get(int n, struct joy_pad *out);    /* pad n as it is now: 1, or 0 if there is none */
 void joy_pad_hook(void (*fn)(int n, const struct joy_pad *p)); /* told of every joy_pad() (API 2.0's INPUT) */
 void joy_info(int *on, int *mode, u32 *range_us, u32 *pads);    /* for API 2.0's GAMEPORT */
+int joy_source_id(char *out, u32 room);         /* DEVICE_LIST's: 1 virtual port on, its feed in out */
 void joy_config(void);                  /* [joystick] port and range, from GLOS.CFG */
 /* (phase F) A session's program's own map (its profile's joymap, [joystick] map's words), or NULL: [joystick]
    map's again. */

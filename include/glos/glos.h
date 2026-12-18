@@ -331,6 +331,9 @@ int glos_sys_kill(unsigned what, unsigned id);          /* GLOS_KILL_ */
 /* GLOS's log from pos on (0: the oldest kept): the bytes read, or -1; *next where to go on. follow 1:
    GLOS_EV_LOG when there is more. */
 int glos_sys_log(unsigned pos, char *buf, unsigned room, unsigned *next, int follow);
+/* (2.41) ... only the lines whose first word is one of prefixes, comma-separated ("GLOS-NET,GLOS-USB"; "other":
+   the lines that aren't GLOS's own; 0 or "": every line); following, GLOS_EV_LOG comes only for such lines */
+int glos_sys_log_with(unsigned pos, char *buf, unsigned room, unsigned *next, int follow, const char *prefixes);
 
 /* ---- threads (THREAD; docs/supervisor.md 12.7)
  *

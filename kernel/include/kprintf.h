@@ -34,6 +34,9 @@ void klog_put(const char *s, u32 n);    /* into the COM1 mirror (glos log), inte
 u32 klog_read(char *out, u32 max);      /* its last max bytes or fewer, from a line start */
 u32 klog_pos(void);                     /* bytes ever written to it: a place to follow from */
 u32 klog_from(u32 *pos, char *out, u32 max);    /* what came since *pos (moved on), max bytes at most */
+int klog_kind(u32 i, char name[16], u32 *lines, u32 *warnings, u32 *last);    /* (2.41) LOG_KINDS */
+int klog_wanted(const char *l, u32 n, const char *prefixes);     /* (2.41) LOG's filter */
+int klog_has_line(u32 from, const char *prefixes);   /* (2.41) a wanted line since from */
 
 void *memset(void *d, int c, size_t n);
 void *memcpy(void *d, const void *s, size_t n);

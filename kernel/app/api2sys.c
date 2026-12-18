@@ -35,6 +35,7 @@
 
 #define TEXT_ROOM 4096u
 #define DEV_ROOM 12288u                 /* (the devices' list: a PC's thirty and their details) */
+#define DEVLIST_ROOM (128u * sizeof(struct glos_sys_device))   /* (2.41: DEVICE_LIST's records grew to 220 bytes) */
 #define OPEN_ROOM 16384u                /* (2.35: OPEN_FILES, up to 96 handles of 164 bytes) */
 #define THREAD_ROOM (128u * sizeof(struct glos_sys_thread))   /* (2.38: THREAD_LIST, 128 threads) */
 #define USB_ROOM (24u * sizeof(struct glos_sys_usb))  /* (2.36: USB_LIST, uhci.c's 8 controllers and 16 devices at
@@ -72,7 +73,8 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
         return a2_fail(tf, GLOS_E_ARGUMENT);
     if (!(b = kmalloc(q.kind == GLOS_STAT_OPEN_FILES ? OPEN_ROOM : q.kind == GLOS_STAT_USB_LIST ? USB_ROOM
                       : q.kind == GLOS_STAT_THREAD_LIST ? THREAD_ROOM
-                      : q.kind == GLOS_STAT_DEVICES || q.kind == GLOS_STAT_DEVICE_LIST ? DEV_ROOM : TEXT_ROOM)))
+                      : q.kind == GLOS_STAT_DEVICE_LIST ? DEVLIST_ROOM
+                      : q.kind == GLOS_STAT_DEVICES ? DEV_ROOM : TEXT_ROOM)))
         return a2_fail(tf, GLOS_E_MEMORY);
     switch (q.kind) {
     case GLOS_STAT_SYSTEM: {
@@ -200,7 +202,7 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
         break;
     }
     case GLOS_STAT_DEVICE_LIST:                 /* (2.33: kernel/drv/devlist.c's lines, as records) */
-        n = dev_records((struct glos_sys_device *)b, DEV_ROOM / sizeof(struct glos_sys_device));
+        n = dev_records((struct glos_sys_device *)b, DEVLIST_ROOM / sizeof(struct glos_sys_device));
         r = give(tf, &q, size, b, n * sizeof(struct glos_sys_device), sizeof(struct glos_sys_device));
         break;
     case GLOS_STAT_DRIVES:                      /* (2.35, U7: kernel/vm/vdos.c's drives, as records) */
@@ -232,6 +234,22 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
         gpu_record((struct glos_sys_gpu *)b);
         r = give(tf, &q, size, b, sizeof(struct glos_sys_gpu), sizeof(struct glos_sys_gpu));
         break;
+    case GLOS_STAT_LOG_KINDS: {                 /* (2.41: kprintf.c's counts, kept as the lines went into the log) */
+        struct glos_sys_log_kind *o = (struct glos_sys_log_kind *)b;
+        u32 lines, warnings, last;
+        char name[16];
+        n = 0;
+        while ((n + 1) * sizeof *o <= TEXT_ROOM && klog_kind(n, name, &lines, &warnings, &last)) {
+            memset(&o[n], 0, sizeof o[n]);
+            o[n].size = sizeof o[n];
+            memcpy(o[n].prefix, name, sizeof o[n].prefix);
+            o[n].prefix[sizeof o[n].prefix - 1] = 0;
+            o[n].lines = lines, o[n].warnings = warnings, o[n].last_ms = (u32)(((u64)last * 1000u) >> 10);
+            n++;
+        }
+        r = give(tf, &q, size, b, n * sizeof *o, sizeof *o);
+        break;
+    }
     case GLOS_STAT_NET:
         n = net_stat(b, TEXT_ROOM, 0);
         r = give(tf, &q, size, b, n, 0);
@@ -352,11 +370,31 @@ int api2_sys_log(struct app *a, struct trapframe *tf)
     if (klog_pos() - pos > 0x80000000u)         /* (a place that is not one of the log's: its end) */
         pos = klog_pos();
     n = klog_from(&pos, b, want);               /* (a place the log has gone past: from the oldest kept) */
+    q.prefixes[sizeof q.prefixes - 1] = 0;
+    if (q.prefixes[0]) {                        /* (2.41) the lines wanted alone; a last line cut short given again
+                                                   whole next time (its start the next place) */
+        u32 i = 0, o = 0, l;
+        while (i < n) {
+            for (l = i; l < n && b[l] != '\n'; l++)
+                ;
+            if (l == n) {                       /* (unended: cut at the room, or still being written) */
+                pos -= n - i;
+                break;
+            }
+            if (klog_wanted(b + i, l - i + (l < n), q.prefixes)) {
+                memmove(b + o, b + i, l - i + (l < n));
+                o += l - i + (l < n);
+            }
+            i = l + 1;
+        }
+        n = o;
+    }
     q.length = n;
     q.next = pos;
     if (a) {
         a->v2->log_follow = (u8)q.follow;
         a->v2->log_told = pos;                  /* (the event is for what comes after this) */
+        memcpy(a->v2->log_prefixes, q.prefixes, sizeof a->v2->log_prefixes);
     }
     if ((n && user_wr((u16)tf->ds, q.buffer, b, n) != 0) || a2_wr(tf, &q, sizeof q, size) != 0) {
         kfree(b);
@@ -373,6 +411,10 @@ void api2_sys_tick(struct app *a)
     struct glos_ev ev;
     if (!s->log_follow || klog_pos() == s->log_told)
         return;
+    if (s->log_prefixes[0] && !klog_has_line(s->log_told, s->log_prefixes)) {
+        s->log_told = klog_pos();               /* (2.41: nothing it wants came: not woken for it) */
+        return;
+    }
     memset(&ev, 0, sizeof ev);
     ev.size = sizeof ev;
     ev.kind = GLOS_EV_LOG;

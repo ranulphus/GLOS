@@ -203,6 +203,7 @@ int usb_off(void);                      /* [usb] enabled = off */
 int usb_left(void);                     /* left to the BIOS: drive C: is a disk of the BIOS's (a USB stick's start) */
 u32 usb_hc_detail(const struct pci_dev *pd, char *b, u32 room);  /* the Devices list's: a controller of GLOS's */
 u32 usb_dev_lines(char *b, u32 room);   /* ... every device plugged in, a line each */
+u32 usb_pad_id(int n, char *out, u32 room);      /* the device feeding joystick pad n: its id, "" none */
 struct glos_sys_usb;
 u32 usb_records(struct glos_sys_usb *r, u32 max);   /* (2.36) USB_LIST's records: how many in all */
 

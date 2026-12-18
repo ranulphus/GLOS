@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 40           /* (2.40: "May we end?": CORE END, GLOS_EV_QUERY_END and GLOS_EV_END_CANCELLED, WIN's
+#define GLOS_MINOR 41           /* (2.41: DEVICE_LIST's details (why, flags, parent, ranges, DMA, the game port's
+                                   source), STAT LOG_KINDS, LOG's prefixes: the Task Manager's Devices and Log pages.
+                                   2.40: "May we end?": CORE END, GLOS_EV_QUERY_END and GLOS_EV_END_CANCELLED, WIN's
                                    MODIFIED: GLOS asks its apps before it ends (docs/v1/end-session.md).
                                    2.39: NET's NEAR_PORT, a connection's own port: getsockname's, for the DOS ports'
                                    net play. 2.38: SYS STAT's THREAD_LIST, STREAM_LIST and GPU (stat kinds stage two).
@@ -2705,6 +2707,7 @@ struct glos_sys_stat {
 #define GLOS_STAT_THREAD_LIST 10        /* (2.38) a struct glos_sys_thread for each of GLOS's own threads */
 #define GLOS_STAT_STREAM_LIST 11        /* (2.38) a struct glos_sys_stream for each sound stream open */
 #define GLOS_STAT_GPU     12    /* (2.38) one struct glos_sys_gpu: the card's lock (DOS-GL's and the HAL's turns) */
+#define GLOS_STAT_LOG_KINDS 13  /* (2.41) a struct glos_sys_log_kind for each kind of line GLOS's log has had */
 /* (2.33) The structure kinds' rules: records one after another, each GLOS's own size and beginning with it
    (`size`): a caller steps from one to the next by that size, and reads only the fields it knows (a record only grows
    at its end); as many whole records as fit (GLOS_E_ROOM, `length` the bytes there were, when they don't); strings
@@ -2849,7 +2852,20 @@ struct glos_sys_device {
     unsigned io;                /* its first port, 0 none */
     unsigned pci;               /* bus << 8 | dev << 3 | fn; FFFFh not PCI */
     unsigned state;             /* GLOS_DEVS_ (why, in GLOS's log: a GLOS-DEV line with this id) */
+    /* 2.41: what glos devices' lines say of it beyond these (the Task Manager's Devices page) */
+    char why[24];               /* a refusal's or a setting's word, the driver's ("no-irq", "conflict", "io-bar",
+                                   "setting"), "" none; GLOS's GLOS-DEV lines with its id say more */
+    unsigned flags;             /* GLOS_DEVF_ */
+    char parent[16];            /* the device it is on (a USB device's hub or controller), "" none */
+    unsigned io_ranges[4][2];   /* its port ranges, each its first and last (inclusive); io_ranges[0][0] is `io`;
+                                   {0, 0} unused; a fifth and more not given */
+    unsigned mem_ranges[4][2];  /* its memory ranges, likewise */
+    unsigned dma;               /* its DMA channels, a bit each (bit 2: channel 2) */
+    char source[16];            /* what feeds it: the game port's ("usb0:1", a pad; "ssh", glos joy; "real", the
+                                   card's own port), "" none or not a game port */
 };
+#define GLOS_DEVF_LISTED    0x01        /* (2.41) [devices] off names it now: it is off from GLOS's next start */
+#define GLOS_DEVF_CAN_OFF   0x02        /* (2.41) one of GLOS's drivers' devices, which [devices] off can leave to DOS */
 #define GLOS_DEVS_OK        0   /* served (by GLOS's driver, or left to DOS's as it should be) */
 #define GLOS_DEVS_NO_DRIVER 1   /* found, and nobody serves it */
 #define GLOS_DEVS_FAILED    2   /* a driver refused it, or it stopped answering */
@@ -3049,6 +3065,20 @@ struct glos_sys_log {
     unsigned length;            /* -> the bytes given (text, lines ended by a line feed; the last may be cut) */
     unsigned next;              /* -> where to go on from */
     unsigned follow;            /* 1: GLOS_EV_LOG when there is more than this call gave; 0: no more of those */
+    char prefixes[64];          /* 2.41: only the lines whose first word is one of these, comma-separated ("GLOS-NET,
+                                   GLOS-USB"; "other": the lines that aren't GLOS's own), "" every line; following,
+                                   GLOS_EV_LOG comes only for such lines. A line not yet ended (cut at the room's end,
+                                   or still being written) is given whole by a later call (`next` before it) */
+};
+
+/* (2.41) A kind of line GLOS's log has had since GLOS started (LOG_KINDS): a line's first word where it is GLOS's
+   ("GLOS-NET", "GLOS-USB": LOG's prefixes take these), "other" for every other line (what programs write to COM1). */
+struct glos_sys_log_kind {
+    unsigned size;
+    char prefix[16];
+    unsigned lines;             /* its lines since GLOS started (more than the log keeps) */
+    unsigned warnings;          /* ... those with WARN in them */
+    unsigned last_ms;           /* when its last line came, ms since GLOS started */
 };
 
 /* SYS's event. */

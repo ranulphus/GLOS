@@ -2338,6 +2338,18 @@ static u32 usb_dev_id(const struct usb_dev *d, char *out, u32 room)
     return (u32)ksnprintf(out, room, "usb%u:%s", d->hc_i, loc(d, w));
 }
 
+/* (DEVICE_LIST's game port source) The device feeding joystick pad n (0, 1): its id, or "" if none does. */
+u32 usb_pad_id(int n, char *out, u32 room)
+{
+    int i;
+    if (room)
+        out[0] = 0;
+    for (i = 0; i < MAX_DEV; i++)
+        if (dev[i].used && dev[i].pad == n + 1)
+            return usb_dev_id(&dev[i], out, room);
+    return 0;
+}
+
 u32 usb_dev_lines(char *b, u32 room)
 {
     u32 n = 0;

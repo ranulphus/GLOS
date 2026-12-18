@@ -5,7 +5,7 @@
  *
  *   ID kind=KIND state=STATE [driver=NAME] [why=WORD] [listed=1] [can=1] [name=WORDS_WITH_UNDERSCORES]
  *      [vendor=VVVV device=DDDD class=CCSSPP rev=RR sub=VVVV:DDDD] [parent=ID] [irq=N] [dma=N,N]
- *      [io=XXXX-XXXX,...] [mem=XXXXXXXX-XXXXXXXX,...]
+ *      [io=XXXX-XXXX,...] [mem=XXXXXXXX-XXXXXXXX,...] [source=ID]
  *
  * ID: a PCI function's place (00:03.0), a USB device's (usb0:1.2: its controller, then its place as glos usb
  * says it), an ISA Plug and Play logical device's (pnp1.0: its card's number, then the device's), or a name (com1, lpt1, kbd, ps2mouse, fdc, game, pic, pit, rtc, dma, sb16, crystal, ne2000, vsb; a hardware monitor's chip by its own: w83627hf, lm85, it8712f, and hwmon for them all when [devices] off names it).
@@ -22,6 +22,7 @@
 #include "display.h"
 #include "gpu.h"
 #include "hwmon.h"
+#include "joy.h"
 #include "kcfg.h"
 #include "kprintf.h"
 #include "mm.h"
@@ -476,8 +477,15 @@ static void legacy_lines(struct out *o, char *tmp, u32 tmp_room)
     }
     if (vm_rd8(0x475))
         put(o, "disks kind=storage state=dos name=Hard_disks\n  %u, as the BIOS counted them\n", vm_rd8(0x475));
-    if (equip & 0x1000)
-        put(o, "game kind=port state=dos name=Game_port io=0201\n");
+    {                                           /* (the game port: GLOS's own while it answers 201h, fed by glos joy
+                                                   or a USB pad; else the card's real port if the BIOS has one) */
+        char src[16];
+        if (joy_source_id(src, sizeof src))
+            put(o, "game kind=port state=on driver=vjoy name=Game_port_(GLOS's) io=0201%s%s\n", src[0] ? " source=" : "",
+                src);
+        else if (equip & 0x1000)
+            put(o, "game kind=port state=dos name=Game_port io=0201 source=real\n");
+    }
     put(o, "pic kind=system state=on driver=glos name=Interrupt_controllers io=0020-0021,00a0-00a1\n"
            "pit kind=system state=dos name=System_timer io=0040-0043 irq=0\n"
            "  DOS's clock: GLOS keeps it as DOS set it\n"
@@ -544,6 +552,26 @@ static u32 hex(const char *s)
     return v;
 }
 
+/* (2.41) A list of ranges ("03f0-03f7,0060,00c0-00df") into up to four first-and-last pairs; a lone address is a
+   range of one. */
+static void parse_ranges(const char *s, unsigned out[4][2])
+{
+    int i;
+    for (i = 0; i < 4 && *s; i++) {
+        out[i][0] = out[i][1] = hex(s);
+        while ((*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'f'))
+            s++;
+        if (*s == '-') {
+            out[i][1] = hex(++s);
+            while ((*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'f'))
+                s++;
+        }
+        if (*s != ',')
+            break;
+        s++;
+    }
+}
+
 u32 dev_records(struct glos_sys_device *r, u32 max)
 {
     static const char kinds[][8] = { "other", "display", "net", "sound", "storage", "input", "usb", "-", "-", "-",
@@ -554,7 +582,7 @@ u32 dev_records(struct glos_sys_device *r, u32 max)
     static const u8 keeper_is[] = { GLOS_KEEPER_GLOS, GLOS_KEEPER_DOS, GLOS_KEEPER_QUIET, GLOS_KEEPER_QUIET,
                                     GLOS_KEEPER_DOS, GLOS_KEEPER_DOS };
     u32 room = 12288, len, n = 0, k;
-    char *t = kmalloc(room), *l, *e, w[48];
+    char *t = kmalloc(room), *l, *e, w[48], list[96];
     if (!t)
         return 0;
     len = walk(t, room, 1);
@@ -589,6 +617,28 @@ u32 dev_records(struct glos_sys_device *r, u32 max)
         field(l, e, "name", r->name, sizeof r->name);
         r->irq = field(l, e, "irq", w, sizeof w) ? (u32)atoi(w) : 0xFF;
         r->io = field(l, e, "io", w, sizeof w) ? hex(w) : 0;
+        /* (2.41) the rest of the line: why=, listed=1, can=1, parent=, source=, every io= and mem= range, dma= */
+        field(l, e, "why", r->why, sizeof r->why);
+        r->flags = (field(l, e, "listed", w, sizeof w) && w[0] == '1' ? GLOS_DEVF_LISTED : 0)
+                   | (field(l, e, "can", w, sizeof w) && w[0] == '1' ? GLOS_DEVF_CAN_OFF : 0);
+        field(l, e, "parent", r->parent, sizeof r->parent);
+        field(l, e, "source", r->source, sizeof r->source);
+        if (field(l, e, "io", list, sizeof list))
+            parse_ranges(list, r->io_ranges);
+        if (field(l, e, "mem", list, sizeof list))
+            parse_ranges(list, r->mem_ranges);
+        if (field(l, e, "dma", w, sizeof w)) {
+            const char *d = w;
+            while (*d >= '0' && *d <= '9') {
+                k = (u32)atoi(d);
+                if (k < 32)
+                    r->dma |= 1u << k;
+                while (*d >= '0' && *d <= '9')
+                    d++;
+                if (*d == ',')
+                    d++;
+            }
+        }
         r++, n++;
     }
     kfree(t);

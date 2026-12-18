@@ -32,6 +32,7 @@
 #include "kcfg.h"
 #include "kprintf.h"
 #include "timer.h"
+#include "usb.h"
 #include "vm.h"
 
 #define LONG_AGO_TICKS  64              /* a read this long after the write: every one-shot is over */
@@ -418,6 +419,21 @@ int joy_pit_free(void) { return pit_ours(); }
 u16 joy_pit_count(void) { return pit_latch(); }
 
 /* ---- glos joy */
+
+/* (DEVICE_LIST's game port) 1 if GLOS's virtual port answers 201h, its feed in out: "ssh" (glos joy), a USB pad's
+   device id, or "" (nothing feeds it); 0 if it doesn't (out ""). */
+int joy_source_id(char *out, u32 room)
+{
+    if (room)
+        out[0] = 0;
+    if (!j.on)
+        return 0;
+    if (j.have[JOY_SRC_SSH])
+        ksnprintf(out, room, "ssh");
+    else if (j.have_pad[0] || j.have_pad[1])
+        usb_pad_id(j.have_pad[0] ? 0 : 1, out, room);
+    return 1;
+}
 
 int joy_stat(char *b, u32 room)
 {

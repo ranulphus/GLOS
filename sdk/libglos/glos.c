@@ -1193,8 +1193,17 @@ int glos_sys_kill(unsigned what, unsigned id)
 
 int glos_sys_log(unsigned pos, char *buf, unsigned room, unsigned *next, int follow)
 {
-    struct glos_sys_log q = { sizeof q, pos, (unsigned)buf, room, 0, 0, (unsigned)follow };
-    int r = raw(GLOS_SYS_LOG, &q, 0);
+    return glos_sys_log_with(pos, buf, room, next, follow, 0);
+}
+
+/* (2.41) ... only the lines whose first word is one of prefixes ("GLOS-NET,GLOS-USB"; "other"; 0 or "" every line) */
+int glos_sys_log_with(unsigned pos, char *buf, unsigned room, unsigned *next, int follow, const char *prefixes)
+{
+    struct glos_sys_log q = { sizeof q, pos, (unsigned)buf, room, 0, 0, (unsigned)follow, "" };
+    int r;
+    if (prefixes)
+        strncpy(q.prefixes, prefixes, sizeof q.prefixes - 1);
+    r = raw(GLOS_SYS_LOG, &q, 0);
     if (next)
         *next = q.next;
     if (r)

@@ -10557,6 +10557,12 @@ def joy_case(profile, vcard, card):
         checks["set"] = agent.ssh("glos joy a=0,255 b=128,64 buttons=1010")[0] == 0
         st = agent.ssh("glos joy")[1]
         checks["virtual"] = st.startswith("joy port=virtual source=ssh a=0,255 b=128,64 buttons=1010 ")
+        # (2.41) glos devices (DEVICE_LIST's text) has GLOS's game port, glos joy its source
+        dv = agent.ssh("glos devices")[1].replace("\r", "")
+        checks["devices-game"] = re.search(r"^game kind=port state=on driver=vjoy \S+ io=0201 source=ssh$", dv, re.M) \
+            is not None
+        if not checks["devices-game"]:
+            print("    %s devices: %r" % (tag, [l for l in dv.split("\n") if l.startswith("game")]))
         bios = ("1010", [w // 4 for w in want])
         for name, cmd in (("v86", "C:\\TEST\\JOYTEST.EXE"), ("dpmi", "C:\\TEST\\JOYDJ.EXE"),
                           ("app", "C:\\TEST\\JOYDJ.EXE 5 app")):

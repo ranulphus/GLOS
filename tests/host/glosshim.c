@@ -1722,9 +1722,13 @@ static int shim_records(const void *rec, unsigned size, unsigned have, void *out
     return give < have ? GLOS_E_ROOM : 0;
 }
 
+static int shim_log_kinds(void *out, unsigned room, unsigned *length, unsigned *count);  /* (2.41, below) */
+
 int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, unsigned *count)
 {
     unsigned s = H.clock / 1000;
+    if (kind == GLOS_STAT_LOG_KINDS)            /* (2.41: the shim's log's own kinds) */
+        return shim_log_kinds(out, room, length, count);
     if (kind == GLOS_STAT_USB) {                /* (made up: a hub with a keyboard and a pad on it, and a mouse) */
         static const char usb[] = "uhci 00:07.2 io=ff00 ports=2 frame=100\n"
             "port=1 addr=1 speed=full id=0409:0058 is=hub reports=0 errors=0\n"
@@ -1880,7 +1884,8 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
                                                    Blaster its driver refused, an ISA NE2000 turned off, a kind this
                                                    GLOS hasn't (Monitor's "other"); the parallel ports PRINTERS has) */
 #define D(kind, id, name, drv, keeper, irq, io, pci, state) \
-        { sizeof(struct glos_sys_device), kind, id, name, drv, GLOS_KEEPER_##keeper, irq, io, pci, GLOS_DEVS_##state }
+        { sizeof(struct glos_sys_device), kind, id, name, drv, GLOS_KEEPER_##keeper, irq, io, pci, GLOS_DEVS_##state, \
+          "", 0, "", { { io, io } }, { { 0, 0 } }, 0, "" }      /* (2.41's fields: its first port a range of one) */
         static const struct glos_sys_device dv[] = {
             D(GLOS_DEV_BRIDGE, "00:00.0", "", "", DOS, 0xFF, 0, 0x0000, OK),
             D(GLOS_DEV_BRIDGE, "00:01.0", "", "", DOS, 0xFF, 0, 0x0008, OK),
@@ -2042,6 +2047,95 @@ int glos_sys_log(unsigned pos, char *buf, unsigned room, unsigned *next, int fol
         *next = pos + n;
     shim_log_follow = follow, shim_log_told = pos + n;
     return (int)n;
+}
+
+/* (2.41) A line's first word against LOG's prefixes, as the kernel's klog_wanted. */
+static int shim_wanted(const char *l, unsigned n, const char *prefixes)
+{
+    const char *p = prefixes;
+    if (!p || !*p)
+        return 1;
+    while (*p) {
+        unsigned k = 0;
+        while (p[k] && p[k] != ',')
+            k++;
+        if (k == 5 && !memcmp(p, "other", 5)) {
+            if (n < 5 || memcmp(l, "GLOS-", 5))
+                return 1;
+        } else if (k && n >= k && !memcmp(l, p, k) && (n == k || l[k] == ' ' || l[k] == '=' || l[k] == ':'
+                                                       || l[k] == '\n'))
+            return 1;
+        p += k;
+        if (*p == ',')
+            p++;
+    }
+    return 0;
+}
+
+int glos_sys_log_with(unsigned pos, char *buf, unsigned room, unsigned *next, int follow, const char *prefixes)
+{
+    unsigned i, o = 0;
+    if (!prefixes || !*prefixes)
+        return glos_sys_log(pos, buf, room, next, follow);
+    if (!shim_log_n)
+        shim_log_n = (unsigned)strlen(shim_log);
+    for (i = pos; i < shim_log_n;) {
+        unsigned l = i, k;
+        while (l < shim_log_n && shim_log[l] != '\n')
+            l++;
+        k = l - i + (l < shim_log_n);
+        if (l == shim_log_n || (shim_wanted(shim_log + i, k, prefixes) && o + k > room))
+            break;
+        if (shim_wanted(shim_log + i, k, prefixes))
+            memcpy(buf + o, shim_log + i, k), o += k;
+        i = l + 1;
+    }
+    if (next)
+        *next = i;
+    shim_log_follow = follow, shim_log_told = i;
+    return (int)o;
+}
+
+static int shim_log_kinds(void *out, unsigned room, unsigned *length, unsigned *count)
+{
+    struct glos_sys_log_kind k[16], *o = out;
+    unsigned nk = 0, i, j, have = room / sizeof k[0];
+    if (!shim_log_n)
+        shim_log_n = (unsigned)strlen(shim_log);
+    memset(k, 0, sizeof k);
+    for (i = 0; i < shim_log_n;) {
+        char w[16] = "other";
+        unsigned l = i, n = 0;
+        while (l < shim_log_n && shim_log[l] != '\n')
+            l++;
+        if (l - i >= 6 && !memcmp(shim_log + i, "GLOS-", 5)) {
+            while (i + n < l && shim_log[i + n] != ' ' && shim_log[i + n] != '=' && n + 1 < sizeof w)
+                n++;
+            memcpy(w, shim_log + i, n);
+            w[n] = 0;
+        }
+        for (j = 0; j < nk && strcmp(k[j].prefix, w); j++)
+            ;
+        if (j == nk && nk < 16)
+            nk++, k[j].size = sizeof k[j], strcpy(k[j].prefix, w);
+        if (j < nk) {
+            k[j].lines++;
+            for (n = i; n + 4 <= l; n++)
+                if (!memcmp(shim_log + n, "WARN", 4)) {
+                    k[j].warnings++;
+                    break;
+                }
+            k[j].last_ms = H.clock;
+        }
+        i = l + 1;
+    }
+    for (i = 0; i < nk && i < have; i++)
+        o[i] = k[i];
+    if (length)
+        *length = nk * sizeof k[0];
+    if (count)
+        *count = nk < have ? nk : have;
+    return nk > have ? GLOS_E_ROOM : 0;
 }
 
 static void shim_log_line(const char *text)     /* (a script's `log TEXT`) */
