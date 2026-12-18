@@ -14,7 +14,7 @@
  *   colours ROW           a row's cells as foreground/background letters (0-9, A-F)
  *   cat NAME              a file's bytes (escaped)
  *   state                 whether the editor has ended; its file's name; changed
- *   queryend WHAT         (API 2.39) GLOS asks whether it may end, WHAT what it is about to do ("restarts"): the
+ *   queryend WHAT         (API 2.40) GLOS asks whether it may end, WHAT what it is about to do ("restarts"): the
  *                         editor's answer, yes at once or asking (its question up), as EDIT.EXE gives it to GLOS
  *   endcancel             ... the asking called off (another app said no)
  *   answer                the user's answer to the question, when there is one (and taken, as EDIT.EXE takes it) */

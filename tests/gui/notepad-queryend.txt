@@ -1,4 +1,4 @@
-#host-only (GLOS's asking before it ends, API 2.39, is the shim's queryend and endcancel: the kernel's side isn't built yet)
+#host-only (GLOS's asking before it ends, API 2.40, is the shim's queryend and endcancel: the kernel's side isn't built yet)
 # Notepad as GLOS ends (docs/v1/end-session.md; docs/v1/toolkit-2.md, "Before GLOS ends"): it answers for its tabs
 # (gui_on_query_end). Nothing changed: yes at once. Typed into: its window marked modified (GLOS_PROP_WIN_MODIFIED),
 # and each asking "asking" at once, then the toolkit's question about the changed tab in the asking's words: called

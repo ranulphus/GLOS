@@ -169,7 +169,7 @@ static void show_status(void)
     snprintf(t, sizeof t, GUI_T("%s%s: %s, %s, %u quarter notes a minute"), path[0] ? gui_path_name(path) : GUI_T("A new song"),
              changed ? "*" : "", n1, n2, song_tempo_at(song, 0));
     gui_set_text(status, t);
-    gui_window_modified(win, changed);          /* (2.39: GLOS told, for its asking before it ends: query_end) */
+    gui_window_modified(win, changed);          /* (2.40: GLOS told, for its asking before it ends: query_end) */
 }
 
 static void show_clock(void)            /* where the playing is: bar, beat */
@@ -1440,7 +1440,7 @@ static int ask_save(void)               /* 1: go on (saved, or not wanted); 0: t
     return r == GUI_NO;
 }
 
-/* (API 2.39) GLOS asks before it ends: a song with no changes, yes at once; else "asking", and once the event is
+/* (API 2.40) GLOS asks before it ends: a song with no changes, yes at once; else "asking", and once the event is
    done (C_ENDASK) the toolkit's question in its words, for the song by its name (the window's title has none:
    "Save changes to SONG.MID before GLOS restarts?"), as Exit asks: Save saves it, Cancel (or a save that didn't
    happen) says no. */
@@ -2031,7 +2031,7 @@ static void build(void)
     win->on_key = key;
     win->on_key_up = key_up;
     win->on_close = closing;
-    gui_on_query_end(query_end);                /* (2.39: the song asked about as GLOS ends) */
+    gui_on_query_end(query_end);                /* (2.40: the song asked about as GLOS ends) */
     gui_command(win, C_NEW, GUI_T("&New"), "Ctrl+N", gui_glyph("new"), GUI_T("A new song"));
     gui_command(win, C_OPEN, GUI_T("&Open..."), "Ctrl+O", gui_glyph("open"), GUI_T("Open a MIDI file"));
     gui_command(win, C_SAVE, GUI_T("&Save"), "Ctrl+S", gui_glyph("save"), GUI_T("Save the song"));

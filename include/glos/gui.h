@@ -265,9 +265,9 @@ struct gui_window {
                                            the keyboard moved to `to` in w (Tab, a press, a letter, gui_focus,
                                            gui_reveal): what says what the focused widget does follows it without
                                            polling (the Control Panel's line under its pages); NULL: not told */
-    int modified;                       /* (API 2.39; at the end: 5.4's rule) 1 while its document has changes not
+    int modified;                       /* (API 2.40; at the end: 5.4's rule) 1 while its document has changes not
                                            saved: gui_window_modified's to set (it tells GLOS), the app's to read */
-    int (*on_save)(struct gui_window *w);       /* (2.39; at the end) gui_window_on_save's: its document saved when
+    int (*on_save)(struct gui_window *w);       /* (2.40; at the end) gui_window_on_save's: its document saved when
                                            the user says Save as GLOS ends (NULL: no Save offered) */
 };
 
@@ -2281,7 +2281,7 @@ void gui_on_event(void (*fn)(const struct glos_ev *ev));
    dialog of the app's is up (gui_modal) is told when that has gone. NULL: none taken any more (the property
    cleared). On a GLOS before 2.31, or for JOB's RUN, nothing is ever handed over: a copy is started as before. */
 void gui_on_open(void (*fn)(const char *path, const char *verb));       /* (new function) */
-/* (API 2.39, proposed: docs/v1/end-session.md; docs/v1/toolkit-2.md, "Before GLOS ends") GLOS asks every app before
+/* (API 2.40, proposed: docs/v1/end-session.md; docs/v1/toolkit-2.md, "Before GLOS ends") GLOS asks every app before
    it ends (a restart, shutting down, glos exit, an update's restart) whether it may: GLOS_EV_QUERY_END, answered
    within 5 seconds with GLOS_END_YES, GLOS_END_NO, or GLOS_END_ASKING (its user: then YES or NO within 5 minutes).
    The toolkit answers for an app: YES at once with no window modified; else ASKING at once, then each modified
@@ -2289,7 +2289,7 @@ void gui_on_open(void (*fn)(const char *path, const char *verb));       /* (new 
    before GLOS restarts?" (shuts down, leaves for DOS, restarts to install an update) with Save (if the window has
    on_save), Don't Save and Cancel: Save saves it (a save that fails or is cancelled is Cancel), Cancel answers NO,
    all asked answers YES. NAME is the window's title up to its last " - " (an MDI child's whole title), less a "*"
-   marking changes. GLOS_EV_END_CANCELLED (someone said NO) closes the question. A GLOS before 2.39 never asks: the
+   marking changes. GLOS_EV_END_CANCELLED (someone said NO) closes the question. A GLOS before 2.40 never asks: the
    app ends as before. */
 void gui_window_modified(struct gui_window *w, int on);        /* (new function) w's document has changes not saved
                                            (1), or not (0: saved, or given up): w->modified, and GLOS told

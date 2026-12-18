@@ -1,4 +1,4 @@
-/* Before GLOS ends (API 2.39, proposed: docs/v1/end-session.md; docs/v1/toolkit-2.md, "Before GLOS ends").
+/* Before GLOS ends (API 2.40, proposed: docs/v1/end-session.md; docs/v1/toolkit-2.md, "Before GLOS ends").
  *
  * GLOS asks every app whether it may end (GLOS_EV_QUERY_END: a restart, shutting down, glos exit, an update's
  * restart) and waits 5 seconds for its answer (CORE END: YES, NO, or ASKING and then YES or NO within 5 minutes).
@@ -7,7 +7,7 @@
  * the front and asked about: Save, Don't Save, Cancel. Or the app answers for itself (gui_on_query_end), asking
  * with gui_end_ask and answering with gui_end_reply. GLOS_EV_END_CANCELLED (someone said NO) closes the question
  * that is up. The windows' modified marks are GLOS's too (GLOS_PROP_WIN_MODIFIED): an app that is silent at 5 s
- * with one is taken as ASKING, not YES, so a busy app keeps its work. A GLOS before 2.39 sends neither event and
+ * with one is taken as ASKING, not YES, so a busy app keeps its work. A GLOS before 2.40 sends neither event and
  * refuses the property: the app ends as it always has. */
 #include <stdio.h>
 
@@ -38,7 +38,7 @@ static void modified_put(struct gui_window *top)       /* GLOS told: top's own m
     for (c = gui_win_list(); c && !any; c = c->next)
         if (c->flags & GUI_W_CHILD && c->owner == top && c->modified && !c->closing)
             any = 1;
-    if (top->id)                                /* (a GLOS before 2.39 refuses it: nothing more to do) */
+    if (top->id)                                /* (a GLOS before 2.40 refuses it: nothing more to do) */
         glos_set(top->id, GLOS_PROP_WIN_MODIFIED, any);
 }
 

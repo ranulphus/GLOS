@@ -32,7 +32,7 @@
  *   gone "TITLE"               (Loop A: until it is gone)
  *   expect TEXT                (Loop A: a line the app wrote, checked when it has ended)
  *   file PATH TEXT             the file's bytes are TEXT (C escapes: \r \n \t \\ \xNN)
- *   queryend WHY, endcancel    (2.39, host-only) GLOS asks whether it may end (restart, poweroff, exit, update),
+ *   queryend WHY, endcancel    (2.40, host-only) GLOS asks whether it may end (restart, poweroff, exit, update),
  *                              or calls that off: "SHIM END ask=N answer=A" for each CORE END (shim_end_cmd)
  *   nowindow "TITLE"           (host-only) no window so titled is shown now (a question closed)
  *   fswatch PATH               the app's watches on PATH (FS's WATCH) told it changed (GLOS_EV_FS), as GLOS tells
@@ -82,7 +82,7 @@ struct hev {
     char sec[32], skey[32];             /* (HEV_SETTING) the setting changed, lower case as GLOS gives it */
     char path[200], verb[16];           /* (HEV_OPEN, 2.31) the file handed to the app, and the verb */
     unsigned dwhat, dletter, dslot, dlost, dletters;    /* (HEV_DRIVE, 2.35) GLOS_EV_DRIVE's */
-    unsigned ask, why;                  /* (HEV_QUERY_END, HEV_END_CANCELLED; 2.39) the asking's */
+    unsigned ask, why;                  /* (HEV_QUERY_END, HEV_END_CANCELLED; 2.40) the asking's */
 };
 
 struct hwin {
@@ -99,7 +99,7 @@ struct hwin {
                                            next asks for its pixels (it draws into them until it has the event) */
     int opens;                          /* (2.31) GLOS_PROP_WIN_OPENS: the app takes documents here (the script's
                                            `open`) */
-    int modified;                       /* (2.39) GLOS_PROP_WIN_MODIFIED: its document has changes not saved */
+    int modified;                       /* (2.40) GLOS_PROP_WIN_MODIFIED: its document has changes not saved */
 };
 
 static struct {
@@ -799,7 +799,7 @@ int glos_get(glos_handle id, unsigned prop, int *value)
         *value = !w->shown ? GLOS_WS_HIDDEN : w->full ? GLOS_WS_FULL : GLOS_WS_NORMAL;
     else if (prop == GLOS_PROP_WIN_OPENS)       /* (2.31) */
         *value = w->opens;
-    else if (prop == GLOS_PROP_WIN_MODIFIED)    /* (2.39) */
+    else if (prop == GLOS_PROP_WIN_MODIFIED)    /* (2.40) */
         *value = w->modified;
     else
         return GLOS_E_PROPERTY;
@@ -1116,7 +1116,7 @@ int glos_set(glos_handle h, unsigned prop, int value)  /* (the clipboard's commi
         w->opens = value != 0;
         return 0;
     }
-    if (prop == GLOS_PROP_WIN_MODIFIED) {      /* (2.39) said as it changes, for scripts: "SHIM modified 1" */
+    if (prop == GLOS_PROP_WIN_MODIFIED) {      /* (2.40) said as it changes, for scripts: "SHIM modified 1" */
         struct hwin *w = find(h);
         if (!w)
             return GLOS_E_HANDLE;
@@ -1674,7 +1674,7 @@ static glos_handle fake_reboot_run(void)
     return FAKE_REPORT_H + k;
 }
 
-/* (2.39, proposed: docs/v1/end-session.md) GLOS's asking before it ends, made up: a script's `queryend WHY` (restart,
+/* (2.40, proposed: docs/v1/end-session.md) GLOS's asking before it ends, made up: a script's `queryend WHY` (restart,
    poweroff, exit, update) gives the app GLOS_EV_QUERY_END, the asking's number one more each time (1 first), and
    `endcancel` GLOS_EV_END_CANCELLED for the last (as GLOS gives it every app asked, whatever it answered). Each CORE
    END the app makes is said, "SHIM END ask=N answer=YES" (NO, ASKING), for `said`; one with no asking on (called off,
@@ -3799,7 +3799,7 @@ static int step(void)
         } else if (!strcmp(cmd, "update")) {    /* update staged V|none|failed V [W]|installed V (host-only):
                                                    GLOS's UPDATE folder from here on (shim_update_cmd) */
             shim_update_cmd(&p);
-        } else if (!strcmp(cmd, "queryend") || !strcmp(cmd, "endcancel")) {   /* (2.39, host-only) GLOS's asking
+        } else if (!strcmp(cmd, "queryend") || !strcmp(cmd, "endcancel")) {   /* (2.40, host-only) GLOS's asking
                                                    before it ends, or its calling off: shim_end_cmd */
             if (cmd[0] == 'q' && !word(&p, b, sizeof b))
                 fail("queryend: restart, poweroff, exit or update");
@@ -4020,7 +4020,7 @@ static int give(const struct hev *e, void *buf, unsigned room)
         u.drive.what = e->dwhat, u.drive.letter = e->dletter, u.drive.slot = e->dslot, u.drive.lost = e->dlost;
         u.drive.letters = e->dletters;
         break;
-    case HEV_QUERY_END:                 /* (2.39) */
+    case HEV_QUERY_END:                 /* (2.40) */
         u.ev.kind = GLOS_EV_QUERY_END, n = sizeof u.qend;
         u.qend.ask = e->ask, u.qend.why = e->why;
         break;

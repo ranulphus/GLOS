@@ -122,7 +122,7 @@ static struct {
     unsigned *before;
 } drag;
 
-/* A picture changed since it was saved or opened (1), or not (0): and its child window marked so (API 2.39: GLOS
+/* A picture changed since it was saved or opened (1), or not (0): and its child window marked so (API 2.40: GLOS
    told, and the toolkit asks about it as GLOS ends: Save, Don't Save, Cancel). */
 static void pic_dirty(struct pic *p, int on)
 {
@@ -1505,7 +1505,7 @@ static int let_go(struct pic *p)
     return r == GUI_YES ? P == p && save() : r == GUI_NO;
 }
 
-/* (2.39) The toolkit's Save as GLOS ends (gui_window_on_save): the picture made the active one (the toolkit has
+/* (2.40) The toolkit's Save as GLOS ends (gui_window_on_save): the picture made the active one (the toolkit has
    done so already) and saved as File's Save does it. 0 saved. */
 static int pic_save(struct gui_window *w)
 {

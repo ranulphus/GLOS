@@ -483,7 +483,7 @@ unsigned gui_win_handle(const struct gui_window *w);    /* the GLOS window it sh
 void gui_win_cursor(struct gui_window *w, int shape);   /* the pointer's shape over it (GLOS_CURSOR_) */
 int gui_menu_open_now(const struct gui_menu *m);        /* (menu.c) m is showing (a level of the open menu) */
 
-/* ---- endask.c (API 2.39: before GLOS ends) and what it asks of core.c and dialog.c */
+/* ---- endask.c (API 2.40: before GLOS ends) and what it asks of core.c and dialog.c */
 int gui_end_event(const struct glos_ev *e);     /* (gui_step) GLOS_EV_QUERY_END or _END_CANCELLED taken: 1 */
 void gui_end_turn(void);                        /* (gui_step, at its turn's end) the toolkit's asking of the user */
 void gui_end_made(struct gui_window *w);        /* (gui_win_realize) w's GLOS window made: its modified mark told */

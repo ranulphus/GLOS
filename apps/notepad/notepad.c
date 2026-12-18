@@ -154,7 +154,7 @@ static void title(void)
         doc[i].last_mod = mod;
         any |= mod;
     }
-    gui_window_modified(win, any);              /* (2.39: GLOS told, for its asking before it ends) */
+    gui_window_modified(win, any);              /* (2.40: GLOS told, for its asking before it ends) */
 }
 
 static void where(void *arg)
@@ -578,7 +578,7 @@ static int keep_changes(struct doc *d)
     return r == GUI_NO ? 0 : -1;
 }
 
-/* (API 2.39) GLOS asks before it ends (a restart, shutting down ...): with nothing changed, yes at once; else "asking",
+/* (API 2.40) GLOS asks before it ends (a restart, shutting down ...): with nothing changed, yes at once; else "asking",
    and once the event is done (C_ENDASK) each changed document is shown and asked about in turn in the toolkit's
    words (gui_end_ask: "Save changes to NOTES.TXT before GLOS restarts?"), as Exit asks: Save saves it (Save As for
    an Untitled one), Cancel (or a save that didn't happen) says no, all asked says yes. */
@@ -1395,7 +1395,7 @@ int main(int argc, char **argv)
     gui_window_icon(win, "app-notepad");
     win->on_command = command;
     win->on_close = closing;
-    gui_on_query_end(query_end);                /* (2.39: its tabs' documents asked about as GLOS ends) */
+    gui_on_query_end(query_end);                /* (2.40: its tabs' documents asked about as GLOS ends) */
     bar = gui_menubar(win);
     m = gui_menu(bar, GUI_T("&File"));
     gui_menu_item(m, GUI_T("&New"), C_NEW, GUI_T("Ctrl+N"));

@@ -65,7 +65,7 @@ static char *clip_get(void *ctx, int *n)
     return t;
 }
 
-/* (API 2.39) What GLOS is about to do, as the question says it: "Save changes to NOTES.TXT before GLOS restarts?" */
+/* (API 2.40) What GLOS is about to do, as the question says it: "Save changes to NOTES.TXT before GLOS restarts?" */
 static const char *end_what(unsigned why)
 {
     switch (why) {
@@ -88,7 +88,7 @@ int main(int argc, char **argv)
     } ev;
     unsigned char b[512];
     unsigned end_ask = 0;
-    int end_on = 0;                             /* (2.39) GLOS's asking is on, the user being asked: end_ask's */
+    int end_on = 0;                             /* (2.40) GLOS's asking is on, the user being asked: end_ask's */
     int wait_ms = 50;
     unsigned cols = 80, rows = 25, c2, r2;
     const char *path = 0;
@@ -146,7 +146,7 @@ int main(int argc, char **argv)
         ed_draw(&ed);
         if (glos_event(&ev, sizeof ev, wait_ms, 0) > 0) {     /* (any area's: the clipboard's are taken and left) */
             if (ev.h.kind == GLOS_EV_QUERY_END && ev.h.size >= sizeof ev.q) {
-                end_ask = ev.q.ask;         /* (2.39: GLOS asks whether it may end: yes, or the user asked) */
+                end_ask = ev.q.ask;         /* (2.40: GLOS asks whether it may end: yes, or the user asked) */
                 end_on = ed_query_end(&ed, end_what(ev.q.why)) == ED_END_ASKING;
                 glos_end_reply(end_ask, end_on ? GLOS_END_ASKING : GLOS_END_YES);
             } else if (ev.h.kind == GLOS_EV_END_CANCELLED && end_on

@@ -117,7 +117,7 @@ static void show(void)
     gui_set_text(status, t);
     snprintf(title, sizeof title, "%s%s - %s", name, changed ? "*" : "", GUI_T("Sound Recorder"));
     gui_title(win, title);
-    gui_window_modified(win, changed && take.frames);  /* (2.39: as discard() asks; GLOS told, and the toolkit asks
+    gui_window_modified(win, changed && take.frames);  /* (2.40: as discard() asks; GLOS told, and the toolkit asks
                                                    about the take as GLOS ends) */
     gui_damage(canvas);
 }
@@ -511,7 +511,7 @@ static const char *const filters[] = { "Sounds|*.WAV", "All files|*.*", NULL };
 
 static int save(int as);
 
-static int save_now(struct gui_window *w)       /* (2.39) the toolkit's Save as GLOS ends: as File's Save. 0 saved */
+static int save_now(struct gui_window *w)       /* (2.40) the toolkit's Save as GLOS ends: as File's Save. 0 saved */
 {
     (void)w;
     return save(0) ? 0 : -1;

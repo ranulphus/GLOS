@@ -1,4 +1,4 @@
-#host-only (GLOS's asking before it ends, API 2.39, is the shim's queryend and endcancel: the kernel's side isn't built yet)
+#host-only (GLOS's asking before it ends, API 2.40, is the shim's queryend and endcancel: the kernel's side isn't built yet)
 # Paint's pictures as GLOS ends (docs/v1/end-session.md; docs/v1/toolkit-2.md, "Before GLOS ends"): each picture's MDI
 # child is marked modified as it is changed (Paint's window has GLOS_PROP_WIN_MODIFIED while one is), File's Save is
 # its save, and the toolkit answers: nothing changed, yes at once. A.PNG and B.JPG open, B drawn on, A the active one:

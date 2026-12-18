@@ -145,7 +145,7 @@ int gui_message_check(struct gui_window *owner, const char *title, const char *t
 
 static void end_closed(struct gui_window *w) { gui_end_modal(w, GUI_CANCEL_R); }      /* (its box, Alt+F4: Cancel) */
 
-/* (API 2.39; endask.c's) GLOS's asking's question about a document: text, then Save (with_save; the default),
+/* (API 2.40; endask.c's) GLOS's asking's question about a document: text, then Save (with_save; the default),
    Don't Save and Cancel (the default without Save: Enter gives nothing up). *up is the question while it is up
    (endask.c closes it, 0, when the asking is called off). GUI_YES, GUI_NO, GUI_CANCEL_R (its box too); 0: closed by
    endask.c, or the app ending (GLOS_EV_END). */

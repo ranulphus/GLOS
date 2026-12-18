@@ -1302,13 +1302,14 @@ sdk/gui/rtext.c, rtfile.c, rtint.h): Write's and the rich-text editor's (R4). Th
   and on which line, and leaves the document as it was.
 - **The window's thread's,** as the widgets are.
 
-## Before GLOS ends (2026-12-17: API 2.39, proposed; the toolkit's side)
+## Before GLOS ends (2026-12-17: API 2.40, proposed; the toolkit's side)
 
 GLOS asks every app before it ends (a restart, shutting down, `glos exit`, an update's restart) whether it may, so
 that a restart no longer loses unsaved work: GLOS_EV_QUERY_END (`ask`, `why`), answered with CORE END within 5 s:
 YES, NO, or ASKING and then YES or NO within 5 minutes; GLOS_EV_END_CANCELLED when someone said NO
 (docs/v1/end-session.md, GLOS's). The toolkit's side (sdk/gui/endask.c; include/glos/gui.h after `gui_on_open`) is
-built against a copy of the header's proposed definitions; the kernel's side follows after 2.37 and 2.38.
+built against a copy of the header's proposed definitions; the kernel's side is GLOS's, API 2.40 (2026-12-18; GLOS
+renumbered it: 2.39 went to NET's NEAR_PORT).
 
 - **The mark:** `gui_window_modified(w, on)` while a window's document has changes not saved (`w->modified`, the
   app's to read). It is GLOS's too: GLOS_PROP_WIN_MODIFIED on the GLOS window (an MDI parent's while it or any child

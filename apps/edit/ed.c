@@ -686,7 +686,7 @@ static void word_here(const struct ed *e, char *out, int room)
 
 enum { CMD_NONE, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_SAVEAS, CMD_EXIT, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_CLEAR,
        CMD_FIND, CMD_REPEAT, CMD_CHANGE, CMD_SHORTCUTS, CMD_KEYS, CMD_ABOUT };
-enum { ACT_NONE, ACT_EXIT, ACT_NEW, ACT_OPEN, ACT_END };     /* (ACT_END, API 2.39: GLOS may end, once saved) */
+enum { ACT_NONE, ACT_EXIT, ACT_NEW, ACT_OPEN, ACT_END };     /* (ACT_END, API 2.40: GLOS may end, once saved) */
 enum { DLG_NONE, DLG_OPEN, DLG_SAVEAS, DLG_ASK, DLG_MSG, DLG_REPLACE, DLG_FIND, DLG_CHANGE, DLG_VERIFY, DLG_HELP };
 
 struct mitem {
@@ -929,11 +929,11 @@ static void after(struct ed *e, int act)
         new_file(e);
     else if (act == ACT_OPEN)
         dlg_open(e);
-    else if (act == ACT_END)                    /* (2.39: saved, or not wanted: GLOS may end) */
+    else if (act == ACT_END)                    /* (2.40: saved, or not wanted: GLOS may end) */
         e->end_answer = ED_END_YES;
 }
 
-/* What was asked for given up (Cancel, Esc, a save that failed): GLOS's asking (2.39) told no. */
+/* What was asked for given up (Cancel, Esc, a save that failed): GLOS's asking (2.40) told no. */
 static void act_drop(struct ed *e)
 {
     if (e->act == ACT_END)
@@ -2096,7 +2096,7 @@ static void draw_dialog(struct ed *e)
         const char *l1 = e->dlg == DLG_ASK ? "Loaded file is not saved. Save it now?" : e->box[0];
         const char *l2 = e->dlg == DLG_MSG ? e->box[1] : "";
         char q2[80];
-        if (e->dlg == DLG_ASK && e->act == ACT_END) {   /* (2.39: GLOS's asking) one line, or two if it is long */
+        if (e->dlg == DLG_ASK && e->act == ACT_END) {   /* (2.40: GLOS's asking) one line, or two if it is long */
             snprintf(d, sizeof d, "Save changes to %s before GLOS %s?", e->path[0] ? base_name(e->path) : "Untitled",
                      e->end_what);
             if ((int)strlen(d) > w - 4) {
@@ -2367,7 +2367,7 @@ int ed_start(struct ed *e, int cols, int rows, int page, const char *path,
     return r;
 }
 
-/* (API 2.39) GLOS asks whether it may end: yes at once with nothing changed; else its question, as Exit's is asked
+/* (API 2.40) GLOS asks whether it may end: yes at once with nothing changed; else its question, as Exit's is asked
    (Yes saves: Save As for a new file), over any menu or dialog that was up. */
 int ed_query_end(struct ed *e, const char *what)
 {

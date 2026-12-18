@@ -1,4 +1,4 @@
-# GLOS's asking before it ends (API 2.39, docs/v1/end-session.md), as EDIT.EXE answers it from its loop: nothing
+# GLOS's asking before it ends (API 2.40, docs/v1/end-session.md), as EDIT.EXE answers it from its loop: nothing
 # changed, yes at once; a change, its question ("Save changes to NOTES.TXT before GLOS restarts?", over the text):
 # Cancel says no and the text stays; called off (another app said no), the question goes and nothing is answered;
 # No says yes, nothing written; a long one in two lines; Yes saves, then says yes. A new file's Yes is Save As: Esc
