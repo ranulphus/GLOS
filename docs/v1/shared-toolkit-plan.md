@@ -1100,4 +1100,12 @@ the host, and the three Loop A cases. What was done, and what the plan had wrong
   the new import's fallback in its slot; an app of 1.(n+1) is refused on 1.n before anything is loaded (the header
   alone read).
 
-**Tests (S5):** not yet built or run (the PC held for other runs): to be filled in.
+**Tests (S5),** 2026-12-18: `make -s all apps dos-tests` (-Werror) builds GUI.SHL 1.0 and the test library 1.1 (code
+626,864 bytes, 176 more than 1.0's 626,688; data 2,640; 619 slots, 109 imports), SHLTEST and SHLNEXT (each: wrapcheck 75
+of 75 through the lock). `make host-test-run`: mkshlib `--check` PASS; shlib_test.py 0 failures with the next cases
+(the toolkit's 630 slots and variables where they were in 1.1, `gui_next_probe` at the next slot, 7F402350h; the
+fallbacks' table and `__gui_fb_glos_version`'s one call as above; SHLTEST needs 1.0, SHLNEXT 1.1); shlib_stub_test 0
+failures both ways (the 1.0 stub bound on 1.0 and 1.1; the 1.1 stub refused on 1.0 with "SHLNEXT needs GLOS's toolkit
+1.1 or later; this GLOS has 1.0. Update GLOS.", said and posted, and bound on 1.1). `make gui-goldens-run` as before
+(CALC's four scripts' goldens there at 8 and 16 bits). Loop A (`SHLIB_ONLY=s5 make loopa-shlib`): not run here (owed:
+a gate, or the coordinator's word).

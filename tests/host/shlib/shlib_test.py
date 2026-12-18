@@ -515,9 +515,6 @@ def link_cases(work):
               % (os.path.getsize(exe), " ".join(m for a, m in members if os.path.basename(a) == "libglos.a")))
 
 
-if __name__ == "__main__":
-    sys.exit(main())
-
 
 # ---- step S5: the test library 1.(n+1) (make shlib-next: build/sdk/next), against the toolkit's own GUI.SHL
 
@@ -678,3 +675,7 @@ def next_cases(work):
             print("shlib_test: next-stub-%s: SHLTEST%s needs 1.%d%s" % (
                 label, " (SHLNEXT)" if label == "next" else "", minor,
                 ", gui_next_probe at %08x" % slot if label == "next" else ", no gui_next_probe"))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

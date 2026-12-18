@@ -251,7 +251,7 @@ static void file_case(const char *arg)
         return;
     }
     snprintf(what, sizeof what, "%s (%u.%u)", path, h.major, h.minor);
-    rule = h.major == GUI_SHL_MAJOR && h.minor >= GUI_SHL_MINOR;
+    rule = h.major == GUI_SHL_MAJOR && h.minor >= __gui_need_minor;
     if (rule != want)
         fail(what, "said %s, but the rule (the same major, this minor or later) %s it", eq + 1,
              rule ? "binds" : "refuses");
@@ -332,7 +332,7 @@ static int start_refused(const char *lib)       /* a file the stub binds: the li
 {
     struct glos_shl_header h;
     int r;
-    if (!header(lib, &h) || h.major != GUI_SHL_MAJOR || h.minor < GUI_SHL_MINOR)
+    if (!header(lib, &h) || h.major != GUI_SHL_MAJOR || h.minor < __gui_need_minor)
         return 0;
     ready(lib);
     st.start_result = -1;
