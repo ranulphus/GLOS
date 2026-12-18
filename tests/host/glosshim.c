@@ -25,7 +25,8 @@
  *   launch, syskey             the shell's events: the launcher (Ctrl+Esc), the task list (Ctrl+Alt+Del)
  *   clip TEXT                  the clipboard's text (glos clip)
  *   shot NAME "TITLE" [X Y W H]   OUTDIR/NAME-BPP.png: that window's client area (the rectangle, if given,
- *                              black: what differs from run to run, a date, a count)
+ *                              black: what differs from run to run, a date, a count); the pointer first parked on
+ *                              the task bar, as Loop A's shot has it (the window it was in told it left: park)
  *   gone "TITLE"               (Loop A: until it is gone)
  *   expect TEXT                (Loop A: a line the app wrote, checked when it has ended)
  *   file PATH TEXT             the file's bytes are TEXT (C escapes: \r \n \t \\ \xNN)
@@ -3108,6 +3109,25 @@ static void point(int x, int y)
         ptr_leave();
 }
 
+/* (gate10, 2026-12-17) A shot's first step, as Loop A's (GuiDriver.park): the pointer to the screen's bottom-left
+   corner, on the task bar, out of the picture; so the window that had its events is told they went elsewhere (API
+   2.34's GLOS_EV_LEAVE) and what was lit under it goes out before the shot, here as on GLOS. Where it is already
+   there, Loop A doesn't move it: nothing told. The task bar is over every window there but a full-screen one, whose
+   move it is if it has the focus (the host has no bar: at_point would find a window under it). The next command that
+   points (click, drag, move) goes from there to where it says, as Loop A's does. */
+static void park(void)
+{
+    struct hwin *w;
+    if (H.px == 0 && H.py == H.sh - 1)
+        return;
+    H.px = 0, H.py = H.sh - 1;
+    w = at_point(H.px, H.py);
+    if (w && w->full && w->id == H.focus)
+        mouse_event(w, 0, 0);
+    else if (H.ptr)
+        ptr_leave();
+}
+
 static void press(unsigned button)
 {
     struct hwin *w = at_point(H.px, H.py);
@@ -3205,7 +3225,8 @@ static int step(void)
             break;
         H.line++;
         if (!strncmp(line, "shot", 4) && !H.settled) {     /* half a second first, as Loop A's shot has: the */
-            H.settled = 1;                      /* app's timers run and it draws what they changed */
+            H.settled = 1;                      /* app's timers run and it draws what they changed (the pointer */
+            park();                             /* parked first, as Loop A's: what it lit goes out) */
             fseek(H.script, at, SEEK_SET);
             H.line--;
             H.clock += 500;
