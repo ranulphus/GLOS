@@ -7,7 +7,10 @@ The screens: the GUI goldens' shots at 32 bits (build/host/gui/SCRIPT/SHOT-32.pn
 toolkit and the apps on the host exactly as on GLOS, and the window manager's demonstration desktop
 (build/host/wm-desk-32.png: kernel/wm/demo.c composed by tests/host/wm_test.c), its task bar the real one's. Each
 picture is a part of one, at its own size or made smaller (each pixel the mean of those it stands for, as the
-toolkit's gui_picture_fit makes a picture smaller). Plain Python (tools/mkhelp.py's PNG reading and writing)."""
+toolkit's gui_picture_fit makes a picture smaller). A picture of more than 256 colours (a smaller one: its means) is
+brought to 256 (median cut, each pixel the nearest of them): mkhelp.py then packs it as a palette's numbers, a byte a
+pixel, which Help unpacks a third as long and as fast as RGB rows (one picture is unpacked at each step of the tour).
+Plain Python (tools/mkhelp.py's PNG reading and writing)."""
 import os
 import sys
 
@@ -53,6 +56,47 @@ def cut(w, h, rgb, part, size):
     return tw, th, bytes(out)
 
 
+def fewer_colours(rgb, most=256):
+    """RGB bytes with at most `most` colours: median cut (the box of colours with the widest side, weighted by its
+    pixels, split at its median, until there are `most`), each colour then its box's mean, each pixel's colour the
+    nearest of them."""
+    counts = {}
+    for i in range(0, len(rgb), 3):
+        c = rgb[i:i + 3]
+        counts[c] = counts.get(c, 0) + 1
+    if len(counts) <= most:
+        return rgb
+    boxes = [list(counts.items())]
+    while len(boxes) < most:
+        best, side, chan = None, -1, 0
+        for b in boxes:
+            if len(b) < 2:
+                continue
+            for k in range(3):
+                vs = [c[k] for c, _ in b]
+                if max(vs) - min(vs) > side:
+                    best, side, chan = b, max(vs) - min(vs), k
+        if best is None:
+            break
+        best.sort(key=lambda e: (e[0][chan], e[0]))
+        total, run, cut = sum(n for _, n in best), 0, 1
+        for j, (_, n) in enumerate(best):
+            run += n
+            if run * 2 >= total:
+                cut = min(max(j + 1, 1), len(best) - 1)
+                break
+        boxes.remove(best)
+        boxes += [best[:cut], best[cut:]]
+    pal = []
+    for b in boxes:
+        total = sum(n for _, n in b)
+        pal.append(tuple((sum(c[k] * n for c, n in b) + total // 2) // total for k in range(3)))
+    near = {}
+    for c in counts:
+        near[c] = bytes(min(pal, key=lambda p: (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 + (p[2] - c[2]) ** 2))
+    return b"".join(near[rgb[i:i + 3]] for i in range(0, len(rgb), 3))
+
+
 def main():
     root = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     for name, screen, part, size, what in PICTURES:
@@ -60,6 +104,7 @@ def main():
         if not os.path.exists(path):
             raise SystemExit("mktourpics: %s isn't there (make gui-goldens, and wm_test's desktop, first)" % screen)
         w, h, rgb = cut(*read_png(path), part, size)
+        rgb = fewer_colours(rgb)
         write_png(os.path.join(root, "help", name), w, h, rgb)
         print("mktourpics: help/%s %d by %d, %d bytes: %s" % (name, w, h, os.path.getsize(os.path.join(root, "help",
                                                                                                           name)), what))

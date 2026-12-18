@@ -326,8 +326,9 @@ host-test-run: build/host/libpdfbr32.a
 	  && build/host/termsig_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/inflate_test tests/host/inflate_test.c loader/inflate.c \
 	  && build/host/inflate_test `python3 tests/host/inflate_cases.py build/host/inflate build/kernel/GLOSK.BIN`
-	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/helpdat_test tests/host/helpdat_test.c apps/help/helpdat.c \
-	  loader/inflate.c && python3 tests/host/helpdat_cases.py build/host/helpdat \
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/helpdat_test \
+	  tests/host/helpdat_test.c apps/help/helpdat.c loader/inflate.c $(LIBGLOS_GFX) \
+	  && python3 tests/host/helpdat_cases.py build/host/helpdat \
 	  && build/host/helpdat_test build/host/helpdat $(wildcard build/apps/HELP.DAT)
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/pciids_test tests/host/pciids_test.c apps/shared/pciids.c \
 	  loader/inflate.c && build/host/pciids_test apps/control/pciids/PCIIDS.DAT apps/control/usbids/USBIDS.DAT

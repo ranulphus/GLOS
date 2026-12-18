@@ -20,8 +20,9 @@
  * ("![...](START.PNG)", parity plan S9). GLOS starts HELP /TOUR when the desktop first comes on after GLOS is
  * installed ([desktop] tour, which the kernel then turns off).
  *
- * Pictures (S9): HELP.DAT holds them packed (mkhelp.py, from help/NAME.PNG); a page's are shown in it, and the tour's
- * in its bubble, unpacked when first wanted and kept (helpdat.c).
+ * Pictures (S9): HELP.DAT holds them packed (mkhelp.py, from help/NAME.PNG); the tour shows them in its bubble, each
+ * unpacked as its step is shown, in the screen's format, and let go of at the next (helpdat.c; "HELP pictures peak=N"
+ * at the end: what they held at most). A page shows a picture's words.
  *
  * The tip of the day (HELP /TIP [N]): one of TIPS.MD's list in a small window of its own (the day's, or the
  * Nth), Next Tip, and a box for [desktop] tips, which GLOS starts it by each time the desktop comes on.
@@ -31,7 +32,8 @@
  * One Help for every F1: a HELP.EXE started while another is open hands it its page and ends (API 2.13's POST to
  * another app of the same program).
  *
- * Not yet: the place in a page a link names (#part; the guide has no such links), a dialog's own Help button.
+ * Not yet: pictures in pages (the rich view would keep them all, whole), the place in a page a link names (#part; the
+ * guide has no such links), a dialog's own Help button.
  *
  * The suite's lines (tests/gui/help.txt): "HELP ..." on the output. */
 #include <ctype.h>
@@ -134,12 +136,15 @@ static void contents(void)
 
 /* ---- a page shown */
 
+/* (S9) A page shows its pictures' words, framed (the rich view's way with a picture it isn't given): the view keeps
+   every picture of its document whole in true colour, which for TOUR.MD would be all seven at once (1.15 MB). The tour
+   shows them, one at a time. */
 static void show(int k, int walked)     /* walked: by Back or Forward (the trail stays as it is) */
 {
     char title[120];
     if (k < 0 || k >= guide.npages)
         return;
-    gui_richview_set(view, gui_markdown(pages[k].text, pages[k].len, helpdat_picture, &guide));
+    gui_richview_set(view, gui_markdown(pages[k].text, pages[k].len, NULL, NULL));
     shown = k;
     if (!walked) {
         if (ntrail && at < ntrail - 1)
@@ -291,6 +296,7 @@ static void results_on(struct gui_widget *w, int what)
 
 static struct gui_tour_step2 steps[STEPS];
 static struct helpdat_step parts[STEPS];
+static struct gfx_surface tour_pic;     /* the step shown's picture (S9): the only one unpacked for the tour */
 
 /* (2026-11-23) A step's Show Me: the part it is about opened (2.14's SHOW for the Start menu). */
 static void show_me(int step)
@@ -308,8 +314,20 @@ static void show_me(int step)
     say("tour shown %s %s", what, rc == 0 ? "ok" : "refused");
 }
 
+/* (S9) A step's picture, asked for by the toolkit as the step is shown: unpacked in the screen's format (the toolkit's
+   fmt), the one before it let go of first. Help holds one of the tour's pictures at a time, and none once it ends. */
+static const struct gfx_surface *tour_picture(int step, const struct gfx_fmt *fmt)
+{
+    helpdat_surface_free(&tour_pic);
+    if (step < 0 || step >= STEPS || helpdat_surface(&guide, parts[step].picture, fmt, &tour_pic) != 0) {
+        say("tour picture %s refused", step >= 0 && step < STEPS ? parts[step].picture : "?");
+        return NULL;
+    }
+    return &tour_pic;
+}
+
 /* TOUR.MD's parts as the toolkit's steps (helpdat_tour's): the place each names, its picture (S9: a picture the guide
-   hasn't, or can't unpack, leaves the step without one, and is said). */
+   hasn't leaves the step without one, and is said). */
 static int tour_steps(void)
 {
     static const int points[HELPDAT_PLACES + 1] = { 0, GLOS_POINT_START, GLOS_POINT_BAR, GLOS_POINT_TRAY,
@@ -327,9 +345,10 @@ static int tour_steps(void)
         st->point = points[parts[i].place];
         st->show = st->point == GLOS_POINT_START || st->point == GLOS_POINT_TRAY || st->point == GLOS_POINT_CLOCK
                    ? show_me : NULL;
-        if (parts[i].picture[0] && helpdat_picture(&guide, parts[i].picture, &st->px, &st->pw, &st->ph) != 0)
+        if (parts[i].picture[0] && !helpdat_has(&guide, parts[i].picture))
             say("tour picture %s missing", parts[i].picture);
-        pictures += st->px != NULL;
+        else if (parts[i].picture[0])
+            st->picture = tour_picture, pictures++;
     }
     say("tour pictures=%d", pictures);
     return n;
@@ -337,14 +356,16 @@ static int tour_steps(void)
 
 static void tour_done(int step, int finished)
 {
+    helpdat_surface_free(&tour_pic);
     say("tour ended step=%d finished=%d", step + 1, finished);
     show(0, 0);
 }
 
 static void tour(void)
 {
-    int n = tour_steps(), k = page_named("TOUR", 4);
-    if (!n) {
+    int n, k = page_named("TOUR", 4);
+    gui_tour_end();                             /* (one showing: ended, its done told, before its steps change) */
+    if (!(n = tour_steps())) {
         say("tour none");
         return;
     }
@@ -612,7 +633,6 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcasecmp(argv[1], "/TIP")) {    /* HELP /TIP [N]: the tip of the day, alone */
         int r = tip(argc > 2 ? argv[2] : NULL);
-        helpdat_free(&guide);
         free(dat);
         printf("HELP end\n");
         return r;
@@ -629,7 +649,8 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcasecmp(argv[1], "/TOUR"))     /* HELP /TOUR: the tour, over the guide's page of it */
         tour();
     gui_run();
-    helpdat_free(&guide);
+    helpdat_surface_free(&tour_pic);
+    say("pictures peak=%lu", helpdat_peak());   /* (S9: what its pictures held at most, unpacked and unpacking) */
     free(dat);
     printf("HELP end\n");
     return 0;

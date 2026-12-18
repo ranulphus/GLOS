@@ -59,11 +59,12 @@ docs.
 ## As built (2026-11-22)
 
 The guide and Help's program (2026-11-21), and the tour and the tip of the day (2026-11-22):
-`docs/v1/phase-f.md`. Not yet: a dialog's own Help button. (A tour step's Show Me: built 2026-11-23.)
+`docs/v1/phase-f.md`. Not yet: pictures in pages, a dialog's own Help button. (A tour step's Show Me: built 2026-11-23.)
 
-**Pictures (2026-12-18, the parity plan's S9):** the guide's pictures are help/NAME.PNG, each shown by a page
-(`![What it shows](NAME.PNG)`), packed into HELP.DAT by tools/mkhelp.py (which refuses a picture no page shows, a page
-showing one that isn't there, and PNGs it can't take) and unpacked by Help when first shown (apps/help/helpdat.c).
-Each step of the tour (TOUR.MD's parts) has one, shown in its bubble (`gui_tour2`) and in the page: GLOS's own
-screens, cut from the host's drawing (`make tour-pictures`). HELP.DAT is not split into a HELP\ folder: one file
-still, as installed.
+**Pictures (2026-12-18, the parity plan's S9):** the guide's pictures are help/NAME.PNG, each named by a page
+(`![What it shows](NAME.PNG)`), packed into HELP.DAT by tools/mkhelp.py (which refuses a picture no page names, a page
+naming one that isn't there, and PNGs it can't take). Each step of the tour (TOUR.MD's parts) has one, shown in its
+bubble (`gui_tour2`), unpacked by Help as the step is shown, in the screen's format, one at a time
+(apps/help/helpdat.c): GLOS's own screens, cut from the host's drawing (`make tour-pictures`). A page shows a picture's
+words, framed: pictures in pages are still to come (the rich view would hold them all, whole). HELP.DAT is not split
+into a HELP\ folder: one file still, as installed.

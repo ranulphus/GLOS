@@ -1403,6 +1403,11 @@ The tour (C8h above) with a picture a step, and its bubble laid out by the text'
   a picture (`px`, `pw` by `ph` pixels, 00RRGGBBh: kept, not copied, until `done` is told; NULL: none). 0 shown, -1
   refused (no steps, a size less than the structure's, a picture's side outside 1 to 16384): nothing shown, and a
   tour already showing left as it is. `gui_tour` (the first form) is unchanged in what it takes.
+- **Or the app's picture function** (`picture(step, fmt)`, px NULL), for pictures that cost memory to keep: asked for
+  each time the step is shown, with the format the toolkit would like (the owner window's: the screen's), it gives a
+  `gfx_surface`, held by the tour only until it asks for the next or tells `done`, so the app keeps one picture at a
+  time. In the bubble's format it is copied (`gfx_blit`); in another of 8, 16 or 32 bits converted as it is drawn;
+  larger than the room, cut.
 - **The picture** is under the heading, framed in LINE, in the middle of its row, at its own size; wider than the
   screen less 64, or taller than half of it, it is made smaller to fit, its shape kept (`gui_picture_fit`, each pixel
   the mean of those it stands for), the copy let go of at the next step or the tour's end. It is the step's content,
@@ -1419,15 +1424,19 @@ The tour (C8h above) with a picture a step, and its bubble laid out by the text'
   `gui_style_make`, as a grid's editors': a program showing a tour links no resource styles for it). The bubble's
   root still honours transparency (S2).
 - **Help's tour** (apps/help): TOUR.MD's parts each name their picture in a line of their own
-  (`![What it shows](START.PNG)`), which HELP.DAT holds (below); Help's pages show their pictures too (`gui_markdown`'s
-  image function, Help's).
+  (`![What it shows](START.PNG)`), which HELP.DAT holds (below), given by Help's picture function: each unpacked as its
+  step is shown, in the screen's format, the one before let go of (95,758 bytes at most at 8 bits, 154,558 at 16,
+  272,158 at 32, where all seven kept were 1.15 MB). A page shows a picture's words, framed: the rich view keeps every
+  picture of its document whole.
 - **Pictures in the guide** (tools/mkhelp.py, apps/help/helpdat.c): help/*.PNG (8 bits a channel, not interlaced,
   opaque, 1024 a side at most), each shown by a page, packed into HELP.DAT (its form 2) as a PNG's pixels without its
   chunks: a deflate stream of a palette and rows of colours' numbers (256 colours or fewer), or of RGB rows each with
-  PNG's filter; Help unpacks one when first wanted (loader/inflate.c, as the Control Panel's PCIIDS.DAT) and keeps it.
-  The tour's are GLOS's own screens as the host draws them (`make tour-pictures`: tools/mktourpics.py cuts them from
-  the GUI goldens' shots and the window manager's demonstration desktop), committed.
-- **Tests:** tour.txt (the bubble measured; gui_tour2's three steps: a small picture, one made smaller to fit, none;
-  the large text size; Synthwave; the refusals), help-tour.txt (each step's picture), controls-dialogs.txt (Controls'
+  PNG's filter; Help unpacks one a row at a time into a surface (loader/inflate.c, as the Control Panel's PCIIDS.DAT;
+  apps/help/helpdat.c's `helpdat_surface`). The tour's are GLOS's own screens as the host draws them (`make
+  tour-pictures`: tools/mktourpics.py cuts them from the GUI goldens' shots and the window manager's demonstration
+  desktop, brought to 256 colours), committed.
+- **Tests:** tour.txt (the bubble measured; gui_tour2's four steps: a small picture, one made smaller to fit, one a
+  picture function gives, none; the large text size; Synthwave; the refusals), help-tour.txt (each step's picture), controls-dialogs.txt (Controls'
   Dialogs page's tour, `gui_tour2`'s with a picture); tests/host/helpdat_test.c (HELP.DAT's pages and pictures as
-  mkhelp.py writes them, every filter, damaged files, the tour's steps from TOUR.MD, the real guide's tour).
+  mkhelp.py writes them, unpacked into surfaces at each depth, every filter, what pictures hold, damaged files, the
+  tour's steps from TOUR.MD, the real guide's tour).

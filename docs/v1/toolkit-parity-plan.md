@@ -4464,18 +4464,20 @@ wasn't taken: this step ran no Loop A.
 Step S9 on branch tour-s9 (from gate11, d2ca073a: main with S1-S7, R1, R2, G1-G4, V1-V4, B1-B4 and M2-M6; S8 is
 another branch's). The tour's pictures: `gui_tour2` in the toolkit, a picture a step of Help's TOUR.MD, the guide's
 pictures packed into HELP.DAT. A commit for the toolkit (with GUITEST and Controls: 35450258), one for Help, its
-pictures and the guide's file (1a12fdf0), and one for this section and toolkit-2.md's.
+pictures and the guide's file (1a12fdf0), one for this section and toolkit-2.md's (143018ef); then, at the first
+report's review, one for the pictures' memory (below, "Memory").
 
 **The API** (include/glos/gui.h; exports.list 1.0 by `mkshlib.py --append-exports`, 631 slots, was 630; abi.txt by
 `--write-abi`, 59 structures; no import; `mkshlib.py --check` PASS):
 
 | Call or structure | Rule (shared-toolkit-plan.md 5.4) |
 |---|---|
-| `struct gui_tour_step2`: size, title, text, point, at, show, px, pw, ph (36 bytes) | (app's) frozen, its size first (less: refused); in an array stepped through by its first one's size (`gui_column`'s way) |
+| `struct gui_tour_step2`: size, title, text, point, at, show, px, pw, ph, picture (40 bytes) | (app's) frozen, its size first (less: refused); in an array stepped through by its first one's size (`gui_column`'s way). `picture` came with "Memory" below, before any release: abi.txt's entry made again by `--write-abi` as a new structure's |
+| `picture(step, fmt)`: (px NULL) the step's picture asked for each time the step is shown, best in fmt (the owner window's, the screen's); the app's until asked again or done is told; NULL none | the app's function |
 | `gui_tour2(owner, steps, n, done)`: 0 shown; -1 refused (no steps, a short size, a picture's side outside 1 to 16384), nothing shown and a tour showing left as it is | (new function) |
 | `gui_tour`, `struct gui_tour_step` | unchanged in what they take; the bubble they show is laid out as `gui_tour2`'s (below) |
 
-**The bubble** (sdk/gui/tour.c, 302 to 433 lines):
+**The bubble** (sdk/gui/tour.c, 302 to 481 lines):
 - **Both forms' steps are read as the second's** (`step_at`: the first form's have no picture), so one bubble draws
   them.
 - **The picture** is under the heading, framed in LINE, in the middle of its row, at its own size; wider than the
@@ -4483,6 +4485,9 @@ pictures and the guide's file (1a12fdf0), and one for this section and toolkit-2
   the size worked out, each pixel the mean of those it stands for: S3's code), the copy freed at the next step or the
   tour's end. It is the step's content, not a look: a contrast theme doesn't give it way (as a rich-text view's
   pictures don't), and at 8 bits `gfx_image` dithers it.
+- **A picture function's** surface (`picture`) is copied as it is (`gfx_blit`) when its format is the bubble's, else a
+  row at a time through its colours (`gfx_get`, `gfx_rgb`, `gfx_image`); it is cut to the room a picture of pixels would
+  be made smaller to, not scaled. The tour keeps no copy: it holds the app's surface until it asks for the next.
 - **Laid out by the text's size, not in pixels** (both forms): the text wraps at two alphabets of the UI's font
   (About's measure, S7: some fifty characters), within the screen less 64; wider when the picture or the buttons' row
   is (measured, then the text's width made the widest's and measured again). It was 300 pixels at every text size: now
@@ -4495,15 +4500,17 @@ pictures and the guide's file (1a12fdf0), and one for this section and toolkit-2
   it (S6's rule). The heading is a label on the band now, the text a widget of its own.
 
 **Help** (apps/help):
-- **helpdat.c** (new, 333 lines, and helpdat.h): HELP.DAT read (help.c's reader moved here, and its second form's
-  pictures), a picture unpacked when first wanted and kept (`helpdat_picture`, `gui_markdown`'s image function too),
-  the tour's steps from TOUR.MD's parts (`helpdat_tour`: the place's line and the picture's line each taken out of the
-  words, line by line, where help.c searched the part for the place's words and kept what came after them), and the
-  search's lines' words (`helpdat_plain`, help.c's `plain`, a picture's words now without its "!"). Apart from the
+- **helpdat.c** (new, 420 lines, and helpdat.h): HELP.DAT read (help.c's reader moved here, and its second form's
+  pictures), a picture unpacked into a surface of a format given, a row at a time, nothing kept (`helpdat_surface`,
+  below), the tour's steps from TOUR.MD's parts (`helpdat_tour`: the place's line and the picture's line each taken out
+  of the words, line by line, where help.c searched the part for the place's words and kept what came after them), and
+  the search's lines' words (`helpdat_plain`, help.c's `plain`, a picture's words now without its "!"). Apart from the
   toolkit, so the host's test reads what mkhelp.py writes.
-- **help.c:** the tour's steps are `gui_tour2`'s with each part's picture ("HELP tour pictures=N" on the output; a
-  picture the guide hasn't: "HELP tour picture NAME missing", the step without one); every page shows its pictures
-  (`gui_markdown` given `helpdat_picture`: TOUR.MD is the only page with any). help.c 733 to 636 lines.
+- **help.c:** the tour's steps are `gui_tour2`'s, each part's picture given by Help's picture function ("HELP tour
+  pictures=N" on the output; a picture the guide hasn't: "HELP tour picture NAME missing", the step without one; one it
+  can't unpack: "refused"); a page shows a picture's words in a frame (the rich view's way without the picture: "Memory"
+  below). A tour showing is ended before Tour starts another (it was ended inside `gui_tour2`, after the page had
+  changed). "HELP pictures peak=N" at its end (what pictures held at most). help.c 733 to 657 lines.
 - **The guide's pictures:** help/NAME.PNG, each shown by a page in a line `![What it shows](NAME.PNG)`. HELP.DAT stays
   one file (its install, Loop A's copies and the stick unchanged; help.md's plan of a HELP\ folder of files isn't
   followed): its second form ("GLOSHELP 2"; Help reads both) has each picture after the pages, a line "=== NAME.PNG W H
@@ -4520,26 +4527,26 @@ pictures and the guide's file (1a12fdf0), and one for this section and toolkit-2
 the build would have to come from the host's drawing (the GUI goldens are made after HELP.DAT, and help-tour.txt's
 shots would show pictures made in the same run); pictures drawn from nothing (mkwalls.py's way) would show a desktop
 that isn't GLOS's. So: `make tour-pictures` (in the dev container) runs the GUI goldens and wm_test's demonstration
-desktop, and tools/mktourpics.py (70 lines; mkhelp.py's PNG reading and writing) cuts each picture out of one screen
-at its own size, or makes it smaller (each pixel the mean of those it stands for), into help/; they are committed,
+desktop, and tools/mktourpics.py (115 lines; mkhelp.py's PNG reading and writing) cuts each picture out of one screen
+at its own size, or makes it smaller (each pixel the mean of those it stands for, then brought to 256 colours by median
+cut, so that every picture is a palette's: a byte a pixel to unpack), into help/ (as palette PNGs); they are committed,
 and made again when the look they show changes (FONTS.DAT's and ICONS.DAT's way: made by a tool, committed). Each is
 the step's subject:
 
 | Picture | Step | From | Size | PNG bytes |
 |---|---|---|---|---|
-| WELCOME.PNG | Welcome to GLOS | wm_test's demonstration desktop (kernel/wm/demo.c: windows, the task bar), the whole made smaller | 280 by 210 | 6,570 |
-| START.PNG | The Start button | start.txt's `search`: the Start menu, "con" typed | 280 by 140 | 1,680 |
-| TASKBAR.PNG | The task bar | the demonstration desktop's lower part, made half as large: two windows and their buttons | 280 by 140 | 2,572 |
-| TRAY.PNG | The notification area | mixer.txt's `two`: the Mixer's GLOS volume and the sound card's | 280 by 140 | 1,440 |
-| CLOCK.PNG | The clock | control-zone.txt's `place`: the Date and Time page's time server and zone | 280 by 112 | 1,509 |
-| DOSPROGS.PNG | DOS programs and games | games.txt's `grid`: the Games Library | 280 by 148 | 1,276 |
-| SETTINGS.PNG | Settings and Help | control.txt's `cp-display`: the Control Panel's pages | 280 by 136 | 2,549 |
+| WELCOME.PNG | Welcome to GLOS | wm_test's demonstration desktop (kernel/wm/demo.c: windows, the task bar), the whole made smaller | 280 by 210 | 4,641 |
+| START.PNG | The Start button | start.txt's `search`: the Start menu, "con" typed | 280 by 140 | 1,058 |
+| TASKBAR.PNG | The task bar | the demonstration desktop's lower part, made half as large: two windows and their buttons | 280 by 140 | 3,128 |
+| TRAY.PNG | The notification area | mixer.txt's `two`: the Mixer's GLOS volume and the sound card's | 280 by 140 | 900 |
+| CLOCK.PNG | The clock | control-zone.txt's `place`: the Date and Time page's time server and zone | 280 by 112 | 982 |
+| DOSPROGS.PNG | DOS programs and games | games.txt's `grid`: the Games Library | 280 by 148 | 886 |
+| SETTINGS.PNG | Settings and Help | control.txt's `cp-display`: the Control Panel's pages | 280 by 136 | 1,677 |
 
-17,596 bytes as PNG files in the tree; packed into HELP.DAT 14,136 bytes (804 to 1,588 each for the five cut at
-their own size, palettes of 4 to 34 colours: the goldens aren't smoothed; 2,509 and 6,507 for the two made smaller,
-RGB); HELP.DAT 73,482 to 88,243 bytes. On a floppy or stick install that is the whole cost: HELP.DAT is one file,
-already installed. In memory, Help keeps each picture it has unpacked as 00RRGGBBh pixels: 1,149,120 bytes once the
-tour has shown all seven (31 to 59 thousand pixels each), until Help ends; nothing while no page or tour has shown one.
+13,272 bytes as PNG files in the tree; packed into HELP.DAT 12,882 bytes (804 to 1,588 each for the five cut at
+their own size, palettes of 4 to 34 colours: the goldens aren't smoothed; 3,101 and 4,661 for the two made smaller,
+256 colours each); HELP.DAT 73,482 to 86,993 bytes. On a floppy or stick install that is the whole cost: HELP.DAT is
+one file, already installed. In memory: below.
 
 **TOUR.MD** (help/; an existing page the plan changes, so in scope under the owner's no-new-pages rule): a picture
 line in each of its seven parts, after the place's line, its words saying what it shows. No other page changed.
@@ -4550,44 +4557,86 @@ sky, 96 by 40, made in the page's code). docs/v1/apps/controls.md says so.
 **Tests:**
 - **tests/host/helpdat_test.c** (new; make host-test, with tests/host/helpdat_cases.py): a test guide packed by
   mkhelp.py (five pictures: RGB of five colours, a 2,560-colour gradient, a palette PNG whose rows have each filter,
-  grey, opaque RGBA) read back: its pages and titles, each picture exactly its pixels, kept once unpacked, a name in
-  either case, none for a name it hasn't; a file written by the cases script whose RGB and palette rows have PNG's
-  five filters in turn (mkhelp.py chooses its own and leaves a palette's rows plain); `helpdat_plain`'s words (a
-  picture's too); the tour's steps from a TOUR.MD (headings, the four places, pictures, words and paragraphs, the
-  place's and picture's lines left out, at most max); the first form read; wrong first lines and picture lines refused;
-  the file cut short at every length (nothing read past it) and its pictures' bytes changed 4,000 times (each
-  unpacked or refused, a refused one not tried again); then the real guide (build/apps/HELP.DAT when built): seven
-  steps, the four places, each with a picture that unpacks. mkhelp.py's refusals (a picture no page shows, a page's
-  picture missing, 16 bits, interlaced, see-through, too wide, a palette's colour missing) each stop it with its
-  reason (the cases script). Checked that it can fail: with Paeth's predictor wrong in helpdat.c, the filters' picture
-  differs (36 pixels). Clean under gcc's address and undefined-behaviour sanitizers.
+  grey, opaque RGBA) read back: its pages and titles, each picture unpacked into surfaces at 32, 16 and 8 bits, every
+  pixel the format's own value of its colour (dithered at 8 from the picture's corner), its pixels alone held after and
+  nothing once let go of, at most the window, the state and two rows more on the way, a name in either case, none for a
+  name it hasn't; a file written by the cases script whose RGB and palette rows have PNG's five filters in turn
+  (mkhelp.py chooses its own and leaves a palette's rows plain); `helpdat_plain`'s words (a picture's too); the tour's
+  steps from a TOUR.MD (headings, the four places, pictures, words and paragraphs, the place's and picture's lines left
+  out, at most max); the first form read; wrong first lines and picture lines refused; the file cut short at every
+  length (nothing read past it) and its pictures' bytes changed 4,000 times (each unpacked or refused, a refused one not
+  tried again); then the real guide (build/apps/HELP.DAT when built): seven steps, the four places, each with a picture
+  that unpacks; what the tour's pictures hold at most one at a time at each depth against all seven kept at 32 bits
+  (below), and how long the largest takes (printed). mkhelp.py's refusals (a picture no page shows, a page's picture
+  missing, 16 bits, interlaced, see-through, too wide, a palette's colour missing) each stop it with its reason (the
+  cases script). Checked that it can fail: with Paeth's predictor wrong in helpdat.c, the filters' picture differs (100
+  pixels). Clean under gcc's address and undefined-behaviour sanitizers.
 - **tests/gui/tour.txt** (GUITEST's tour page; 8, 16 and 32 bits): the first form's four steps (the bubble measured,
-  the heading's band); `gui_tour2`'s three (a 96 by 48 picture under the Open button, a 1,200 by 60 one made 550 by 27
-  over the Start button, none in the middle); the first form at the large text size; the pictures' tour in Synthwave;
-  "GUI tour2 short size -1", "no width -1", "no steps -1". 9 pictures a depth (4 before).
+  the heading's band); `gui_tour2`'s four (a 96 by 48 picture under the Open button, a 1,200 by 60 one made 550 by 27
+  over the Start button, one a picture function gives, a true-colour surface converted to the run's depth as it is
+  drawn, asked for again when Back comes to it, and none in the middle); the first form at the large text size; the
+  pictures' tour in Synthwave; "GUI tour2 short size -1", "no width -1", "no steps -1", "picture asked step 3" twice.
+  10 pictures a depth (4 before).
 - **tests/gui/help-tour.txt:** each shot with its step's picture, and a shot more (`dosprogs`: the DOS programs'
-  step, in the middle); "HELP tour pictures=7". 5 pictures a depth (4 before).
+  step, in the middle); "HELP tour pictures=7". 5 pictures a depth (4 before). "HELP pictures peak=N" is said at the
+  end, not checked (it differs by depth).
 - **tests/gui/controls-dialogs.txt:** the tour's first step shot (`tour`).
 
-**Pictures** (against gate11's, d2ca073a, exported with `git archive` and run on /srv/bulk; 3,588 there, 3,609 here):
-3,555 byte for byte the same.
+**Pictures** (against gate11's, d2ca073a, exported with `git archive` and run on /srv/bulk; 3,588 there, 3,612 here,
+with "Memory"'s change: its run's every picture outside the four scripts below and grip.txt the first run's byte for
+byte): 3,555 byte for byte the same.
 - 30 differ by design, the tour's bubble: tour.txt's `step1`-`step4` (12: measured, 352 wide where it was 300, the
   heading's band), help-tour.txt's `welcome`, `start`, `bar` and `settings` (12: each step's picture, the band, the
   width), help-showme.txt's `start` (3: the Start button's step, its picture).
 - 6 are grip.txt's (its Files list's times, as ever).
-- New: 21 (7 a depth): tour.txt's `pictures1`, `pictures2`, `pictures3`, `large` and `pictures-synthwave`,
-  help-tour.txt's `dosprogs`, controls-dialogs.txt's `tour`.
+- New: 24 (8 a depth): tour.txt's `pictures1`, `pictures2`, `pictures3`, `pictures4`, `large` and
+  `pictures-synthwave`, help-tour.txt's `dosprogs`, controls-dialogs.txt's `tour`.
+- With "Memory"'s change, against the first run: help-tour.txt's `welcome` and `bar` (the two pictures made smaller, now
+  of 256 colours); at 8 bits Help's pictures are dithered from the picture's own corner as Help unpacks them, where
+  `gfx_image` dithered them from the bubble's (a colour off the palette's cube may fall differently); tour.txt's
+  `pictures1`-`3` and `pictures-synthwave` ("1 of 4": a step more), `pictures3` the picture function's step now.
 - Controls' main window's pictures are the same: the Dialogs page's code grew by lines below what its code pane shows,
   and its scroll bar's thumb kept its length. Every other app's and the toolkit's are the same.
 
 **The cost:** nothing on any path but the tour's: tour.c is linked only by a program that shows one (Help, GUITEST,
-Controls). Sizes (DJGPP, against gate11's built from the same export): GUI.SHL 667,360 to 668,672 bytes (code 664,656
-to 665,968: tour.c's second form, its picture and its band; 631 slots); HELP.EXE 646,689 to 657,142 (code +9,216:
+Controls). Sizes (DJGPP, against gate11's built from the same export): GUI.SHL 667,360 to 669,360 bytes (code 664,656
+to 666,656: tour.c's second form, its pictures and its band; 631 slots); HELP.EXE 646,689 to 660,480 (code +12,288:
 helpdat.c, loader/inflate.c, tour.c's growth; bss +7,168: the guide's table of pages and pictures, the tour's parts);
-CONTROLS.EXE 1,213,525 to 1,215,708 (bss +15,360: the hill's pixels). Every other program the same. HELP.DAT 73,482 to
-88,243 (above). Unpacking a picture is an inflate and PNG's filters over at most 59 thousand pixels, once (the host:
-too quick to time); on a 486 not measured (an estimate, from inflate.c's speed at boot: some tens of milliseconds for
-the seven).
+CONTROLS.EXE 1,213,525 to 1,216,249 (bss +15,360: the hill's pixels). Every other program the same. HELP.DAT 73,482 to
+86,993 (above). A step's picture is unpacked each time the step is shown ("Memory" below).
+
+**Memory** (2026-12-18, at the first report's review: "1.15 MB after the whole tour is too much for an 8 MB 486"). As
+first built, Help unpacked each picture in true colour when first wanted and kept all of them until it ended, and the
+page under the tour (TOUR.MD) showed them too, so the tour held all seven: 1,149,120 bytes of pixels, 1,187,438 at
+most with the last one's unpacking. Now:
+- **The toolkit asks for a step's picture as the step is shown** (`gui_tour_step2`'s `picture`, with the screen's
+  format) and holds it only until it asks for the next or tells `done`: an app keeps one picture at a time. `px` stays
+  for pictures an app has anyway (GUITEST's, Controls').
+- **Help unpacks each step's picture as it is asked** (`tour_picture`, `helpdat_surface`), straight into the format
+  asked for, a row at a time as the inflater gives its bytes (each row's filter undone against the row before, then
+  converted: two rows held, never the whole unpacked picture), and lets go of the one before first; the last at the
+  tour's end. No "one before" is kept for Back: the largest picture unpacks in 0.6 ms on the host (WELCOME.PNG, 58,800
+  pixels: 59 KB inflated, a palette's numbers mapped), which on a 486DX2 should be a tenth of a second or less, of the
+  order of the bubble's own drawing; an estimate, not measured (owed to the 486 bench).
+- **Every picture is a palette's** (mktourpics.py brings the two made smaller to 256 colours: they were RGB, three
+  bytes a pixel to inflate and unfilter: 2.2 ms against 0.6 on the host); HELP.DAT 1,250 bytes smaller for it.
+- **The page under the tour, and every page,** shows a picture's words, framed: the rich view holds its document's
+  pictures whole, which is where the 1.15 MB came from.
+
+Help's pictures at most, for the tour (the same code on the host and on GLOS: helpdat.c's count of what it allocates;
+the host's test and help-tour.txt's "HELP pictures peak", which agree):
+
+| Desktop | Before (S9 as first built) | After: one at a time, in the screen's format |
+|---|---|---|
+| 8 bits | 1,187,438 bytes | 95,758 |
+| 16 bits | 1,187,438 | 154,558 |
+| 32 bits | 1,187,438 | 272,158 |
+
+The largest, WELCOME.PNG, in the screen's format (58,800, 117,600, 235,200 bytes) with the inflater's 32 KB window, its
+state and two rows on the way; 16 bits halves 32's. The whole of the host's Help's heap at its peak through
+help-tour.txt (a preloaded counter of malloc's live bytes: the windows' back buffers, HELP.DAT, the toolkit's own as
+well): 2,653,740 to 1,562,196 bytes at 8 bits, 3,469,604 to 2,434,424 at 16, 5,091,620 to 4,176,380 at 32. (The
+host's resident peak, 11.7 MB both before and after, is its start's and says nothing of the tour.)
 
 **What the plan got wrong or left open:**
 - **Where the pictures come from** wasn't said: GLOS's own screens as the host draws them, cut by a tool and committed
@@ -4596,24 +4645,26 @@ the seven).
   page, the Games Library and the Control Panel are the apps' real drawing; the desktop's two are the window manager's
   demonstration desktop (its windows are kernel/wm/demo.c's: "Read me", "Pictures", "Processes"), the only desktop the
   host draws with the real task bar. A screenshot of a real GLOS desktop would need Loop A or a bench (not run here).
-- **"Help's TOUR.MD gains a picture line per step":** and so Help shows pictures in its pages at last (phase F's "not
-  yet"), any page's, though TOUR.MD is still the only page with any (no new pages before UAT). help.md's plan had the
+- **"Help's TOUR.MD gains a picture line per step":** the tour shows them; TOUR.MD as a page shows their words (below,
+  "Pictures in pages"). No new pages (the owner's rule before UAT). help.md's plan had the
   guide as files in a HELP\ folder; it stays one file, HELP.DAT, its pictures inside it, so nothing installed changed.
 - **The toolkit reads no picture file** (S3's, S6's rule): Help unpacks the guide's own form (a PNG's pixels without its
   chunks) with the inflater GLOS already has, rather than linking stb_image; mkhelp.py does the PNG reading at build
   time.
 - **`gui_tour2`'s answer:** the plan gave none; it is 0 or -1 (refused), as `gui_about2`'s.
-- **`struct gui_tour_step2`** is the plan's fields exactly: no words for the picture (its `![...]` words are the page's,
-  for the rich view and search), no style for the bubble. S2's note that "no app reaches [the bubble's] widget before
-  S9" stays true: the heading's style is the toolkit's own.
+- **`struct gui_tour_step2`'s fields** are the plan's and `picture` ("Memory" above): no words for the picture (its
+  `![...]` words are the page's, for the rich view and search), no style for the bubble. S2's note that "no app reaches
+  [the bubble's] widget before S9" stays true: the heading's style is the toolkit's own.
 - **"The bubble's heading is styled":** a band in the accent's colours by role, bold, a size larger; at the large text
   size no larger than the text (the bitmap sizes, S1's step rule), so the band and its weight set it apart there.
 - **Both forms' bubbles are laid out by the text's size** (S7's measure), so tour.txt's first four pictures and Help's
   changed as well as the new ones: the plan's S9 row named tour.txt and help-tour.txt; help-showme.txt's `start` changed
   too.
 - **Controls** had no S9 page in the plan; its Dialogs page's tour shows `gui_tour2`.
-- **Memory:** Help keeps every picture it has unpacked until it ends (1.15 MB for the seven): simplest, as the page and
-  the bubble both hold them (kept, not copied). Letting them go when neither shows them is possible later.
+- **Pictures in pages** (phase F's "not yet") stay not yet: the rich view keeps every picture of its document whole in
+  true colour, so TOUR.MD shown as a page would hold all seven at once (1.15 MB, "Memory" above). A page shows a
+  picture's words in a frame. The rich view taking pictures as the tour now does (asked for as they are drawn, in the
+  screen's format) would be a later toolkit item.
 - **Owed** (this step ran no Loop A, gate or bench, the task's rules): tour.txt in loopa-gui (GUITEST, 8, 16 and 32
   bits), help-tour.txt and controls-dialogs.txt natively, at the large text size and in Synthwave as scripted; the 486
   bench's first tour (the pictures' unpacking timed).

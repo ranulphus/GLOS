@@ -1739,7 +1739,9 @@ void gui_tour_end(void);
    half of it). The bubble is laid out by the text's size, not in pixels: its text wraps at some fifty characters of
    the UI's font (two alphabets), wider when the picture or the buttons are; its heading is a band in the accent's
    colours, bold, a size larger. gui_tour's bubble is laid out so too. The app's (5.4): frozen once released, its size
-   first; the array is stepped through by its first one's size. */
+   first; the array is stepped through by its first one's size.
+   A picture is the app's pixels (px), all of them kept while the tour shows; or, for pictures that cost memory to keep
+   (unpacked from a file), the app's picture function's, asked for as each step is shown: one at a time. */
 struct gui_tour_step2 {
     unsigned size;                      /* sizeof (struct gui_tour_step2): less is refused */
     const char *title, *text;
@@ -1747,8 +1749,14 @@ struct gui_tour_step2 {
     struct gui_widget *at;              /* (point 0) a widget, or NULL */
     void (*show)(int step);             /* or NULL: a "Show Me" button on the step, which calls it */
     const unsigned *px;                 /* the picture: pw by ph pixels, 00RRGGBBh (the app's: kept, not copied, until
-                                           done is told); NULL: none */
+                                           done is told); NULL: none, or picture's */
     int pw, ph;
+    const struct gfx_surface *(*picture)(int step, const struct gfx_fmt *fmt);  /* (px NULL) or NULL: the step's
+                                           picture, asked for each time the step is shown: best in fmt, the screen's
+                                           own (copied as it is; another format of 8, 16 or 32 bits is converted as it
+                                           is drawn). The app's until the function is asked again or done is told:
+                                           only then may it be let go of. NULL: none. Shown at its size, cut to the
+                                           room px would be made smaller to */
 };
 int gui_tour2(struct gui_window *owner, const struct gui_tour_step2 *steps, int n, void (*done)(int step, int finished));
                                         /* (new function; steps kept, not copied, until done is told) 0 shown; -1

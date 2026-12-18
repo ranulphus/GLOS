@@ -105,13 +105,24 @@ def read_png(path):
 
 
 def write_png(path, w, h, rgb):
-    """RGB bytes as a PNG (8 bits, RGB; each row's filter the sum-least one, as pack's)."""
+    """RGB bytes as a PNG of 8 bits: a palette's when it has 256 colours or fewer (its rows plain), else RGB (each row's
+    filter the sum-least one, as pack's)."""
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-    rows = filtered([rgb[y * w * 3:(y + 1) * w * 3] for y in range(h)], 3)
+    order = {}
+    for i in range(0, len(rgb), 3):
+        if rgb[i:i + 3] not in order:
+            order[rgb[i:i + 3]] = len(order)
+            if len(order) > 256:
+                break
+    if len(order) <= 256:
+        index = bytes(order[rgb[i:i + 3]] for i in range(0, len(rgb), 3))
+        rows, ctype, plte = filtered([index[y * w:(y + 1) * w] for y in range(h)], 1, plain=True), 3, b"".join(order)
+    else:
+        rows, ctype, plte = filtered([rgb[y * w * 3:(y + 1) * w * 3] for y in range(h)], 3), 2, b""
     with open(path, "wb") as f:
-        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
-                + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, ctype, 0, 0, 0))
+                + (chunk(b"PLTE", plte) if plte else b"") + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
 
 
 def filtered(rows, bpp, plain=False):

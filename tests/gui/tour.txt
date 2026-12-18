@@ -3,10 +3,12 @@
 # POINT; the tab down at it, the bubble kept on the screen), and in the middle with nowhere to point (Done). Again,
 # closed by Esc at the second step.
 # (The parity plan's S9) The bubble laid out by the text's size: its text wraps at two alphabets of the UI's font, its
-# heading a band in the accent's colours, bold and a size larger. Then gui_tour2's three steps with pictures: a small
-# one under the Open button, one 1200 pixels wide made smaller to fit the screen (over the Start button), and a step
-# with none; the first form at the large text size (a wider bubble, a larger heading); the pictures' tour in Synthwave
-# (the band by roles: the accent's colours there). gui_tour2's refusals (a short size, a picture 0 wide, no steps).
+# heading a band in the accent's colours, bold and a size larger. Then gui_tour2's four steps with pictures: a small
+# one under the Open button, one 1200 pixels wide made smaller to fit the screen (over the Start button), one its
+# picture function gives as the step is shown (a true-colour surface: converted to the screen's format as it is drawn;
+# asked for again when Back comes to it), and a step with none; the first form at the large text size (a wider bubble,
+# a larger heading); the pictures' tour in Synthwave (the band by roles: the accent's colours there). gui_tour2's
+# refusals (a short size, a picture 0 wide, no steps).
 run GUITEST.EXE tour
 wait "GUITEST Tour"
 key alt+t
@@ -30,8 +32,13 @@ shot pictures1 "Tour"
 key enter
 shot pictures2 "Tour"
 key enter
+said GUI tour2 picture asked step 3
 shot pictures3 "Tour"
 key enter
+shot pictures4 "Tour"
+key alt+b
+said GUI tour2 picture asked step 3
+key enter enter
 gone "Tour"
 text large
 key alt+t
@@ -55,6 +62,7 @@ expect GUI tour2 no steps -1
 expect GUI tour
 expect GUI tour finished at step 4
 expect GUI tour closed at step 2
-expect GUI tour finished at step 3
+expect GUI tour finished at step 4
+expect GUI tour2 picture asked step 3
 expect GUI tour closed at step 1
 expect GUI end

@@ -526,7 +526,7 @@ struct gui_about2 frozen 40
     banner                  32     4
     banner_h                36     4
 
-struct gui_tour_step2 frozen 36
+struct gui_tour_step2 frozen 40
     size                     0     4
     title                    4     4
     text                     8     4
@@ -536,6 +536,7 @@ struct gui_tour_step2 frozen 36
     px                      24     4
     pw                      28     4
     ph                      32     4
+    picture                 36     4
 
 struct gui_node opaque
 

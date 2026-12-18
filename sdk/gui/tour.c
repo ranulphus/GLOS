@@ -11,7 +11,12 @@
  * (Parity plan S9) gui_tour2's steps have a picture each, under the heading. The bubble is laid out by the text's
  * size, not in pixels: its text wraps at two alphabets of the UI's font (some fifty characters), wider when the
  * picture or the buttons are, within the screen; its heading is a band in the accent's colours (a style by roles: it
- * follows the theme), bold and a size larger. Both forms' steps are read as the second's (`step_at`). */
+ * follows the theme), bold and a size larger. Both forms' steps are read as the second's (`step_at`).
+ *
+ * A step's picture is the app's pixels (px), or one its `picture` function gives as the step is shown, in the screen's
+ * own format if it likes (a 16-bit desktop's picture half a true-colour one's): asked for again at each showing, and
+ * the app's to let go of at the next asking or when done is told, so an app keeps one picture at a time (Help: a
+ * guide's pictures unpacked one by one). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,7 +40,8 @@ static struct {
     void (*done)(int step, int finished);
     struct gui_widget *count, *back, *next;
     struct gui_tour_step2 st;           /* the step shown, as the second form */
-    const unsigned *pic;                /* its picture as drawn (the app's, or fit), pw by ph; NULL: none */
+    const unsigned *pic;                /* its picture as drawn (the app's, or fit), pw by ph; NULL: none ... */
+    const struct gfx_surface *surf;     /* ... or the one its picture function gave (the app's), pw by ph of it */
     int pw, ph;
     unsigned *fit;                      /* the app's picture made smaller to fit the screen (malloc'd), or NULL */
     int wrap;                           /* where its text wraps */
@@ -101,13 +107,35 @@ static void text_measure(struct gui_widget *w, int *pw, int *ph)
 
 static const struct gui_class text_class = { "tourtext", 0, text_draw, NULL, text_measure, NULL, NULL };
 
+/* A picture function's surface: copied as it is when it is in the surface's format, else a row at a time through
+   its colours (gfx_image dithers them at 8 bits). */
+static void surf_draw(struct gfx_surface *s, int x, int y)
+{
+    unsigned row[256];
+    int i, j, k, n;
+    if (!memcmp(&s->fmt, &T.surf->fmt, sizeof s->fmt)) {
+        gfx_blit(s, x, y, T.surf, 0, 0, T.pw, T.ph);
+        return;
+    }
+    for (j = 0; j < T.ph; j++)
+        for (i = 0; i < T.pw; i += n) {
+            n = T.pw - i < 256 ? T.pw - i : 256;
+            for (k = 0; k < n; k++)
+                row[k] = gfx_rgb(&T.surf->fmt, gfx_get(T.surf, i + k, j));
+            gfx_image(s, x + i, y + j, row, n, 1, (unsigned)n);
+        }
+}
+
 static void pic_draw(struct gui_widget *w, struct gfx_surface *s)      /* framed, in the middle of its row */
 {
     int x = w->r.x + (w->r.w - T.pw - 2) / 2;
-    if (!T.pic)
+    if (!T.pic && !T.surf)
         return;
     gfx_frame(s, x, w->r.y, T.pw + 2, T.ph + 2, GUI_LINE);
-    gfx_image(s, x + 1, w->r.y + 1, T.pic, T.pw, T.ph, (unsigned)T.pw);
+    if (T.surf)
+        surf_draw(s, x + 1, w->r.y + 1);
+    else
+        gfx_image(s, x + 1, w->r.y + 1, T.pic, T.pw, T.ph, (unsigned)T.pw);
 }
 
 static void pic_measure(struct gui_widget *w, int *pw, int *ph)
@@ -236,21 +264,40 @@ static void ring(int i, int x, int y, int w, int h)
     gui_show_nofocus(T.ring[i], x, y);
 }
 
+/* The format a picture function is asked for: the owner window's pixels' (the screen's), else true colour. */
+static const struct gfx_fmt *screen_fmt(void)
+{
+    const struct gfx_fmt *f = T.owner ? &T.owner->back.fmt : NULL;
+    if (f && (f->bpp == 8 || f->bpp == 16 || f->bpp == 32))
+        return f;
+    f = T.owner ? &T.owner->s.fmt : NULL;
+    return f && (f->bpp == 8 || f->bpp == 16 || f->bpp == 32) ? f : &gfx_fmt888;
+}
+
 /* The step's picture as it is drawn: its own size, or made smaller (its shape kept) to the screen's width less 64
-   and half its height. */
+   and half its height; a picture function's, cut to that room. */
 static void picture(int sw, int sh)
 {
     int maxw = sw - 64 - 2 * (EDGE + PAD) - 2, maxh = sh / 2 - 2, w = T.st.pw, h = T.st.ph;
     free(T.fit);
     T.fit = NULL;
     T.pic = NULL;
+    T.surf = NULL;
     T.pw = T.ph = 0;
-    if (!T.st.px || w < 1 || h < 1)
-        return;
     if (maxw < 16)
         maxw = 16;
     if (maxh < 16)
         maxh = 16;
+    if (!T.st.px && T.st.picture) {             /* (asked for at each showing: the last one given is let go of) */
+        const struct gfx_surface *g = T.st.picture(T.at, screen_fmt());
+        if (g && g->pix && g->w > 0 && g->h > 0 && (g->fmt.bpp == 8 || g->fmt.bpp == 16 || g->fmt.bpp == 32)) {
+            T.surf = g;
+            T.pw = g->w < maxw ? g->w : maxw, T.ph = g->h < maxh ? g->h : maxh;
+        }
+        return;
+    }
+    if (!T.st.px || w < 1 || h < 1)
+        return;
     if (w > maxw || h > maxh) {
         if ((long long)w * maxh > (long long)h * maxw)
             h = (int)((long long)h * maxw / w), w = maxw;
@@ -297,7 +344,7 @@ static void show_step(void)
     gui_set_style(band, band_style());
     gui_label(band, T.st.title ? T.st.title : "");
     body = gui_vbox(box, 8, PAD);
-    if (T.pic)
+    if (T.pic || T.surf)
         gui_new(body, &pic_class, sizeof(struct gui_widget));
     gui_new(body, &text_class, sizeof(struct gui_widget));
     if (T.st.show) {                            /* (its own row: the buttons' row is full) */
@@ -387,6 +434,7 @@ static void finish(int finished)
     free(T.fit);                                /* (the app's pictures are its own again once done is told) */
     T.fit = NULL;
     T.pic = NULL;
+    T.surf = NULL;
     if (T.owner && gui_win_handle(T.owner))    /* (an MDI child's: its parent's window) */
         glos_focus(gui_win_handle(T.owner));
     if (done)

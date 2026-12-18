@@ -14,6 +14,8 @@
 
 #include <stddef.h>
 
+#include <glos/gfx.h>
+
 #define HELPDAT_PAGES 96
 #define HELPDAT_PICTURES 64
 #define HELPDAT_PIC_MAX 1024                    /* a picture's side, at most */
@@ -31,7 +33,6 @@ struct helpdat_pic {
     int w, h, colours;
     const unsigned char *data;          /* its packed bytes, in the file */
     unsigned bytes;
-    unsigned *px;                       /* unpacked (00RRGGBBh, malloc'd) once asked for */
     int bad;                            /* it couldn't be unpacked: not tried again */
 };
 
@@ -47,10 +48,18 @@ struct helpdat {
 int helpdat_read(struct helpdat *h, const char *dat, long size);
 /* A page by its name's n bytes, "FILES.MD" or "FILES", in either case: its number, or -1. */
 int helpdat_page(const struct helpdat *h, const char *name, size_t n);
-/* A picture by its name (in either case), unpacked on the first asking and kept: 0 with its pixels and size; -1 when
-   there is none, or it is damaged. (gui_markdown's image function, ctx the helpdat.) */
-int helpdat_picture(void *ctx, const char *name, const unsigned **px, int *w, int *h);
-void helpdat_free(struct helpdat *h);   /* the pictures' pixels */
+int helpdat_has(struct helpdat *h, const char *name);  /* the guide has a picture of that name (in either case) */
+/* A picture unpacked into a surface of its own in fmt (8, 16 or 32 bits; at 8 dithered from its top left corner): 0,
+   or -1 (none, damaged: not tried again, no memory). Its pixels go with helpdat_surface_free; nothing is kept by the
+   helpdat, so a program holds only the pictures it shows (the tour's: one at a time). Unpacked a row at a time: on
+   the way, the inflater's window (32 KB), its state and two rows. */
+int helpdat_surface(struct helpdat *h, const char *name, const struct gfx_fmt *fmt, struct gfx_surface *out);
+void helpdat_surface_free(struct gfx_surface *s);
+/* What pictures hold now, and held at most: their pixels, and while one is unpacked its bytes, the inflater's window
+   and its state. */
+unsigned long helpdat_held(void);
+unsigned long helpdat_peak(void);
+void helpdat_peak_reset(void);          /* the peak counted again from what is held now */
 
 /* A line of Markdown as the words it shows (a heading's #s, a list's mark, emphasis, a link's address left out; a
    picture, "![words](NAME.PNG)", its words). */

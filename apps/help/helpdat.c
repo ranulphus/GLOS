@@ -4,6 +4,8 @@
 #include <string.h>
 #include <strings.h>
 
+#include <glos/gfx.h>
+
 #include "helpdat.h"
 #include "../../loader/inflate.h"
 
@@ -104,14 +106,50 @@ int helpdat_page(const struct helpdat *h, const char *name, size_t n)
     return -1;
 }
 
-/* ---- a picture unpacked */
+/* ---- what the pictures hold of memory (helpdat_held, helpdat_peak): their pixels, and while one is unpacked the
+   inflater's window and state and two of its rows */
+
+static unsigned long held, peak;
+
+static void *take(size_t n)
+{
+    void *p = malloc(n ? n : 1);
+    if (p && (held += n) > peak)
+        peak = held;
+    return p;
+}
+
+static void give(void *p, size_t n)
+{
+    if (p) {
+        free(p);
+        held -= n;
+    }
+}
+
+unsigned long helpdat_held(void) { return held; }
+unsigned long helpdat_peak(void) { return peak; }
+void helpdat_peak_reset(void) { peak = held; }
+
+/* ---- a picture unpacked a row at a time, as the inflater gives its bytes: its palette, then each row's filter
+   undone against the row above and the row put in the surface's format, so no more than two rows of it are kept on
+   the way */
 
 struct unpack {
+    const struct helpdat_pic *g;
     const unsigned char *in;
     unsigned in_n;
-    unsigned char *window, *out;
-    unsigned want, got;
+    unsigned char *window;
+    unsigned char pal[768];             /* its colours (red, green, blue) */
+    size_t pal_n, pal_have;
+    unsigned char *cur, *prev;          /* the row coming (its filter's byte, then its pixels' bytes) and the one before */
+    size_t stride, have, bpp;
+    int y, bad;
+    struct gfx_surface *surf;           /* where its rows go */
+    unsigned lut[256];                  /* (16 and 32 bits) its colours in the surface's format */
 };
+
+static void row_surf(struct unpack *u, const unsigned char *pixels);
 
 static unsigned fill(const unsigned char **p, void *ctx)
 {
@@ -120,16 +158,6 @@ static unsigned fill(const unsigned char **p, void *ctx)
     *p = u->in;
     u->in += n, u->in_n = 0;
     return n;
-}
-
-static int flush(unsigned n, void *ctx)
-{
-    struct unpack *u = ctx;
-    if (n > u->want - u->got)                   /* (more than its size says: damaged) */
-        return 1;
-    memcpy(u->out + u->got, u->window, n);
-    u->got += n;
-    return 0;
 }
 
 /* PNG's filters undone, a row at a time (bpp: the bytes a pixel takes; prev the row above, unfiltered, or NULL). */
@@ -155,73 +183,132 @@ static int unfilter(unsigned char *row, const unsigned char *prev, int f, size_t
     return 0;
 }
 
-static unsigned *unpack(const struct helpdat_pic *g)
+static int flush(unsigned n, void *ctx)
 {
+    struct unpack *u = ctx;
+    const unsigned char *p = u->window;
+    while (n) {
+        size_t k;
+        if (u->pal_have < u->pal_n) {           /* its palette first */
+            k = u->pal_n - u->pal_have < n ? u->pal_n - u->pal_have : n;
+            memcpy(u->pal + u->pal_have, p, k);
+            u->pal_have += k;
+        } else {
+            unsigned char *t;
+            size_t x;
+            if (u->y >= u->g->h)                /* (more than its size says: damaged) */
+                return u->bad = 1;
+            k = u->stride - u->have < n ? u->stride - u->have : n;
+            memcpy(u->cur + u->have, p, k);
+            if ((u->have += k) == u->stride) {
+                if (unfilter(u->cur + 1, u->y ? u->prev + 1 : NULL, u->cur[0], u->stride - 1, u->bpp))
+                    return u->bad = 1;          /* (a filter PNG hasn't) */
+                for (x = 0; u->g->colours && x < (size_t)u->g->w; x++)
+                    if (u->cur[1 + x] >= u->g->colours)
+                        return u->bad = 1;      /* (a colour it hasn't) */
+                row_surf(u, u->cur + 1);
+                t = u->prev, u->prev = u->cur, u->cur = t;
+                u->have = 0;
+                u->y++;
+            }
+        }
+        p += k, n -= (unsigned)k;
+    }
+    return 0;
+}
+
+/* Pixel x of a row: its colour, 00RRGGBBh. */
+static unsigned colour(const struct unpack *u, const unsigned char *pixels, size_t x)
+{
+    const unsigned char *c = u->g->colours ? u->pal + 3 * pixels[x] : pixels + 3 * x;
+    return (unsigned)c[0] << 16 | (unsigned)c[1] << 8 | c[2];
+}
+
+static void row_surf(struct unpack *u, const unsigned char *pixels)
+{
+    unsigned char *o = u->surf->pix + (size_t)u->y * u->surf->pitch;
+    size_t x;
+    if (u->y == 0 && u->g->colours && u->surf->fmt.bpp > 8)    /* (its palette in the format, once) */
+        for (x = 0; x < (size_t)u->g->colours; x++)
+            u->lut[x] = gfx_px(&u->surf->fmt, (unsigned)u->pal[3 * x] << 16 | (unsigned)u->pal[3 * x + 1] << 8
+                                              | u->pal[3 * x + 2]);
+    for (x = 0; x < (size_t)u->g->w; x++) {
+        if (u->surf->fmt.bpp == 8)              /* (dithered from its top left corner) */
+            o[x] = gfx_pal_dither(colour(u, pixels, x), (int)x, u->y);
+        else if (u->surf->fmt.bpp == 16)
+            ((unsigned short *)(void *)o)[x] = (unsigned short)(u->g->colours ? u->lut[pixels[x]]
+                                                                : gfx_px(&u->surf->fmt, colour(u, pixels, x)));
+        else
+            ((unsigned *)(void *)o)[x] = u->g->colours ? u->lut[pixels[x]] : gfx_px(&u->surf->fmt, colour(u, pixels, x));
+    }
+}
+
+/* g unpacked through u (its surface set): 0, or -1 when it is damaged (or no memory). */
+static int unpack(const struct helpdat_pic *g, struct unpack *u)
+{
+    size_t ssize = inflate_state_size(), rows;
+    void *state = take(ssize);
+    int ok;
+    u->g = g;
+    u->in = g->data, u->in_n = g->bytes;
+    u->pal_n = (size_t)g->colours * 3;
+    u->bpp = g->colours ? 1 : 3;
+    u->stride = 1 + (size_t)g->w * u->bpp;
+    rows = 2 * u->stride;
+    u->window = take(INFL_WINDOW);
+    u->cur = take(rows);
+    u->prev = u->cur ? u->cur + u->stride : NULL;
+    ok = state && u->window && u->cur && inflate_stream_r(state, fill, flush, u, u->window) == 0 && !u->bad
+         && u->pal_have == u->pal_n && u->y == g->h && u->have == 0;
+    give(u->cur < u->prev ? u->cur : u->prev, rows);
+    give(u->window, INFL_WINDOW);
+    give(state, ssize);
+    return ok ? 0 : -1;
+}
+
+static struct helpdat_pic *named(struct helpdat *d, const char *name)
+{
+    int i;
+    for (i = 0; d && name && i < d->npics; i++)
+        if (!strcasecmp(d->pic[i].name, name))
+            return &d->pic[i];
+    return NULL;
+}
+
+int helpdat_has(struct helpdat *h, const char *name)
+{
+    return named(h, name) != NULL;
+}
+
+int helpdat_surface(struct helpdat *h, const char *name, const struct gfx_fmt *fmt, struct gfx_surface *out)
+{
+    struct helpdat_pic *g = named(h, name);
     struct unpack u;
-    void *state = malloc(inflate_state_size());
-    unsigned *px = NULL;
-    size_t bpp = g->colours ? 1 : 3, stride = 1 + (size_t)g->w * bpp, x, y;
-    int ok = 1;
+    size_t bytes = fmt ? fmt->bpp / 8u : 0, size;
+    unsigned char *pix;
+    memset(out, 0, sizeof *out);
+    if (!g || g->bad || (bytes != 1 && bytes != 2 && bytes != 4))
+        return -1;
+    size = (size_t)g->w * bytes * (size_t)g->h;
+    if (!(pix = take(size)))
+        return -1;
+    gfx_init(out, pix, g->w, g->h, (unsigned)((size_t)g->w * bytes), fmt);
     memset(&u, 0, sizeof u);
-    u.in = g->data, u.in_n = g->bytes;
-    u.want = (unsigned)((size_t)g->colours * 3 + (size_t)g->h * stride);
-    u.window = malloc(INFL_WINDOW);
-    u.out = malloc(u.want);
-    if (state && u.window && u.out && inflate_stream_r(state, fill, flush, &u, u.window) == 0 && u.got == u.want
-        && (px = malloc((size_t)g->w * (size_t)g->h * sizeof *px)) != NULL) {
-        const unsigned char *pal = u.out;
-        unsigned char *rows = u.out + g->colours * 3;
-        for (y = 0; ok && y < (size_t)g->h; y++) {
-            unsigned char *row = rows + y * stride + 1;
-            if (unfilter(row, y ? row - stride : NULL, row[-1], stride - 1, bpp)) {
-                ok = 0;                         /* (a filter PNG hasn't: damaged) */
-                break;
-            }
-            for (x = 0; x < (size_t)g->w; x++) {
-                const unsigned char *c = g->colours ? pal + 3 * row[x] : row + 3 * x;
-                if (g->colours && row[x] >= g->colours) {
-                    ok = 0;                     /* (a colour it hasn't: damaged) */
-                    break;
-                }
-                px[y * (size_t)g->w + x] = (unsigned)c[0] << 16 | (unsigned)c[1] << 8 | c[2];
-            }
-        }
-        if (!ok) {
-            free(px);
-            px = NULL;
-        }
+    u.surf = out;
+    if (unpack(g, &u) != 0) {
+        g->bad = 1;
+        give(pix, size);
+        memset(out, 0, sizeof *out);
+        return -1;
     }
-    free(u.out);
-    free(u.window);
-    free(state);
-    return px;
+    return 0;
 }
 
-int helpdat_picture(void *ctx, const char *name, const unsigned **px, int *w, int *h)
+void helpdat_surface_free(struct gfx_surface *s)
 {
-    struct helpdat *d = ctx;
-    int i;
-    for (i = 0; d && name && i < d->npics; i++) {
-        struct helpdat_pic *g = &d->pic[i];
-        if (strcasecmp(g->name, name))
-            continue;
-        if (!g->px && !g->bad && !(g->px = unpack(g)))
-            g->bad = 1;
-        if (!g->px)
-            return -1;
-        *px = g->px, *w = g->w, *h = g->h;
-        return 0;
-    }
-    return -1;
-}
-
-void helpdat_free(struct helpdat *h)
-{
-    int i;
-    for (i = 0; i < h->npics; i++) {
-        free(h->pic[i].px);
-        h->pic[i].px = NULL;
-    }
+    if (s->pix)
+        give(s->pix, (size_t)s->pitch * (size_t)s->h);
+    memset(s, 0, sizeof *s);
 }
 
 /* ---- Markdown as words */

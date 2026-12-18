@@ -85,8 +85,9 @@
  *   GUITEST embedded    "GUITEST Embedded": the program the preview page shows
  *   GUITEST tour        "GUITEST Tour" (toolkit 2, step C8): four steps pointing at a
  *                       button, a field, GLOS's Start button, and nowhere; (parity plan S9)
- *                       three with pictures (gui_tour2): a small one, one wider than the
- *                       screen (made smaller), none; and gui_tour2's refusals
+ *                       four with pictures (gui_tour2): a small one, one wider than the
+ *                       screen (made smaller), one from a picture function (true colour,
+ *                       converted to the screen's format as drawn), none; gui_tour2's refusals
  *   GUITEST terminal    "GUITEST Terminal" (toolkit 2, step C8): the toolkit's terminal fed
  *                       a build's output (colours, a title); a line's text by a double click
  *   GUITEST wizard      "GUITEST Wizard" (toolkit 2, step C8): four pages with steps,
@@ -2770,15 +2771,25 @@ static void tr_done(int step, int finished)
 }
 
 /* (parity plan S9) Steps with pictures: a sky with a sun (96 by 48), a band of stripes wider than the screen (made
-   smaller to fit it), and a step with none. */
-static struct gui_tour_step2 tr_steps2[3];
+   smaller to fit it), the sky again from a picture function (a true-colour surface whatever the screen's format: the
+   toolkit converts it as it draws), and a step with none. */
+static struct gui_tour_step2 tr_steps2[4];
 static unsigned tr_sky[96 * 48], tr_wide[1200 * 60];
+static struct gfx_surface tr_surf;
+
+static const struct gfx_surface *tr_picture(int step, const struct gfx_fmt *fmt)
+{
+    say("tour2 picture asked step %s%d", "", step + 1);
+    say("tour2 picture format %s%d bits", "", fmt ? fmt->bpp : 0);   /* (the screen's: the run's depth) */
+    gfx_init(&tr_surf, (unsigned char *)tr_sky, 96, 48, 96 * 4, &gfx_fmt888);
+    return &tr_surf;
+}
 
 static void tr_start(struct gui_widget *w, int what)
 {
     (void)what;
     if (w->id == 2)
-        gui_tour2(win, tr_steps2, 3, tr_done);
+        gui_tour2(win, tr_steps2, 4, tr_done);
     else
         gui_tour(win, tr_steps, 4, tr_done);
 }
@@ -2804,8 +2815,10 @@ static void tr_pictures(struct gui_widget *open)
     tr_steps2[1].title = "A wide picture", tr_steps2[1].text = "Wider than the screen: made smaller to fit it.";
     tr_steps2[1].at = NULL, tr_steps2[1].point = GLOS_POINT_START;
     tr_steps2[1].px = tr_wide, tr_steps2[1].pw = 1200, tr_steps2[1].ph = 60;
-    tr_steps2[2].size = sizeof tr_steps2[2];
-    tr_steps2[2].title = "No picture", tr_steps2[2].text = "A step may have none.";
+    tr_steps2[2].size = tr_steps2[3].size = sizeof tr_steps2[2];
+    tr_steps2[2].title = "Asked for", tr_steps2[2].text = "Its picture asked for as it is shown, one at a time.";
+    tr_steps2[2].picture = tr_picture;
+    tr_steps2[3].title = "No picture", tr_steps2[3].text = "A step may have none.";
     memset(bad, 0, sizeof bad);                 /* (refused: nothing shown) */
     bad[0].size = sizeof bad[0] - 4;
     say("tour2 short size %s%d", "", gui_tour2(win, bad, 1, tr_done));

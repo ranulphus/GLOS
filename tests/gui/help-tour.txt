@@ -6,7 +6,9 @@
 # guesses.)
 # (The parity plan's S9) Each step with its picture (TOUR.MD's "![...](NAME.PNG)" lines: help/*.PNG, packed into
 # HELP.DAT): the desktop, the Start menu, the task bar, the Games Library (the DOS programs' step, in the middle), the
-# Control Panel; the bubble laid out by the text's size, its heading a band in the accent's colours.
+# Control Panel; the bubble laid out by the text's size, its heading a band in the accent's colours. Help unpacks each
+# picture as its step is shown, in the screen's format, and lets go of the one before ("HELP pictures peak=N" at the
+# end, not checked: it differs by depth); the page under the tour shows the pictures' words.
 run HELP.EXE /TOUR
 wait "The tour - Help"
 said HELP tour steps=7
