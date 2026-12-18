@@ -191,6 +191,13 @@ int fat_settime(struct fat_vol *v, const char *path, unsigned short date, unsign
 /* ... the same, an entry by its slot (dir, index: an open file's, struct fat_file's) */
 int fat_entry_settime(struct fat_vol *v, unsigned long dir, unsigned long index, unsigned short date,
                       unsigned short time);
+/* (INT 21h 5704h, 5706h) An entry's other dates, read by its slot: its last-access date (12h) and its creation date
+   (10h), time (0Eh) and 10 ms past an even second (0Dh, 0-199). */
+struct fat_dates {
+    unsigned short adate, cdate, ctime;
+    unsigned char ctime_10ms;
+};
+int fat_entry_dates(struct fat_vol *v, unsigned long dir, unsigned long index, struct fat_dates *d);
 /* The short name Windows 9x would give `name` in folder `dir` (its first cluster; 0 the root): 11 bytes, the
    code page's. 0 and *lfn whether the name needs long-name entries; an error. */
 int fat_short_name(struct fat_vol *v, unsigned long dir, const char *name, unsigned char out[11], int *lfn);

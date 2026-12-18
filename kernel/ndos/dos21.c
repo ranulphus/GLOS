@@ -3464,6 +3464,42 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
             }
             return ok(r);
         }
+        if (al >= 4 && al <= 7) {               /* (MS-DOS 7's) a file's last-access date (04h; FAT keeps no time:
+                                                   CX 0) and its creation date, time and 10 ms (06h: SI), its entry's
+                                                   (fsv_file_dates); a device's, a CD's or one deleted while open, with
+                                                   no entry: the SFT's written date (and time). 05h and 07h set them:
+                                                   taken, the dates kept as they are, as 7143h's BL=5 and 7 take theirs
+                                                   (a CD's refused, as 5701h's is). DJGPP's utime gives 05h after its
+                                                   5701h when long names are on, and fails if 05h does, the date set
+                                                   all the same: Desktop's Files, G4, "Its date couldn't be changed"
+                                                   natively, its folder listed again at each try (gate10, 2026-12-17:
+                                                   05h unanswered). */
+            int i = dos_entry(&m->files, cur_psp(m), r->bx);
+            struct dos_sft_k *k;
+            struct fat_dates dt;
+            unsigned long en;
+
+            if (i < 0)
+                return err(m, r, 0x06);
+            k = &m->files.k[i];
+            if (al == 5 || al == 7)
+                return k->cd ? err(m, r, 0x05) : ok(r);
+            if (k->cd || k->dev || !k->f.n || k->f.n->dir == FAT_NO_ENTRY) {
+                en = m->files.table + 6 + (unsigned long)i * DOS_SFT_SIZE;
+                dt.adate = dt.cdate = (unsigned short)rd16(m, en + 0x0F);
+                dt.ctime = (unsigned short)rd16(m, en + 0x0D);
+                dt.ctime_10ms = 0;
+            } else if ((e = fs_err(fsv_file_dates(&k->f, &dt), 0x06)) != 0) {
+                return err(m, r, (unsigned)e);
+            }
+            if (al == 4) {
+                r->cx = 0, r->dx = dt.adate;
+            } else {
+                r->cx = dt.ctime, r->dx = dt.cdate;
+                r->si = dt.ctime_10ms;
+            }
+            return ok(r);
+        }
         break;
     case 0x58:
         switch (al) {

@@ -250,6 +250,37 @@ int main(void)
     call(&r, 0x5700);
     CHECK(r.cx == ((12u << 11) | (34u << 5) | 28u) && r.dx == ((20u << 9) | (6u << 5) | 15u), "5700h after 5701h: %x %x",
           r.cx, r.dx);
+    {                                           /* (5704h-5707h, MS-DOS 7's: the entry's last-access and creation
+                                                   dates read; set, taken as 7143h's BL=5 and 7 are, the dates kept.
+                                                   DJGPP's utime: 5701h, then 5705h with its time in CX) */
+        struct fat_ent fe;
+        CHECK(fsv_lookup(&vol, "\\OUT.TXT", &fe) == 0, "OUT.TXT's entry");
+        r.bx = h, r.cx = (12u << 11) | (34u << 5) | 28u, r.dx = (20u << 9) | (6u << 5) | 15u;
+        call(&r, 0x5705);
+        CHECK(!(r.flags & 1), "5705h (CX a time, as utime's) cf=%u ax=%x", r.flags & 1, r.ax);
+        r.bx = h, r.cx = r.dx = 0xFFFF;
+        call(&r, 0x5704);
+        CHECK(!(r.flags & 1) && r.cx == 0 && r.dx == fe.adate, "5704h: %x %x, the entry's %x", r.cx, r.dx, fe.adate);
+        r.bx = h, r.cx = r.dx = r.si = 0;
+        call(&r, 0x5707);
+        CHECK(!(r.flags & 1), "5707h cf=%u ax=%x", r.flags & 1, r.ax);
+        r.bx = h, r.cx = r.dx = r.si = 0xFFFF;
+        call(&r, 0x5706);
+        CHECK(!(r.flags & 1) && r.cx == fe.ctime && r.dx == fe.cdate && r.si == fe.ctime_10ms,
+              "5706h: %x %x %x, the entry's %x %x %x", r.cx, r.dx, r.si, fe.ctime, fe.cdate, fe.ctime_10ms);
+        r.bx = 1, r.cx = 0, r.dx = (20u << 9) | (6u << 5) | 15u;      /* (a device's: taken; the SFT's date read) */
+        call(&r, 0x5705);
+        CHECK(!(r.flags & 1), "5705h on CON cf=%u ax=%x", r.flags & 1, r.ax);
+        r.bx = 1, r.cx = 0xFFFF;
+        call(&r, 0x5704);
+        CHECK(!(r.flags & 1) && r.cx == 0, "5704h on CON cf=%u cx=%x", r.flags & 1, r.cx);
+        r.bx = 99;
+        call(&r, 0x5704);
+        CHECK((r.flags & 1) && r.ax == 6, "5704h on no handle: %x", r.ax);
+        r.bx = 99;
+        call(&r, 0x5705);
+        CHECK((r.flags & 1) && r.ax == 6, "5705h on no handle: %x", r.ax);
+    }
     r.bx = h;
     call(&r, 0x3E00);                           /* (closed with the date set: the entry has it) */
     CHECK(!(r.flags & 1), "3Eh");

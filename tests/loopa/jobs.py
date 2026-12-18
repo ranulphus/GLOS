@@ -18715,7 +18715,9 @@ class GuiDriver:
                     self.bad.append("settle-%d" % n)
             elif cmd == "same":                 # (the host's check of two of its goldens: both are compared here)
                 pass
-            elif cmd == "set":                  # set SECTION KEY VALUE: another program changes a setting while the app
+            elif cmd == "fswatch":              # (the host's: an app's folder watch told it changed, as GLOS's own
+                pass                            # watches are here when something writes there)
+            elif cmd == "set":                # set SECTION KEY VALUE: another program changes a setting while the app
                 # runs (the host shim's `set`: SETTINGS' change event to the app's watch), unset when the script is done
                 self.agent.ssh("glos config set %s %s %s" % (args[0], args[1], " ".join(args[2:])))
                 if (args[0], args[1]) not in self.unset:

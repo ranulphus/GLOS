@@ -357,8 +357,9 @@ shared), Alt+F4 a close request.
 A **test script** (`tests/gui/NAME.txt`) says what to do: run the app with arguments, wait for a window, keys
 (`ctrl+s`, `alt+f`, `shift+tab`), typed text, clicks and drags at a window's client coordinates, pauses, the
 clipboard's text, the pointer moved with no button (`move`, for a tooltip), the desktop's theme or text size
-changed under the app (`theme NAME`, `text SIZE`), two shots that must be one picture (`same A B`), and shots: a
-window's client area by its title. On the host the shim plays the script and
+changed under the app (`theme NAME`, `text SIZE`), two shots that must be one picture (`same A B`), a watched
+folder told it changed (`fswatch PATH`: the host's; GLOS's own watches fire when something writes there), and shots:
+a window's client area by its title. On the host the shim plays the script and
 writes each shot as a PNG (`make gui-goldens`: build/host/gui/SCRIPT/NAME-BITS.png, at 8, 16 and 32 bits). In Loop A
 (`tests/loopa/jobs.py`'s `GuiDriver`) the same script is played over ssh on a GLOS desktop: the app started as an
 agent job, keys through `glos key`, text through `glos type`, the pointer moved by `glos mouse` to the window

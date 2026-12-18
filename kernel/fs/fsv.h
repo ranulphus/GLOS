@@ -124,6 +124,9 @@ int fsv_settime(struct fsv_vol *v, const char *path, unsigned short date, unsign
    on (fsv_flush, the last close); a write or a cut after it (fsv_write, fsv_truncate) ends them, the clock's
    then, as MS-DOS 7.1's close does (DOSDIFF); writes before it don't. */
 int fsv_file_settime(struct fsv_file *f, unsigned short date, unsigned short time);
+/* (INT 21h 5704h, 5706h) An open file's last-access date and creation date and time, as its entry has them.
+   FAT_EINVAL: closed, or deleted while open (no entry). */
+int fsv_file_dates(struct fsv_file *f, struct fat_dates *d);
 int fsv_opendir(struct fsv_vol *v, const char *path, struct fat_dir *d);
 int fsv_readdir(struct fsv_vol *v, struct fat_dir *d, struct fat_ent *e);
 int fsv_free(struct fsv_vol *v, unsigned long *clusters);

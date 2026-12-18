@@ -32,6 +32,8 @@
  *   queryend WHY, endcancel    (2.39, host-only) GLOS asks whether it may end (restart, poweroff, exit, update),
  *                              or calls that off: "SHIM END ask=N answer=A" for each CORE END (shim_end_cmd)
  *   nowindow "TITLE"           (host-only) no window so titled is shown now (a question closed)
+ *   fswatch PATH               the app's watches on PATH (FS's WATCH) told it changed (GLOS_EV_FS), as GLOS tells
+ *                              them when something writes there (Loop A: nothing; GLOS's own watches fire)
  * When the script is done and the app waits for an event for ever, the run
  * ends (status 0). Its lines on stdout: "SHOT name WxH", "SCRIPT-ERROR ...". */
 #include <ctype.h>
@@ -69,7 +71,7 @@ static const struct theme *shim_theme;  /* set by a script's `theme NAME`; else 
 static const struct theme *theme_now(void);  /* (the theme in force: glos_theme's, below) */
 
 enum { HEV_KEY = 1, HEV_MOUSE, HEV_FOCUS, HEV_RESIZE, HEV_CLOSE, HEV_LAUNCH, HEV_SYSKEY, HEV_THEME, HEV_POST, HEV_DND,
-       HEV_LOG, HEV_SETTING, HEV_OPEN, HEV_DRIVE, HEV_LEAVE, HEV_QUERY_END, HEV_END_CANCELLED };
+       HEV_LOG, HEV_SETTING, HEV_OPEN, HEV_DRIVE, HEV_LEAVE, HEV_QUERY_END, HEV_END_CANCELLED, HEV_FS };
 struct hev {
     unsigned type, window, time;
     int x, y;
@@ -630,6 +632,7 @@ glos_handle glos_window(const char *title, int x, int y, int cw, int ch, unsigne
 static int clip_close(glos_handle t);
 
 static int fake_report_close(glos_handle h);
+static void fs_unwatch(glos_handle h);
 
 int glos_close(glos_handle id)
 {
@@ -638,8 +641,10 @@ int glos_close(glos_handle id)
         return 0;
     if (id >= 0x7400 && id < 0x7404)
         return clip_close(id);
-    if (id >= 0x1000)
+    if (id >= 0x1000) {
+        fs_unwatch(id);                         /* (a watch: `fswatch` tells it no more) */
         return 0;
+    }
     if (!w)
         return GLOS_E_HANDLE;
     free(w->pix);
@@ -2788,12 +2793,54 @@ int glos_sys_kill(unsigned what, unsigned id)
     return GLOS_E_ARGUMENT;
 }
 static unsigned watches;
+static struct { glos_handle h; char path[260]; } fsw[32];      /* the watches on paths, for `fswatch` (h 0: free) */
 glos_handle glos_fs_watch(const char *path)
 {
     glos_handle h = 0x1000 + ++watches;
+    unsigned i;
     if (path && !strcmp(path, "*:"))           /* (2.35, U7) the removable drives coming and going */
         drive_watch = h;
+    else
+        for (i = 0; path && i < sizeof fsw / sizeof fsw[0]; i++)
+            if (!fsw[i].h) {
+                fsw[i].h = h;
+                snprintf(fsw[i].path, sizeof fsw[i].path, "%s", path);
+                break;
+            }
     return h;
+}
+
+static void fs_unwatch(glos_handle h)
+{
+    unsigned i;
+    for (i = 0; i < sizeof fsw / sizeof fsw[0]; i++)
+        if (fsw[i].h == h)
+            fsw[i].h = 0;
+}
+
+/* A script's `fswatch PATH` (gate10, 2026-12-17): the app's watches on PATH (any case, a last backslash or not) told
+   that it changed, as GLOS tells them when a program writes there; Files' in-place date edit natively, its folder
+   listed again (its own 5701h's write) while the time was being edited. The number told. */
+static int fs_watch_fire(const char *path)
+{
+    unsigned i;
+    int n = 0;
+    size_t lp = strlen(path);
+    while (lp > 3 && path[lp - 1] == '\\')
+        lp--;
+    for (i = 0; i < sizeof fsw / sizeof fsw[0]; i++) {
+        size_t lw = strlen(fsw[i].path);
+        struct hev e;
+        while (lw > 3 && fsw[i].path[lw - 1] == '\\')
+            lw--;
+        if (!fsw[i].h || lw != lp || strncasecmp(fsw[i].path, path, lp))
+            continue;
+        memset(&e, 0, sizeof e);
+        e.type = HEV_FS, e.window = fsw[i].h, e.time = H.clock;
+        push(&e);
+        n++;
+    }
+    return n;
 }
 
 /* The network: none on the host. */
@@ -3481,6 +3528,13 @@ static int step(void)
                 fail("nowindow \"TITLE\"");
             if (by_title(a))
                 fail("nowindow: \"%s\" is there", a);
+        } else if (!strcmp(cmd, "fswatch")) {   /* fswatch PATH: the app's watches on it told it changed */
+            if (!word(&p, a, sizeof a))
+                fail("fswatch PATH");
+            if (!fs_watch_fire(a))
+                fail("fswatch: nothing watches %s", a);
+            H.clock += 50;
+            return 1;
         } else if (!strcmp(cmd, "reboot")) {    /* reboot ok|busy (host-only): glos reboot accepted, or refused */
             if (!word(&p, b, sizeof b) || (strcmp(b, "ok") && strcmp(b, "busy")))
                 fail("reboot: ok or busy");
@@ -3610,6 +3664,9 @@ static int give(const struct hev *e, void *buf, unsigned room)
         break;
     case HEV_LEAVE:                     /* (the header alone) */
         u.ev.kind = GLOS_EV_LEAVE;
+        break;
+    case HEV_FS:                        /* (the header alone; its handle the watch) */
+        u.ev.kind = GLOS_EV_FS;
         break;
     case HEV_THEME:
         u.ev.kind = GLOS_EV_THEME;

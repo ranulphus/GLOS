@@ -5,6 +5,8 @@
 # checks (each one's cell framed in turn), Space ticks Hidden and, Shift+Tab back, Read-only (a press on nothing: its
 # name dimmed, as a hidden file's); its date is refused then (the editor marked, the reason on the status bar);
 # Properties agrees; both cleared by a press on each one's box. (Until its date is set, its dates' columns are blanked: they are the copy's.)
+# The folder is listed again (its watch told it changed: `fswatch`, the host's) while the date is typed and while the
+# time is: the edit goes on, its cell's editor kept (GLOS's own watch fires at each date set, its write: gate10).
 run FILES.EXE -browse C:\FM
 wait "C:\FM - Files"
 key ctrl+shift+n
@@ -31,9 +33,13 @@ key f2
 said FILES naming README.TXT
 key tab
 shot date "C:\FM\MARKS - Files" 283 0 123 330
-type 20010615
+type 2001
+fswatch C:\FM\MARKS
+type 0615
 key tab
-type 1230
+type 12
+fswatch C:\FM\MARKS
+type 30
 key tab
 said FILES dated C:\FM\MARKS\README.TXT 2001-06-15 12:30
 shot framed "C:\FM\MARKS - Files"

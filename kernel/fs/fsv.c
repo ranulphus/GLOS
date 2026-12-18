@@ -170,6 +170,18 @@ int fsv_file_settime(struct fsv_file *f, unsigned short date, unsigned short tim
     return FAT_OK;
 }
 
+int fsv_file_dates(struct fsv_file *f, struct fat_dates *d)
+{
+    int r;
+
+    if (!f->n || f->n->dir == FAT_NO_ENTRY)
+        return FAT_EINVAL;
+    lock(f->v);
+    r = fat_entry_dates(&f->v->fat, f->n->dir, f->n->index, d);
+    unlock(f->v);
+    return r;
+}
+
 int fsv_dirty(const struct fsv_vol *v)
 {
     int i;
