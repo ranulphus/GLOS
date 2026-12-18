@@ -11,7 +11,8 @@
 # toggle with rounded corners and a picture, a margin over OK (`dialog`). Its widgets join "Properties of" (its heading
 # shown); a click on Controls' status bar gives Controls the keyboard; the heading's font set in the grid redraws the
 # dialog (`dialog-edited`). Save as Resource (Alt+V) writes it, reads that back and writes it again: the same text;
-# the page's Resource text shows what was written (`saved`). The dialog closed by Enter (its widgets off the list);
+# the page's Resource text shows what was written (`saved`). Alt+E again brings the dialog in front; closed by Enter
+# (its widgets off the list);
 # Save again writes the page's own text exactly.
 config display font_smoothing on
 run CONTROLS.EXE styles -today 20261214
@@ -61,9 +62,9 @@ shot dialog "Styled Dialog"
 click "Controls" 300 420
 key alt+o tab
 key home down down down down down down down down down down down down down down
-type Scaled Sans Bold 22px
+type Scaled Sans Bold 15px
 key enter
-said CONTROLS set Heading Font=Scaled Sans Bold 22px
+said CONTROLS set Heading Font=Scaled Sans Bold 15px
 shot dialog-edited "Styled Dialog"
 key alt+v
 said CONTROLS saved 58 lines, again the same
@@ -72,7 +73,8 @@ type Resource text
 key enter
 said CONTROLS found ResourceText on styles
 shot saved "Controls"
-click "Styled Dialog" 8 8
+key alt+e
+said CONTROLS dialog in front
 key enter
 said CONTROLS dialog closed
 gone "Styled Dialog"
@@ -83,7 +85,7 @@ key alt+f4
 gone "Controls"
 expect CONTROLS set ButtonWithItsOwnColours Border=Line
 expect CONTROLS set ButtonWithItsOwnColours Padding=6 2 6 2
-expect CONTROLS set Heading Font=Scaled Sans Bold 22px
+expect CONTROLS set Heading Font=Scaled Sans Bold 15px
 expect CONTROLS saved 58 lines, again the same
 expect CONTROLS dialog closed
 expect CONTROLS saved 58 lines, again the same, as the page's text

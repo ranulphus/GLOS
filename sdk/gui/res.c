@@ -954,10 +954,17 @@ int gui_props_apply(struct gui_widget *grid, struct gui_widget *w)    /* (on the
         gui_prop_refuse(grid, gui_res_reason[0] ? gui_res_reason : "Not taken");
         return -1;
     }
-    if (q->kind == GUI_PROP_TEXT && p->get(w, v, sizeof v) >= 0 && strcmp(v, q->text ? q->text : "")) {
-        struct gui_prop now;                    /* (as the widget has it: "#ff8000" is #FF8000) */
+    for (id = 0; id < gui_wprop_count(c); id++) {      /* (S6) each value as the widget has it now: "#ff8000" is
+                                                   #FF8000, and a Style shared brings its font and colours */
+        const struct gui_prop *was = gui_prop_get(grid, id);
+        struct gui_prop now;
+        p = gui_wprop_at(c, id);
+        if (!was || p->get(w, v, sizeof v) < 0)
+            continue;
         grid_value(p, v, &now);
-        gui_prop_set(grid, id, &now);
+        if (was->kind != now.kind || (now.kind == GUI_PROP_TEXT ? strcmp(was->text ? was->text : "", v)
+                                                                 : was->value != now.value))
+            gui_prop_set(grid, id, &now);
     }
     return 0;
 }

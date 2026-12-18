@@ -207,8 +207,11 @@ static void dialog_open(void)
     };
     char err[120];
     int i;
-    if (dialog)
+    if (dialog) {                               /* (open: in front again, with the keyboard) */
+        gui_show(dialog, 1);
+        controls_say("dialog in front");
         return;
+    }
     if (!(dialog = gui_load_text(dialog_res, err, sizeof err))) {     /* (refused: its line and why) */
         controls_status(GUI_T("The resource wasn't read: %s"), err);
         controls_say("dialog not read: %s", err);
