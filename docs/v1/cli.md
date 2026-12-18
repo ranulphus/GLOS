@@ -268,6 +268,11 @@ connection was refused (`GLOS-SSH refuse reason=busy`) until a power cycle.
   channel open for longest, if that is 30 s or more (`GLOS-SSH idle-close slot=N idle=Ns`, close
   `why=idle-gave-way`), so that the client's next try gets in; its own client makes a new master when next used.
   Only then: an `ssh -N -L` tunnel with nothing flowing has no channel either, and stays while no one is turned away.
+- **A new connection waits for the give-way (2026-12-18).** One that finds every slot taken is held for up to 5 s
+  (`GLOS-SSH parked`) while the idlest master gives way or a closing slot frees, and then gets that slot and runs
+  (`GLOS-SSH parked connection in slot=N after=Nms`), with no refusal and no retry: DOS-Ports' idle masters on
+  athlon64. With no slot freed by then (none idle 30 s) it's refused as above. One waits at a time; a second is
+  refused at once.
 - **The ssh thread waits on nothing without a limit.** Console and SSH commands alike run on it, so a wait there
   is everyone's. Its one wait on a client, a full output ring, now ends after 20 s with no room: that connection
   is closed (`GLOS-WARN ssh-send-stalled`, close `why=stalled`). Its work for DOS (SFTP's files, jobs, sessions)

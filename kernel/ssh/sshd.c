@@ -298,6 +298,93 @@ static err_t refuse_with(struct tcp_pcb *pcb, const char *line)
     return ERR_OK;
 }
 
+/* (2026-12-18, DOS-Ports' masters on athlon64: refused first, the idlest given way after, a retry needed) One new
+   connection that finds every slot taken waits here, PARK_TICKS at most, while give_way_turn closes the slot idle
+   longest (as for a refusal: busy_at); the net thread's poll then gives it the slot freed (slot_take), and what its
+   client sent meanwhile, held by lwIP (parked_recv's ERR_MEM: its window shut), comes to on_recv. Nothing freed in
+   time (no slot idle long enough): refused as before, the line said. A second one while one waits: refused. */
+#define PARK_TICKS (5 * 1024)
+static struct tcp_pcb *parked;                  /* (the net thread's) */
+static u32 parked_at;
+
+static err_t parked_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
+{
+    (void)arg, (void)err;
+    if (p)
+        return ERR_MEM;                         /* (kept by lwIP, given again at its next turn: the slot's then) */
+    tcp_recv(pcb, NULL);                        /* (its client gave up first) */
+    tcp_err(pcb, NULL);
+    parked = NULL;
+    if (tcp_close(pcb) != ERR_OK) {
+        tcp_abort(pcb);
+        return ERR_ABRT;
+    }
+    return ERR_OK;
+}
+
+static void parked_err(void *arg, err_t err)    /* (lwIP has freed it: reset by its client) */
+{
+    (void)arg, (void)err;
+    parked = NULL;
+}
+
+static err_t refuse_busy(struct tcp_pcb *pcb)
+{
+    return refuse_with(pcb, "GLOS: busy: all 4 SSH connections are in use. One with nothing open for 30 s gives "
+                            "way: try again shortly. (An idle ssh master holds one: ssh -O exit.)\r\n");
+}
+
+/* A free slot i given the connection pcb (on_accept's, or a parked one's). */
+static void slot_take(int i, struct tcp_pcb *pcb)
+{
+    conns[i].used = 1;
+    conns[i].net_closed = conns[i].ssh_done = 0;
+    conns[i].rx.head = conns[i].rx.tail = conns[i].tx.head = conns[i].tx.tail = 0;
+    conns[i].pcb = pcb;
+    conns[i].since = timer_ticks();
+    conns[i].done_at = 0;
+    conns[i].reset = conns[i].stalled = 0;
+    conns[i].nochan_since = 0;
+    conns[i].ip = ip4_addr_get_u32(ip_2_ip4(&pcb->remote_ip));
+    tcp_arg(pcb, &conns[i]);
+    tcp_recv(pcb, on_recv);
+    tcp_sent(pcb, on_sent);
+    tcp_err(pcb, on_err);
+    tcp_nagle_disable(pcb);
+    wake_ssh();
+}
+
+/* The net thread's poll: the parked connection a slot as soon as one is free (one whose session is over, freed
+   now), or refused once it has waited PARK_TICKS. */
+static void parked_turn(void)
+{
+    int i;
+    if (!parked)
+        return;
+    for (i = 0; i < NCONN && conns[i].used; i++) ;
+    if (i == NCONN)
+        for (i = 0; i < NCONN && !(conns[i].ssh_done && !ring_used(&conns[i].tx)); i++)
+            ;
+    if (i < NCONN) {
+        struct tcp_pcb *pcb = parked;
+        if (conns[i].used)
+            slot_free(&conns[i]);
+        parked = NULL;
+        busy_at = 0;                            /* (in: nothing more to give way for) */
+        kprintf("GLOS-SSH parked connection in slot=%d after=%ums\n", i, (timer_ticks() - parked_at) * 1000u / 1024u);
+        slot_take(i, pcb);
+        tcp_recved(pcb, 0);                     /* (lwIP's held bytes: at its next turn, to on_recv) */
+        return;
+    }
+    if ((s32)(timer_ticks() - parked_at) >= (s32)PARK_TICKS) {
+        struct tcp_pcb *pcb = parked;
+        parked = NULL;
+        kprintf("GLOS-SSH refuse reason=busy parked=%us: no slot gave way\n", PARK_TICKS / 1024);
+        if (refuse_busy(pcb) == ERR_ABRT)
+            return;
+    }
+}
+
 static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 {
     int i;
@@ -322,27 +409,20 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     if (i < NCONN && conns[i].used)
         slot_free(&conns[i]);
     if (i == NCONN) {
-        kprintf("GLOS-SSH refuse reason=busy\n");
         busy_at = timer_ticks() | 1;
         wake_ssh();                             /* (give_way_turn: the connection idle longest gives way) */
-        return refuse_with(pcb, "GLOS: busy: all 4 SSH connections are in use. One with nothing open for 30 s gives "
-                                "way: try again shortly. (An idle ssh master holds one: ssh -O exit.)\r\n");
+        if (!parked) {                          /* (parked while it does: parked_turn) */
+            parked = pcb, parked_at = timer_ticks();
+            tcp_arg(pcb, NULL);
+            tcp_recv(pcb, parked_recv);
+            tcp_err(pcb, parked_err);
+            kprintf("GLOS-SSH parked: every slot taken, the idlest asked to give way\n");
+            return ERR_OK;
+        }
+        kprintf("GLOS-SSH refuse reason=busy\n");
+        return refuse_busy(pcb);
     }
-    conns[i].used = 1;
-    conns[i].net_closed = conns[i].ssh_done = 0;
-    conns[i].rx.head = conns[i].rx.tail = conns[i].tx.head = conns[i].tx.tail = 0;
-    conns[i].pcb = pcb;
-    conns[i].since = timer_ticks();
-    conns[i].done_at = 0;
-    conns[i].reset = conns[i].stalled = 0;
-    conns[i].nochan_since = 0;
-    conns[i].ip = ip4_addr_get_u32(ip_2_ip4(&pcb->remote_ip));
-    tcp_arg(pcb, &conns[i]);
-    tcp_recv(pcb, on_recv);
-    tcp_sent(pcb, on_sent);
-    tcp_err(pcb, on_err);
-    tcp_nagle_disable(pcb);
-    wake_ssh();
+    slot_take(i, pcb);
     return ERR_OK;
 }
 
@@ -441,6 +521,7 @@ void sshd_net_poll(void)
     static u32 seen_turns, seen_at;
     static u8 said;
     int i, waiting = 0;
+    parked_turn();                              /* (2026-12-18: a connection waiting for a slot to give way) */
     for (i = 0; i < NCONN; i++)
         waiting += conns[i].used && !conns[i].ssh_done;
     if (turns != seen_turns || !waiting) {
@@ -5264,8 +5345,14 @@ static void give_way_turn(void)
     busy = busy_at;
     if (!busy)
         return;
+    for (i = 0; i < NCONN; i++)                 /* (one closing already, its output going: its slot is soon free, for
+                                                   the parked one; an idle master isn't closed for nothing, 486 sshfull
+                                                   2026-12-18. Not past half of PARK_TICKS: one slow to drain doesn't
+                                                   hold the give-way back) */
+        if (conns[i].used && conns[i].ssh_done && (s32)(now - busy) < (s32)(PARK_TICKS / 2))
+            return;
     if (pick < NCONN) {
-        kprintf("GLOS-SSH idle-close slot=%u idle=%us: a connection was refused, every slot taken\n", pick,
+        kprintf("GLOS-SSH idle-close slot=%u idle=%us: a connection waits or was refused, every slot taken\n", pick,
                 best / 1024);
         finish(&conns[pick], "idle-gave-way");
         busy_at = 0;
