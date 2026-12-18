@@ -1709,6 +1709,8 @@ struct glos_net_dgram {
                                                                    lets it go (write) */
 #define GLOS_PROP_NET_BROADCAST GLOS_PROP(GLOS_HK_CONNECTION, 6) /* a datagram port: 1: SENDTO may send to a
                                                                    broadcast address (2.2) */
+#define GLOS_PROP_NET_NEAR_PORT GLOS_PROP(GLOS_HK_CONNECTION, 9) /* (2.39) this end's own port (read): a connection's
+                                           near port (getsockname's); a port listened on and a datagram port: theirs */
 
 /* The network's state: the card GLOS drives, and the cable link if one is up (2.2: docs/cable.md), in that
    order. A cable link's `card` is its port ("COM2", "LPT1"); with DHCP in its flags the PC is a member of the

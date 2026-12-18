@@ -404,6 +404,16 @@ static int p_get(struct app *a, void *obj, s32 *v, int what)
     { (void)text, (void)len; return p_get(a, obj, v, what); }
 GETTER(state_get, 0) GETTER(waiting_get, 1) GETTER(room_get, 2) GETTER(addr_get, 3) GETTER(port_get, 4)
 
+static int near_get(struct app *a, void *obj, s32 *v, char *text, u32 *len)      /* (2.39) */
+{
+    u32 port;
+    (void)text, (void)len;
+    if (sock_near(a, (u32)obj, &port) != 0)
+        return GLOS_E_HANDLE;
+    *v = (s32)port;
+    return 0;
+}
+
 static int reset_get(struct app *a, void *obj, s32 *v, char *text, u32 *len)
 {
     int r = sock_hard(a, (u32)obj, -1);
@@ -489,5 +499,6 @@ const struct propdef api2_net_props[] = {
     { GLOS_PROP_NET_BROADCAST, P_NUM, bcast_get, bcast_set },
     { GLOS_PROP_NET_LINES, P_NUM, lines_get, lines_set },
     { GLOS_PROP_NET_BREAK, P_NUM, break_get, break_set },
+    { GLOS_PROP_NET_NEAR_PORT, P_NUM | P_RO, near_get, no_set },
 };
 const u32 api2_net_nprops = ARRAY_SIZE(api2_net_props);

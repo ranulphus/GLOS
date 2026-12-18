@@ -76,6 +76,8 @@ static struct sock {
     struct tcp_pcb *pcb;                        /* the net thread's; 0 once lwIP has freed it */
     ip_addr_t ip;
     u16 port;
+    u16 near;                                   /* (2026-12-18) a connection's own port, its pcb's local_port: set by
+                                                   the net thread as it opens (GLOS_PROP_NET_NEAR_PORT) */
     u8 *rx, *tx;
     volatile u32 rx_in, rx_out, tx_in, tx_out;  /* counts, never wrapped by hand: `in` the writer's, `out` the reader's */
     volatile u32 unacked;                       /* read by the app, lwIP not yet told */
@@ -277,8 +279,9 @@ static void on_err(void *arg, err_t err)
 static err_t on_connected(void *arg, struct tcp_pcb *pcb, err_t err)
 {
     struct sock *s = arg;
-    (void)pcb;
     (void)err;
+    if (pcb)
+        s->near = pcb->local_port;
     s->state = GLOS_NETS_OPEN;
     notify(s, 1);
     return ERR_OK;
@@ -362,6 +365,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     s->rx_in = s->rx_out = s->tx_in = s->tx_out = s->unacked = 0;
     ip_addr_copy(s->ip, pcb->remote_ip);
     s->port = pcb->remote_port;
+    s->near = pcb->local_port;
     s->pcb = pcb;
     s->parent = l;
     s->seq = ++accept_seq;
@@ -883,6 +887,7 @@ int sock_connect_cut(struct app *a, u32 addr, u32 port, u32 ms, u32 flags, u32 *
     s->closing = s->reset = s->tx_ev = s->listen = s->pending = s->hard = s->dgram = s->serial = 0;
     s->pcb = s->lpcb = 0;
     s->parent = 0;
+    s->near = 0;                                /* (its own port: on_connected's) */
     s->rx_in = s->rx_out = s->tx_in = s->tx_out = s->unacked = 0;
     IP_ADDR4(&s->ip, addr & 0xFF, (addr >> 8) & 0xFF, (addr >> 16) & 0xFF, addr >> 24);
     s->port = (u16)port;
@@ -1120,6 +1125,15 @@ int sock_peer(struct app *a, u32 id, u32 *addr, u32 *port)
         return GLOS_E_ARGUMENT;
     *addr = s->listen || s->dgram ? 0 : ip4_addr_get_u32(ip_2_ip4(&s->ip));
     *port = s->port;
+    return 0;
+}
+
+int sock_near(struct app *a, u32 id, u32 *port)
+{
+    struct sock *s = find(a, id);
+    if (!s)
+        return GLOS_E_ARGUMENT;
+    *port = s->listen || s->dgram ? s->port : s->near;  /* (a port listened on and a datagram port: their own) */
     return 0;
 }
 
