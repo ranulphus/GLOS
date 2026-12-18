@@ -62,6 +62,7 @@ static void work_done(struct gui_window *owner, void *arg, int cancelled)  /* on
 }
 
 static unsigned glow[48];                       /* (About's banner: a band of colour, its style's picture) */
+static unsigned hill[96 * 40];                  /* (the tour's first step: its picture, kept while the tour shows) */
 static struct gui_style *banner;
 
 static void dialog_on(struct gui_widget *w, int what)
@@ -69,14 +70,10 @@ static void dialog_on(struct gui_widget *w, int what)
     static const char *const filters[] = { GUI_N("Text|*.TXT;*.CFG"), GUI_N("All files|*.*"), NULL };
     static const char *const formats[] = { GUI_N("Text (CR LF)"), GUI_N("Text (LF)"), NULL };
     static const char *const credits[] = { GUI_N("An example line: what an app uses, and its licence"), NULL };
-    static const struct gui_tour_step steps[] = {
-        { GUI_N("A tour"), GUI_N("A bubble a step, beside what it is about: Next goes on, Esc ends it."), 0, NULL,
-          NULL },
-        { GUI_N("The answer"), GUI_N("What each dialog gave is said here."), 0, NULL, NULL } };
     static int dont;
     static unsigned rgb = 0x336699;
     static struct gui_fontspec font = { GUI_FONT_SANS, 1 };
-    static struct gui_tour_step tour[2];        /* (kept while the tour shows: the toolkit reads it then) */
+    static struct gui_tour_step2 tour[2];       /* (kept while the tour shows: the toolkit reads it then) */
     struct gui_file_opts o;
     struct gui_print pr;
     struct gui_about2 a;
@@ -161,10 +158,19 @@ static void dialog_on(struct gui_widget *w, int what)
         gui_about2(w->win, &a);
         said(w, "about closed");
         break;
-    case D_TOUR:                                /* steps pointing at a widget (at), a part of the shell, or none */
-        memcpy(tour, steps, sizeof tour);
+    case D_TOUR:                                /* steps (their size first) pointing at a widget (at), a part of
+                                                   the shell, or none; a picture on a step (a sky over a hill) */
+        for (r = 0; r < 96 * 40; r++)
+            hill[r] = (r / 96 - 52) * (r / 96 - 52) + (r % 96 - 48) * (r % 96 - 48) / 4 < 576 ? 0x339933u
+                      : (unsigned)(0x50 + r / 96 * 3) << 16 | (unsigned)(0x90 + r / 96 * 2) << 8 | 0xE8u;
+        memset(tour, 0, sizeof tour);
+        tour[0].size = tour[1].size = sizeof tour[0];
+        tour[0].title = GUI_T("A tour");
+        tour[0].text = GUI_T("A bubble a step, beside what it is about: Next goes on, Esc ends it.");
+        tour[0].px = hill, tour[0].pw = 96, tour[0].ph = 40;
+        tour[1].title = GUI_T("The answer"), tour[1].text = GUI_T("What each dialog gave is said here.");
         tour[1].at = answer;
-        gui_tour(w->win, tour, 2, tour_done);
+        gui_tour2(w->win, tour, 2, tour_done);
         said(w, "tour shown");
         break;
     case D_WORK:                                /* background work, its dialog once it has run a second */

@@ -2,6 +2,11 @@
 # bubble's default): under the Open button (the tab up at it), under the field, over GLOS's Start button (SHELL's
 # POINT; the tab down at it, the bubble kept on the screen), and in the middle with nowhere to point (Done). Again,
 # closed by Esc at the second step.
+# (The parity plan's S9) The bubble laid out by the text's size: its text wraps at two alphabets of the UI's font, its
+# heading a band in the accent's colours, bold and a size larger. Then gui_tour2's three steps with pictures: a small
+# one under the Open button, one 1200 pixels wide made smaller to fit the screen (over the Start button), and a step
+# with none; the first form at the large text size (a wider bubble, a larger heading); the pictures' tour in Synthwave
+# (the band by roles: the accent's colours there). gui_tour2's refusals (a short size, a picture 0 wide, no steps).
 run GUITEST.EXE tour
 wait "GUITEST Tour"
 key alt+t
@@ -19,9 +24,37 @@ key alt+t
 wait "Tour"
 key enter esc
 gone "Tour"
+key alt+p
+wait "Tour"
+shot pictures1 "Tour"
+key enter
+shot pictures2 "Tour"
+key enter
+shot pictures3 "Tour"
+key enter
+gone "Tour"
+text large
+key alt+t
+wait "Tour"
+shot large "Tour"
+key esc
+gone "Tour"
+text normal
+theme synthwave
+key alt+p
+wait "Tour"
+shot pictures-synthwave "Tour"
+key esc
+gone "Tour"
+theme classic
 key alt+f4
 gone "GUITEST Tour"
+expect GUI tour2 short size -1
+expect GUI tour2 no width -1
+expect GUI tour2 no steps -1
 expect GUI tour
 expect GUI tour finished at step 4
 expect GUI tour closed at step 2
+expect GUI tour finished at step 3
+expect GUI tour closed at step 1
 expect GUI end

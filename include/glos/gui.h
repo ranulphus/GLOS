@@ -1734,6 +1734,27 @@ struct gui_tour_step {
 void gui_tour(struct gui_window *owner, const struct gui_tour_step *steps, int n, void (*done)(int step, int finished));
                                         /* (steps kept, not copied: the app's until done is told) */
 void gui_tour_end(void);
+/* (parity plan S9) A tour's steps with pictures: the first form's fields, and a picture under the step's heading
+   (framed, at its own size; made smaller, its shape kept, when it is wider than the screen less 64 or taller than
+   half of it). The bubble is laid out by the text's size, not in pixels: its text wraps at some fifty characters of
+   the UI's font (two alphabets), wider when the picture or the buttons are; its heading is a band in the accent's
+   colours, bold, a size larger. gui_tour's bubble is laid out so too. The app's (5.4): frozen once released, its size
+   first; the array is stepped through by its first one's size. */
+struct gui_tour_step2 {
+    unsigned size;                      /* sizeof (struct gui_tour_step2): less is refused */
+    const char *title, *text;
+    int point;                          /* GLOS_POINT_, or 0 */
+    struct gui_widget *at;              /* (point 0) a widget, or NULL */
+    void (*show)(int step);             /* or NULL: a "Show Me" button on the step, which calls it */
+    const unsigned *px;                 /* the picture: pw by ph pixels, 00RRGGBBh (the app's: kept, not copied, until
+                                           done is told); NULL: none */
+    int pw, ph;
+};
+int gui_tour2(struct gui_window *owner, const struct gui_tour_step2 *steps, int n, void (*done)(int step, int finished));
+                                        /* (new function; steps kept, not copied, until done is told) 0 shown; -1
+                                           refused (no steps, a size less than the structure's, a picture's side
+                                           outside 1 to 16384): nothing shown, a tour already showing left as it is.
+                                           A picture is the step's content: a contrast theme leaves it */
 /* (toolkit 2) A preview surface: another program's window inside the widget (WIN's EMBED), as large as it and
    following it. gui_preview_run starts the program (hidden) and takes its window in once it has one; until then,
    and after it has ended, the widget says so. GUI_ON_CHANGE when the window is in and when the program ends. The

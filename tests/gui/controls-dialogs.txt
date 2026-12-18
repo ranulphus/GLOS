@@ -5,6 +5,7 @@
 # by Esc; About (Enter); a tour of two steps (Enter, Enter); background work with its dialog, left to finish. (Open's
 # and Print's dialogs aren't shot: their folders and printers are the machine's.)
 # (The parity plan's S7: About is gui_about2's, a banner in a style across its top: shot.)
+# (S9: the tour is gui_tour2's, a picture on its first step: shot.)
 run CONTROLS.EXE dialogs -today 20261214
 wait "Controls"
 shot start "Controls"
@@ -82,6 +83,8 @@ gone "About An App"
 said CONTROLS About clicked about closed
 key alt+t
 said CONTROLS Tour clicked tour shown
+wait "Tour"
+shot tour "Tour"
 key enter enter
 said CONTROLS tour finished
 key alt+w

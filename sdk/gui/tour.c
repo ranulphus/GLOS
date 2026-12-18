@@ -3,33 +3,61 @@
  * or a widget of the app's.
  *
  * Each step is a bubble beside its place (under it if there is room, else over it, else beside it), with a tab on
- * its edge towards the place, a title, a few lines of text, "2 of 5", and Back, Next (Done on the last) and Close;
+ * its edge towards the place, a heading, a few lines of text, "2 of 5", and Back, Next (Done on the last) and Close;
  * the place itself is framed in the accent colour. A step with no place has its bubble in the middle of the screen.
  * Enter is Next, Esc closes. The app hears how it ended (all of it, or closed at a step). A step may have a "Show
- * Me" button (2026-11-23: its `show`, the app's, opens the real thing; the tour stays where it is). */
+ * Me" button (2026-11-23: its `show`, the app's, opens the real thing; the tour stays where it is).
+ *
+ * (Parity plan S9) gui_tour2's steps have a picture each, under the heading. The bubble is laid out by the text's
+ * size, not in pixels: its text wraps at two alphabets of the UI's font (some fifty characters), wider when the
+ * picture or the buttons are, within the screen; its heading is a band in the accent's colours (a style by roles: it
+ * follows the theme), bold and a size larger. Both forms' steps are read as the second's (`step_at`). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "guiint.h"
 
-#define BUBBLE_W 300
 #define TAB 10                          /* the tab's depth */
 #define RING 3                          /* the frame round the place */
-#define PAD 10
+#define PAD 10                          /* round the bubble's text, picture and buttons */
+#define EDGE 2                          /* the bubble's frame: two lines in the accent */
 
 static struct {
     struct gui_window *owner, *bubble, *ring[4];
-    const struct gui_tour_step *steps;
+    const char *steps;                  /* the app's array (NULL: no tour showing), its elements stride bytes apart */
+    unsigned stride;
+    int v2;                             /* gui_tour2's steps (else gui_tour's) */
     int n, at, side;                    /* side: where the place is from the bubble: 0 above, 1 below, 2 left, 3 right,
                                            -1 none */
     struct gfx_rect place;
     int tab_at;                         /* the tab's middle, along the bubble's edge */
     void (*done)(int step, int finished);
     struct gui_widget *count, *back, *next;
+    struct gui_tour_step2 st;           /* the step shown, as the second form */
+    const unsigned *pic;                /* its picture as drawn (the app's, or fit), pw by ph; NULL: none */
+    int pw, ph;
+    unsigned *fit;                      /* the app's picture made smaller to fit the screen (malloc'd), or NULL */
+    int wrap;                           /* where its text wraps */
 } T;
 
 static void finish(int finished);
+
+/* Step i, as the second form (gui_tour's steps have no picture). */
+static void step_at(int i, struct gui_tour_step2 *o)
+{
+    const char *p = T.steps + (size_t)i * T.stride;
+    if (T.v2) {
+        memcpy(o, p, sizeof *o);
+        return;
+    }
+    {
+        const struct gui_tour_step *s = (const struct gui_tour_step *)(const void *)p;
+        memset(o, 0, sizeof *o);
+        o->size = sizeof *o;
+        o->title = s->title, o->text = s->text, o->point = s->point, o->at = s->at, o->show = s->show;
+    }
+}
 
 /* The text in lines no wider than width (drawn when s is given); the height it takes. */
 static int wrap(struct gfx_surface *s, int x, int y, int width, const char *text, unsigned rgb)
@@ -57,23 +85,39 @@ static int wrap(struct gfx_surface *s, int x, int y, int width, const char *text
     return h;
 }
 
-/* ---- the bubble's own drawing: its frame, the tab, the title and text (the buttons are widgets) */
-static void head_draw(struct gui_widget *w, struct gfx_surface *s)
+/* ---- the bubble's own drawing: its frame, the tab, the text and the picture (the heading and the buttons are
+   widgets) */
+static void text_draw(struct gui_widget *w, struct gfx_surface *s)
 {
-    const struct gui_tour_step *st = &T.steps[T.at];
-    gfx_text(s, w->r.x, w->r.y, gui_bold, st->title ? st->title : "", -1, GUI_TEXT);
-    wrap(s, w->r.x, w->r.y + gui_bold->height + 6, w->r.w, st->text, GUI_TEXT);
+    wrap(s, w->r.x, w->r.y, T.wrap, T.st.text, GUI_TEXT);
 }
 
-static void head_measure(struct gui_widget *w, int *pw, int *ph)
+static void text_measure(struct gui_widget *w, int *pw, int *ph)
 {
-    const struct gui_tour_step *st = &T.steps[T.at];
     (void)w;
-    *pw = BUBBLE_W - 2 * PAD;
-    *ph = gui_bold->height + 6 + wrap(NULL, 0, 0, BUBBLE_W - 2 * PAD, st->text, 0);
+    *pw = T.wrap;
+    *ph = wrap(NULL, 0, 0, T.wrap, T.st.text, 0);
 }
 
-static const struct gui_class head_class = { "tourtext", 0, head_draw, NULL, head_measure, NULL, NULL };
+static const struct gui_class text_class = { "tourtext", 0, text_draw, NULL, text_measure, NULL, NULL };
+
+static void pic_draw(struct gui_widget *w, struct gfx_surface *s)      /* framed, in the middle of its row */
+{
+    int x = w->r.x + (w->r.w - T.pw - 2) / 2;
+    if (!T.pic)
+        return;
+    gfx_frame(s, x, w->r.y, T.pw + 2, T.ph + 2, GUI_LINE);
+    gfx_image(s, x + 1, w->r.y + 1, T.pic, T.pw, T.ph, (unsigned)T.pw);
+}
+
+static void pic_measure(struct gui_widget *w, int *pw, int *ph)
+{
+    (void)w;
+    *pw = T.pw + 2;
+    *ph = T.ph + 2;
+}
+
+static const struct gui_class pic_class = { "tourpicture", 0, pic_draw, NULL, pic_measure, NULL, NULL };
 
 static void frame_draw(struct gui_widget *w, struct gfx_surface *s)     /* the bubble's root: border and tab */
 {
@@ -103,7 +147,7 @@ static void frame_draw(struct gui_widget *w, struct gfx_surface *s)     /* the b
 
 static struct gfx_rect inner(struct gui_widget *w)    /* inside the border, less the tab */
 {
-    struct gfx_rect r = { w->r.x + PAD, w->r.y + PAD, w->r.w - 2 * PAD, w->r.h - 2 * PAD };
+    struct gfx_rect r = { w->r.x + EDGE, w->r.y + EDGE, w->r.w - 2 * EDGE, w->r.h - 2 * EDGE };
     if (T.side == 0)
         r.y += TAB, r.h -= TAB;
     else if (T.side == 1)
@@ -124,8 +168,22 @@ static void frame_layout(struct gui_widget *w)
 
 static const struct gui_class frame_class = { "tourframe", 0, frame_draw, NULL, NULL, frame_layout, NULL };
 
+/* The heading's band: the accent's colours by role (so it follows the theme, and a contrast theme keeps it), bold and
+   a size larger, padded; the toolkit's own style (style.c's, which links no resources' styles), kept. */
+static struct gui_style *band_style(void)
+{
+    static struct gui_style *s;
+    if (!s && (s = gui_style_make()) != NULL) {
+        gui_style_colour(s, GLOS_ROLE_FACE, GUI_STYLE_ROLE(GLOS_ROLE_MARK));
+        gui_style_colour(s, GLOS_ROLE_FACE_TEXT, GUI_STYLE_ROLE(GLOS_ROLE_MARK_TEXT));
+        gui_style_font_set(s, GUI_FONT_BOLD, 1, 0);
+        gui_style_padding(s, PAD, 3, PAD, 3);
+    }
+    return s;
+}
+
 /* ---- where the step's place is */
-static int place_of(const struct gui_tour_step *st, struct gfx_rect *r)
+static int place_of(const struct gui_tour_step2 *st, struct gfx_rect *r)
 {
     struct glos_point p;
     int ox, oy;
@@ -178,18 +236,54 @@ static void ring(int i, int x, int y, int w, int h)
     gui_show_nofocus(T.ring[i], x, y);
 }
 
+/* The step's picture as it is drawn: its own size, or made smaller (its shape kept) to the screen's width less 64
+   and half its height. */
+static void picture(int sw, int sh)
+{
+    int maxw = sw - 64 - 2 * (EDGE + PAD) - 2, maxh = sh / 2 - 2, w = T.st.pw, h = T.st.ph;
+    free(T.fit);
+    T.fit = NULL;
+    T.pic = NULL;
+    T.pw = T.ph = 0;
+    if (!T.st.px || w < 1 || h < 1)
+        return;
+    if (maxw < 16)
+        maxw = 16;
+    if (maxh < 16)
+        maxh = 16;
+    if (w > maxw || h > maxh) {
+        if ((long long)w * maxh > (long long)h * maxw)
+            h = (int)((long long)h * maxw / w), w = maxw;
+        else
+            w = (int)((long long)w * maxh / h), h = maxh;
+        w = w < 1 ? 1 : w, h = h < 1 ? 1 : h;
+        if (!(T.fit = gui_picture_fit(T.st.px, T.st.pw, T.st.ph, GUI_PIC_STRETCH, w, h, 0)))
+            return;
+        T.pic = T.fit;
+    } else {
+        T.pic = T.st.px;
+    }
+    T.pw = w, T.ph = h;
+}
+
 static void step_on(struct gui_widget *b, int what);
 
 static void show_step(void)
 {
-    const struct gui_tour_step *st = &T.steps[T.at];
-    struct gui_widget *box, *row, *frame;
-    int has = place_of(st, &T.place), sw, sh, bw = BUBBLE_W, bh, x, y, mw, mh;
+    struct gui_widget *box, *body, *band, *row, *frame;
+    int has, sw, sh, bw, bh, x, y, mw, mh, most;
     char count[24];
+    step_at(T.at, &T.st);
+    has = place_of(&T.st, &T.place);
     close_rings();
     screen_size(&sw, &sh);
+    picture(sw, sh);
+    most = sw - 64 - 2 * (EDGE + PAD);          /* (the text's width: two alphabets, within the screen) */
+    T.wrap = 2 * gfx_text_width(gui_font, "abcdefghijklmnopqrstuvwxyz", -1);
+    T.wrap = T.wrap > most ? most : T.wrap;
+    T.wrap = T.wrap < T.pw + 2 ? T.pw + 2 : T.wrap;
     if (!T.bubble) {                            /* one bubble for the whole tour: the keyboard stays in it */
-        T.bubble = gui_window_at(GUI_T("Tour"), 0, 0, bw, 100, GUI_W_TOOL | GUI_W_BARE);
+        T.bubble = gui_window_at(GUI_T("Tour"), 0, 0, T.wrap + 2 * (EDGE + PAD), 100, GUI_W_TOOL | GUI_W_BARE);
         T.bubble->owner = T.owner;
         frame = gui_new(T.bubble->root, &frame_class, sizeof *frame);
         gui_grow(frame, 1);
@@ -198,13 +292,19 @@ static void show_step(void)
         while (frame->first)
             gui_remove(frame->first);
     }
-    box = gui_vbox(frame, 8, 0);
-    gui_new(box, &head_class, sizeof(struct gui_widget));
-    if (st->show) {                             /* (its own row: the buttons' row is full) */
-        row = gui_hbox(box, 4, 0);
+    box = gui_vbox(frame, 0, 0);
+    band = gui_vbox(box, 0, 0);                 /* the heading, on its band */
+    gui_set_style(band, band_style());
+    gui_label(band, T.st.title ? T.st.title : "");
+    body = gui_vbox(box, 8, PAD);
+    if (T.pic)
+        gui_new(body, &pic_class, sizeof(struct gui_widget));
+    gui_new(body, &text_class, sizeof(struct gui_widget));
+    if (T.st.show) {                            /* (its own row: the buttons' row is full) */
+        row = gui_hbox(body, 4, 0);
         gui_button(row, GUI_T("&Show Me"), step_on, 2);
     }
-    row = gui_hbox(box, 4, 0);
+    row = gui_hbox(body, 4, 0);
     snprintf(count, sizeof count, GUI_T("%d of %d"), T.at + 1, T.n);
     T.count = gui_label(row, count);
     gui_space(row, 0, 0);
@@ -213,8 +313,13 @@ static void show_step(void)
     T.next = gui_button(row, T.at + 1 < T.n ? GUI_T("&Next") : GUI_T("&Done"), step_on, 1);
     T.next->flags |= GUI_DEFAULT;
     gui_button(row, GUI_T("Close"), step_on, 0)->flags |= GUI_CANCEL;
-    gui_measure(box, &mw, &mh);                 /* (the bubble as tall as its text and buttons) */
-    bh = mh + 2 * PAD;
+    gui_measure(box, &mw, &mh);                 /* (as wide as the widest of the text, the picture, the heading and
+                                                   the buttons: the text wraps at that; as tall as they are) */
+    if (mw - 2 * PAD > T.wrap) {
+        T.wrap = mw - 2 * PAD;
+        gui_measure(box, &mw, &mh);
+    }
+    bw = mw + 2 * EDGE, bh = mh + 2 * EDGE;
     T.side = -1;
     if (!has) {                                 /* nowhere to point: the middle */
         x = (sw - bw) / 2, y = (sh - bh) / 2;
@@ -256,8 +361,8 @@ static void step_on(struct gui_widget *b, int what)
 {
     (void)what;
     if (b->id == 2) {                           /* Show Me: the app's, the bubble left as it is */
-        if (T.steps && T.steps[T.at].show)
-            T.steps[T.at].show(T.at);
+        if (T.steps && T.st.show)
+            T.st.show(T.at);
         if (T.next)                             /* (Enter goes on with the tour again) */
             gui_focus(T.next);
     } else if (b->id == 0) {
@@ -279,10 +384,20 @@ static void finish(int finished)
     T.bubble = NULL;
     close_rings();
     T.steps = NULL;
+    free(T.fit);                                /* (the app's pictures are its own again once done is told) */
+    T.fit = NULL;
+    T.pic = NULL;
     if (T.owner && gui_win_handle(T.owner))    /* (an MDI child's: its parent's window) */
         glos_focus(gui_win_handle(T.owner));
     if (done)
         done(at, finished);
+}
+
+static void start(struct gui_window *owner, const void *steps, unsigned stride, int v2, int n,
+                  void (*done)(int step, int finished))
+{
+    T.owner = owner, T.steps = steps, T.stride = stride, T.v2 = v2, T.n = n, T.at = 0, T.done = done;
+    show_step();
 }
 
 void gui_tour(struct gui_window *owner, const struct gui_tour_step *steps, int n, void (*done)(int step, int finished))
@@ -291,8 +406,24 @@ void gui_tour(struct gui_window *owner, const struct gui_tour_step *steps, int n
         finish(0);
     if (!steps || n <= 0)
         return;
-    T.owner = owner, T.steps = steps, T.n = n, T.at = 0, T.done = done;
-    show_step();
+    start(owner, steps, sizeof *steps, 0, n, done);
+}
+
+int gui_tour2(struct gui_window *owner, const struct gui_tour_step2 *steps, int n, void (*done)(int step, int finished))
+{
+    int i;
+    if (!steps || n <= 0 || steps[0].size < sizeof *steps)
+        return -1;
+    for (i = 0; i < n; i++) {                   /* (the array stepped through by its first one's size) */
+        const struct gui_tour_step2 *s = (const struct gui_tour_step2 *)(const void *)((const char *)steps
+                                                                                     + (size_t)i * steps[0].size);
+        if (s->px && (s->pw < 1 || s->ph < 1 || s->pw > 16384 || s->ph > 16384))
+            return -1;
+    }
+    if (T.steps)
+        finish(0);
+    start(owner, steps, steps[0].size, 1, n, done);
+    return 0;
 }
 
 void gui_tour_end(void)

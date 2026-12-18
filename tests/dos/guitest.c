@@ -84,7 +84,9 @@
  *                       of itself) shown inside a widget, then ended
  *   GUITEST embedded    "GUITEST Embedded": the program the preview page shows
  *   GUITEST tour        "GUITEST Tour" (toolkit 2, step C8): four steps pointing at a
- *                       button, a field, GLOS's Start button, and nowhere
+ *                       button, a field, GLOS's Start button, and nowhere; (parity plan S9)
+ *                       three with pictures (gui_tour2): a small one, one wider than the
+ *                       screen (made smaller), none; and gui_tour2's refusals
  *   GUITEST terminal    "GUITEST Terminal" (toolkit 2, step C8): the toolkit's terminal fed
  *                       a build's output (colours, a title); a line's text by a double click
  *   GUITEST wizard      "GUITEST Wizard" (toolkit 2, step C8): four pages with steps,
@@ -2767,10 +2769,49 @@ static void tr_done(int step, int finished)
     say(finished ? "tour finished at step %s%d" : "tour closed at step %s%d", "", step + 1);
 }
 
+/* (parity plan S9) Steps with pictures: a sky with a sun (96 by 48), a band of stripes wider than the screen (made
+   smaller to fit it), and a step with none. */
+static struct gui_tour_step2 tr_steps2[3];
+static unsigned tr_sky[96 * 48], tr_wide[1200 * 60];
+
 static void tr_start(struct gui_widget *w, int what)
 {
-    (void)w, (void)what;
-    gui_tour(win, tr_steps, 4, tr_done);
+    (void)what;
+    if (w->id == 2)
+        gui_tour2(win, tr_steps2, 3, tr_done);
+    else
+        gui_tour(win, tr_steps, 4, tr_done);
+}
+
+static void tr_pictures(struct gui_widget *open)
+{
+    struct gui_tour_step2 bad[1];
+    int x, y;
+    for (y = 0; y < 48; y++)
+        for (x = 0; x < 96; x++) {
+            int dx = x - 70, dy = y - 14;
+            tr_sky[y * 96 + x] = dx * dx + dy * dy < 81 ? 0xFFCC33u : y >= 36 ? ((x / 6 + y / 4) & 1 ? 0x339933u : 0x2E8A2Eu)
+                                 : (unsigned)(0x40 + y * 3) << 16 | (unsigned)(0x80 + y * 2) << 8 | 0xE0u;
+        }
+    for (y = 0; y < 60; y++)
+        for (x = 0; x < 1200; x++)
+            tr_wide[y * 1200 + x] = (x / 100) & 1 ? 0x336699u : (unsigned)(x * 255 / 1199) << 16 | (unsigned)(y * 4) << 8;
+    memset(tr_steps2, 0, sizeof tr_steps2);
+    tr_steps2[0].size = sizeof tr_steps2[0];
+    tr_steps2[0].title = "A picture", tr_steps2[0].text = "A step shows a picture of what it is about.";
+    tr_steps2[0].at = open, tr_steps2[0].px = tr_sky, tr_steps2[0].pw = 96, tr_steps2[0].ph = 48;
+    tr_steps2[1] = tr_steps2[0];
+    tr_steps2[1].title = "A wide picture", tr_steps2[1].text = "Wider than the screen: made smaller to fit it.";
+    tr_steps2[1].at = NULL, tr_steps2[1].point = GLOS_POINT_START;
+    tr_steps2[1].px = tr_wide, tr_steps2[1].pw = 1200, tr_steps2[1].ph = 60;
+    tr_steps2[2].size = sizeof tr_steps2[2];
+    tr_steps2[2].title = "No picture", tr_steps2[2].text = "A step may have none.";
+    memset(bad, 0, sizeof bad);                 /* (refused: nothing shown) */
+    bad[0].size = sizeof bad[0] - 4;
+    say("tour2 short size %s%d", "", gui_tour2(win, bad, 1, tr_done));
+    bad[0].size = sizeof bad[0], bad[0].px = tr_sky, bad[0].pw = 0, bad[0].ph = 48;
+    say("tour2 no width %s%d", "", gui_tour2(win, bad, 1, tr_done));
+    say("tour2 no steps %s%d", "", gui_tour2(win, tr_steps2, 0, tr_done));
 }
 
 static void tour_page(void)
@@ -2783,7 +2824,10 @@ static void tour_page(void)
     gui_button(row, "&Save", NULL, 0);
     f = gui_form(box);
     f = gui_field(gui_row(f, "&Find:", NULL), 16);
-    gui_button(box, "&Tour", tr_start, 0);
+    row = gui_hbox(box, 4, 0);
+    gui_button(row, "&Tour", tr_start, 1);
+    gui_button(row, "Tour with &Pictures", tr_start, 2);
+    tr_pictures(open);
     tr_steps[0].title = "Open a file", tr_steps[0].text = "Open shows the files you can read here.", tr_steps[0].at = open;
     tr_steps[1].title = "Find", tr_steps[1].text = "Type a word here to find it in the file.", tr_steps[1].at = f;
     tr_steps[2].title = "GLOS's programs", tr_steps[2].text = "Every program is under GLOS's mark at the task bar's left.";

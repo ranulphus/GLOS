@@ -75,6 +75,7 @@ ABI(frozen, gui_rformat);               /* (parity plan R2) a rich-text document
 ABI(frozen, gui_rpara);                 /* (R2) ... a paragraph format, its size first */
 ABI(frozen, gui_rpic);                  /* (R2) ... a picture, its size first */
 ABI(frozen, gui_about2);                /* (parity plan S7) About's second form, its size first */
+ABI(frozen, gui_tour_step2);            /* (parity plan S9) a tour's steps with pictures, in an array, their size first */
 
 /* Opaque (5.4's fourth row), and the ones the table doesn't name. */
 ABI_OPAQUE(gui_node);
