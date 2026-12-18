@@ -1392,3 +1392,42 @@ WinForms has no Help menu of its own; every GLOS app's is the same one, made by 
 - **Its letter is H in every app,** so a window's own H went: Chat's Channel menu is Cha&nnel, and the Control
   Panel's four settings with it (the schema's labels: Host &name, Hi&de the task bar, &Update channel, Path
   (director&y)). Alt and a letter go to the menu bar before the window's widgets (as they always have).
+
+## The tour's pictures (2026-12-18: the parity plan's item 6, step S9)
+
+The tour (C8h above) with a picture a step, and its bubble laid out by the text's size (docs/v1/toolkit-parity-plan.md
+6 and its As built (S9); sdk/gui/tour.c).
+
+- **`gui_tour2(owner, steps, n, done)`** with `struct gui_tour_step2` (the app's: frozen, its size first; the array
+  stepped through by its first one's size, as `gui_column`'s): the first form's title, text, point, at and show, and
+  a picture (`px`, `pw` by `ph` pixels, 00RRGGBBh: kept, not copied, until `done` is told; NULL: none). 0 shown, -1
+  refused (no steps, a size less than the structure's, a picture's side outside 1 to 16384): nothing shown, and a
+  tour already showing left as it is. `gui_tour` (the first form) is unchanged in what it takes.
+- **The picture** is under the heading, framed in LINE, in the middle of its row, at its own size; wider than the
+  screen less 64, or taller than half of it, it is made smaller to fit, its shape kept (`gui_picture_fit`, each pixel
+  the mean of those it stands for), the copy let go of at the next step or the tour's end. It is the step's content,
+  not a look: a contrast theme doesn't take it away (as a rich-text view's pictures), and at 8 bits it is dithered as
+  `gfx_image` dithers.
+- **Laid out by the text's size, both forms:** the text wraps at two alphabets of the UI's font (some fifty
+  characters, About's measure), within the screen less 64, wider when the picture or the buttons' row is; the bubble
+  is as wide as the widest of them and as tall as they are. At the large text size it is wider, at the small
+  narrower (it was 300 pixels at every size). Like a dialog's, its size is kept through a theme change while it
+  shows.
+- **The heading is styled:** a band across the bubble's top inside its frame, in the accent's colours by role (FACE
+  MARK, FACE_TEXT MARK_TEXT: it follows the theme, and Synthwave keeps it), bold and a size larger (a step: within the
+  bitmap sizes, so at the large size the text's own), padded 10 by 3. The toolkit's own style (style.c's
+  `gui_style_make`, as a grid's editors': a program showing a tour links no resource styles for it). The bubble's
+  root still honours transparency (S2).
+- **Help's tour** (apps/help): TOUR.MD's parts each name their picture in a line of their own
+  (`![What it shows](START.PNG)`), which HELP.DAT holds (below); Help's pages show their pictures too (`gui_markdown`'s
+  image function, Help's).
+- **Pictures in the guide** (tools/mkhelp.py, apps/help/helpdat.c): help/*.PNG (8 bits a channel, not interlaced,
+  opaque, 1024 a side at most), each shown by a page, packed into HELP.DAT (its form 2) as a PNG's pixels without its
+  chunks: a deflate stream of a palette and rows of colours' numbers (256 colours or fewer), or of RGB rows each with
+  PNG's filter; Help unpacks one when first wanted (loader/inflate.c, as the Control Panel's PCIIDS.DAT) and keeps it.
+  The tour's are GLOS's own screens as the host draws them (`make tour-pictures`: tools/mktourpics.py cuts them from
+  the GUI goldens' shots and the window manager's demonstration desktop), committed.
+- **Tests:** tour.txt (the bubble measured; gui_tour2's three steps: a small picture, one made smaller to fit, none;
+  the large text size; Synthwave; the refusals), help-tour.txt (each step's picture), controls-dialogs.txt (Controls'
+  Dialogs page's tour, `gui_tour2`'s with a picture); tests/host/helpdat_test.c (HELP.DAT's pages and pictures as
+  mkhelp.py writes them, every filter, damaged files, the tour's steps from TOUR.MD, the real guide's tour).
