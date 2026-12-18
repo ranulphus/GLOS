@@ -689,6 +689,12 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   OUT stays the system VM's. A wait it makes may end with `GLOS_E_AGAIN` for its machine's interrupt, as a
   machine's app's (libglos makes the call again). libglos's BSD layer gains `listen`, `accept`, `ioctl` and
   `ioctlsocket` (FIONBIO, FIONREAD) and `gethostname` (`include/glos/net.h`). As built: supervisor.md §17.11.
+- **2.39 (2026-12-18): NET's NEAR_PORT** (DOS-Ports: NFS II's TCP mode asks getsockname of a connected socket).
+  `GLOS_PROP_NET_NEAR_PORT` (CONNECTION property 9, read): this end's own port: a connection's near port (lwIP's,
+  kept as it opens, outgoing or accepted), a port listened on's and a datagram port's own (as PORT). libglos's
+  getsockname of a connected socket says it and the PC's own address, as Linux does (on an older GLOS it falls back
+  to PORT, the far end's). Tests: NETTEST bsd-accept (the connecting end's getsockname port the accepted peer's).
+  ("May we end?", proposed as 2.39 in docs/v1/end-session.md, becomes 2.40 when its kernel half lands.)
 
 ### 0Ch SETTINGS
 

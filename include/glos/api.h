@@ -56,7 +56,8 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 38           /* (2.38: SYS STAT's THREAD_LIST, STREAM_LIST and GPU (stat kinds stage two).
+#define GLOS_MINOR 39           /* (2.39: NET's NEAR_PORT, a connection's own port: getsockname's, for the DOS ports'
+                                   net play. 2.38: SYS STAT's THREAD_LIST, STREAM_LIST and GPU (stat kinds stage two).
                                    2.37: USB_LIST's records grow a device's maker and name, its own strings.
                                    2.36: SYS STAT's USB_LIST, the USB controllers and their devices as records (stat
                                    kinds stage two's first).
