@@ -1879,6 +1879,49 @@ int display_card_settle(void)
 
 int display_card_watched(void) { return radeon_regs != 0; }
 
+/* (2026-12-18, DOS-GL's review) A full-screen machine leaving the card, a Radeon's CP among what it may have left
+   running (DOS-GL's rings: in the machine's own memory, a VDS-locked block under its AIC GART, or a block AGP reads
+   directly), and the write-backs of its read pointer and scratch registers into that memory. mark: the machine's
+   record of its CP (4 words: radeon_cp_mark). No Radeon: nothing.
+   - end 0, switched away (still the card's as it leaves): idle waited for (its ring drained, reset only if wedged),
+     so that no fetch is in flight when its AGP goes off (ndm.c agp_put_back, after); its CP left on for its
+     return, and marked.
+   - end 1, ended in front (owner): settled, then its CP and write-backs off, as at a session's end
+     (display_card_settle), before its memory goes back.
+   - end 1, ended while away (owner 0): the same only if the CP is still the machine's as it left it (the four words
+     unchanged, the CP on): nobody has had it since, and the desktop's Radeon glue refuses a CP left on. Another
+     program's since (its CP's set-up rewrote them): not touched, neither settled (it may be busy: a settle could
+     reset it) nor quieted.
+   0, or -1 if the engine had to be reset. */
+int display_radeon_leave(int end, int owner, u32 mark[4])
+{
+    volatile u32 *regs = radeon_lookup();
+    int how;
+    if (!regs)
+        return 0;
+    if (!owner) {
+        u32 now[4];
+        if (!mark[3])
+            return 0;                           /* (its CP was off when the machine left) */
+        radeon_cp_mark(regs, now);
+        mark[3] = 0;
+        if (now[0] != mark[0] || now[1] != mark[1] || now[2] != mark[2] || !now[3]) {
+            kprintf("GLOS-DISPLAY machine end radeon cp another's since (base=%08x was %08x): left alone\n", now[0],
+                    mark[0]);
+            return 0;
+        }
+    }
+    how = radeon_settle(0);
+    if (!end && radeon_regs)
+        radeon_cp_mark(radeon_regs, mark);
+    if (end && radeon_regs && how != RADEON_DEAD) {
+        radeon_quiet_regs(radeon_regs);
+        mark[3] = 0;
+        kprintf("GLOS-DISPLAY machine end radeon settle=%d%s: its CP quiet\n", how, owner ? "" : " away=1");
+    }
+    return how == RADEON_IDLE || how == RADEON_SETTLED ? 0 : -1;
+}
+
 /* (M6) A drawn quarter's surface given back. A display_present under way in the desk thread still reads it: then
    it is parked, and that present gives it back when it ends. */
 static void half_free(void)
