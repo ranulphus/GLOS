@@ -193,6 +193,13 @@ int radeon_settle_regs(volatile u32 *r, void (*wait)(void), void (*bm)(int on), 
    stopped (its fetches from the program's ring), and no write-back to host memory (the read pointer's, the
    scratch registers'). Bus mastering is left as it is: cleared while the engine is busy it hangs the card
    (DOS-GL: only after the soft resets). A program on the card sets all of these again when it starts. */
+void radeon_surfaces_clear(volatile u32 *r)
+{
+    R(SURFACE0_INFO) = 0;
+    R(SURFACE0_LOWER) = 0;
+    R(SURFACE0_UPPER) = 0;
+}
+
 void radeon_cp_mark(volatile u32 *r, u32 m[4])
 {
     m[0] = R(CP_RB_BASE), m[1] = R(CP_RB_RPTR_ADDR), m[2] = R(CP_RB_WPTR), m[3] = R(CP_CSQ_CNTL);

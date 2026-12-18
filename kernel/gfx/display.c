@@ -1382,26 +1382,43 @@ static int radeon_marker(volatile u32 *regs, u32 *reason)
     return 1;
 }
 
+/* (2026-12-18, DOS-GL's review: GLOS's own list knew R100/RV200/RV280 alone, and t42pro's RV350 was never settled)
+   Any ATI display card RetroGPU's layer settles: a Radeon, R100 to R500, or a Rage 128 (rg_engine_drain, which
+   writes nothing, says UNKNOWN for any other). Its register BAR (BAR 2) mapped whole, as the layer wants it: 64 KB on
+   the R100-R200 and the R500, 32 KB on the R300/R400 (the RV350's RB3D_DSTCACHE_CTLSTAT at 4E4Ch, which its reset
+   writes), the Rage 128's 16 KB. */
 static volatile u32 *radeon_lookup(void)
 {
-    /* (R100, RV200, RV100; and the R200 family's RV280, DOS-GL's Radeon 9200 in the P3, 2026-12-06: a stuck ring
-       there and a BIOS mode set froze the P3 as the 7500's had, its CP and RBBM where the R100's are) */
-    static const u16 ids[] = { 0x5144, 0x5145, 0x5146, 0x5147, 0x5157, 0x5158, 0x5159, 0x515A,
-                               0x5960, 0x5961, 0x5962, 0x5963, 0x5964, 0x5965, 0x5C61, 0x5C63, 0x4C6E };
     static volatile u32 *regs;
     static int looked;
     if (!looked) {
-        struct pci_dev *pd = 0;
-        u32 k;
+        struct pci_dev *pd;
+        int k;
         looked = 1;
-        for (k = 0; k < sizeof ids / sizeof ids[0]; k++)
-            if ((pd = pci_find(0x1002, ids[k], 0)) != 0 && pd->class == 0x03)
-                break;
-        if (k < sizeof ids / sizeof ids[0] && !(pd->bar[2] & 1) && (pd->bar[2] & ~15u)
-            && (regs = mm_dev_map(pd->bar[2] & ~15u, 0x4000)) != 0)
-            radeon_pd = pd;
+        for (k = 0; !regs && (pd = pci_at(k)) != 0; k++) {
+            u32 len = pd->bar_size[2];
+            volatile u32 *r;
+            if (pd->vendor != 0x1002 || pd->class != 0x03 || (pd->bar[2] & 1) || !(pd->bar[2] & ~15u))
+                continue;
+            len = len < 0x4000 ? 0x4000 : len > 0x10000 ? 0x10000 : len;
+            if (!(r = mm_dev_map(pd->bar[2] & ~15u, len)))
+                continue;
+            if (rg_engine_drain(0x1002, pd->device, r) == RG_SETTLE_UNKNOWN) {
+                mm_dev_unmap((void *)r, len);   /* (a Mach64, a Rage Pro: not the layer's) */
+                continue;
+            }
+            regs = r, radeon_pd = pd;
+            kprintf("GLOS-DISPLAY radeon %04x at %02x:%02x.%u regs=%08x+%xh: settled by RetroGPU's layer\n",
+                    pd->device, pd->bus, pd->dev, pd->fn, pd->bar[2] & ~15u, len);
+        }
     }
     return regs;
+}
+
+static int rg_how(int r)                        /* RetroGPU's settle as radeon.c's words (the callers' and the log's) */
+{
+    return r == RG_SETTLE_IDLE || r == RG_SETTLE_UNKNOWN ? RADEON_IDLE : r == RG_SETTLE_DRAINED ? RADEON_SETTLED
+         : r == RG_SETTLE_RESET ? RADEON_WEDGED : RADEON_DEAD;
 }
 
 static int radeon_settle(int surfaces)
@@ -1421,7 +1438,11 @@ static int radeon_settle(int surfaces)
             return RADEON_DEAD;
         }
     }
-    how = radeon_settle_regs(regs, pit2_wait, radeon_bm, surfaces);
+    how = rg_how(rg_engine_settle(0x1002, radeon_pd->device, regs, radeon_bm));  /* (2026-12-18: RetroGPU's, any
+                                                   Radeon or Rage 128: drained, else the family's reset; its CP and
+                                                   write-backs off either way) */
+    if (surfaces && how != RADEON_DEAD)
+        radeon_surfaces_clear(regs);            /* (a BIOS mode set next: SURFACE0's tiling off) */
     if (how == RADEON_DEAD)
         card_dead = 1;                          /* (for good: until the PC is started again) */
     return how;
@@ -1892,8 +1913,7 @@ int display_card_settle(void)
            end after DOS-GL's engine reset, and the guard, which speaks only when it acts, had said nothing) */
         kprintf("GLOS-DISPLAY end radeon settle=%d gen_int_status=%08x: its CP quieted next\n", how,
                 radeon_regs[0x44 / 4]);         /* (GEN_INT_STATUS: the 9200's IRQ held after DOS-GL's reset, 12-10) */
-        radeon_quiet_regs(radeon_regs);
-        kprintf("GLOS-DISPLAY end radeon quiet\n");
+        kprintf("GLOS-DISPLAY end radeon quiet\n");        /* (rg_engine_settle's own, 2026-12-18) */
     }
     savage_settle();
     sis_settle();
@@ -1936,13 +1956,23 @@ int display_radeon_leave(int end, int owner, u32 mark[4])
             return 0;
         }
     }
-    how = radeon_settle(0);
-    if (!end && radeon_regs)
-        radeon_cp_mark(radeon_regs, mark);
-    if (end && radeon_regs && how != RADEON_DEAD) {
-        radeon_quiet_regs(radeon_regs);
+    if (!end) {                                 /* (switched away: left to finish, nothing written, its CP kept for
+                                                   its return; still busy after the wait: settled. UNKNOWN: the
+                                                   layer has no drain for it: nothing done, never a settle) */
+        int d = rg_engine_drain(0x1002, radeon_pd->device, regs);
+        how = d == RG_SETTLE_UNKNOWN ? RADEON_IDLE : d == RG_SETTLE_DEAD ? radeon_settle(0) : rg_how(d);
+        kprintf("GLOS-DISPLAY machine away radeon drain=%d how=%d\n", d, how);
+        if (radeon_regs && how != RADEON_DEAD)
+            radeon_cp_mark(radeon_regs, mark);
+        return how == RADEON_IDLE || how == RADEON_SETTLED ? 0 : -1;
+    }
+    how = radeon_settle(0);                     /* (RetroGPU's settle: its CP and write-backs off) */
+    if (radeon_regs && how != RADEON_DEAD) {
+        u32 after[4];
+        radeon_cp_mark(radeon_regs, after);
         mark[3] = 0;
-        kprintf("GLOS-DISPLAY machine end radeon settle=%d%s: its CP quiet\n", how, owner ? "" : " away=1");
+        kprintf("GLOS-DISPLAY machine end radeon settle=%d%s: its CP quiet (csq=%08x)\n", how, owner ? "" : " away=1",
+                after[3]);
     }
     return how == RADEON_IDLE || how == RADEON_SETTLED ? 0 : -1;
 }
