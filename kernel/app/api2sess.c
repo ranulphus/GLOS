@@ -19,7 +19,12 @@
  *
  * Its calls run on the system VM's thread, as all of the program does. A call that waits (kernel/net/sock.c)
  * waits there: the program's own interrupts wait with it, as an app's handlers do while its thread is in a
- * call, so a program with handlers to run uses short waits or none (a game polls). A kill ends the wait. */
+ * call, so a program with handlers to run uses short waits or none (a game polls). A kill ends the wait.
+ *
+ * (2026-12-17, the DOS ports' net play) A program in a machine too: one context for each DPMI program that asks
+ * (up to SESSIONS at once), not one for the whole system VM. A machine's waits on the session's own queue and are
+ * cut for its machine's interrupts, as a machine's app's (sock.c); a kill of the machine ends them. NET alone in a
+ * machine: AUDIO's OUT stays the system VM's (the mixer keeps the card for a full-screen program there). */
 #include <string.h>
 
 #include "api2int.h"
@@ -33,17 +38,27 @@
 #include "timer.h"
 #include "vm.h"
 
-static struct app *sess;                /* made at the first such call ever, and kept */
-static struct dpmi_ctx *owner;          /* whose it is now; 0: nobody's */
+#define SESSIONS 8
+static struct {
+    struct app *a;                      /* made at the slot's first use, and kept */
+    struct dpmi_ctx *owner;             /* whose it is now; 0: nobody's */
+} tab[SESSIONS];
 
 static struct app *ctx_for(int make, const char *what)
 {
+    struct app *sess;
+    u32 i, free_at = SESSIONS;
     if (!dctx)
         return 0;                       /* (the API is a protected-mode program's) */
-    if (owner == dctx)
-        return sess;
-    if (!make || owner)                 /* (another program's still: its end comes first) */
+    for (i = 0; i < SESSIONS; i++) {
+        if (tab[i].owner == dctx)
+            return tab[i].a;
+        if (!tab[i].owner && free_at == SESSIONS)
+            free_at = i;
+    }
+    if (!make || free_at == SESSIONS)   /* (all taken: their programs' ends come first) */
         return 0;
+    sess = tab[free_at].a;
     if (!sess) {
         struct app *a = kmalloc(sizeof *a);
         struct api2 *v = kmalloc(sizeof *v);
@@ -57,13 +72,16 @@ static struct app *ctx_for(int make, const char *what)
         a->v2 = v;
         a->session = 1;
         strcpy(a->prog, "(session)");
-        sess = a;
+        sess = tab[free_at].a = a;
     }
     htab_init(&sess->v2->h);
     sess->kill = 0;
     sess->ctx = dctx;
     sess->psp = dctx->psp;
-    owner = dctx;
+    sess->machine = dctx->machine;      /* (a machine's: its waits its own, sock.c; cut for its interrupts on its
+                                           thread alone, app_wait_cut) */
+    sess->thread = dctx->machine ? current : 0;
+    tab[free_at].owner = dctx;
     kprintf("GLOS-%s session psp=%04x\n", what, dctx->psp);
     return sess;
 }
@@ -78,13 +96,22 @@ int api2_session_call(struct trapframe *tf, u32 fn, int *r)
                                                    while the program has it, full-screen or not) */
         int net = GLOS_FN_AREA(fn) == GLOS_AREA_NET;
         u32 t0 = timer_ticks();
+        if (!net && dctx && dctx->machine)
+            return 0;                   /* (AUDIO's OUT: the system VM's alone) */
         if (!(a = ctx_for(1, net ? "NET" : "AUDIO"))) {
-            *r = a2_fail(tf, dctx && owner ? GLOS_E_REFUSED : GLOS_E_MEMORY);
+            *r = a2_fail(tf, dctx ? GLOS_E_REFUSED : GLOS_E_MEMORY);
             return 1;
         }
         *r = net ? api2_net(a, tf, fn & 0xFFu) : api2_audio(a, tf, fn & 0xFFu);
+        if (*r == 2) {                  /* (a machine's: its wait cut short for its interrupt, again after the
+                                           handler with ECX and EDX as left, as a machine's app's, api2.c) */
+            tf->eax = GLOS_E_AGAIN;
+            tf->eflags |= FL_CF;
+            *r = 0;
+        }
         if (net)
-            session_wait_ticks(t0);             /* (a wait held its interrupts: its BIOS clock caught up) */
+            session_wait_ticks(t0);             /* (a wait held its interrupts: its BIOS clock caught up; the
+                                                   system VM's thread's alone, session.c) */
         return 1;
     }
     if (fn != GLOS_CORE_CLOSE && fn != GLOS_CORE_GET && fn != GLOS_CORE_SET)
@@ -99,11 +126,16 @@ int api2_session_call(struct trapframe *tf, u32 fn, int *r)
 /* The program has ended (its DPMI context goes): what it had open is closed. */
 void api2_session_gone(struct dpmi_ctx *c)
 {
-    if (!owner || owner != c)
-        return;
-    sock_app_gone(sess);
-    mixer_app_gone(sess);               /* (its streams: the card is the session's again, or the desktop's) */
-    htab_init(&sess->v2->h);
-    sess->ctx = 0;
-    owner = 0;
+    u32 i;
+    for (i = 0; i < SESSIONS; i++)
+        if (c && tab[i].owner == c) {
+            struct app *sess = tab[i].a;
+            sock_app_gone(sess);
+            mixer_app_gone(sess);       /* (its streams: the card is the session's again, or the desktop's) */
+            htab_init(&sess->v2->h);
+            sess->ctx = 0;
+            sess->machine = 0;
+            sess->thread = 0;
+            tab[i].owner = 0;
+        }
 }

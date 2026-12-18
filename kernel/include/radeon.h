@@ -17,5 +17,12 @@ int radeon_settle_regs(volatile u32 *r, void (*wait)(void), void (*bm)(int on), 
 /* At a session's end or a kill, after a settle that left the card alive: the CP stopped and no write-back to host
    memory (bus mastering left alone). */
 void radeon_quiet_regs(volatile u32 *r);
+/* (2026-12-18) The CP as a program leaves it: m[0] its ring's base, m[1] the read pointer's write-back address, m[2]
+   the write pointer, m[3] CP_CSQ_CNTL (0: the CP off). A program that takes the CP after rewrites the first three:
+   the same four later say the CP is still the leaver's (display_radeon_leave). */
+void radeon_cp_mark(volatile u32 *r, u32 m[4]);
+/* (2026-12-18) SURFACE0's tiling off, before a BIOS mode set (radeon_settle_regs' surfaces: display.c now settles by
+   RetroGPU's rg_engine_settle, and clears these after it). */
+void radeon_surfaces_clear(volatile u32 *r);
 
 #endif

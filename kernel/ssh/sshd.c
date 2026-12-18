@@ -3406,6 +3406,18 @@ static const struct ssh_ops ops;
 
 static void ssh_cmd(struct ssh_chan *ch, const char *cmd);
 
+/* (2026-12-18) A line with a pipe or a redirection outside quotes: |, < or >. */
+static int has_ops(const char *p)
+{
+    int quoted = 0;
+    for (; *p; p++)
+        if (*p == '"')
+            quoted = !quoted;
+        else if (!quoted && (*p == '|' || *p == '<' || *p == '>'))
+            return 1;
+    return 0;
+}
+
 static int k_exec(struct ssh_chan *ch, const char *cmd)
 {
     static char ver[80];
@@ -3413,6 +3425,22 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         ksnprintf(ver, sizeof ver, "GLOS %s (API %d.%d, built %s)\n", GLOS_RELEASE, GLOS_MAJOR, GLOS_MINOR, __DATE__);
     kprintf("GLOS-SSH exec=\"%s\"\n", !strncmp(cmd, "glos secrets ", 13) ? "glos secrets ..." : cmd);   /* (its words
                                                    may be a password: not for the log) */
+    if (!strncmp(cmd, "glos ", 5) && strncmp(cmd, "glos run", 8) && strncmp(cmd, "glos secrets ", 13)
+        && strncmp(cmd, "glos type ", 10) && strncmp(cmd, "glos echo ", 10) && strncmp(cmd, "glos key ", 9)
+        && strncmp(cmd, "glos mouse ", 11) && has_ops(cmd)) {      /* (glos type's text is keys to type, glos echo's
+                                                   words to say, key's and mouse's lists data: never the shell's |, <
+                                                   and >. Loop A sshc types "ssh ... || echo status %errorlevel%",
+                                                   which went to the shell as an || of its own, 12-18) */
+        /* (2026-12-18, DOS-Ports': `glos log | find "GLOS-SSH refuse"` said "no such command") A glos command with a
+           pipe or a redirection: the shell's line, whose GLOS built-in runs the command as below, with |, < and >
+           around it as around any command (S4b). Not glos run's (its command line the program's, as typed), nor
+           glos secrets' (its words may be a password: never a temporary file's). */
+        if (shell_line(ch, cmd) != 0) {
+            say(ch, 1, "glos: busy\n");
+            ssh_chan_exit(ch, 126);
+        }
+        return 0;
+    }
     if (strncmp(cmd, "glos ", 5) && strcmp(cmd, "glos")) {
         const char *p;
         for (p = cmd; *p && *p != '<' && *p != '>' && *p != '|' && *p != '&' && *p != '%'; p++)

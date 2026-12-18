@@ -26,6 +26,8 @@ static int rd(void *c, unsigned long lba, unsigned char *b, unsigned n) { (void)
 static int wr(void *c, unsigned long lba, const unsigned char *b, unsigned n) { (void)c; memcpy(disk + lba * 512, b, n * 512UL); return 0; }
 static void con(void *c, const char *s, unsigned n) { (void)c; memcpy(out + outn, s, n); outn += n; out[outn] = 0; }
 static unsigned long now(void *c) { (void)c; return now_secs; }
+static unsigned now_hundredths;
+static unsigned long now_h(void *c, unsigned *h) { (void)c; *h = now_hundredths; return now_secs; }
 static int no_more(void *c) { (void)c; return -1; }
 
 /* (2026-12-11) A printer (dos21.h: print): what each port was given, and what it says next (0, or a critical error's
@@ -570,6 +572,13 @@ int main(void)
     CHECK(r.cx == 2026 && r.dx == (11 << 8 | 22) && (r.ax & 0xFF) == 0, "2Ah %u-%x dow %u", r.cx, r.dx, r.ax & 0xFF);
     call(&r, 0x2C00);
     CHECK(r.cx == (12 << 8 | 34) && (r.dx >> 8) == 56, "2Ch %x %x", r.cx, r.dx);
+    m.now_h = now_h, now_hundredths = 47;      /* (2026-12-18: DL the second's hundredths, not 0) */
+    call(&r, 0x2C00);
+    CHECK(r.cx == (12 << 8 | 34) && r.dx == (56 << 8 | 47), "2Ch with hundredths %x %x", r.cx, r.dx);
+    now_hundredths = 99;
+    call(&r, 0x2C00);
+    CHECK((r.dx & 0xFF) == 99, "2Ch hundredths 99: %x", r.dx);
+    m.now_h = 0;
     r.cx = 2000, r.dx = 1 << 8 | 1;
     call(&r, 0x2B00);
     CHECK((r.ax & 0xFF) == 0, "2Bh");

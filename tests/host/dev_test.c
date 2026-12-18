@@ -79,6 +79,8 @@ void pci_write32(u32 bus, u32 dev, u32 f, u32 reg, u32 v)
     int i = find(bus, dev, f);
     if (i >= 0 && reg == 0xC0)
         legsup[i] = v;
+    if (i >= 0 && reg == 4)                     /* (the command register: Interrupt Disable, 2026-12-18) */
+        command[i] = v & 0xFFFFu;
 }
 
 struct pci_dev *pci_by_addr(u32 cf8)
@@ -143,6 +145,23 @@ int main(void)
     CHECK(fn[3].keeper == DEV_DOS);             /* the G400: untouched */
     logbuf[0] = 0;
     CHECK(dev_take_line(nic, with, sizeof with) == 0 && logbuf[0] == 0);       /* again: quiet already */
+
+    /* (2026-12-18, K4's threads) A device a driver of GLOS's is taking (its look at the line done, not yet claimed):
+       another driver's look leaves it be; and one GLOS quieted before its own driver came, taken by that driver, has
+       its Interrupt Disable cleared */
+    reset();
+    usb = add(2, 2, 0x8086, 0x7112, 0x0C, 0x03, 0x00, 4, 11, 0xE000);
+    nic = add(3, 0, 0x8086, 0x1229, 0x02, 0x00, 0x00, 1, 11, 0);
+    legsup[0] = 0x2010 | 0x0100;
+    fake_ports[0xE000] = 1;
+    usb->taking = 1;
+    dos_line = 0;
+    CHECK(dev_take_line(nic, with, sizeof with) == 0 && usb->keeper == DEV_DOS && legsup[0] == (0x2010 | 0x0100)
+          && dos_line == 0 && nic->taking == 1);
+    usb->taking = 0, usb->keeper = DEV_QUIET, usb->intx_off = 1, command[0] |= 0x400;
+    logbuf[0] = 0;
+    CHECK(dev_take_line(usb, with, sizeof with) == 0 && !(command[0] & 0x400) && usb->intx_off == 0 && usb->taking == 1
+          && strstr(logbuf, "GLOS-DEV unquiet 00:02.2 id=8086:7112 irq=11") != NULL);
 
     /* A driver other than the BIOS's runs it (PIRQ on, SMI off): it stays DOS's, the card is refused */
     reset();

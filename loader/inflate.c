@@ -287,8 +287,11 @@ int inflate_stream_r(struct infl *z, infl_fill fill, infl_flush flush, void *ctx
 
 unsigned inflate_state_size(void) { return (unsigned)sizeof(struct infl); }
 
+#ifndef INFL_R_ONLY                     /* (the kernel's: inflate_stream_r alone, its state kmalloc'd, not 4 KB of its
+                                           image: kernel/lib/kmodlink.c) */
 int inflate_stream(infl_fill fill, infl_flush flush, void *ctx, unsigned char INFL_FAR *window)
 {
     static struct infl one;
     return inflate_stream_r(&one, fill, flush, ctx, window);
 }
+#endif

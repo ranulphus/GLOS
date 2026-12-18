@@ -20,6 +20,7 @@ u32 clock_sets(void);                   /* how many times it has been set */
 u32 clock_from_local(u32 local);        /* a local time in the zone, as UTC */
 u32 clock_text(char *buf, u32 max);     /* glos time */
 u32 clock_local(void);                  /* local time, seconds since 1970 (the task bar, files' dates) */
+u32 clock_local_h(u32 *hundredths);     /* (2026-12-18) the same, and its second's hundredths, from one reading */
 
 /* SNTP (kernel/net/net.c): the server and port asked, the interval. */
 extern u16 clock_sntp_port;
