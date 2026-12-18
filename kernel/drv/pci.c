@@ -141,6 +141,7 @@ struct pci_dev *pci_at(int i) { return i >= 0 && i < ndevs ? &devs[i] : NULL; }
 void pci_claim(struct pci_dev *d)
 {
     d->keeper = DEV_GLOS;
+    d->taking = 0;                              /* (taken: dev_take_line's mark done with) */
     kprintf("GLOS-PCI claim=%02x:%02x.%u id=%04x:%04x irq=%u\n", d->bus, d->dev, d->fn, d->vendor, d->device,
             d->irq);
 }
