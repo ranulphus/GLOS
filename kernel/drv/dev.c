@@ -10,6 +10,7 @@
  * chained handlers). */
 #include "dev.h"
 #include "io.h"
+#include "kmutex.h"
 #include "kprintf.h"
 #include "mm.h"
 
@@ -469,6 +470,12 @@ static const char *addr(const struct pci_dev *d, char *buf, u32 room)
     return buf;
 }
 
+/* (2026-12-18, ROSS's es1371-share) Since K4 the drivers start on threads of their own (the network's probes in
+   kmod's, a sound card's in the mixer's), and two on one line looked at each other at once: the NE2000's look found
+   the ES1371 still DOS's (its driver past this, not yet at pci_claim) and quieted it under its own driver. One look
+   at a time, and the device being taken marked first (taking), as GLOS's. */
+static struct kmutex take_mx;
+
 int dev_take_line(struct pci_dev *d, char *with, u32 room)
 {
     struct pci_dev *o;
@@ -477,13 +484,23 @@ int dev_take_line(struct pci_dev *d, char *with, u32 room)
     u32 k;
     if (room)
         with[0] = 0;
+    kmutex_lock(&take_mx);
+    d->taking = 1;
+    if (d->keeper == DEV_QUIET && d->intx_off == 1) {   /* (quieted by GLOS's look for another's line before its
+                                                   own driver came: its Interrupt Disable cleared, the driver's now) */
+        u32 cmd = pci_read32(d->bus, d->dev, d->fn, 4);
+        pci_write32(d->bus, d->dev, d->fn, 4, cmd & 0xFFFFu & ~0x400u);
+        d->intx_off = 0;
+        kprintf("GLOS-DEV unquiet %s id=%04x:%04x irq=%u: its own driver takes it\n", addr(d, a, sizeof a),
+                d->vendor, d->device, d->irq);
+    }
     for (i = 0; (o = pci_at(i)) != NULL; i++) {
         const char *how = "no-driver";
         if (o == d || !pci_uses_line(o) || o->irq != d->irq || o->keeper == DEV_QUIET)
             continue;
-        if (o->keeper == DEV_GLOS)              /* (step D2: another of GLOS's own on the line is not in the way: their
+        if (o->keeper == DEV_GLOS || o->taking) /* (step D2: another of GLOS's own on the line is not in the way: their
                                                    handlers are chained, vm_claim_irq; GLOS's USB controllers' too,
-                                                   since U8) */
+                                                   since U8; one a driver of GLOS's is taking, 2026-12-18) */
             continue;
         if (o->keeper == DEV_DOS)
             for (k = 0; k < sizeof quiets / sizeof quiets[0]; k++)
@@ -509,6 +526,9 @@ int dev_take_line(struct pci_dev *d, char *with, u32 room)
             vm_line_dos(o->irq);
         }
     }
+    if (r != 0)
+        d->taking = 0;
+    kmutex_unlock(&take_mx);
     return r;
 }
 

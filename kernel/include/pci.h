@@ -23,6 +23,9 @@ struct pci_dev {
     u8 intx_off;                        /* (D4) quieted by PCI 2.3's Interrupt Disable: 1; 2 given back, cleared after
                                            DOS's write (dev_dos_wrote_done) */
     u8 dos_touched;                     /* (D4) its configuration written by DOS since GLOS started (a driver set it up) */
+    u8 taking;                          /* (2026-12-18) a driver of GLOS's is taking it (dev_take_line, until pci_claim):
+                                           another driver's look at the line leaves it be. (In the struct's padding:
+                                           its size and the modules' offsets as before) */
 };
 
 u32 pci_read32(u32 bus, u32 dev, u32 fn, u32 reg);
