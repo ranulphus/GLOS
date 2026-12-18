@@ -649,8 +649,8 @@ static void show_part(int p)
 
 /* The parts drawn as Windows 10's Task Manager has them (gui_owner_draw, the parity plan's S5): each in two lines, its
    name and its figure under it, beside a level meter of its share (the processor's use, the memory used, the cache's
-   reads found in it; a drive, an interface and the graphics card have none). Every row as tall, measured once. levels[]: each
-   row's, 0 to 100 (-1: none), as fill_parts last filled the list. */
+   reads found in it, the graphics card's busy share; a drive and an interface have none). Every row as tall, measured
+   once. levels[]: each row's, 0 to 100 (-1: none), as fill_parts last filled the list. */
 static int levels[4 + NETS + DISKS];
 
 static int part_draw(struct gui_item *it)
@@ -720,13 +720,13 @@ static void fill_parts(void)
     if (gpu_known) {                            /* (2.38: the card's lock, its busy share as the processor's; a
                                                    record without held_total_ms: its turns a second) */
         snprintf(t[n][0], 24, "%s", GUI_T("Graphics card"));
-        if (gpu_busy(&turns))
-            snprintf(t[n][1], 24, "%u%%", turns);
+        lv[n] = -1;
+        if (gpu_busy(&turns))                   /* (its meter the busy share, as the processor's is its use) */
+            snprintf(t[n][1], 24, "%u%%", turns), lv[n] = (int)turns;
         else if (!MON_HAS(struct glos_sys_gpu, &gpu, held_total_ms) && gpu_rate(&turns))
             snprintf(t[n][1], 24, GUI_T("%u/s"), turns);
         else
             snprintf(t[n][1], 24, "-");
-        lv[n] = -1;
         ids[n++] = P_GPU;
     }
     for (i = 0; i < n; i++)

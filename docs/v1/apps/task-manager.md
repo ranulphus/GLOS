@@ -100,10 +100,11 @@ program's or a job's).
   titles), its threads, where it runs.
 - **Performance:** its parts in a list down the left, as Windows 10's Task Manager has them, each with its figure
   now: each part in two lines, its name and its figure under it, beside a level meter of its share (the processor's
-  use, the memory used, the share of the cache's reads found in it; an interface has none), drawn by Monitor
-  (`gui_owner_draw`, the parity plan's S5; the rows' texts are still the list's, for typing's search); the one chosen beside it with its graph over the last minute (a point a second) or the last hour (360 points,
-  each the average of ten seconds: Show chooses) and its figures. Every graph is fed each second whichever part
-  shows.
+  use, the memory used, the share of the cache's reads found in it, the graphics card's busy share; a drive and an
+  interface have none), drawn by Monitor (`gui_owner_draw`, the parity plan's S5; the rows' texts are still the list's,
+  for typing's search); the one chosen beside it with its graph over the last minute (a point a second) or the last hour
+  (360 points, each the average of ten seconds: Show chooses) and its figures. Every graph is fed each second whichever
+  part shows.
   - Processor: its use (a series, 0 to 100%); its use now, its name and clock (SYSTEM's cpu_name, cpu_mhz).
   - Memory: four series, GLOS's own (its image, heap and other), the apps', DOS programs' and the disk cache's,
     against all the memory; "23 MB of 64 MB used"; a bar of seven parts, each named with its size under it: the
