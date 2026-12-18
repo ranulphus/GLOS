@@ -78,7 +78,7 @@ static struct pic *pic_named(const char *n, size_t len)
 {
     int i;
     for (i = 0; i < npics; i++)
-        if (strlen(pics[i].name) == len && !memcmp(pics[i].name, n, len))
+        if (strlen(pics[i].name) == len && !strncmp(pics[i].name, n, len))
             return &pics[i];
     return NULL;
 }
@@ -137,7 +137,7 @@ static const char *token(const char **p, size_t *n, int commas)  /* the next wor
     return s;
 }
 
-static int is(const char *t, size_t n, const char *word) { return strlen(word) == n && !memcmp(t, word, n); }
+static int is(const char *t, size_t n, const char *word) { return strlen(word) == n && !strncmp(t, word, n); }
 
 static int item_of(const char *const *items, const char *v)
 {

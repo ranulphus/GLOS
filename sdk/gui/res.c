@@ -420,7 +420,7 @@ static int value(struct rd *r, char *out, int room)    /* "text", a number, true
 
 static int refused(struct rd *r, const char *key)      /* a value refused: its line, the property and why */
 {
-    char t[260];
+    char t[64 + sizeof gui_res_reason];
     snprintf(t, sizeof t, "%.60s: %s", key, gui_res_reason[0] ? gui_res_reason : "not a value it takes");
     return fail(r, t);
 }
@@ -754,7 +754,7 @@ static void sect_names(struct sects *ss)
             continue;
         snprintf(ss->v[i].name, sizeof ss->v[i].name, "%s", nm);
         for (k = 2; sect_taken(ss, ss->v[i].name, i); k++)
-            snprintf(ss->v[i].name, sizeof ss->v[i].name, "%.30s%d", nm, k);
+            snprintf(ss->v[i].name, sizeof ss->v[i].name, "%.27s%d", nm, k % 1000);
     }
     for (i = 0; i < ss->n; i++) {               /* shared, or the window's, with no name: Style1 ... */
         struct sect *t = &ss->v[i];
