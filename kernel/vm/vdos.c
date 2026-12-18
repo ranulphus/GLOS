@@ -844,6 +844,15 @@ static unsigned long vd_now(void *ctx)
     return local > 315532800u ? local - 315532800u : 0;
 }
 
+static unsigned long vd_now_h(void *ctx, unsigned *hundredths)        /* (2026-12-18: INT 21h 2Ch's DL) */
+{
+    u32 h, local = clock_local_h(&h);
+
+    (void)ctx;
+    *hundredths = h;
+    return local > 315532800u ? local - 315532800u : 0;
+}
+
 /* A key the BIOS's INT 09h has put in its buffer (the VM's keyboard: the PC's, lcon's and the shell's typing, glos
    type's) into GLOS's DOS's ring when it is empty, one at a time, as DOS takes them through INT 16h: so a program
    that reads a line through DOS and then a key through INT 16h finds that key still in the BIOS's buffer. For a
@@ -1072,7 +1081,7 @@ int vdos_init(struct bootinfo *bi)
         }
         xdata = lin, xrun = (end - lin) / 512;
     }
-    vd.out = vd_out, vd.now = vd_now, vd.wait = vd_wait, vd.fill = vd_fill, vd.env_seg_of = vd_env_seg_of;
+    vd.out = vd_out, vd.now = vd_now, vd.now_h = vd_now_h, vd.wait = vd_wait, vd.fill = vd_fill, vd.env_seg_of = vd_env_seg_of;
     vd.print = lpt_print_psp;                   /* (2026-12-11: PRN, LPT1-3 to the ports' printers; each program
                                                    of the system VM's printing its own, GLOS's review) */
     vd.print_end = lpt_print_end_psp;

@@ -6932,9 +6932,13 @@ def sess_left(text):
     after = re.search(r"HX-TIME rtc=\S+ dos=\S+ diff=(\d+) vec60=(\w+) kbd=(\w+)", text[a:] if a >= 0 else "")
     if not before or not after:
         return None
+    hund = re.search(r"HX-TIME rtc=\S+ dos=\S+ diff=\d+ vec60=\w+ kbd=\w+ hund=(\d+)", text[a:])
     return {"pic": hx_vecchk(text[a:]), "mode": "HX-VMODE bios=03" in text[a:],
             "clock": int(after.group(1)) <= 2, "int60": after.group(2) == before.group(2),
-            "locks": after.group(3) == before.group(3)}
+            "locks": after.group(3) == before.group(3),
+            # (2026-12-18) INT 21h 2Ch's hundredths move (DJGPP's gettimeofday is made of them): over ~0.55 s a BIOS
+            # tick's DOS gives ~10 values; GLOS's native DOS gave one, 00
+            "hundredths": bool(hund) and int(hund.group(1)) >= 3}
 
 
 def sess_checks(text, prog="SESSTEST.EXE"):
