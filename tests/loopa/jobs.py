@@ -13348,12 +13348,13 @@ def nboot_fda_case(profile, card):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
-def setupexe_native(agent, way_key, name, erase, since, disk_limit=900):
+def setupexe_native(agent, way_key, name, erase, since, disk_limit=900, wrong=None):
     """SETUP.EXE at a native GLOS's own prompt (S5: its floppy's or its CD's): SETUP /LOG typed there, then each
     screen's keys once its HX-SETUP line is on COM1 (agent.log() from offset since): way_key "3" a disk's free space,
-    "4" all of a disk; the first disk; the name (four backspaces over "glos" first); the menu's defaults; the
-    password secret12 twice; Install. Then DISK INSTALL's run, to SETUP's Done, where "Leave" goes back to the
-    prompt. (ok, why)"""
+    "4" all of a disk; the first disk; the name (four backspaces over "glos" first; with wrong, that name typed
+    first and Enter, which SETUP refuses, "HX-SETUP refused=The PC's name why=..." said (parity plan V5), then
+    backspaced over); the menu's defaults; the password secret12 twice; Install. Then DISK INSTALL's run, to
+    SETUP's Done, where "Leave" goes back to the prompt. (ok, why)"""
     import time
 
     def wait(screen_name, nth=1, limit=180):
@@ -13364,11 +13365,26 @@ def setupexe_native(agent, way_key, name, erase, since, disk_limit=900):
                 return True
             time.sleep(0.5)
         return False
+
+    def said(text, limit=60):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if text in agent.log()[since:]:
+                time.sleep(0.6)
+                return True
+            time.sleep(0.5)
+        return False
+
+    def backspaces(n):                          # (glos key's list: a tap each 0.1 s)
+        return "key " + ",".join(["0x0e"] + ["%.1f:0x0e" % (0.1 * i) for i in range(1, n)])
     agent.ssh("glos type SETUP /LOG\\n")
     steps = [("Welcome", 1, ["key 0x1c"]), ("How?", 1, ["type " + way_key]), ("Which disk?", 1, ["key 0x1c"])]
     if erase:
         steps.append(("Erase the disk?", 1, ["key 0x1c"]))
-    steps += [("The PC's name", 1, ["key 0x0e,0.1:0x0e,0.2:0x0e,0.3:0x0e", "type " + name, "key 0x1c"]),
+    named = [backspaces(4)]
+    if wrong:
+        named += ["type " + wrong, "key 0x1c", "@HX-SETUP refused=The PC's name why=", backspaces(len(wrong))]
+    steps += [("The PC's name", 1, named + ["type " + name, "key 0x1c"]),
               ("Starting the PC", 1, ["key 0x1c"]), ("Starting the PC", 2, ["key 0x1c"]),
               ("A password", 1, ["type secret12", "key 0x1c"]), ("A password", 2, ["type secret12", "key 0x1c"]),
               ("Install?", 1, ["key 0x1c"])]
@@ -13376,7 +13392,11 @@ def setupexe_native(agent, way_key, name, erase, since, disk_limit=900):
         if not wait(screen_name, nth):
             return False, "stuck-before=%s log=%r" % (screen_name, agent.log()[since:][-300:])
         for act in acts:
-            agent.ssh("glos " + act)
+            if act.startswith("@"):             # (a line SETUP says before the next keys)
+                if not said(act[1:]):
+                    return False, "unsaid=%r log=%r" % (act[1:], agent.log()[since:][-300:])
+            else:
+                agent.ssh("glos " + act)
     t0 = time.time()
     while time.time() - t0 < disk_limit and "HX-SETUP disk-done" not in agent.log()[since:]:
         time.sleep(1)
@@ -13419,9 +13439,10 @@ def nboot_setup_text_case(profile, card):
     """GLOS's on-PC installer from its setup floppy (S5: SETUP.EXE, setup/, on nfloppy.py's floppy; it replaced
     SETUP.BAT, 2026-12-04): a PC with a blank hard disk started from the floppy. At the PC's own prompt, as a person
     types there (glos type and glos key, each screen said on COM1 by SETUP /LOG): SETUP left at its first screen
-    (Esc), the disk still blank; then SETUP, all of a disk, the first, the name setuppc, the menu's defaults, the
-    password secret12: GLOS's DISK INSTALL /ERASE with /SET, the password's line and the seed given it in its
-    COMMAND.COM's environment, never in a log. The disk then: KEYS\\PASSWD the password's PBKDF2, SEED.BIN's 32
+    (Esc), the disk still blank; then SETUP, all of a disk, the first, the name setup.pc first, refused with SET's
+    reason for [net] hostname in SETUP's /LOG (parity plan V5: sdk/config's check), then the name setuppc, the
+    menu's defaults, the password secret12: GLOS's DISK INSTALL /ERASE with /SET, the password's line and the seed
+    given it in its COMMAND.COM's environment, never in a log. The disk then: KEYS\\PASSWD the password's PBKDF2, SEED.BIN's 32
     bytes, no host key copied. The disk alone then starts the installed GLOS: a host key of its own made from that
     seed, the password logs in, its GLOS.CFG with the name, the editor there."""
     import shutil
@@ -13470,11 +13491,16 @@ def nboot_setup_text_case(profile, card):
             agent.ssh("glos key 0x01")              # (Esc: left, nothing written)
             checks["stop-unchanged"] = until("A:\\>", 60) and open(disk, "rb").read(512) == b"\0" * 512
             since = len(agent.log())
-            ok, why = setupexe_native(agent, "4", "setuppc", True, since)
+            ok, why = setupexe_native(agent, "4", "setuppc", True, since, wrong="setup.pc")
             checks["questions"] = ok
             if not ok:
                 info += " " + why
             text = agent.log()[since:]
+            # (the wrong name refused with cfg's reason, as the Control Panel's field gives it, the screen not left;
+            # the right one taken: parity plan V5)
+            checks["name-refused"] = "HX-SETUP refused=The PC's name why=Letters, digits and hyphens only" in text \
+                and text.count("HX-SETUP screen=The PC's name") == 1 and "hostname=setup.pc" not in text \
+                and "/SET:net.hostname=setuppc " in text
             checks["installed"] = ok and re.search(r"GLOS-DISK install disk=80 .* ok=1", text) is not None \
                 and "GLOS-DISK install settings=3" in text and "GLOS-DISK install keys passwd=1 seed=given" in text
             checks["no-from"] = "HX-SETUP disk-cmd DISK 1 INSTALL /ERASE /SET:" in text     # (the floppy's own GLOS)
