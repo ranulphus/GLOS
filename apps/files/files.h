@@ -20,8 +20,11 @@ int files_app(int i, const char **title, const char **exe, int *kind);  /* GLOS'
                                            i-th (its command, its icon): 1, or 0 past the last */
 void files_run_app(const char *exe_and_args, const char *arg);  /* one of them started (arg: one more, or NULL) */
 void files_run_typed(const char *typed);        /* what was typed to run: a folder or a file opened, else run */
-void files_shell(const char *line, const char *title);     /* a line run by GLOS's own shell (glos exit ...); refused:
-                                           a message under title says why */
+struct gui_window *files_desktop(void);        /* the desktop's window (NULL: Files isn't the shell) */
+
+/* power.c: the Start menu's Power, GLOS asked to end (API 2.40's asking shown: "Restarting...", End anyway) */
+enum { FILES_EXIT, FILES_RESTART, FILES_REBOOT };
+void files_power(int what);             /* glos exit, glos restart or glos reboot; refused: a message says why */
 
 /* diskwarn.c: a disk nearly full is said (phase D) */
 void diskwarn_start(void);

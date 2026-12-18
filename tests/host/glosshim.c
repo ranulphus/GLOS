@@ -35,6 +35,8 @@
  *   queryend WHY, endcancel    (2.40, host-only) GLOS asks whether it may end (restart, poweroff, exit, update),
  *                              or calls that off: "SHIM END ask=N answer=A" for each CORE END (shim_end_cmd)
  *   nowindow "TITLE"           (host-only) no window so titled is shown now (a question closed)
+ *   power asks NAME HOW, power answer NAME HOW, power dos PATH, power old|new   (2.40, host-only) what the made-up
+ *                              glos reboot, restart and exit (--check, --force) find: fake_power_run
  *   fswatch PATH               the app's watches on PATH (FS's WATCH) told it changed (GLOS_EV_FS), as GLOS tells
  *                              them when something writes there (Loop A: nothing; GLOS's own watches fire)
  * When the script is done and the app waits for an event for ever, the run
@@ -635,12 +637,13 @@ glos_handle glos_window(const char *title, int x, int y, int cw, int ch, unsigne
 static int clip_close(glos_handle t);
 
 static int fake_report_close(glos_handle h);
+static int fake_power_close(glos_handle h);
 static void fs_unwatch(glos_handle h);
 
 int glos_close(glos_handle id)
 {
     struct hwin *w = find(id);
-    if (fake_report_close(id))                  /* (REPORT made up: glos_job_run) */
+    if (fake_report_close(id) || fake_power_close(id))     /* (REPORT, glos reboot ... made up: glos_job_run) */
         return 0;
     if (id >= 0x7400 && id < 0x7404)
         return clip_close(id);
@@ -1648,30 +1651,244 @@ static glos_handle fake_report_run(const char *args)
     return FAKE_REPORT_H + k;
 }
 
-/* (2026-12-17, the desktop's side of updates: docs/v1/update-plan.md 3) glos reboot, a line of the shell (the Control
-   Panel's Restart... on the Updates page), is made up: "SHIM GLOS reboot" on stdout and its end 0.3 s on, nothing
-   restarted; after a script's `reboot busy`, refused as sshd.c refuses it while a job runs or waits (`reboot ok`:
-   accepted again). */
-static int shim_reboot_busy;
-static glos_handle fake_reboot_run(void)
+static char *word(char **p, char *buf, size_t room);
+
+/* (2.40: docs/v1/end-session.md, GLOS's; its sshd.c on GLOS's endglue) glos reboot, glos restart and glos exit, lines
+   of the shell (the Start menu's Power in FILES, the Control Panel's Restart...), made up as 2.40's sshd.c answers
+   them, with --check and --force (and glos reboot --update, as the line alone): "SHIM GLOS reboot ARGS" on stdout for
+   each, the script's to wait for. Their output comes on its two streams as GLOS's does; nothing ends here (the script
+   goes on), "SHIM GLOS reboot ends" said where GLOS would end.
+   - --check: the script's DOS programs (`power dos PATH`), "glos reboot: running: PATH (job N)" a line each, exit 1;
+     none, 0; 0.3 s.
+   - --force: GLOS ends, 0.3 s on.
+   - the line alone: glos reboot refused while a DOS program runs or after `reboot busy` ("SHIM GLOS reboot refused":
+     the running lines, then "glos reboot: a job is running or waiting (...)" on stderr, exit 1, 0.3 s on); refused
+     "already asking" (exit 2) while another asks; else the apps the script names (`power asks NAME HOW`) asked:
+     "glos reboot: asking N programs" at once (none: GLOS ends 0.3 s on), then each as told 0.15 s on (yes: "NAME said
+     yes"; no; asking: "waiting for NAME (asking its user)", then its YES, NO or end when the script's `power answer
+     NAME yes|no|ended` says; silent: "NAME didn't answer: taken as yes" 5 s on). All answered: refused by those that
+     said no ("glos reboot: refused by A.EXE, B.EXE" on stderr, exit 2; "SHIM GLOS reboot refused by A.EXE, B.EXE"),
+     else GLOS ends. The job closed while it asks (Files' Cancel, End anyway): "SHIM GLOS reboot dropped".
+   - after `power old` (a GLOS before 2.40): --check is no command ("glos: no such command (...)" on stderr, exit 127),
+     and the line alone says nothing while it ends (glos reboot refused as before, the job's line alone, while a DOS
+     program runs or after `reboot busy`). `power new`: 2.40's again. */
+#define FAKE_POWERS 4
+#define FAKE_POWER_H 0x77C0u
+enum { PA_YES = 1, PA_NO, PA_ASKING, PA_SILENT };                       /* how an app answers (`power asks`) */
+enum { PT_NONE, PT_YES, PT_NO, PT_ASKING, PT_ENDED, PT_SILENT };        /* what is said of it */
+#define SHIM_ASKS 8
+static struct { char name[16]; int how, answer; } shim_asks[SHIM_ASKS];        /* answer: PT_ (`power answer`) */
+static int shim_nasks, shim_ndos, shim_power_old, shim_reboot_busy;
+static char shim_dos[6][100];
+static struct {
+    int used, what, asking, done, ends;         /* what: 0 reboot, 1 restart, 2 exit; asking: the apps' answers awaited;
+                                                   ends: GLOS would end when it is done with 0 */
+    unsigned start, done_at, code;
+    char out[2048], err[400];
+    unsigned nout, nerr, atout, aterr;
+    int told[SHIM_ASKS];
+} fake_power[FAKE_POWERS];
+static const char *const fake_power_cmd[] = { "glos reboot", "glos restart", "glos exit" };
+
+static int fake_power_of(glos_handle h)
 {
-    unsigned k;
-    for (k = 0; k < FAKE_REPORTS && fake_report[k].used; k++)
+    unsigned k = h - FAKE_POWER_H;
+    return h >= FAKE_POWER_H && k < FAKE_POWERS && fake_power[k].used ? (int)k : -1;
+}
+
+#define POWER_SAY(k, s, ...) (fake_power[k].n##s += (unsigned)snprintf(fake_power[k].s + fake_power[k].n##s, \
+                                  sizeof fake_power[k].s - fake_power[k].n##s, __VA_ARGS__))
+
+/* The job as it is now: the apps' answers said as they come, and its end */
+static void fake_power_turn(int k)
+{
+    unsigned t = H.clock - fake_power[k].start, i;
+    int open = 0, no = 0;
+    char names[200] = "";
+    if (fake_power[k].done)
+        return;
+    if (!fake_power[k].asking) {
+        if ((int)(H.clock - fake_power[k].done_at) < 0)
+            return;
+        fake_power[k].done = 1;
+        if (fake_power[k].ends && !fake_power[k].code)
+            printf("SHIM GLOS %s ends\n", fake_power_cmd[fake_power[k].what] + 5);
+        return;
+    }
+    for (i = 0; i < (unsigned)shim_nasks; i++) {
+        int how = shim_asks[i].how, now = fake_power[k].told[i];
+        if (how == PA_SILENT ? t >= 5000 : t >= 150)
+            now = how == PA_YES ? PT_YES : how == PA_NO ? PT_NO : how == PA_SILENT ? PT_SILENT
+                : shim_asks[i].answer ? shim_asks[i].answer : PT_ASKING;
+        if (now != fake_power[k].told[i]) {
+            const char *c = fake_power_cmd[fake_power[k].what], *n = shim_asks[i].name;
+            fake_power[k].told[i] = now;
+            if (now == PT_ASKING)
+                POWER_SAY(k, out, "%s: waiting for %s (asking its user)\n", c, n);
+            else
+                POWER_SAY(k, out, "%s: %s %s\n", c, n, now == PT_YES ? "said yes" : now == PT_NO ? "said no"
+                          : now == PT_ENDED ? "ended" : "didn't answer: taken as yes");
+        }
+        if (now == PT_NONE || now == PT_ASKING)
+            open++;
+        else if (now == PT_NO)
+            snprintf(names + strlen(names), sizeof names - strlen(names), "%s%s", no++ ? ", " : "", shim_asks[i].name);
+    }
+    if (open)
+        return;
+    fake_power[k].done = 1;
+    fake_power[k].done_at = H.clock;
+    if (no) {
+        POWER_SAY(k, err, "%s: refused by %s\n", fake_power_cmd[fake_power[k].what], names);
+        fake_power[k].code = 2;
+        printf("SHIM GLOS %s refused by %s\n", fake_power_cmd[fake_power[k].what] + 5, names);
+    } else {
+        printf("SHIM GLOS %s ends\n", fake_power_cmd[fake_power[k].what] + 5);
+    }
+}
+
+static int fake_power_close(glos_handle h)
+{
+    int k = fake_power_of(h);
+    if (k < 0)
+        return 0;
+    fake_power_turn(k);
+    if (fake_power[k].asking && !fake_power[k].done)
+        printf("SHIM GLOS %s dropped\n", fake_power_cmd[fake_power[k].what] + 5);
+    fake_power[k].used = 0;
+    return 1;
+}
+
+/* what: 0 reboot, 1 restart, 2 exit; args: "", "--check", "--force", "--update" */
+static glos_handle fake_power_run(int what, const char *args)
+{
+    int check = !strcmp(args, "--check"), force = !strcmp(args, "--force"), refused = 0, k, i, other;
+    const char *c = fake_power_cmd[what];
+    for (k = 0; k < FAKE_POWERS && fake_power[k].used; k++)
         ;
-    if (k == FAKE_REPORTS) {
+    if (k == FAKE_POWERS) {
         last_error = GLOS_E_MEMORY;
         return 0;
     }
-    memset(&fake_report[k], 0, sizeof fake_report[k]);
-    fake_report[k].used = 1;
-    printf("SHIM GLOS reboot%s\n", shim_reboot_busy ? " refused" : "");
-    if (shim_reboot_busy)
-        fake_report[k].n = (unsigned)snprintf(fake_report[k].out, sizeof fake_report[k].out, "glos reboot: a job is "
-                                              "running or waiting (glos kill it, or glos reboot --force)\n");
-    fake_report[k].code = shim_reboot_busy ? 1 : 0;
-    fake_report[k].done_at = H.clock + 300;
+    memset(&fake_power[k], 0, sizeof fake_power[k]);
+    fake_power[k].used = 1;
+    fake_power[k].what = what;
+    fake_power[k].start = H.clock;
+    fake_power[k].done_at = H.clock + 300;
+    for (other = 0; other < FAKE_POWERS; other++)
+        if (other != k && fake_power[other].used)
+            fake_power_turn(other);             /* (an asking that has had its answers is over) */
+    for (other = 0; other < FAKE_POWERS && !(other != k && fake_power[other].used && fake_power[other].asking
+                                               && !fake_power[other].done); other++)
+        ;
+    if (check && shim_power_old) {
+        POWER_SAY(k, err, "glos: no such command (glos ver, echo, run, ... exit, restart, reboot)\n");
+        fake_power[k].code = 127;
+    } else if (check) {
+        for (i = 0; i < shim_ndos; i++)
+            POWER_SAY(k, out, "%s: running: %s (job %d)\n", c, shim_dos[i], 3 + i);
+        fake_power[k].code = shim_ndos ? 1 : 0;
+    } else if (force) {
+        fake_power[k].ends = 1;
+    } else if (what == 0 && (shim_reboot_busy || shim_ndos)) {
+        for (i = 0; !shim_power_old && i < shim_ndos; i++)
+            POWER_SAY(k, out, "%s: running: %s (job %d)\n", c, shim_dos[i], 3 + i);
+        POWER_SAY(k, err, "glos reboot: a job is running or waiting (glos kill it, or glos reboot --force)\n");
+        fake_power[k].code = 1;
+        refused = 1;
+    } else if (!shim_power_old && other < FAKE_POWERS) {
+        POWER_SAY(k, err, "%s: already asking the apps (another restart or exit waits for their answers)\n", c);
+        fake_power[k].code = 2;
+    } else if (!shim_power_old && shim_nasks) {
+        POWER_SAY(k, out, "%s: asking %d program%s\n", c, shim_nasks, shim_nasks == 1 ? "" : "s");
+        fake_power[k].asking = 1;
+        for (i = 0; i < shim_nasks; i++)
+            shim_asks[i].answer = 0;            /* (each asking's answers its own) */
+    } else {
+        fake_power[k].ends = 1;
+    }
+    printf("SHIM GLOS %s%s%s%s\n", c + 5, args[0] ? " " : "", args, refused ? " refused" : "");
     last_error = 0;
-    return FAKE_REPORT_H + k;
+    return FAKE_POWER_H + k;
+}
+
+static int fake_power_read(int k, unsigned stream, void *buf, unsigned room)
+{
+    unsigned *at = stream == GLOS_JOB_ERR ? &fake_power[k].aterr : &fake_power[k].atout, have, n;
+    const char *from = stream == GLOS_JOB_ERR ? fake_power[k].err : fake_power[k].out;
+    fake_power_turn(k);
+    if (stream != GLOS_JOB_OUT && stream != GLOS_JOB_ERR)
+        return -1;
+    have = stream == GLOS_JOB_ERR ? fake_power[k].nerr : fake_power[k].nout;
+    n = have - *at < room ? have - *at : room;
+    memcpy(buf, from + *at, n);
+    *at += n;
+    return (int)n;
+}
+
+static int fake_power_status(int k, glos_handle job, struct glos_job_status *out)
+{
+    fake_power_turn(k);
+    memset(out, 0, sizeof *out);
+    out->size = sizeof *out;
+    out->handle = job;
+    out->state = fake_power[k].done ? GLOS_JS_DONE : GLOS_JS_RUNNING;
+    out->code = fake_power[k].done ? fake_power[k].code : 0;
+    out->out = fake_power[k].nout - fake_power[k].atout;
+    return 0;
+}
+
+/* A script's `power ...` (host-only): what the made-up lines above find from here on. */
+static void shim_power_cmd(char **p)
+{
+    char what[16], name[100], how[16];
+    int i;
+    if (!word(p, what, sizeof what))
+        fail("power asks NAME HOW | answer NAME HOW | dos PATH | old | new");
+    if (!strcmp(what, "old") || !strcmp(what, "new")) {
+        shim_power_old = what[0] == 'o';
+    } else if (!strcmp(what, "dos")) {
+        if (!word(p, name, sizeof name))
+            fail("power dos PATH|none");
+        if (!strcmp(name, "none"))
+            shim_ndos = 0;
+        else if (shim_ndos < 6)
+            snprintf(shim_dos[shim_ndos++], sizeof shim_dos[0], "%s", name);
+    } else if (!strcmp(what, "asks") || !strcmp(what, "answer")) {
+        if (!word(p, name, sizeof name))
+            fail("power %s NAME HOW", what);
+        if (!strcmp(what, "asks") && !strcmp(name, "none")) {
+            shim_nasks = 0;
+            return;
+        }
+        if (!strchr(name, '.') && strlen(name) <= 8)
+            strcat(name, ".EXE");               /* (GLOS's name for it: NOTEPAD.EXE) */
+        for (i = 0; i < shim_nasks && strcasecmp(shim_asks[i].name, name); i++)
+            ;
+        if (!word(p, how, sizeof how))
+            fail("power %s NAME HOW", what);
+        if (what[1] == 's') {                   /* asks NAME yes|no|asking|silent */
+            int h = !strcmp(how, "yes") ? PA_YES : !strcmp(how, "no") ? PA_NO : !strcmp(how, "asking") ? PA_ASKING
+                  : !strcmp(how, "silent") ? PA_SILENT : 0;
+            if (!h)
+                fail("power asks NAME yes|no|asking|silent");
+            if (i == shim_nasks) {
+                if (shim_nasks == SHIM_ASKS)
+                    fail("power asks: %d apps at most", SHIM_ASKS);
+                snprintf(shim_asks[shim_nasks++].name, sizeof shim_asks[0].name, "%s", name);
+            }
+            shim_asks[i].how = h;
+            shim_asks[i].answer = 0;
+        } else {                                /* answer NAME yes|no|ended: an asking app's last word */
+            int a = !strcmp(how, "yes") ? PT_YES : !strcmp(how, "no") ? PT_NO : !strcmp(how, "ended") ? PT_ENDED : 0;
+            if (i == shim_nasks || shim_asks[i].how != PA_ASKING || !a)
+                fail("power answer NAME yes|no|ended: NAME asked with `power asks NAME asking`");
+            shim_asks[i].answer = a;
+        }
+    } else {
+        fail("power asks NAME HOW | answer NAME HOW | dos PATH | old | new");
+    }
+    printf("SHIM power %s\n", what);
 }
 
 /* (2.40, proposed: docs/v1/end-session.md) GLOS's asking before it ends, made up: a script's `queryend WHY` (restart,
@@ -1802,8 +2019,19 @@ glos_handle glos_job_run(const char *command, const char *dir, const char *env, 
     if (how == GLOS_RUN_SHELL && !(flags & GLOS_RUNF_DETACH)
         && ((n == 6 && !strncasecmp(base, "REPORT", 6)) || (n == 10 && !strncasecmp(base, "REPORT.EXE", 10))))
         return fake_report_run(*end ? end + 1 : end);
-    if (how == GLOS_RUN_SHELL && !(flags & GLOS_RUNF_DETACH) && !strcasecmp(command, "glos reboot"))
-        return fake_reboot_run();
+    if (how == GLOS_RUN_SHELL && !(flags & GLOS_RUNF_DETACH) && !strncmp(command, "glos ", 5)) {     /* (2.40's
+                                                   glos reboot, restart, exit: fake_power_run) */
+        static const char *const cmds[] = { "reboot", "restart", "exit" };
+        const char *a = command + 5;
+        int k;
+        for (k = 0; k < 3; k++) {
+            size_t n = strlen(cmds[k]);
+            if (!strncmp(a, cmds[k], n) && (!a[n] || (a[n] == ' ' && (!strcmp(a + n + 1, "--check")
+                                                                      || !strcmp(a + n + 1, "--force")
+                                                                      || (!k && !strcmp(a + n + 1, "--update"))))))
+                return fake_power_run(k, a[n] ? a + n + 1 : "");
+        }
+    }
     last_error = flags & GLOS_RUNF_DETACH ? 0 : GLOS_E_REFUSED;
     return 0;
 }
@@ -1829,6 +2057,8 @@ __attribute__((weak)) int glos_job_read(glos_handle job, unsigned stream, void *
 {
     int k = fake_report_of(job);
     unsigned upto, n;
+    if (fake_power_of(job) >= 0)
+        return fake_power_read(fake_power_of(job), stream, buf, room);
     if (k < 0)
         return -1;
     if (stream != GLOS_JOB_OUT)                 /* (a shell's line: one stream, the terminal's) */
@@ -1851,6 +2081,8 @@ __attribute__((weak)) int glos_job_signal(glos_handle job, unsigned what) { (voi
 __attribute__((weak)) int glos_job_status(glos_handle job, struct glos_job_status *out)
 {
     int k = fake_report_of(job), done;
+    if (fake_power_of(job) >= 0)
+        return fake_power_status(fake_power_of(job), job, out);
     if (k < 0)
         return GLOS_E_HANDLE;
     done = (int)(H.clock - fake_report[k].done_at) >= 0;
@@ -3818,6 +4050,10 @@ static int step(void)
                 fail("fswatch: nothing watches %s", a);
             H.clock += 50;
             return 1;
+        } else if (!strcmp(cmd, "power")) {     /* power asks NAME yes|no|asking|silent | answer NAME yes|no|ended |
+                                                   dos PATH|none | old | new (2.40, host-only): what glos reboot,
+                                                   restart and exit find from here on (shim_power_cmd) */
+            shim_power_cmd(&p);
         } else if (!strcmp(cmd, "reboot")) {    /* reboot ok|busy (host-only): glos reboot accepted, or refused */
             if (!word(&p, b, sizeof b) || (strcmp(b, "ok") && strcmp(b, "busy")))
                 fail("reboot: ok or busy");

@@ -1349,6 +1349,19 @@ lose. Checks: tests/gui/notepad-queryend.txt and paint-queryend.txt (host-only: 
 tests/editapp/queryend.txt (its host test's `queryend`, `endcancel`, `answer`). Loop A's checks come with the kernel's
 side (end-session.md's: the desk suite's Notepad and Restart).
 
+**The desk's side** (2026-12-18; apps/files/power.c): the Start menu's Exit GLOS, Restart GLOS and Restart the PC run
+`glos exit`, `glos restart` or `glos reboot` as a shell job, never waited for. `glos COMMAND --check` first: DOS
+programs running ("running: C:\WP\WP.EXE (job 3)") are asked about, "This DOS program will be ended: WP.EXE (C:\WP).
+Restart anyway?", Restart anyway running `--force`. Then the line alone, its progress lines read as they come ("asking
+2 programs", "waiting for NOTEPAD.EXE (asking its user)", "NOTEPAD.EXE said yes"); still asking half a second on, a
+window ("Restarting...", "Exiting GLOS...") lists them by the programs' titles ("Waiting for Notepad: it's asking you
+about unsaved work"), with End anyway (the job closed, which calls the asking off, then `--force`) and Cancel (the job
+closed: the asking dropped, the apps told END_CANCELLED); shown, it gives the keyboard back to another program's window
+that had it (an asked app's question). "refused by NOTEPAD.EXE" (exit 2): "Notepad cancelled the restart." A GLOS
+before 2.40 ("no such command" for --check, no progress lines): the line alone, as before. Check:
+tests/gui/files-power.txt (host-only: the shim's `power asks NAME yes|no|asking|silent`, `power answer`, `power dos
+PATH`, `power old`, and its "SHIM GLOS reboot ARGS" lines).
+
 ## The standard Help menu and About's second form (2026-12-17: the parity plan's item 6, step S7)
 
 WinForms has no Help menu of its own; every GLOS app's is the same one, made by the toolkit

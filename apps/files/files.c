@@ -103,56 +103,8 @@ static void run_app(const char *exe_and_args, const char *arg)
 
 void files_run_app(const char *exe_and_args, const char *arg) { run_app(exe_and_args, arg); }
 
-/* A line for GLOS's own shell (the Start menu's Power: glos exit, glos restart, glos reboot): a shell session
-   that runs it (API 2.1's GLOS_RUN_SHELL), watched to its end. Where GLOS refuses it, a message says why in the
-   shell's own words, under the action's title, rather than nothing happening: glos restart where GLOS wasn't
-   started by its own boot code (another boot manager's, GRUB's on the benches: no soft restart there,
-   2026-12-13), glos reboot while a job runs. */
-static glos_handle power_job;
-static char power_title[48];
-
-static void power_tick(void *arg)
-{
-    struct glos_job_status st;
-    char why[400], title[48];
-    int n = 0, code;
-    (void)arg;
-    memset(&st, 0, sizeof st);
-    if (glos_job_status(power_job, &st) == 0 && st.state != GLOS_JS_DONE)
-        return;                                 /* (still running; glos exit and restart end this app first) */
-    code = st.state == GLOS_JS_DONE ? (int)st.code : 0;
-    if (code) {
-        n = glos_job_read(power_job, GLOS_JOB_ERR, why, sizeof why - 1);
-        if (n <= 0)
-            n = glos_job_read(power_job, GLOS_JOB_OUT, why, sizeof why - 1);
-        if (n < 0)
-            n = 0;
-        while (n && (why[n - 1] == '\n' || why[n - 1] == '\r' || why[n - 1] == ' '))
-            n--;
-        why[n] = 0;
-    }
-    glos_close(power_job);                      /* (done with before the message: its loop calls this no more) */
-    power_job = 0;
-    gui_idle(power_tick, NULL, 0);
-    if (code) {
-        snprintf(title, sizeof title, "%s", power_title);
-        say("power-refused", why);
-        gui_message(desk, title, n ? why : GUI_T("GLOS refused it."), GUI_MB_OK);
-    }
-}
-
-void files_shell(const char *line, const char *title)
-{
-    if (power_job) {                            /* (one at a time: an earlier one's end is no longer watched) */
-        glos_close(power_job);
-        power_job = 0;
-    }
-    power_job = glos_job_run(line, NULL, NULL, GLOS_RUN_SHELL, 0, NULL);
-    snprintf(power_title, sizeof power_title, "%s", title);
-    if (power_job)
-        gui_idle(power_tick, NULL, 250);
-    say("shell", line);
-}
+/* (the Start menu's Power: power.c) its windows' owner */
+struct gui_window *files_desktop(void) { return desk; }
 
 int files_app(int i, const char **title, const char **exe, int *kind)
 {

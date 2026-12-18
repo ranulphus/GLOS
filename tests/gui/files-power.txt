@@ -1,0 +1,249 @@
+#host-only (glos restart, reboot and exit, and GLOS's asking before it ends, are the shim's: `power ...`, fake_power_run)
+# The Start menu's Power as GLOS asks its apps before it ends (apps/files/power.c; API 2.40, docs/v1/end-session.md):
+# each line `glos COMMAND --check` first, then the line alone, watched as a job. A clean restart: no window. Notepad
+# asking its user, Notes (a profile's title) saying yes: "Restarting..." half a second on, the programs by their
+# titles; Notepad's yes and GLOS ends, the window gone. Notepad saying no once the window is up: the window gone and
+# "Notepad cancelled the restart."; Notepad and Paint saying no at once: no window, one message naming both. End
+# anyway (Restart the PC): the asking dropped and glos reboot --force. Cancel: the asking dropped, nothing more. A
+# DOS program running: "This DOS program will be ended: WP.EXE (C:\WP). Restart anyway?", Cancel ends nothing; two,
+# Restart anyway runs --force. Exit GLOS with a program that never answers: "Exiting GLOS...", then GLOS ends when
+# it is taken as yes. A GLOS before 2.40 (no --check, no lines): the line alone as before, its refusal said.
+config program:NOTES.EXE title Notes
+run FILES.EXE
+wait "Desktop"
+# a clean restart: nobody to ask, no window
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key enter
+gone "Start"
+said SHIM GLOS restart --check
+pause 400
+said SHIM GLOS restart
+pause 400
+said SHIM GLOS restart ends
+nowindow "Restarting..."
+# Notepad asks its user, Notes says yes: the window half a second on; Notepad's yes, and GLOS ends
+power asks NOTEPAD asking
+power asks NOTES yes
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key enter
+gone "Start"
+said SHIM GLOS restart --check
+pause 400
+said SHIM GLOS restart
+pause 200
+nowindow "Restarting..."
+pause 400
+said FILES power-window Restarting...
+shot asking "Restarting..."
+power answer NOTEPAD yes
+pause 200
+said SHIM GLOS restart ends
+nowindow "Restarting..."
+# Notepad says no once the window is up: the window gone, who cancelled said
+power asks none
+power asks NOTEPAD asking
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key enter
+gone "Start"
+pause 400
+said SHIM GLOS restart
+pause 600
+said FILES power-window Restarting...
+power answer NOTEPAD no
+pause 200
+said SHIM GLOS restart refused by NOTEPAD.EXE
+said FILES power-line Notepad said no
+nowindow "Restarting..."
+wait "Restart GLOS"
+said FILES power-refused Notepad cancelled the restart.
+shot refused "Restart GLOS"
+key enter
+nowindow "Restart GLOS"
+# Notepad and Paint say no at once: no window, one message naming both
+power asks NOTEPAD no
+power asks PAINT no
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key enter
+gone "Start"
+pause 400
+said SHIM GLOS restart
+pause 300
+said SHIM GLOS restart refused by NOTEPAD.EXE, PAINT.EXE
+said FILES power-line Notepad said no
+said FILES power-line Paint said no
+nowindow "Restarting..."
+said FILES power-refused Notepad and Paint cancelled the restart.
+key enter
+nowindow "Restart GLOS"
+# End anyway (Restart the PC): the asking dropped, glos reboot --force
+power asks none
+power asks NOTEPAD asking
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key down
+key enter
+gone "Start"
+said SHIM GLOS reboot --check
+pause 400
+said SHIM GLOS reboot
+pause 600
+said FILES power-window Restarting...
+key alt+e
+said SHIM GLOS reboot dropped
+said SHIM GLOS reboot --force
+nowindow "Restarting..."
+pause 400
+said SHIM GLOS reboot ends
+# Cancel: the asking dropped, nothing more run
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key enter
+gone "Start"
+pause 400
+said SHIM GLOS restart
+pause 600
+said FILES power-window Restarting...
+key esc
+said SHIM GLOS restart dropped
+said FILES power-cancelled restart
+nowindow "Restarting..."
+pause 400
+# a DOS program running: asked about first; Cancel ends nothing
+power asks none
+power dos C:\WP\WP.EXE
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key down
+key enter
+gone "Start"
+said SHIM GLOS reboot --check
+pause 400
+said FILES power-dos WP.EXE (C:\WP)
+wait "Restart the PC"
+shot dos "Restart the PC"
+key esc
+said FILES power-cancelled reboot
+nowindow "Restart the PC"
+# two: Restart anyway runs glos reboot --force
+power dos C:\GAMES\DOOM\DOOM.EXE
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key down
+key enter
+gone "Start"
+said SHIM GLOS reboot --check
+pause 400
+said FILES power-dos WP.EXE (C:\WP), DOOM.EXE (C:\GAMES\DOOM)
+shot dos-two "Restart the PC"
+key alt+r
+said SHIM GLOS reboot --force
+nowindow "Restart the PC"
+pause 400
+said SHIM GLOS reboot ends
+power dos none
+# Exit GLOS, a program that never answers: "Exiting GLOS..." until it is taken as yes 5 s on
+power asks MYAPP silent
+launch
+wait "Start"
+key alt+p
+key home
+key enter
+gone "Start"
+said SHIM GLOS exit --check
+pause 400
+said SHIM GLOS exit
+pause 600
+said FILES power-window Exiting GLOS...
+shot exiting "Exiting GLOS..."
+pause 5000
+said SHIM GLOS exit ends
+nowindow "Exiting GLOS..."
+# a GLOS before 2.40: no --check, the line alone as before (no window), its refusal said in its words
+power asks none
+power old
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key enter
+gone "Start"
+said SHIM GLOS restart --check
+pause 400
+said SHIM GLOS restart
+pause 400
+said SHIM GLOS restart ends
+nowindow "Restarting..."
+reboot busy
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key down
+key enter
+gone "Start"
+pause 400
+said SHIM GLOS reboot refused
+pause 400
+wait "Restart the PC"
+said FILES power-refused glos reboot: a job is running or waiting (glos kill it, or glos reboot --force)
+key enter
+nowindow "Restart the PC"
+reboot ok
+power new
+key alt+f4
+gone "Desktop"
+expect FILES start power restart
+expect FILES shell glos restart --check
+expect FILES shell glos restart
+expect FILES power-window Restarting...
+expect FILES power-line Asking 2 programs whether GLOS may end.
+expect FILES power-line Waiting for Notepad: it's asking you about unsaved work
+expect FILES power-line Notes is ready
+expect FILES power-line Notepad is ready
+expect FILES power-line Notepad said no
+expect FILES power-refused Notepad cancelled the restart.
+expect FILES power-refused Notepad and Paint cancelled the restart.
+expect FILES start power reboot
+expect FILES power-force reboot
+expect FILES shell glos reboot --force
+expect FILES power-cancelled restart
+expect FILES power-dos WP.EXE (C:\WP)
+expect FILES power-cancelled reboot
+expect FILES power-dos WP.EXE (C:\WP), DOOM.EXE (C:\GAMES\DOOM)
+expect FILES start power exit
+expect FILES shell glos exit --check
+expect FILES power-window Exiting GLOS...
+expect FILES power-line Asking 1 program whether GLOS may end.
+expect FILES power-line MYAPP.EXE didn't answer: taken as ready
+expect FILES power-refused glos reboot: a job is running or waiting (glos kill it, or glos reboot --force)
+expect FILES end 
