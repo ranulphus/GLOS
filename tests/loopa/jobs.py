@@ -17375,7 +17375,10 @@ def thr_machine_case(profile, card):
         return ids[n - 1] if len(ids) >= n else None
 
     def kill(n, p):
-        m = machine_of(n)
+        t0, m = time.time(), machine_of(n)
+        while not m and time.time() - t0 < 30:  # (2026-12-18: the app's GLOS-APP start line comes by the serial log,
+            time.sleep(0.5)                     # which a loaded host writes later than SSH brings "THR spinning": ROSS's
+            m = machine_of(n)                   # gate's 486 kill-spin, 4 of 4 here unloaded)
         return bool(m) and agent.ssh("glos ndos kill " + m)[0] == 0 and p.wait(timeout=300) == 255
 
     try:
