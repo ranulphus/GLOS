@@ -122,6 +122,7 @@ static void link_say(void)
     link_was = s;
     ig.speed = (u16)(!(s & 2) ? 0u : sp == 0 ? 10u : sp == 1 ? 100u : 1000u);
     ig.duplex = (u8)(!(s & 2) ? 0 : (s & 1) ? 2 : 1);
+    ig.link = (u8)((s & 2) ? NIC_LINK_UP : NIC_LINK_DOWN);
     kprintf("GLOS-NET %s link=%s speed=%u %s\n", ig.name, (s & 2) ? "up" : "down", ig.speed, (s & 1) ? "full" : "half");
 }
 

@@ -994,9 +994,11 @@ int net_if_info(struct net_if *o)
         o->lease_left = used < o->lease ? o->lease - used : 0;
     }
     o->rx = nic0->rx_frames, o->tx = nic0->tx_frames, o->rx_errors = nic0->rx_errors, o->overruns = nic0->overruns;
-    o->rx_bytes = nic0->rx_bytes, o->tx_bytes = nic0->tx_bytes, o->drops = nic0->overruns + nic0->tx_dropped;
+    o->rx_bytes = nic0->rx_bytes, o->tx_bytes = nic0->tx_bytes;
+    o->tx_errors = nic0->tx_dropped, o->drops = nic0->overruns;  /* (2.38: a frame the card refused or failed to send
+                                                   is a send error, apart from what arrived with no room for it) */
     o->io = nic0->base, o->irq = nic0->irq ? nic0->irq : 0xFF;
-    o->speed = nic0->speed, o->duplex = nic0->duplex;
+    o->speed = nic0->speed, o->duplex = nic0->duplex, o->link = nic0->link;
     return 0;
 }
 

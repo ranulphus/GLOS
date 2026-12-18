@@ -674,8 +674,13 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   `write_kb` (their sectors), `errors` (the calls that failed), since GLOS started (a USB disk's: since it was mounted);
   asked, not necessarily the device's own work (the disk cache, a stick's read-ahead); 0 for a CD drive and an
   unmounted disk. MEMORY's `struct glos_sys_memory` grows by `cache_writes`, the disk cache's writes (it writes
-  through: each goes to the disk at once). Tests: APITEST's sys-stat-k2 and sys-drive-counts (C:'s writes and
-  write_kb grown by an 8 KB file's, no new errors).
+  through: each goes to the disk at once). NETIFS' `struct glos_sys_netif` grows by `link` (GLOS_LINK_ unknown,
+  down, up), where the card's driver reads its PHY (Intel's PRO/1000 and igb, Realtek's 8169, Broadcom's, the
+  AX88179; a cable's: up while it carries frames); and its `tx_errors`, 0 until now, counts the frames the card
+  refused or failed to send, which `drops` counted before (drops: what came with no room for it). Tests: APITEST's
+  sys-stat-k2, sys-drive-counts (C:'s writes and write_kb grown by an 8 KB file's, no new errors) and the NETIFS
+  checks (link in range, never down with a speed known or on a card with its address); `APITEST netifs` in
+  tools/qemu/usbtest.py, whose netif-link check wants QEMU's e1000 up at 1000 Mbit/s.
 
 ### 0Ch SETTINGS
 

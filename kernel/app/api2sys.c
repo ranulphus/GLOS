@@ -193,6 +193,7 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
             o->rx_frames = k.rx, o->tx_frames = k.tx, o->rx_bytes = k.rx_bytes, o->tx_bytes = k.tx_bytes;
             o->rx_errors = k.rx_errors, o->tx_errors = k.tx_errors, o->drops = k.drops;
             o->io = k.io, o->irq = k.irq, o->speed = k.speed, o->duplex = k.duplex;
+            o->link = i ? (k.up ? GLOS_LINK_UP : GLOS_LINK_DOWN) : k.link;    /* (2.38) */
             o++;
         }
         r = give(tf, &q, size, b, (u32)((char *)o - b), sizeof *o);

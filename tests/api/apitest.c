@@ -1857,13 +1857,15 @@ static int netifs(struct glos_sys_netif *nf, unsigned *nn, const struct glos_net
     int r = glos_sys_stat(GLOS_STAT_NETIFS, nf, 2 * sizeof nf[0], &len, nn), ok = r == 0 && *nn <= 2 && len == *nn * sizeof nf[0];
     for (k = 0; ok && k < *nn; k++)
         ok = nf[k].size == sizeof nf[0] && nf[k].name[0] && !nf[k].name[sizeof nf[k].name - 1]
-             && nf[k].kind <= GLOS_NETIF_CABLE && nf[k].up <= 1 && nf[k].duplex <= 2;
+             && nf[k].kind <= GLOS_NETIF_CABLE && nf[k].up <= 1 && nf[k].duplex <= 2
+             && nf[k].link <= GLOS_LINK_UP && (!nf[k].speed || nf[k].link != GLOS_LINK_DOWN);   /* (2.38) */
     if (ok && want)
         ok = *nn >= 1 && nf[0].kind == GLOS_NETIF_CARD && !strcmp(nf[0].name, want->card) && nf[0].up == 1
              && nf[0].ip == want->address && nf[0].mask == want->mask && nf[0].gateway == want->gateway
              && nf[0].dns == want->dns[0] && !memcmp(nf[0].mac, want->mac, 6) && nf[0].rx_frames >= want->rx_frames
              && nf[0].rx_bytes >= nf[0].rx_frames * 60 && nf[0].tx_frames && nf[0].tx_bytes >= nf[0].tx_frames * 42
-             && nf[0].io && nf[0].irq != 0xFF && (!base || (nf[0].rx_bytes - base->rx_bytes >= more
+             && nf[0].io && nf[0].irq != 0xFF && nf[0].link != GLOS_LINK_DOWN
+             && (!base || (nf[0].rx_bytes - base->rx_bytes >= more
                                                            && nf[0].tx_bytes - base->tx_bytes >= more));
     if (ok && *nn)                              /* (too little room: none, length both) */
         ok = glos_sys_stat(GLOS_STAT_NETIFS, nf + 1, 5, &len, &k) == GLOS_E_ROOM && k == 0 && len == *nn * sizeof nf[0];
@@ -1932,6 +1934,26 @@ static int usblist_mode(void)
         com1(line);
     }
     snprintf(line, sizeof line, "HX-USB done r=%d count=%u\r\n", r, n);
+    com1(line);
+    return r != 0;
+}
+
+/* (2.38) APITEST netifs: NETIFS' records, a line each on COM1 (HX-NETIF name= kind= up= link= speed= duplex=
+   tx_errors= drops=): tools/qemu/usbtest.py wants QEMU's e1000 with its link up. */
+static int netifs_mode(void)
+{
+    static struct glos_sys_netif nf[2];
+    char line[160];
+    unsigned len = 0, n = 0, k;
+    int r = glos_init("API test", "apitest", "Tests");
+    if (r == 0)
+        r = glos_sys_stat(GLOS_STAT_NETIFS, nf, sizeof nf, &len, &n);
+    for (k = 0; r == 0 && k < n; k++) {
+        snprintf(line, sizeof line, "HX-NETIF name=%s kind=%u up=%u link=%u speed=%u duplex=%u tx_errors=%u drops=%u\r\n",
+                 nf[k].name, nf[k].kind, nf[k].up, nf[k].link, nf[k].speed, nf[k].duplex, nf[k].tx_errors, nf[k].drops);
+        com1(line);
+    }
+    snprintf(line, sizeof line, "HX-NETIF done r=%d count=%u\r\n", r, n);
     com1(line);
     return r != 0;
 }
@@ -4763,6 +4785,8 @@ int main(int argc, char **argv)
         return machine_mode(argc > 2 && !strcmp(argv[2], "hold"));
     if (argc > 1 && !strcmp(argv[1], "usblist"))         /* (2.37: usbtest.py's look at USB_LIST) */
         return usblist_mode();
+    if (argc > 1 && !strcmp(argv[1], "netifs"))          /* (2.38: usbtest.py's look at NETIFS' link) */
+        return netifs_mode();
     if (argc > 1 && !strcmp(argv[1], "drivewatch"))      /* (2.35, U7: usbtest.py's watcher) */
         return drivewatch_mode(argc > 2 ? (unsigned)atoi(argv[2]) : 0);
     if (argc > 1 && !strcmp(argv[1], "mods")) {     /* (2.32, the shlib suite) MODULES' cases alone, before INIT:

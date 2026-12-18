@@ -2778,12 +2778,18 @@ struct glos_sys_netif {
     unsigned up;                /* 1: it carries frames (a card with its address; a cable with its far PC) */
     unsigned rx_frames, tx_frames;
     unsigned rx_bytes, tx_bytes;
-    unsigned rx_errors, tx_errors;
-    unsigned drops;             /* frames lost for want of room (a card's overruns, a cable's dropped) */
+    unsigned rx_errors, tx_errors;      /* tx_errors (2.38): frames the card refused or failed to send (busy, broken) */
+    unsigned drops;             /* frames lost for want of room as they came (a card's overruns, a cable's dropped);
+                                   before 2.38 a card's refused sends were counted here too */
     unsigned io, irq;           /* its registers and line (FFh: none, polled) */
     unsigned speed;             /* Mbit/s, where its driver knows it; 0 unknown */
     unsigned duplex;            /* 0 unknown, 1 half, 2 full */
+    unsigned link;              /* 2.38: GLOS_LINK_, where its driver reads its PHY (Intel's PRO/1000 and igb,
+                                   Realtek's 8169, Broadcom's, the AX88179); a cable's: up while it carries frames */
 };
+#define GLOS_LINK_UNKNOWN 0
+#define GLOS_LINK_DOWN    1
+#define GLOS_LINK_UP      2
 #define GLOS_NETIF_CARD  0      /* a PCI or ISA card */
 #define GLOS_NETIF_USB   1      /* a USB adapter */
 #define GLOS_NETIF_CABLE 2      /* the serial or parallel cable link (SLIP, PLIP) */
