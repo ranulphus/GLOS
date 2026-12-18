@@ -5,8 +5,8 @@
  *
  * The properties come after the common ones (res.c's), in this order: Style, Font, Border, Padding, Margin,
  * Transparent, Picture, PictureLayout, Bevel, ButtonLook, Shape, ButtonPlace, ButtonPictures, then Colour.Face to
- * Colour.Good (GLOS_ROLE_'s order). Each is read and written on a style (a resource's style section: gui_res_style_get
- * and _set) and on a widget (its gui_wprop's get and set: its style's). A widget's set changes its own style: made at
+ * Colour.Good (GLOS_ROLE_'s order). Each is read and written on a style (a resource's style section: the ops' get
+ * and set) and on a widget (its gui_wprop's get and set: its style's). A widget's set changes its own style: made at
  * the first, a copy when others share it (gui_own_style's), so that one widget's property never changes another's; a
  * value it has already changes nothing (a default makes no style, a shared one isn't copied). Each text, its default
  * first:
@@ -28,18 +28,18 @@
  *   Colour.ROLE     "" (the theme's) | a role's name (Mark: the theme's, as it changes) | #RRGGBB
  *
  * A picture the program gave a style with no name reads "(unnamed)": gui_save writes a comment for it, not the
- * property. Reading is strict about each value (words as written here, spaces between): the text it writes is the
- * one it reads back. */
+ * property.
+ *
+ * Put to use by gui_res_styles (res.c, reswrite.c and resgrid.c reach this file through gui_res_style_ops): a program
+ * that makes a style (stylenew.c), names a picture, asks for a style by name or fills a property grid calls it, and
+ * GUI.SHL's start; a program that does none of these doesn't link this file, and reads a resource's style lines as
+ * known and left (res.c). Reading is strict about each value (words as written here, spaces between): the text it
+ * writes is the one it reads back. */
 #include <stdio.h>
 
 #include "guiint.h"
 
-static const char *const ROLES[GLOS_ROLES] = {
-    "Face", "FaceText", "Field", "FieldText", "Line", "Dim", "Shade", "Dark", "Mark", "MarkText", "Chosen",
-    "ChosenText", "Link", "Desk", "Frame", "Title", "TitleText", "TitleOff", "TitleOffText", "Close", "Bar",
-    "BarText", "BarOn", "BarOnText", "CodeKeyword", "CodeString", "CodeComment", "CodeNumber", "CodeType",
-    "CodeDirective", "Error", "Good"
-};
+#define ROLES gui_res_roles                      /* (res.c's: it knows the properties' names without this file) */
 static const char *const BORDERS[] = { "Theme", "None", "Line", "Sunken", "Raised", NULL };     /* GUI_BORDER_ */
 static const char *const LAYOUTS[] = { "Tile", "Centre", "Stretch", "Zoom", "Cover", NULL };    /* GUI_PIC_ - 1 */
 static const char *const BEVELS[] = { "Theme", "Flat", "Raised", "Soft", "Deep", NULL };       /* GLOS_BEVEL_ + 1 */
@@ -95,6 +95,7 @@ static const char *pic_name(const unsigned *px, int w, int h)  /* the name px wa
 int gui_res_picture(const char *name, const unsigned *px, int w, int h)
 {
     struct pic *p;
+    gui_res_styles();                           /* (a program naming pictures reads styles) */
     if (!name || !pic_name_ok(name, strlen(name)) || (px && (w < 1 || h < 1 || w > 16384 || h > 16384)))
         return -1;
     p = pic_named(name, strlen(name));
@@ -426,7 +427,7 @@ static int pics_text(char *o, int room, const unsigned *const px[4], int w, int 
     return n;
 }
 
-int gui_res_style_get(const struct gui_style *s, int i, char *o, int room)
+static int style_get(const struct gui_style *s, int i, char *o, int room)
 {
     struct gui_style_parts p;
     const unsigned *one[4] = { NULL, NULL, NULL, NULL };
@@ -476,7 +477,7 @@ int gui_res_style_get(const struct gui_style *s, int i, char *o, int room)
     return snprintf(o, (size_t)room, "#%06X", p.colour[i - SP_COLOUR] & 0xFFFFFFu);
 }
 
-int gui_res_style_set(struct gui_style *s, int i, const char *v)
+static int style_set_value(struct gui_style *s, int i, const char *v)
 {
     struct val x;
     if (!s || read_val(i, v ? v : "", &x) != 0)
@@ -484,11 +485,13 @@ int gui_res_style_set(struct gui_style *s, int i, const char *v)
     return put_val(s, i, &x);
 }
 
-int gui_res_style_find(const char *name)
+static const struct gui_wprop wprops[GUI_SP_COUNT];
+
+static int style_find(const char *name)
 {
     int i;
     for (i = 0; i < GUI_SP_COUNT; i++)
-        if (!strcmp(gui_style_wprops[i].name, name))
+        if (!strcmp(wprops[i].name, name))
             return i;
     return -1;
 }
@@ -511,7 +514,7 @@ static int style_set(struct gui_widget *w, const char *v)
     if (!v[0]) {
         if (!s || !gui_style_name_of(s))
             return 0;
-        if (!(s = gui_own_style(w)))
+        if (!(s = gui_style_own(w)))
             return no_memory();
         gui_style_name(s, NULL);
         return 0;
@@ -526,7 +529,7 @@ static int style_set(struct gui_widget *w, const char *v)
         gui_set_style(w, to);
         return 0;
     }
-    if (!(s = gui_own_style(w)))
+    if (!(s = gui_style_own(w)))
         return no_memory();
     return gui_style_name(s, v);
 }
@@ -537,7 +540,7 @@ static int style_set(struct gui_widget *w, const char *v)
 
 static ONCE int wget(struct gui_widget *w, int i, char *o, int room)
 {
-    return gui_res_style_get(style_of(w), i, o, room);
+    return style_get(style_of(w), i, o, room);
 }
 
 /* Is x what w's style has (its text the same as x's would be: "#ff8000" is #FF8000)? Then setting it changes nothing:
@@ -545,13 +548,13 @@ static ONCE int wget(struct gui_widget *w, int i, char *o, int room)
 static int as_now(struct gui_widget *w, int i, const struct val *x)
 {
     char now[160], then[160];
-    struct gui_style *t = gui_style_new();
+    struct gui_style *t = gui_style_make();
     if (!t)
         return 0;
     put_val(t, i, x);
-    gui_res_style_get(t, i, then, sizeof then);
+    style_get(t, i, then, sizeof then);
     gui_style_unref(t);
-    gui_res_style_get(style_of(w), i, now, sizeof now);
+    style_get(style_of(w), i, now, sizeof now);
     return !strcmp(now, then);
 }
 
@@ -565,7 +568,7 @@ static ONCE int wset(struct gui_widget *w, int i, const char *v)
         return -1;
     if (as_now(w, i, &x))                       /* (nothing changed: no style made, none copied) */
         return 0;
-    if (!(s = gui_own_style(w)))
+    if (!(s = gui_style_own(w)))
         return no_memory();
     return put_val(s, i, &x);
 }
@@ -577,7 +580,7 @@ W(21) W(22) W(23) W(24) W(25) W(26) W(27) W(28) W(29) W(30) W(31) W(32) W(33) W(
 W(40) W(41) W(42) W(43) W(44)
 #define C(i, role) { "Colour." role, GUI_PK_COLOUR, "", g##i, s##i, NULL }
 
-const struct gui_wprop gui_style_wprops[GUI_SP_COUNT] = {
+static const struct gui_wprop wprops[GUI_SP_COUNT] = {
     { "Style", GUI_PK_TEXT, "", g0, s0, NULL },
     { "Font", GUI_PK_FONT, "", g1, s1, NULL },
     { "Border", GUI_PK_CHOICE, "Theme", g2, s2, BORDERS },
@@ -617,10 +620,20 @@ struct gui_style *gui_style_named(struct gui_window *win, const char *name)
 {
     const struct gui_ext *e;
     int i;
+    gui_res_styles();
     if (!win || !win->root || !name || !name[0])
         return NULL;
     for (e = win->root->ext, i = 0; e && i < e->nstyles; i++)
         if (gui_style_name_of(e->styles[i]) && !strcmp(gui_style_name_of(e->styles[i]), name))
             return e->styles[i];
     return named_in(win->root, name);
+}
+
+/* ---- put to use (gui.h's gui_res_styles): res.c, reswrite.c and resgrid.c reach this file through the pointer */
+
+static const struct gui_res_style_ops ops = { wprops, style_find, style_get, style_set_value };
+
+void gui_res_styles(void)
+{
+    gui_res_style_ops = &ops;
 }

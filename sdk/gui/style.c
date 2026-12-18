@@ -375,7 +375,9 @@ void gui_style_rebase(void)
 
 /* ---- styles */
 
-struct gui_style *gui_style_new(void)
+/* (S6) gui_style_new's and gui_own_style's work: theirs (stylenew.c) also put resource files' style properties to use
+   (resstyle.c), the toolkit's own (a grid's editors) don't. */
+struct gui_style *gui_style_make(void)
 {
     struct gui_style *s = calloc(1, sizeof *s);
     if (s) {
@@ -685,7 +687,7 @@ void gui_set_style(struct gui_widget *w, struct gui_style *s)
         gui_relayout(w->win);
 }
 
-struct gui_style *gui_own_style(struct gui_widget *w)
+struct gui_style *gui_style_own(struct gui_widget *w)
 {
     struct gui_ext *e = gui_ext_of(w);
     struct gui_style *s;
@@ -693,7 +695,7 @@ struct gui_style *gui_own_style(struct gui_widget *w)
         return NULL;
     if (e->style && e->style->refs == 1)        /* (its alone already) */
         return e->style;
-    if (!(s = gui_style_new()))
+    if (!(s = gui_style_make()))
         return NULL;
     if (e->style) {                             /* (a copy of the one it shares, to change for itself) */
         unsigned refs = s->refs;

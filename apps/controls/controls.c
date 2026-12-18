@@ -422,6 +422,8 @@ int main(int argc, char **argv)
         printf("CONTROLS no GLOS\n");
         return 1;
     }
+    gui_res_styles();                           /* (the parity plan's S6: resources' styles read, written and shown in
+                                                   the grids, whatever the pages make: the toolkit's reference) */
     for (i = 1; i < argc; i++)
         if (!strcasecmp(argv[i], "-today") && i + 1 < argc)
             controls_today = atoi(argv[++i]);

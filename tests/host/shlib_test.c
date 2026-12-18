@@ -29,6 +29,9 @@ const void *__gui_imp[3];
 const void *const __gui_imp_fallback[3] = { 0, 0, &fb_c };
 const unsigned __gui_imp_count = 3;
 const unsigned __gui_lib_minor = 1;
+static int styles_put;                  /* (the parity plan's S6: the library's start puts resources' styles to use) */
+void gui_res_styles(void);
+void gui_res_styles(void) { styles_put++; }
 
 static void lib_start(const char *what, const void *const *imports, unsigned count, unsigned need, int want,
                       const void *s0, const void *s1, const void *s2)
@@ -36,9 +39,10 @@ static void lib_start(const char *what, const void *const *imports, unsigned cou
     int r;
     __gui_imp[0] = __gui_imp[1] = __gui_imp[2] = 0;
     __gui_app_minor = 99;
+    styles_put = 0;
     r = __gui_lib_start(imports, count, need);
     if (r != want || (want == 0 && (__gui_imp[0] != s0 || __gui_imp[1] != s1 || __gui_imp[2] != s2
-                                    || __gui_app_minor != need))) {
+                                    || __gui_app_minor != need || styles_put != 1))) {
         printf("shlib_test: FAIL __gui_lib_start, %s: %d, slots %s%s%s, the app's minor %u\n", what, r,
                __gui_imp[0] == s0 ? "a" : "?", __gui_imp[1] == s1 ? "b" : "?",
                __gui_imp[2] == s2 ? (s2 == &fb_c ? "F" : "c") : "?", __gui_app_minor);
@@ -54,7 +58,8 @@ static void lib_start_cases(void)
     lib_start("an import of 1.0 left out", app, 1, 0, -1, 0, 0, 0);
     lib_start("an app needing 1.2", app, 3, 2, -1, 0, 0, 0);
     lib_start("an app with an import more: the library's three", app, 4, 1, 0, &app_a, &app_b, &app_c);
-    printf("shlib_test: __gui_lib_start: an app's imports in the slots, an older app's missing ones the fallbacks\n");
+    printf("shlib_test: __gui_lib_start: an app's imports in the slots, an older app's missing ones the fallbacks; "
+           "resources' styles put to use\n");
 }
 
 static unsigned crc32(const unsigned char *p, size_t n)

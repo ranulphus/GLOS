@@ -18,6 +18,7 @@ extern const unsigned __gui_lib_minor;          /* (imps.s) its minor: the lists
 unsigned __gui_app_minor;
 
 int __gui_lib_start(const void *const *imports, unsigned count, unsigned need);
+void gui_res_styles(void);                      /* (resstyle.c's: the library has resource files' styles always) */
 
 /* imports: the app's pointers, in imports.list's order; count: how many (its SDK's); need: the minor it was built
    for. 0, or -1 if the app needs a newer library (MAP refuses that first) or leaves out an import that has no
@@ -34,5 +35,6 @@ int __gui_lib_start(const void *const *imports, unsigned count, unsigned need)
         __gui_imp[i] = p;
     }
     __gui_app_minor = need;
+    gui_res_styles();                           /* (the parity plan's S6: a pointer set, no import called) */
     return 0;
 }

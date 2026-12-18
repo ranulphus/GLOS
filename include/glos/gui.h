@@ -1995,7 +1995,10 @@ struct gui_widget *gui_named(struct gui_window *w, const char *name);  /* the wi
    that have it: Style = "Accent"), kept by the window as long as it is (gui_style_named); a widget's own style is its
    own lines. A wrong value is refused with its line and why ("line 7: Colour.Face: Not a colour ..."). A scaled face
    (R1's) read from a resource is drawn once the program has put the scaled fonts to use (gui_font_budget(0), or a
-   scaled font or style of its own); until then in the nearest bitmap face (the text kept, and written back as read). */
+   scaled font or style of its own); until then in the nearest bitmap face (the text kept, and written back as read).
+   The style lines are read by a program that has put resource styles to use (gui_res_styles): it makes a style
+   (gui_style_new, gui_own_style), names a picture, asks for a style by name or fills a property grid; GUI.SHL always.
+   Before, they are known and left: no refusal, the widgets in the theme's look, and gui_save doesn't write them. */
 struct gui_window *gui_load_text(const char *text, char *err, int errroom);
 struct gui_window *gui_load(const char *path, char *err, int errroom);
 int gui_save(struct gui_window *w, char *out, int room);       /* its text (each widget's properties that aren't
@@ -2038,6 +2041,10 @@ void gui_props_fill(struct gui_widget *grid, struct gui_widget *w);   /* a widge
 int gui_props_apply(struct gui_widget *grid, struct gui_widget *w);   /* (the grid's GUI_ON_CHANGE) to the widget:
                                            0, or -1 refused, the grid told (gui_prop_refuse: the value typed given back
                                            marked with why) */
+/* (new function; parity plan S6) Resource files' style lines read and written from now on (above): for a program that
+   reads styled resources and makes no style of its own (a static program that doesn't call it, or one of the calls
+   that do, doesn't link them: some 14 KB; GUI.SHL has them always). */
+void gui_res_styles(void);
 /* (new function; parity plan S6) A picture resource files name (Picture = "sky", ButtonPictures = "play"): px, w by h
    pixels (00RRGGBBh, the app's: kept, not copied) by name (letters, digits, _ . and -, 31 at most), for this program;
    given before a resource naming it is loaded; px NULL forgets the name. A style's picture the app gave with no name

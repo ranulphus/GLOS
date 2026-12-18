@@ -1,16 +1,17 @@
-/* res_test.c - styles in resource files and the property grid (make host-test; docs/v1/toolkit-parity-plan.md 6,
- * step S6). Each style property's text on a widget: what it takes, the text it reads back (the writer's), what it
- * refuses and why, a refused value changing nothing, a default making no style. Sharing: a resource's section shared by
- * two widgets, one widget's property set making its own copy, Style naming, sharing again, letting go; a section no
- * widget uses kept by the window and written. Writing: a resource with sections, widgets' own lines, the window's own
- * style and pictures by name read and written back byte for byte; a window made in code written with its shared and
- * named styles as sections (unnamed ones Style1 ..., two of one name made two names), a picture with no name a comment,
- * and that text read and written again the same; the old resource (GUITEST's, before styles) unchanged. Refusals, each
- * by its line and why. The property grid: a widget's groups (Style, then Colours closed), a choice stepped, a text
- * typed and refused (the value given back in its field, marked, the property as it was), put right, made the widget's
- * own form; Esc; left while refused; a refused yes-or-no marking the grid. Last, the reader fuzzed: texts mutated at
- * random, none crashing it, each refused one with a line in it, each read one written, read and written again the
- * same. */
+/* res_test.c - styles in resource files and the property grid (make host-test; docs/v1/toolkit-parity-plan.md 6, step
+ * S6). Each style property's text on a widget: what it takes, the text it reads back (the writer's), what it refuses
+ * and why, a refused value changing nothing, a default making no style. Sharing: a resource's section shared by two
+ * widgets, one widget's property set making its own copy, Style naming, sharing again, letting go; a section no widget
+ * uses kept by the window and written. Before anything puts the styles to use (gui_res_styles), a styled resource is
+ * read with its style lines left: no refusal, no style, none written back. Writing: a resource with sections, widgets'
+ * own lines, the window's own style and pictures by name read and written back byte for byte; a window made in code
+ * written with its shared and named styles as sections (unnamed ones Style1 ..., two of one name made two names), a
+ * picture with no name a comment, and that text read and written again the same; the old resource (GUITEST's, before
+ * styles) unchanged. Refusals, each by its line and why. The property grid: a widget's groups (Style, then Colours
+ * closed), a choice stepped, a text typed and refused (the value given back in its field, marked, the property as it
+ * was), put right, made the widget's own form; Esc; left while refused; a refused yes-or-no marking the grid. Last, the
+ * reader fuzzed: texts mutated at random, none crashing it, each refused one with a line in it, each read one written,
+ * read and written again the same. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -367,6 +368,35 @@ int main(void)
     glosshim_unit(32);
     if (gui_init(1, argv) != 0)
         return printf("res_test: no gui_init\n"), 1;
+
+    /* ---- the styles not put to use yet (a program that makes none): a resource's style lines known and left */
+    CHECK(!gui_res_style_ops, "nothing has put resources' styles to use yet");
+    win = gui_load_text(styled, err, sizeof err);
+    CHECK(win != NULL, "styled, the styles not put to use: read (%s)", err);
+    if (win) {
+        one = gui_named(win, "One");
+        CHECK(one && !style_of(one) && !style_of(gui_named(win, "Heading")) && !style_of(win->root),
+              "styles not put to use: no style made");
+        CHECK(!win->root->ext || !win->root->ext->nstyles, "styles not put to use: no section kept");
+        CHECK(gui_wprop_count(gui_wclass_of(one)) == gui_wprop_plain(gui_wclass_of(one)),
+              "styles not put to use: no style properties listed");
+        CHECK(gui_wprop_set(one, "Font", "Bold") < 0, "styles not put to use: no Font property");
+        gui_save(win, out, sizeof out);
+        CHECK(!strstr(out, "style ") && !strstr(out, "Font") && !strstr(out, "Colour.") && !strstr(out, "Padding")
+              && strstr(out, "      object One: Button\n        Text = \"&One\"\n      end\n"),
+              "styles not put to use: written without them:\n%s", out);
+        gui_close(win);
+    }
+    refused_by("object X: Dialog\n  object B: Button\n    Colour.Nope = \"Mark\"\n  end\nend\n",
+               "line 3: no such property");
+    refused_by("object X: Dialog\n  style S\n    Text = \"T\"\n  end\nend\n", "line 3: a style has no such property");
+    win = gui_load_text("object X: Dialog\n  object B: Button\n    Colour.Face = \"#12\"\n    Style = \"Nope\"\n"
+                        "  end\nend\n", err, sizeof err);
+    CHECK(win != NULL, "styles not put to use: a wrong style value left, not refused (%s)", err);
+    if (win)
+        gui_close(win);
+    gui_res_styles();
+    CHECK(gui_res_style_ops != NULL, "gui_res_styles: put to use");
     CHECK(gui_res_picture("sky", sky, 6, 4) == 0 && gui_res_picture("dot", dot, 3, 3) == 0
           && gui_res_picture("dot2", dot2, 3, 3) == 0 && gui_res_picture("big", big, 5, 5) == 0, "pictures named");
     CHECK(gui_res_picture("", dot, 3, 3) < 0 && gui_res_picture("a b", dot, 3, 3) < 0

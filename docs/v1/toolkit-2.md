@@ -1213,13 +1213,21 @@ it, props.c's grid refuses what is wrong).
   field, marked as a check's mark is (the frame and glyph in the error colour, why as its tooltip and on the status
   bar while it has the keyboard), to be put right (the mark goes as it is typed in) or left by Esc; leaving the grid
   keeps the field there, marked. A refused yes-or-no or choice marks the grid itself, until its next change.
-- **What a program links:** resstyle.c comes with res.c (every program with a resource: `gui_ask`'s and Find's
-  dialogs are). It sets a style's font with style.c's own call, not `gui_style_font`, so that the scaled fonts (some
-  15 KB) are linked only by a program that uses them (R1's rule). So a resource's scaled face (Scaled Serif, or a size
-  in pixels) is drawn in it once the program has put the scaled fonts to use, at any time before it is drawn:
-  `gui_font_budget(0)`, or any scaled font or style it makes; until then, in the nearest bitmap face, as without
-  PDFFONTS.DAT. The style keeps the face as read, and writes it back so, either way. (In GUI.SHL the code is there,
-  but put to use the same way.)
+- **Put to use, or known and left** (the toolkit's way with scaled fonts and owner-drawing): the style properties
+  (sdk/gui/resstyle.c) are reached through a pointer (`gui_res_style_ops`) that `gui_res_styles()` sets. A program
+  calls it, or calls what does: `gui_style_new` and `gui_own_style` (a program that makes a style in code reads them
+  from resources too; stylenew.c, apart from style.c), `gui_res_picture`, `gui_style_named`, `gui_props_fill` (a
+  property grid shows the widget's style). GUI.SHL calls it at its start: shared programs always have them. A static
+  program that does none of these doesn't link them, and reads a resource's style lines and sections as known and
+  left: **no refusal** (their names are known; their values aren't read), **the widgets keep the theme's look**, and
+  **`gui_save` doesn't write them back** (a window it saves has none). A name that isn't a style property's is still
+  refused. A program that reads styled resources and makes no style of its own (Controls says so first) calls
+  `gui_res_styles()` before it reads them. The writer (`gui_save`, reswrite.c) and the grid's glue (`gui_props_fill`,
+  `gui_props_apply`, resgrid.c) are files of their own too, linked by a program that saves or has a property grid.
+- **A scaled face** read from a resource (Scaled Serif, or a size in pixels) is drawn once the program has put the
+  scaled fonts to use, at any time before it is drawn: `gui_font_budget(0)`, or any scaled font or style it makes;
+  until then in the nearest bitmap face, as without PDFFONTS.DAT. The style keeps the face as read, and writes it back
+  so. (R1's rule that a program using none doesn't link them; in GUI.SHL the same.)
 
 ## Scaled fonts (2026-12-16: the parity plan's item 1, step R1)
 

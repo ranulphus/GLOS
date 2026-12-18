@@ -643,3 +643,4 @@ gui_wprop_error                 function    1.0
 gui_res_picture                 function    1.0
 gui_style_name                  function    1.0
 gui_style_named                 function    1.0
+gui_res_styles                  function    1.0

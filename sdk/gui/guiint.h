@@ -281,16 +281,29 @@ const char *gui_style_name_of(const struct gui_style *s);
 int gui_style_name_ok(const char *name);       /* a letter, then letters, digits and _ (31 at most) */
 unsigned gui_style_refs(const struct gui_style *s);
 void gui_style_layout_keep(struct gui_style *s, int layout);   /* a picture's layout kept with no picture */
-/* (S6, resstyle.c) The style properties every widget has in resource files and the property grid (after the common
-   ones: Style, Font, Border ... ButtonPictures, then Colour.Face to Colour.Good), and the same on a style (a resource's
-   style section; gui_res_style_get's out the property's text; gui_res_style_set 0, or -1 with gui_res_why's reason). */
+/* (S6) Resource files' style properties: every widget has them, after the common ones (Style, Font, Border ...
+   ButtonPictures, then Colour.Face to Colour.Good), and a style has them (a resource's style section). resstyle.c reads
+   and writes them; res.c, reswrite.c and resgrid.c reach it through gui_res_style_ops, which gui_res_styles sets (a
+   program that makes a style: stylenew.c's; a picture named, a property grid filled; GUI.SHL's start), so that a
+   program using none doesn't link it. Without them a resource's style lines are known and left: read, not refused,
+   not written back (gui_res_style_known). */
 #define GUI_SP_STYLE   0                        /* (the widget's alone: a style section's name) */
 #define GUI_SP_COLOUR  13                       /* Colour.Face; GUI_SP_COLOUR + role */
 #define GUI_SP_COUNT   (GUI_SP_COLOUR + GLOS_ROLES)
-extern const struct gui_wprop gui_style_wprops[GUI_SP_COUNT];
-int gui_res_style_get(const struct gui_style *s, int i, char *out, int room);
-int gui_res_style_set(struct gui_style *s, int i, const char *v);
-int gui_res_style_find(const char *name);       /* a style property's place, or -1 */
+struct gui_res_style_ops {
+    const struct gui_wprop *props;              /* GUI_SP_COUNT of them, a widget's (their get and set its style's) */
+    int (*find)(const char *name);              /* a style property's place, or -1 */
+    int (*get)(const struct gui_style *s, int i, char *out, int room);    /* its text (a NULL style: the default) */
+    int (*set)(struct gui_style *s, int i, const char *v);                /* 0, or -1 with gui_res_why's reason */
+};
+extern const struct gui_res_style_ops *gui_res_style_ops;      /* (res.c's) NULL until gui_res_styles */
+int gui_res_style_known(const char *name);      /* (res.c) one of the style's properties' names */
+extern const char *const gui_res_roles[GLOS_ROLES];    /* (res.c) the roles' names: Face, FaceText ... Good */
+int gui_wprop_plain(const struct gui_wclass *c);       /* (res.c) a class's own properties and the common ones: how
+                                                   many (the style's come after them) */
+struct gui_style *gui_style_make(void);         /* (style.c) gui_style_new without the resources' styles (the
+                                                   toolkit's own: a grid's editors) */
+struct gui_style *gui_style_own(struct gui_widget *w);         /* (style.c) gui_own_style's work */
 extern char gui_res_reason[200];               /* (res.c) why a property was refused (gui_wprop_error's): */
 #define gui_res_why(...) snprintf(gui_res_reason, sizeof gui_res_reason, __VA_ARGS__)  /* (snprintf: GUI.SHL's
                                                    import already, where vsnprintf would be another) */

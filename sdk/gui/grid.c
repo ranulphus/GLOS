@@ -791,7 +791,7 @@ static struct gui_style *ed_style(int line)    /* a field in a row's height: no 
                                                    edited, a line round it (Explorer's), so that it shows as an edit */
 {
     static struct gui_style *st[2];
-    if (!st[line] && (st[line] = gui_style_new()) != NULL)
+    if (!st[line] && (st[line] = gui_style_make()) != NULL)
         gui_style_border(st[line], line ? GUI_BORDER_LINE : GUI_BORDER_NONE);
     return st[line];
 }

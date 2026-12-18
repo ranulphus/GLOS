@@ -2535,7 +2535,9 @@ static void resource_page(void)
         if (!gui_load_text(bad, err, sizeof err))
             printf("GUI a bad file: %s\n", err);
     }
-    st_tick_make();                             /* (S6) styles */
+    gui_res_styles();                           /* (S6) styles in resources: read from the first (before any style
+                                                   is made in code: none is yet) */
+    st_tick_make();
     st_checks();
     win = gui_window_at("GUITEST Resources", 240, 0, 380, 90, 0);
     row = gui_hbox(win->root, -1, -1);

@@ -3976,9 +3976,12 @@ changed to say so):
 
 Step S6 on branch res-s6 (from gate10: main with S4, V4, G4, B4, M2, M3, M6, R1 and R2; S5 is on another branch, so
 owner-drawing has no resource property here). Styles in resource files, and Controls' property grid editing them.
-sdk/gui/resstyle.c (new, 622 lines: the style properties, their texts read and written, the pictures' names, a window's
-styles by name), res.c (the reader's style sections and refusals by line, the writer's sections, the grid's groups and
-its refusals), props.c (a refused value given back, marked), style.c (a style's name, its parts read back);
+sdk/gui/resstyle.c (new: the style properties, their texts read and written, the pictures' names, a window's styles by
+name), res.c (the reader's style sections and refusals by line, the style lines known and left when the styles aren't
+put to use), reswrite.c (new: `gui_save`, moved out of res.c, with its sections), resgrid.c (new: `gui_props_fill` and
+`gui_props_apply`, moved out of res.c, the grid's groups and refusals), stylenew.c (new: `gui_style_new` and
+`gui_own_style`, which put the styles to use), props.c (a refused value given back, marked), style.c (a style's name,
+its parts read back), shlib.c (GUI.SHL puts them to use at its start);
 apps/controls (the Styles page's resource dialog, the grid's refusals said); tests/dos/guitest.c (a styled dialog in
 code and from text); docs/v1/toolkit-2.md, "Styles in resource files" (every property's text); docs/gui.md;
 docs/v1/apps/controls.md.
@@ -4059,8 +4062,8 @@ names: normal, pointed at, pressed, off; "-" made from the normal), and Colour.F
 GLOS_ROLE_'s order ("" the theme's, a role's name such as Mark, which follows the theme, or #RRGGBB). Choices and yes
 or no are bare words; the rest are quoted (a colour's # would begin a comment).
 
-**The API** (exports.list 1.0, appended by hand in gui.h's order while the PC's builds were held, then `mkshlib.py
---check` PASS: 622 functions, 12 variables, 108 imports, 56 structures; 623 slots, was 618; no new import):
+**The API** (exports.list 1.0, appended by hand while the PC's builds were held, then `mkshlib.py --check` PASS: 623
+functions, 12 variables, 108 imports, 56 structures; 624 slots, was 618; no new import):
 
 | Call or structure | Rule (shared-toolkit-plan.md 5.4) |
 |---|---|
@@ -4069,8 +4072,10 @@ or no are bare words; the rest are quoted (a colour's # would begin a comment).
 | `gui_style_named(win, name)`: the window's style of that name: a section of its resource (kept by the window whether a widget has it or not) or a named style a widget has; the window's, not counted for the caller | (new function) |
 | `gui_wprop_error()`: why the last property was refused (`gui_wprop_set`, `gui_props_apply`, a resource's line) | (new function) |
 | `gui_prop_refuse(grid, why)`: in the grid's GUI_ON_CHANGE, the change refused (`gui_props_apply` calls it) | (new function) |
+| `gui_res_styles()`: resource files' style lines read and written from now on (below: put to use) | (new function) |
 | `gui_wprop_set`: 0, or -1 with gui_wprop_error's reason (it gave the set function's answer, which was always 0) | the same slot and meaning |
-| `gui_wprop_count`, `gui_wprop_at`: every class 45 more (the style's, after the common ones) | the same slots: more of what they list |
+| `gui_wprop_count`, `gui_wprop_at`: every class 45 more (the style's, after the common ones) once the styles are put to use | the same slots: more of what they list |
+| `gui_style_new`, `gui_own_style`: put the resources' styles to use (stylenew.c; the toolkit's own styles, a grid's editors, are style.c's `gui_style_make` and don't) | the same slots and meaning |
 | `struct gui_wprop`: `items` at its end (a choice's words, NULL-ended) | grow-at-end (the toolkit's; no app makes one): 20 to 24 bytes; abi.txt by hand, which `--check` holds |
 | `struct gui_style` | (opaque) grew `name` |
 | `struct gui_ext`: `styles`, `nstyles` (a window's root's: its resource's sections, each counted once) | the toolkit's own (opaque) |
@@ -4100,6 +4105,17 @@ or no are bare words; the rest are quoted (a colour's # would begin a comment).
   the toolkit reads no picture file (it has no decoder, and GUI.SHL would carry stb_image's). A style's picture the
   program gave with no name reads "(unnamed)" and is written as a comment in its place ("# Picture: the program's
   pixels, given no name (gui_res_picture): left out").
+- **Put to use, or known and left** (decided after the first build's sizes, below: as `gui_scaled_ops` and the
+  owner-drawing hooks are reached):
+  res.c, reswrite.c and resgrid.c reach resstyle.c through `gui_res_style_ops`, which `gui_res_styles()` sets. A
+  program calls it, or calls what does: `gui_style_new` and `gui_own_style` (a program that makes a style in code reads
+  them from resources too), `gui_res_picture`, `gui_style_named`, `gui_props_fill`; GUI.SHL at its start (shared
+  programs always have them). A static program that does none of these doesn't link resstyle.c, and reads a resource's
+  style lines and sections as known and left: their names are known (res.c's list), their values not read, so no
+  refusal, no style (the theme's look), and `gui_save` writes none back; a name that isn't a style property's is still
+  refused. Controls and GUITEST's resource page call `gui_res_styles()` first (they read styled text before making a
+  style). The writer and the grid's glue left res.c for files of their own (reswrite.c, resgrid.c), linked by a program
+  that saves or has a property grid.
 - **The property grid** (`gui_props_fill`): after the class's own and the common ones, a Style group (Style to
   ButtonPictures) and a Colours group of the 32 roles shown closed (props.c's `gui_prop_fold`, internal). Choices
   (`items`) are stepped by Space; colours, fonts, pictures, padding and margins are typed. `gui_props_apply` sets the
