@@ -447,7 +447,7 @@ static void kick(void *arg)                     /* (the session's thread: it has
 static void nap(u32 ticks)
 {
     u32 f = irq_save();
-    thread_wait(&l.wq, timer_ticks() + ticks);
+    thread_wait(waitq_named(&l.wq, "keys"), timer_ticks() + ticks);
     irq_restore(f);
 }
 

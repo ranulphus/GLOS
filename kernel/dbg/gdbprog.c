@@ -148,11 +148,11 @@ static void stop(struct trapframe *tf, int sig)
         killed = vm.kill_req != 0;
     } else if (g.machine) {                     /* (N6g.5: a machine's thread; its kill seen within a quarter second) */
         while (g.stopped && !ndm_thread_ending(current))
-            thread_wait(&g.wq, timer_ticks() + 256);
+            thread_wait(waitq_named(&g.wq, "debugger"), timer_ticks() + 256);
         killed = ndm_thread_ending(current);
     } else {
         while (g.stopped && !app_ending(g.app))
-            thread_block(&g.wq);
+            thread_block(waitq_named(&g.wq, "debugger"));
         killed = app_ending(g.app);
     }
     g.stopped = 0;

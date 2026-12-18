@@ -117,7 +117,7 @@ static u8 hostkey_wanted, hostkey_seeded;
 static volatile u8 net_listening;               /* (a network, and port 22 listened on) */
 void kcfg_writer_kick(void);
 static struct ssh_server srv;
-static struct waitq sshq;
+static struct waitq sshq = WAITQ("network");
 static struct thread *ssh_thread;
 static volatile u8 ssh_kick;
 static void (*kick_net)(void);

@@ -186,6 +186,17 @@ def main():
                                            + ["glos@127.0.0.1", "C:\\APITEST.EXE drivewatch 900"],
                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 checks["watcher"] = wait(r"HX-DRIVEWATCH ready", 90) is not None
+                # (2.37) USB_LIST's record of the stick: its own strings (QEMU's usb-storage says "QEMU")
+                ssh("C:\\APITEST.EXE usblist", timeout=120)
+                m = wait(r'HX-USB kind=2 id=\S+ parent=\S+ is=storage id=[0-9a-f]{4}:[0-9a-f]{4} maker="([^"]*)" '
+                         r'name="([^"]*)"', 30)
+                checks["usb-list"] = m is not None and m.group(1) == "QEMU" and m.group(2) != ""
+                info.append("usb-list=%r" % (m.group(0)[:120] if m else None))
+                # (2.38) NETIFS' link: QEMU's e1000 reads its link up (STATUS.LU), at 1000 Mbit/s
+                ssh("C:\\APITEST.EXE netifs", timeout=120)
+                m = wait(r"HX-NETIF name=e1000 kind=0 up=\d link=(\d) speed=(\d+) duplex=(\d)", 30)
+                checks["netif-link"] = m is not None and m.group(1) == "2" and m.group(2) == "1000"
+                info.append("netif=%r" % (m.group(0)[:100] if m else None))
             else:
                 checks["watcher"] = False
             big = os.path.join(work, "big-%s.bin" % how)

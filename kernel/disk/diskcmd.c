@@ -1497,7 +1497,7 @@ static int conn_put(struct diskcmd *c, const u8 *d, u32 n)
         if (n) {
             f = irq_save();
             if (DATA - (c->dh - c->dt) == 0 && !c->gone)
-                thread_wait(&c->roomq, timer_ticks() + 256);
+                thread_wait(waitq_named(&c->roomq, "disk"), timer_ticks() + 256);
             irq_restore(f);
         }
     }

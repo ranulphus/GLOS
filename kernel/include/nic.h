@@ -33,7 +33,13 @@ struct nic {
     u32 tx_dropped;                     /* (busy or broken): counted where they pass (net.c's net_rx, net_send) */
     u16 speed;                          /* (2.33) its link's Mbit/s and duplex (1 half, 2 full), where its driver */
     u8 duplex;                          /* knows them (it reads its PHY's result): else 0 */
+    u8 link;                            /* (2.38) NIC_LINK_: where its driver reads its PHY's link (link_say), else 0;
+                                           (in duplex's padding: struct nic's size and offsets as before, so a
+                                           driver built before it leaves it 0, unknown) */
 };
+#define NIC_LINK_UNKNOWN 0
+#define NIC_LINK_DOWN    1
+#define NIC_LINK_UP      2
 
 extern struct nic *nic0;
 
@@ -88,6 +94,7 @@ struct net_if {                         /* API 2.0's NET STATE: the interface as
     u32 rx, tx, rx_errors, overruns;
     u32 rx_bytes, tx_bytes, tx_errors, drops;   /* (2.33: SYS STAT's NETIFS) */
     u32 io, irq, speed, duplex;         /* (irq FFh: none) */
+    u32 link;                           /* (2.38) NIC_LINK_ */
 };
 int net_if_info(struct net_if *o);      /* 0, or -1 without a card */
 /* (C3a, net.c) The network commands' side: the card's interface as they show it (ipconf.h; 0, or -1 without a

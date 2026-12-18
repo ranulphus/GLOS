@@ -54,4 +54,7 @@ void gpu_app_release(struct app *a);            /* (2.28, GLOS_GPU_RELEASE; its 
 int gpu_guards(u32 phys, u32 size);             /* the range touches the card's registers or memory (0800h for apps) */
 u32 gpu_stat(char *buf, u32 max);               /* glos display: a line */
 
+struct glos_sys_gpu;
+void gpu_record(struct glos_sys_gpu *r);                       /* (2.38) SYS STAT's GPU */
+
 #endif

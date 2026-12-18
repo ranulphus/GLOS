@@ -42,6 +42,7 @@
 #include "midi.h"
 #include "kmod.h"
 #include "mixer.h"
+#include "glos/api.h"
 #include "ndm.h"
 #include "mixgain.h"
 #include "mm.h"
@@ -701,6 +702,36 @@ u32 mixer_stat(char *buf, u32 max)
     if (vsbdev_blaster() && n < max)            /* (the virtual Sound Blaster: where programs find it) */
         n += (u32)ksnprintf(buf + n, max - n, "blaster virtual %s\n", vsbdev_blaster());
     return n + midi_stat(buf + n, n < max ? max - n : 0);
+}
+
+/* (2.38, SYS STAT's STREAM_LIST) The streams open as records (at most max): how many there are. peak: the loudest
+   channel's level in the period played last (level[], 0 to 32767), as 0 to 255. */
+u32 mixer_stream_records(struct glos_sys_stream *r, u32 max)
+{
+    u32 i, n = 0, f = irq_save();
+    for (i = 0; i < STREAMS; i++) {
+        struct glos_sys_stream *e = &r[n];
+        u32 pk;
+        if (!st[i].a)
+            continue;
+        if (n++ >= max)
+            continue;
+        memset(e, 0, sizeof *e);
+        e->size = sizeof *e;
+        e->id = st[i].id;
+        e->app = app_id(st[i].a);
+        e->machine = app_machine_id(st[i].a);
+        e->rate = st[i].h->rate, e->channels = st[i].h->channels;
+        e->periods = st[i].h->periods, e->underruns = st[i].h->underruns;
+        e->volume = st[i].h->volume;
+        pk = st[i].level[0] > st[i].level[1] ? st[i].level[0] : st[i].level[1];
+        e->peak = pk >= 32767 ? 255 : pk >> 7;
+        e->period_frames = PERIOD;
+        e->bits = st[i].frame_bytes ? st[i].frame_bytes * 8u / (st[i].h->channels ? st[i].h->channels : 1) : 16;
+        e->queued_frames = st[i].frame_bytes ? (st[i].h->write - st[i].h->read) / st[i].frame_bytes : 0;
+    }
+    irq_restore(f);
+    return n;
 }
 
 /* For GLOS_FN_STAT (M9): the rate, the streams open, and their underruns all told. */

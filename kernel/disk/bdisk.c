@@ -269,7 +269,7 @@ static int ask(u8 op, u8 drive, u32 lba, u32 count, u8 *data, struct bdisk_geo *
         return BDISK_NONE;
     f = irq_save();
     while (b.busy)
-        thread_block(&b.users);
+        thread_block(waitq_named(&b.users, "disk"));
     b.busy = 1;
     b.op = op, b.drive = drive, b.lba = lba, b.count = count, b.data = data, b.geo = geo;
     b.taken = b.done = 0;
@@ -277,7 +277,7 @@ static int ask(u8 op, u8 drive, u32 lba, u32 count, u8 *data, struct bdisk_geo *
     vm_kick();
     until = (timer_ticks() + TAKE_TICKS) | 1;
     while (!b.done) {
-        if (!thread_wait(&b.waitq, b.taken ? 0 : until) && !b.taken && !b.done) {
+        if (!thread_wait(waitq_named(&b.waitq, "disk"), b.taken ? 0 : until) && !b.taken && !b.done) {
             b.pending = 0;                      /* a program has the system VM: not now */
             b.result = BDISK_BUSY;
             break;

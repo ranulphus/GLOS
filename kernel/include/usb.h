@@ -185,6 +185,7 @@ struct usb_dev {
        alternate setting with its bulk endpoints, its largest segment; its card + 1 (0 none) */
     u8 ecm_mac, ecm_data_if, ecm_data_alt, net;
     u16 ecm_maxseg;
+    char maker[32], name[48];           /* (2.37) its string descriptors' iManufacturer and iProduct, UTF-8; "" none */
 };
 
 #define USB_KIND_KBD    3               /* a boot keyboard: its keys as PS/2 ones (usbkbd.c) */

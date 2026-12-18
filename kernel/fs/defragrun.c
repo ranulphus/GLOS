@@ -231,7 +231,7 @@ static void worker(void *arg)
             break;
         }
         if (!r->ask)
-            thread_block(&r->wq);
+            thread_block(waitq_named(&r->wq, "defrag"));
         irq_restore(f);
     }
     dfr_free(r);
@@ -313,7 +313,7 @@ static int ask(struct dfr_ask *k)
     for (;;) {
         f = irq_save();
         if (!k->done)
-            thread_wait(&k->q, timer_ticks() + 512);
+            thread_wait(waitq_named(&k->q, "defrag"), timer_ticks() + 512);
         irq_restore(f);
         if (k->done)
             break;
