@@ -677,6 +677,10 @@ struct gui_widget *gui_field(struct gui_widget *parent, int chars);    /* one li
 struct gui_widget *gui_combo(struct gui_widget *parent, int chars);
 void gui_combo_add(struct gui_widget *combo, const char *text);
 void gui_combo_add_top(struct gui_widget *combo, const char *text);    /* at the top, once (moved if it was there) */
+void gui_combo_add_value(struct gui_widget *combo, const char *text, const char *value);    /* (new function,
+                                           2026-12-18) an item the list shows as text that puts value in the field
+                                           when it is chosen (a card's address and name, the address alone kept: the
+                                           Control Panel's cards); what is typed finds it by either's beginning */
 void gui_combo_clear(struct gui_widget *combo);
 void gui_combo_history(struct gui_widget *combo, int keep);    /* a text accepted by Enter goes to the top of the
                                            list, which keeps so many (0: no history) */

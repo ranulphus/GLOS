@@ -646,3 +646,4 @@ gui_style_named                 function    1.0
 gui_res_styles                  function    1.0
 gui_help_menu                   function    1.0
 gui_about2                      function    1.0
+gui_combo_add_value             function    1.0

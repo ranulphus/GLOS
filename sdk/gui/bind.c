@@ -1358,8 +1358,10 @@ int gui_bind_setting_k(struct gui_binder *b, struct gui_widget *w, const struct 
         src_append(b, s);
         setting_read(s);
     }
-    /* The widget made to fit: a choice's or a combo box's items, a spin box's or a slider's range, a field's length. */
-    if ((shape == SH_CHOICE || w->cls == &gui_combo_class) && k->choices) {
+    /* The widget made to fit: a choice's or a combo box's items, a spin box's or a slider's range, a field's length.
+       (A text's `choices` is its class, "pciaddr": no item; a combo box bound to [display] card listed the class's
+       name, 2026-12-18.) */
+    if ((shape == SH_CHOICE || w->cls == &gui_combo_class) && k->choices && k->type != CFG_TEXT) {
         const char *p = k->choices, *e;
         int chars, n = shape == SH_CHOICE ? gui_res_choice(w, &chars, NULL, 0) : gui_combo_count(w);
         for (; !n && *p; p = *e ? e + 1 : e) {

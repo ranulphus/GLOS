@@ -14,7 +14,7 @@
  * row and deleted by Del (the table's add and del), the index kept; elements added in code (gui_bind_changed). B4:
  * values written in the order bound; the app's own changes making a binder dirty (gui_bind_touch); Apply greyed with
  * the keyboard giving it to OK; a window told the keyboard moved (on_focus); every section watched past the eighth; an
- * empty setting of lines right. */
+ * empty setting of lines right. Cards (2026-12-18): a combo box bound to a text setting of a class, its items' values. */
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -657,6 +657,42 @@ static void b4(void)
     gui_close(win);
 }
 
+/* ---- (2026-12-18, the Control Panel's cards) a combo box bound to a text setting of a class ([display] card,
+   pciaddr): the class's name is no item; an item with a value of its own (gui_combo_add_value) shows its text in the
+   list and puts its value in the field when chosen, the binder taking the value; typing finds an item by its value's
+   beginning too */
+static void cards(void)
+{
+    struct gui_window *win = gui_window("cards", 400, 200, 0);
+    struct gui_widget *card = gui_combo(win->root, 30);
+    struct gui_binder *b = gui_binder(win, 0);
+    char why[160];
+    gui_show(win, 1);
+    gui_place(win->root, 0, 0, win->w, win->h);
+    gui_step(0);
+    CHECK(gui_bind_setting(b, card, "display", "card") == 0 && gui_combo_count(card) == 0 && text_is(card, "auto"),
+          "a text's class an item: %d items, \"%s\"", gui_combo_count(card), gui_get_text(card));
+    gui_combo_add(card, "auto");
+    gui_combo_add_value(card, "01:00.0  Matrox MGA G400/G450", "01:00.0");
+    gui_combo_add_value(card, "Davicom DM9102", "00:0b.0");    /* (a text that doesn't begin with its value) */
+    CHECK(gui_combo_count(card) == 3 && !strcmp(gui_combo_item(card, 1), "01:00.0  Matrox MGA G400/G450"),
+          "the items: %d", gui_combo_count(card));
+    gui_focus(card);
+    press_key(win, GUI_K_F4, 0, 0);             /* (dropped; Down twice: the card; Enter takes it) */
+    press_key(win, GUI_K_DOWN, 0, 0), press_key(win, GUI_K_DOWN, 0, 0);
+    press_key(win, GUI_K_ENTER, 13, 0);
+    CHECK(text_is(card, "01:00.0") && gui_bind_dirty(b) && !gui_marked(card), "chosen: \"%s\"", gui_get_text(card));
+    CHECK(gui_bind_apply(b) == 0 && setting_is("display", "card", "01:00.0"), "the card's address not written");
+    gui_set_text(card, "");                     /* (typed: the beginning of its value finds it; Down, Enter) */
+    typing(win, "00:");
+    press_key(win, GUI_K_DOWN, 0, 0);
+    press_key(win, GUI_K_ENTER, 13, 0);
+    CHECK(text_is(card, "00:0b.0"), "found by its value: \"%s\"", gui_get_text(card));
+    glos_setting_set("display", "card", NULL, NULL, why, sizeof why);
+    gui_step(0);                                /* (the dropped lists closed: gui_close_later's) */
+    gui_close(win);
+}
+
 void glosshim_unit(int bpp);                     /* (glosshim.c's: a screen for a unit test's windows) */
 
 int main(void)
@@ -670,6 +706,7 @@ int main(void)
     settings();
     tables();
     b4();
+    cards();
     printf("bind_test: %s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
     return fails != 0;
 }

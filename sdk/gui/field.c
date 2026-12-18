@@ -495,7 +495,9 @@ struct gui_widget *gui_field(struct gui_widget *parent, int chars)
  *
  * A field with a drop button and a list: the app's items and, with a history, the texts accepted by Enter. Typing
  * drops a list of the items that begin with what is typed, in a pop-up that never takes the keys: the field keeps
- * them, and steers the list with Up, Down, Enter and Esc. Alt+Down or F4 drops the whole list. */
+ * them, and steers the list with Up, Down, Enter and Esc. Alt+Down or F4 drops the whole list. An item may have a
+ * value of its own (gui_combo_add_value, 2026-12-18): the list shows its text, choosing it puts the value in the
+ * field (a card's name and address, the address alone kept: the Control Panel's cards). */
 
 #define COMBO_BTN  16
 #define COMBO_ROWS 8
@@ -503,6 +505,7 @@ struct gui_widget *gui_field(struct gui_widget *parent, int chars)
 struct combo {
     struct field f;
     char **items;
+    char **values;                      /* each item's value, NULL where it is its text (gui_combo_add_value) */
     int n, room;
     int keep;                           /* a history of so many (0: none) */
     void (*source)(struct gui_widget *combo, const char *typed);
@@ -596,11 +599,14 @@ static void combo_close(struct combo *c)
     c->hot = -1;
 }
 
-static void combo_take(struct combo *c, int i)  /* an item chosen: the field's text, as accepted */
+static void combo_take(struct combo *c, int i)  /* an item chosen: the field's text (its value, if it has one), as
+                                                   accepted */
 {
+    int k;
     if (i < 0 || i >= c->nmatch)
         return;
-    gui_set_text(&c->f.w, c->items[c->match[i]]);
+    k = c->match[i];
+    gui_set_text(&c->f.w, c->values[k] ? c->values[k] : c->items[k]);
     combo_close(c);
     gui_send(&c->f.w, GUI_ON_CHANGE);
 }
@@ -632,7 +638,7 @@ static void combo_show(struct combo *c, const char *typed)
         c->source(w, typed);
     c->nmatch = 0;
     for (i = 0; i < c->n && c->nmatch < (int)(sizeof c->match / sizeof c->match[0]); i++)
-        if (!typed || prefix(c->items[i], typed))
+        if (!typed || prefix(c->items[i], typed) || (c->values[i] && prefix(c->values[i], typed)))
             c->match[c->nmatch++] = i;
     if (!c->nmatch || (typed && !*typed) || !w->win || gui_origin(w->win, &ox, &oy) != 0) {
         combo_close(c);
@@ -733,9 +739,10 @@ static void combo_destroy(struct gui_widget *w)
     int i;
     combo_close(c);
     for (i = 0; i < c->n; i++)
-        free(c->items[i]);
+        free(c->items[i]), free(c->values[i]);
     free(c->items);
     free(c->hs);
+    free(c->values);
 }
 
 const struct gui_class gui_combo_class = { "combo", GUI_C_FOCUS, combo_draw, combo_event, field_measure, NULL,
@@ -757,26 +764,39 @@ struct gui_widget *gui_combo(struct gui_widget *parent, int chars)
     return &c->f.w;
 }
 
-static void combo_insert(struct combo *c, int at, const char *text)
+static void combo_insert(struct combo *c, int at, const char *text, const char *value)
 {
-    char *t = strdup(text);
-    if (!t)
+    char *t = strdup(text), *v = value ? strdup(value) : NULL;
+    if (!t || (value && !v)) {
+        free(t), free(v);
         return;
+    }
     if (c->n == c->room) {
         int room = c->room * 2 + 8;
-        char **n = realloc(c->items, (size_t)room * sizeof *n);
-        if (!n) {
-            free(t);
+        char **n = realloc(c->items, (size_t)room * sizeof *n), **m = NULL;
+        if (n) {
+            c->items = n;                       /* (the values' grown too, or the room stays as it was) */
+            m = realloc(c->values, (size_t)room * sizeof *m);
+        }
+        if (!m) {
+            free(t), free(v);
             return;
         }
-        c->items = n, c->room = room;
+        c->values = m, c->room = room;
     }
     memmove(c->items + at + 1, c->items + at, (size_t)(c->n - at) * sizeof *c->items);
+    memmove(c->values + at + 1, c->values + at, (size_t)(c->n - at) * sizeof *c->values);
     c->items[at] = t;
+    c->values[at] = v;
     c->n++;
 }
 
-void gui_combo_add(struct gui_widget *w, const char *text) { combo_insert(CB(w), CB(w)->n, text); }
+void gui_combo_add(struct gui_widget *w, const char *text) { combo_insert(CB(w), CB(w)->n, text, NULL); }
+
+void gui_combo_add_value(struct gui_widget *w, const char *text, const char *value)
+{
+    combo_insert(CB(w), CB(w)->n, text, value);
+}
 
 void gui_combo_add_top(struct gui_widget *w, const char *text)  /* (the history's: once, at the top) */
 {
@@ -784,21 +804,22 @@ void gui_combo_add_top(struct gui_widget *w, const char *text)  /* (the history'
     int i;
     for (i = 0; i < c->n; i++)
         if (!strcmp(c->items[i], text)) {
-            free(c->items[i]);
+            free(c->items[i]), free(c->values[i]);
             memmove(c->items + i, c->items + i + 1, (size_t)(c->n - i - 1) * sizeof *c->items);
+            memmove(c->values + i, c->values + i + 1, (size_t)(c->n - i - 1) * sizeof *c->values);
             c->n--;
             break;
         }
-    combo_insert(c, 0, text);
+    combo_insert(c, 0, text, NULL);
     while (c->keep && c->n > c->keep)
-        free(c->items[--c->n]);
+        --c->n, free(c->items[c->n]), free(c->values[c->n]);
 }
 
 void gui_combo_clear(struct gui_widget *w)
 {
     struct combo *c = CB(w);
     while (c->n)
-        free(c->items[--c->n]);
+        --c->n, free(c->items[c->n]), free(c->values[c->n]);
 }
 
 void gui_combo_history(struct gui_widget *w, int keep) { CB(w)->keep = keep > 0 ? keep : 0; }
