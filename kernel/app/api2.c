@@ -12,6 +12,7 @@
 #include "clock.h"
 #include "display.h"
 #include "dpmi.h"
+#include "endsess.h"
 #include "ndm.h"
 #include "gpu.h"
 #include "idle.h"
@@ -414,6 +415,7 @@ void api2_app_gone(struct app *a)
         return;
     api2_dnd_gone(a, 0);                        /* (a drag of its, or over it) */
     api2_shell_gone(a);                         /* (its tray icons, its notifications) */
+    end_gone(a->id);                            /* (2.40: an app asked "may we end?" that ends: YES) */
     s->ntimers = 0;                             /* (the tick looks at these no more) */
     while (handle_next(&s->h, &i, &h, &obj) == 0) {
         handle_close(&s->h, h);
@@ -467,7 +469,7 @@ static int version(const struct app *a, int in_machine, struct trapframe *tf)
     memset(v.build, 0, sizeof v.build);
     memcpy(v.build, GLOS_BUILD, strlen(GLOS_BUILD) < sizeof v.build ? strlen(GLOS_BUILD) : sizeof v.build - 1);
     memset(v.functions, 0, sizeof v.functions);
-    v.functions[GLOS_AREA_CORE][0] = (1u << 13) - 1;    /* VERSION to RANDOM */
+    v.functions[GLOS_AREA_CORE][0] = (1u << 14) - 1;    /* VERSION to RANDOM; (2.40) END */
     v.functions[GLOS_AREA_WIN][0] = 0x7F;               /* CREATE, SHOW, PLACE, FOCUS, ENUM, EMBED, DRAG */
     v.functions[GLOS_AREA_DRAW][0] = 0x3FFF;            /* PIXELS, PRESENT, SCREEN, the GPU's five, BLIT, MODES, CACHE,
                                                            MONITOR (2.17), PRESENT_BEGIN and _END (2.28) */
@@ -745,6 +747,20 @@ static int post_call(struct app *a, struct trapframe *tf)
     return a2_post(a, &ev.ev, 0) != 0 ? a2_fail(tf, GLOS_E_MEMORY) : a2_ok(tf, 0);
 }
 
+/* (2.40) END: an app's answer to GLOS_EV_QUERY_END (kernel/app/endsess.c) */
+static int end_call(struct app *a, struct trapframe *tf)
+{
+    struct glos_end q;
+    u32 size;
+    int r;
+    if (a2_rd(tf, &q, sizeof q, &size) != 0)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (size < sizeof q)
+        return a2_fail(tf, GLOS_E_ROOM);
+    r = end_answer(a, q.ask, q.answer);
+    return r ? a2_fail(tf, (u32)r) : a2_ok(tf, 0);
+}
+
 static int core(struct app *a, struct trapframe *tf, u32 n)
 {
     switch (n) {
@@ -765,6 +781,8 @@ static int core(struct app *a, struct trapframe *tf, u32 n)
     case GLOS_CORE_YIELD & 0xFF:
         thread_yield();
         return a2_ok(tf, 0);
+    case GLOS_CORE_END & 0xFF:
+        return end_call(a, tf);
     }
     return a2_fail(tf, GLOS_E_FUNCTION);
 }

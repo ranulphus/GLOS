@@ -1,8 +1,10 @@
-# "May we end?": asking apps before GLOS ends (API 2.39, proposed)
+# "May we end?": asking apps before GLOS ends (API 2.40)
 
-Status: **agreed with the Desktop session** (2026-12-17; its two additions below: modified windows, focus), not
-built. The header's definitions are on branch endsess (`include/glos/api.h`, marked "proposed") for the toolkit's
-side. It goes into `api-2.md` (CORE, WIN) when it is built, after ROSS's 2.37 and 2.38.
+Status: **agreed with the Desktop session** (2026-12-17; its two additions below: modified windows, focus).
+**The kernel half is built as API 2.40** (2026-12-18; 2.39 went to NET's NEAR_PORT): `kernel/app/endsess.c` with
+`endask.c`'s state, CORE END, both events, WIN MODIFIED, libglos's `glos_end_reply`, and `glos reboot`, `glos
+restart` and `glos exit` asking (`--force` skips; `glos reboot --update` asks with GLOS_END_UPDATE). See "As built"
+at the end. The toolkit's side (`gui_on_query_end`) and the desk's "Waiting for..." are the Desktop session's.
 
 ## Why
 
@@ -75,10 +77,12 @@ says who refused instead of ending.
 - **CORE event 4, GLOS_EV_QUERY_END:** `struct glos_ev_query_end { struct glos_ev h; unsigned ask, why; }`.
 - **CORE event 5, GLOS_EV_END_CANCELLED:** the header and `ask`.
 - **WIN property 25, GLOS_PROP_WIN_MODIFIED:** 0 or 1, the app's to set (the toolkit's documents).
-- **For the desk (kernel, not the API):** `end_ask(why, flags, done)`, where `done(result)` is told ENDING,
-  REFUSED (and the names), BUSY ("already asking") or DOS (the machines' names, before any asking, unless
-  flags say they were confirmed). `end_waiting()` lists who is still asking, for "Waiting for...". `end_anyway()`
-  is End anyway.
+- **For the desk (kernel, not the API):** as built, a polled pair rather than a callback
+  (`kernel/include/endsess.h`): `end_ask(why)` gives the asking's number (0: "already asking"), and
+  `end_poll(ask, names, room)` turns the deadlines and says END_ON, END_ENDING (GLOS may end: the asker ends it),
+  END_REFUSED (who, in names) or END_GONE. `end_drop(ask)` if the asker goes; `end_waiting(names, room)` lists who
+  is still to answer, for "Waiting for..."; `end_anyway()` is End anyway. The DOS programs' list (point 8) is the
+  asker's: `glos reboot` already refuses while machines or jobs run, without `--force`.
 - **libglos:** `glos_end_reply(ask, answer)`. The toolkit (Desktop's side): a `gui_on_query_end` hook, and by
   default Save / Don't Save / Cancel for every window marked modified.
 
@@ -108,3 +112,22 @@ bitmap gains function 13. GLOS_EV_END is unchanged.
 - Loop A, desk suite (Desktop): Notepad with unsaved text, Restart from the Start menu: the Save dialog; Cancel
   keeps GLOS running; Don't Save restarts.
 - APITEST's version case and the four places of an API bump.
+
+## As built (2.40, 2026-12-18)
+
+- **Askers:** sshd's `glos reboot`, `glos restart`, `glos exit` (k_exec; the shell's GLOS commands, the Start menu's
+  Power and the update app's `glos reboot` come there). The command's channel waits (a stream, looked at every
+  eighth of a second) and then ends GLOS as before, or prints `<command>: refused by A.EXE, B.EXE` and exits 2.
+  Ctrl+C: `<command>: stopped: nothing ends`, exit 130, the apps told END_CANCELLED. `glos poweroff` doesn't
+  exist yet: GLOS_END_POWEROFF waits for it.
+- **Who is asked:** the API's apps (not sessions, not those ending) owning a window on the desk or run at a
+  terminal: `app_askable`, from `desk_owners`. The asker itself (the Start menu's Files, the update app) is asked
+  too: until the toolkit answers, such an app is silent and counts YES after 5 s.
+- **Focus (point 6):** WIN FOCUS and SHOW aren't restricted for an app's own windows today, so the exception needs
+  nothing; if a focus rule comes, asked apps (ASKED or ASKING) are its exception.
+- **Stale askings:** one whose asker hasn't looked for 60 s is dropped at the next `end_ask` (none should be:
+  the channel's drop ends it).
+- **Log:** `GLOS-SESSION end-ask=N why=W apps=K`, then `end-ask=N may end`, `refused by ...` or `dropped: ...`.
+- **Tests:** tests/host/endask_test.c (the state machine); APITEST job's end-modified, end-none, end-refused,
+  end-modified-waits, end-already, end-over (an APITEST endchild child that says NO, or is silent with a modified
+  window and says NO at 7 s; the case's own APITEST says YES).

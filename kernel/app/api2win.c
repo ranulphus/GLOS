@@ -471,7 +471,7 @@ static int w_num(struct app *a, void *o, s32 *v, int which)
        : which == 5 ? d.min_w : which == 6 ? d.min_h : which == 7 ? d.max_w : which == 8 ? d.max_h : which == 9 ? d.cursor
        : which == 10 ? (s32)d.id : which == 11 ? (d.wf & WF_TOPMOST) != 0 : which == 12 ? !(d.wf & WF_NOBAR)
        : which == 13 ? d.flash : which == 14 ? d.progress : which == 15 ? d.step_w : which == 16 ? d.step_h
-       : which == 17 ? d.base_w : d.base_h;
+       : which == 17 ? d.base_w : which == 18 ? d.base_h : d.modified;
     return 0;
 }
 #define W_GET(name, which) \
@@ -479,11 +479,12 @@ static int w_num(struct app *a, void *o, s32 *v, int which)
 W_GET(w_state_get, 0) W_GET(w_x_get, 1) W_GET(w_y_get, 2) W_GET(w_w_get, 3) W_GET(w_h_get, 4)
 W_GET(w_minw_get, 5) W_GET(w_minh_get, 6) W_GET(w_maxw_get, 7) W_GET(w_maxh_get, 8) W_GET(w_cursor_get, 9)
 W_GET(w_id_get, 10) W_GET(w_top_get, 11) W_GET(w_bar_get, 12) W_GET(w_flash_get, 13) W_GET(w_prog_get, 14)
-W_GET(w_stepw_get, 15) W_GET(w_steph_get, 16) W_GET(w_basew_get, 17) W_GET(w_baseh_get, 18)
+W_GET(w_stepw_get, 15) W_GET(w_steph_get, 16) W_GET(w_basew_get, 17) W_GET(w_baseh_get, 18) W_GET(w_mod_get, 19)
 #define W_SET(name, what) \
     static int name(struct app *a, void *o, s32 v, const char *x, u32 l) \
     { (void)x; (void)l; return desk_win_set(a, (u32)o, what, v, 0, 0); }
 W_SET(w_top_set, DW_TOPMOST) W_SET(w_bar_set, DW_TASKBAR) W_SET(w_flash_set, DW_FLASH) W_SET(w_prog_set, DW_PROGRESS)
+W_SET(w_mod_set, DW_MODIFIED)
 #define W_PUT(name, what) \
     static int name(struct app *a, void *o, s32 v, const char *x, u32 l) \
     { (void)v; return desk_win_set(a, (u32)o, what, 0, x, l); }
@@ -587,6 +588,7 @@ const struct propdef api2_win_props[] = {
     { GLOS_PROP_WIN_BASE_W, P_NUM, w_basew_get, w_basew_set },
     { GLOS_PROP_WIN_BASE_H, P_NUM, w_baseh_get, w_baseh_set },
     { GLOS_PROP_WIN_OPENS, P_NUM, w_opens_get, w_opens_set },
+    { GLOS_PROP_WIN_MODIFIED, P_NUM, w_mod_get, w_mod_set },     /* (2.40) */
 };
 const u32 api2_win_nprops = ARRAY_SIZE(api2_win_props);
 

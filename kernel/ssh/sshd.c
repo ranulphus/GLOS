@@ -61,6 +61,7 @@
 #include "ndcmd.h"
 #include "dos.h"
 #include "dpmi.h"
+#include "endsess.h"
 #include "gdbprog.h"
 #include "nic.h"
 #include "sched.h"
@@ -3346,6 +3347,85 @@ static void reboot_ask(void)
     }
 }
 
+/* (2.40) "May we end?" (docs/v1/end-session.md, kernel/app/endsess.c): glos reboot, glos restart and glos exit ask
+   the apps first; the command's channel waits for their answers (a stream: end_turn), then ends GLOS as before, or
+   says who refused and exits 2. --force skips the asking. Ctrl+C or the channel's close drops it: nothing ends. */
+enum { ENDGO_REBOOT, ENDGO_RESTART, ENDGO_EXIT };
+static const char *const end_cmd[] = { "glos reboot", "glos restart", "glos exit" };
+
+static void end_go(struct ssh_chan *ch, u32 what)
+{
+    if (what == ENDGO_REBOOT) {
+        ssh_chan_exit(ch, 0);
+        reboot_ask();                           /* (the apps' ends first; then half a second for the reply) */
+    } else if (what == ENDGO_RESTART) {
+        /* GLOS leaves with 200 and the stub starts GLOS's own boot sector again, without the BIOS
+           (loader/stub.asm native_end; glos reboot is the reset): a PC whose boot manager starts another
+           system by default comes back to GLOS. Only where that sector is GLOS's (BI_F_NOSOFT: k_exec) */
+        say(ch, 0, "GLOS restarts (its own start, without the BIOS's).\n");
+        ssh_chan_exit(ch, 0);
+        agent_exit(1024, AGENT_RESTART);        /* (a second for the reply: p4cuda's, 2026-12-10, never came in
+                                                   half of one, the network stopped first) */
+    } else {                                    /* (glos exit: GLOS leaves with 0, and the stub stops the PC:
+                                                   native_end) */
+        ssh_chan_exit(ch, 0);
+        agent_exit(512, 0);                     /* half a second for the reply */
+    }
+}
+
+static int end_turn(struct ssh_chan *ch, void *arg)
+{
+    u32 ask = (u32)arg >> 2, what = (u32)arg & 3;
+    char names[200], t[260];
+    int r;
+    if (stream_broken(ch)) {
+        end_drop(ask);
+        ksnprintf(t, sizeof t, "%s: stopped: nothing ends\n", end_cmd[what]);
+        say(ch, 1, t);
+        ssh_chan_exit(ch, 130);
+        return 1;
+    }
+    r = end_poll(ask, names, sizeof names);
+    if (r == END_ON) {
+        stream_at(timer_ticks() + 128);         /* (an eighth of a second: the answers' deadlines are seconds) */
+        return 0;
+    }
+    if (r == END_ENDING) {
+        end_go(ch, what);
+        return 1;
+    }
+    if (r == END_REFUSED)
+        ksnprintf(t, sizeof t, "%s: refused by %s\n", end_cmd[what], names);
+    else
+        ksnprintf(t, sizeof t, "%s: the asking was dropped: nothing ends\n", end_cmd[what]);
+    say(ch, 1, t);
+    ssh_chan_exit(ch, 2);
+    return 1;
+}
+
+static void end_turn_drop(void *arg) { end_drop((u32)arg >> 2); }   /* (an asking over already: nothing) */
+
+static void end_begin(struct ssh_chan *ch, u32 why, u32 what)
+{
+    u32 ask = end_ask(why);
+    char t[160];
+    if (!ask) {
+        ksnprintf(t, sizeof t, "%s: already asking the apps (another restart or exit waits for their answers)\n",
+                  end_cmd[what]);
+        say(ch, 1, t);
+        ssh_chan_exit(ch, 2);
+        return;
+    }
+    if (stream_add(ch, end_turn, end_turn_drop, (void *)(ask << 2 | what)) != 0) {
+        end_drop(ask);
+        ksnprintf(t, sizeof t, "%s: too many commands are waiting: try again\n", end_cmd[what]);
+        say(ch, 1, t);
+        ssh_chan_exit(ch, 1);
+        return;
+    }
+    stream_at(timer_ticks());                   /* (no app to ask: at once) */
+}
+
 /* glos gdb (kernel/dbg/gdbprog.c): gdb's channel, a direct-tcpip one to GDBP_PORT. */
 static struct ssh_chan *gdb_chan;
 
@@ -4620,13 +4700,16 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                   "at port %u here: ssh -W localhost:%u, or ssh -L\n", GDBP_PORT, GDBP_PORT);
         say(ch, 0, t);
         ssh_chan_exit(ch, 0);
-    } else if (!strcmp(cmd, "glos reboot") || !strcmp(cmd, "glos reboot --force")) {
-        if (!cmd[11] && (agent_busy() || ndm_busy())) {     /* (N6g.5: a machine's job too) */
+    } else if (!strcmp(cmd, "glos reboot") || !strcmp(cmd, "glos reboot --force")
+               || !strcmp(cmd, "glos reboot --update")) {
+        int force = !strcmp(cmd + 11, " --force");
+        if (!force && (agent_busy() || ndm_busy())) {       /* (N6g.5: a machine's job too) */
             say(ch, 1, "glos reboot: a job is running or waiting (glos kill it, or glos reboot --force)\n");
             ssh_chan_exit(ch, 1);
-        } else {
-            ssh_chan_exit(ch, 0);
-            reboot_ask();                       /* (the apps' ends first; then half a second for the reply) */
+        } else if (force) {
+            end_go(ch, ENDGO_REBOOT);
+        } else {                                /* (2.40: the apps asked first; --update: an update's restart) */
+            end_begin(ch, cmd[11] ? GLOS_END_UPDATE : GLOS_END_RESTART, ENDGO_REBOOT);
         }
     } else if (!strcmp(cmd, "glos log") || !strcmp(cmd, "glos ps")) {
         char *buf = kmalloc(0x4000);
@@ -4680,8 +4763,10 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             ssh_chan_exit(ch, 0);
             agent_exit(1024, AGENT_RESTART);
         }
-    } else if (!strcmp(cmd, "glos exit") || !strcmp(cmd, "glos restart")) {
-        if (!strcmp(cmd, "glos restart") && (vm.bi->flags & BI_F_NOSOFT)) {
+    } else if (!strcmp(cmd, "glos exit") || !strcmp(cmd, "glos restart") || !strcmp(cmd, "glos exit --force")
+               || !strcmp(cmd, "glos restart --force")) {
+        int restart = cmd[5] == 'r', force = strstr(cmd, " --force") != 0;
+        if (restart && (vm.bi->flags & BI_F_NOSOFT)) {
             /* (the volume's first sector isn't GLOS's boot code, as the loader found it: another boot manager's,
                GRUB's on the benches, 2026-12-13, where p4cuda's soft restart came back to GRUB's menu and bench
                E's to "NTLDR is missing". Refused, GLOS left running; the shell's RESTART and the Start menu's
@@ -4690,18 +4775,10 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             say(ch, 1, "a soft restart isn't possible on this PC: GLOS wasn't started from its own boot code (another "
                        "boot manager starts it). `glos reboot` restarts the PC.\n");
             ssh_chan_exit(ch, 1);
-        } else if (!strcmp(cmd, "glos restart")) {
-            /* GLOS leaves with 200 and the stub starts GLOS's own boot sector again, without the BIOS
-               (loader/stub.asm native_end; glos reboot is the reset): a PC whose boot manager starts another
-               system by default comes back to GLOS. Only where that sector is GLOS's (BI_F_NOSOFT above) */
-            say(ch, 0, "GLOS restarts (its own start, without the BIOS's).\n");
-            ssh_chan_exit(ch, 0);
-            agent_exit(1024, AGENT_RESTART);    /* (a second for the reply: p4cuda's, 2026-12-10, never came in
-                                                   half of one, the network stopped first) */
-        } else {                                /* (glos exit: GLOS leaves with 0, and the stub stops the PC:
-                                                   native_end) */
-            ssh_chan_exit(ch, 0);
-            agent_exit(512, 0);                 /* half a second for the reply */
+        } else if (!force) {                    /* (2.40: the apps asked first) */
+            end_begin(ch, restart ? GLOS_END_RESTART : GLOS_END_EXIT, restart ? ENDGO_RESTART : ENDGO_EXIT);
+        } else {
+            end_go(ch, restart ? ENDGO_RESTART : ENDGO_EXIT);
         }
     } else {
         say(ch, 1, "glos: no such command (glos ver, echo, run, shot, key, type, mouse, log, stat, ps, mem, net, tick, "
