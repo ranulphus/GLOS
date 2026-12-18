@@ -4141,7 +4141,9 @@ widgets. Three widgets more (147).
 
 **Tests:**
 
-- **tests/host/res_test.c** (new, make host-test): every property's text taken, read back in the writer's form,
+- **tests/host/res_test.c** (new, make host-test): first, before anything puts the styles to use, a styled resource
+  read with its style lines left (no refusal, no style, no section kept, no style property listed, none written back;
+  a name that isn't a style's still refused); then every property's text taken, read back in the writer's form,
   refused with why and changing nothing; a default making no style; a picture with no name; sharing (a section's
   style shared, one widget's property its own copy, Style back to the section, "", a new name shared by another
   widget, a section no widget has kept and written); a styled resource and GUITEST's old C9 dialog read and written
@@ -4151,6 +4153,7 @@ widgets. Three widgets more (147).
   left; a refused yes-or-no marking the grid); 4,000 texts fuzzed (mutated by bytes, spans gone, copied and put in,
   pieces of the format, another value in quotes): none crashed, each refused one named a line of its text, and each of
   the 567 read was written, read and written again the same. (It found the names' fault above.)
+- **tests/host/shlib_test.c:** the library's start puts the styles to use (GUI.SHL has them always).
 - **tests/gui/resource.txt** grows: GUITEST's styled dialog made in code (`styled-coded`) and from text
   (`styled-loaded`), the same picture; the coded one written is the text exactly, and the text read and written again
   is itself; five wrong values refused by line; NameField's property line lists the style's properties after the
@@ -4161,7 +4164,8 @@ widgets. Three widgets more (147).
   (`shared`); the dialog (`dialog`), its heading's font set from Controls' grid (`dialog-edited`), saved and read back
   the same (`saved`: the text in the page), brought in front, closed by Enter, the page's own text saved exactly.
 
-**Pictures** (against gate10's, de1494c2, exported and run on /srv/bulk; 3,240 there, 3,270 here): 2,946 byte for
+**Pictures** (against gate10's, de1494c2, exported and run on /srv/bulk, before and again after the put-to-use rule:
+the same both times; 3,240 there, 3,270 here): 2,946 byte for
 byte the same. 288 are Controls' main window's, by design: every widget's grid has the Style group's 14 rows and the
 Colours row more, so its scroll bar's thumb is shorter (x 383 to 410 by the page's layout), and where the grid is tall
 (controls-find's `folded`) the Style group's first rows show; controls-styles.txt's 111 also differ in the page's own
@@ -4172,13 +4176,23 @@ count (144 to 147) in controls-buttons, -styles, -masks, -binding and -mdi.
 **The cost:** an unstyled tree pays nothing more: no drawing, measuring, layout or event path changed (style.c's
 additions are at its end and on the destroy path), so condition 5's timing of Files wasn't taken again (this step ran
 no timing: the PC was shared). A resource with no style lines reads as before, but for each property's set having its
-answer looked at. **Sizes** (DJGPP, against gate10's built from the export the same night): GUI.SHL's code 626,688 to
-647,776 bytes (+21,088: resstyle.o 13.2 KB, res.c 5.8 KB more, props.c and style.c 1 KB each), its bss +224 (the
-reason's room), its data the same; 618 to 623 slots. The first build was 26 KB: gcc -O2 had copied `wget` and `wset`
-into each of the 90 properties' wrappers; they are kept out of line (noinline, noclone). resstyle.c comes with res.c,
-so every static program with a resource (`gui_ask`'s or Find's dialog: FILES, the Control Panel, Chat, the Terminal
-and the rest) grows by 24,166 bytes as built (unstripped), CONTROLS.EXE by 35,325 (its page too); CALC and NOTEPAD
-(shared) by 174; EDIT, SSH, SFTP and the other programs without the toolkit not at all. (Below: left open.)
+answer looked at. **Sizes** (DJGPP, against gate10's built from an export the same night):
+
+| | gate10 | S6, first build | S6 as built |
+|---|---|---|---|
+| GUI.SHL's code | 626,688 | 653,008 | 648,224 (+21,536; bss +224, data the same; 624 slots) |
+| FILES.EXE (static: a resource, no style) | 1,192,453 | 1,222,246 | 1,171,568 (-20,885) |
+| the other static programs with a resource (BENCH ... WEB) | | +29 KB each | 9 to 49 KB smaller each |
+| CONTROLS.EXE | 1,132,109 | 1,172,549 | 1,168,707 (+36,598: its page too) |
+| CALC.EXE, NOTEPAD.EXE (shared) | | +174 | +208 |
+
+The first build copied `wget` and `wset` into each of the 90 properties' wrappers (gcc -O2): they are kept out of line
+(noinline, noclone), 5 KB less. It linked resstyle.c into every program with res.c (`gui_ask`'s and Find's dialogs:
+nearly every app), 24 KB each after that fix: hence the put-to-use rule above, and the writer and the grid's glue in
+files of their own. The static programs are now smaller than gate10's because res.c's `gui_props_fill` had linked the
+property grid (props.c) into each, and with it the colour and font dialogs it opens: a program that reads resources
+links res.c alone (15.4 KB, 0.3 KB more than gate10's, and 224 bytes of bss), and style.c is 1 KB more. In GUI.SHL,
+resstyle.o is 12.9 KB, reswrite.o 4.9, resgrid.o 1.3, stylenew.o 64 bytes.
 
 **What the plan got wrong or left open:**
 
@@ -4202,12 +4216,10 @@ and the rest) grows by 24,166 bytes as built (unstripped), CONTROLS.EXE by 35,32
   font or style of its own; until then the nearest bitmap face. GUI.SHL has the code but follows the same rule.
 - **Every Controls picture with a grid changed** (its rows): the step's tests said "resource.txt round trip with
   styles" alone.
-- **24 KB in every static program with a resource,** for style lines most of them never read: the reader has to know
-  the style's properties, and nothing an app calls before `gui_load_text` says it will want them. The shared toolkit's
-  migration (GUI.SHL: 21 KB once) makes it moot; until then two splits would cut it: `gui_save` and the grid's
-  `gui_props_fill`/`_apply` out of res.c (into files only a saver or a property grid links: some 5 KB), and the style
-  properties reached through an ops pointer that a styled resource can't set (an app would have to ask for them, which
-  breaks "any program reads any resource"). Not done here: for the owner's choice.
+- **"Any program reads any resource"** holds for the text, not the look: a static program that hasn't put the styles
+  to use (above) reads a styled resource without refusing it, its widgets in the theme's look. The reader can't know a
+  resource will be styled before it reads it, and linking the style properties into every static program cost 24 KB
+  each; a program that wants them says so (`gui_res_styles`) or makes a style. GUI.SHL has them always.
 - **The grid's narrow name column** in Controls cuts the longer names (ButtonPictures, Colour.FaceText): the line
   between the columns is dragged wider, as before.
 - **No Loop A** was run (the task's rule): controls-styles-res.txt and resource.txt natively are owed to the gate.
