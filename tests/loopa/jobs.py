@@ -6940,13 +6940,9 @@ def sess_left(text):
     after = re.search(r"HX-TIME rtc=\S+ dos=\S+ diff=(\d+) vec60=(\w+) kbd=(\w+)", text[a:] if a >= 0 else "")
     if not before or not after:
         return None
-    hund = re.search(r"HX-TIME rtc=\S+ dos=\S+ diff=\d+ vec60=\w+ kbd=\w+ hund=(\d+)", text[a:])
     return {"pic": hx_vecchk(text[a:]), "mode": "HX-VMODE bios=03" in text[a:],
             "clock": int(after.group(1)) <= 2, "int60": after.group(2) == before.group(2),
-            "locks": after.group(3) == before.group(3),
-            # (2026-12-18) INT 21h 2Ch's hundredths move (DJGPP's gettimeofday is made of them): over ~0.55 s a BIOS
-            # tick's DOS gives ~10 values; GLOS's native DOS gave one, 00
-            "hundredths": bool(hund) and int(hund.group(1)) >= 3}
+            "locks": after.group(3) == before.group(3)}
 
 
 def sess_checks(text, prog="SESSTEST.EXE"):
@@ -6978,6 +6974,10 @@ def sess(profile, boot, how):
     else:
         checks.update({"kept-" + k: v for k, v in (left or {}).items()})
         checks.update(sess_checks(serial))
+        # (2026-12-18) GLOS's INT 21h 2Ch's hundredths move (DJGPP's gettimeofday is made of them): TIMECHK's count
+        # over ~0.55 s, ~10 from a BIOS tick's; GLOS's native DOS gave one, 00 (not the base's: not SESSTEST's)
+        hund = re.findall(r"HX-TIME rtc=\S+ dos=\S+ diff=\d+ vec60=\w+ kbd=\w+ hund=(\d+)", serial)
+        checks["dos-hundredths"] = bool(hund) and all(int(h) >= 3 for h in hund)
         if how == "run":
             checks["exit0"] = "GLOS-EXIT code=0" in serial
     bad = [k for k, v in checks.items() if not v]
@@ -8037,7 +8037,7 @@ def display_case(profile, vcard, card, cfg_mode, accel="on"):
         rc, o, _ = agent.ssh("C:\\TEST\\APPTEST.EXE run A 2", timeout=600)     # (it writes to the console, and files)
         checks["app"] = rc == 40 and "APP-OK" in o and agent.log().count("GLOS-DISPLAY on ") == n \
             and same(shot("after-app"), card(32, line), "the card after an app")
-        rc, _, err = agent.ssh("glos display on 640x480x24")
+        rc, _, err = agent.ssh("glos display on 640x480x12")    # (no such depth: 24 is one since K5)
         checks["usage"] = rc == 2 and "usage" in err
         agent.ssh("glos display on 1234x567x8")         # (no such mode on any card)
         time.sleep(3)
