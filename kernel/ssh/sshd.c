@@ -3762,7 +3762,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             q++;
         if (what > DISPLAY_OFF && *q
             && (number(&q, &w) != 0 || *q++ != 'x' || number(&q, &h) != 0 || *q++ != 'x' || number(&q, &bits) != 0 || *q
-                || w < 320 || w > 4096 || h < 200 || h > 4096 || (bits != 8 && bits != 16 && bits != 32)))
+                || w < 320 || w > 4096 || h < 200 || h > 4096 || (bits != 8 && bits != 16 && bits != 24 && bits != 32)))
             what = -2;
         if ((what < 0 && *q) || what == -2) {
             say(ch, 1, "glos display: usage: glos display [on [WxHxBITS] | card [WxHxBITS] | off | vram KB | hz | monitor"

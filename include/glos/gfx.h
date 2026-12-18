@@ -26,7 +26,7 @@ struct gfx_rect {
 };
 
 struct gfx_fmt {
-    unsigned char bpp;                  /* 8, 16, 32 */
+    unsigned char bpp;                  /* 8, 16, 24 (packed), 32 */
     unsigned char rpos, rsize, gpos, gsize, bpos, bsize;        /* 16 and 32: each field's lowest bit and width */
 };
 
@@ -58,6 +58,7 @@ struct gfx_dev {
 };
 
 extern const struct gfx_fmt gfx_fmt8, gfx_fmt565, gfx_fmt555, gfx_fmt888;
+extern const struct gfx_fmt gfx_fmt24;          /* (2026-12-17) true colour packed, three bytes a pixel (the ViRGE's) */
 
 /* A proportional 1-bit font (font.c; tools/mkfont.py makes the data from a
    TrueType font). A glyph is `height` rows of (width + 7) / 8 bytes, the

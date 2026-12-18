@@ -1,0 +1,189 @@
+/* The desktop's 2D on any card family (docs/v1/desktop-2d-plan.md): gfx.h's struct gfx_dev over RetroGPU's
+ * rg_device, a family's 2D attached to GLOS's screen by its loadable module (gfxmod.h).
+ *
+ * gfx.c calls a hook with the rectangle already cut to the clip and to the surfaces; a hook that draws returns 1,
+ * one that can't returns 0 and the software draws (gfx.h). So: a surface is the device's when its pixels lie in the
+ * framebuffer this module was given (its offset there is the rg_surface's), any other surface is memory; fills,
+ * copies within the device (copy, or copy_from between two of its surfaces), copies from memory (image) and 1-bit
+ * pictures (mono, RG_MONO_TRANSPARENT for GFX_NONE's clear bits) go to the engine, each with the target set and the
+ * clip the rectangle; anything else returns 0. sync waits for the engine. The module's limits (gfx_mod's align,
+ * pitch_mult, pitch_max, coord_max): a surface's start moved back by whole pixels to the alignment, its x
+ * coordinates moved on by as many (always possible: 1, 2, 3 or 4 bytes a pixel against a power of two); a pitch
+ * or a coordinate past the rest, the CPU's. */
+#include <string.h>
+
+#include "gfxmod.h"
+
+#ifndef RGDESK_HOST_TEST
+#include "kmod.h"
+#include "kprintf.h"
+#endif
+
+static const rg_device *dev;
+static u8 *fb;
+static u32 fb_phys, fb_bytes;
+static u32 l_align, l_pmult, l_pmax, l_coord;   /* the module's limits (0: none) */
+
+void rgdesk_use(const rg_device *d, void *f, u32 phys, u32 bytes, const struct gfx_mod *m)
+{
+    dev = d, fb = f, fb_phys = phys, fb_bytes = bytes;
+    l_align = l_pmult = l_pmax = l_coord = 0;
+    if (m && m->size >= sizeof *m)
+        l_align = m->align, l_pmult = m->pitch_mult, l_pmax = m->pitch_max, l_coord = m->coord_max;
+}
+
+static int bpp_of(const struct gfx_surface *s)
+{
+    return s->fmt.bpp == 16 && s->fmt.gsize == 5 ? 15 : s->fmt.bpp;
+}
+
+/* s's rg_surface, if its pixels are the device's and the engine takes its pitch: 0, *dx the pixels its start was
+   moved back by to the module's alignment (its x coordinates' move); -1 (memory, or a device's of no use here) */
+static int surf(const struct gfx_surface *s, rg_surface *r, int *dx)
+{
+    const u8 *p = s->pix;
+    u32 off, b, k = 0;
+    if (!dev || !fb || p < fb || p >= fb + fb_bytes
+        || (s->fmt.bpp != 8 && s->fmt.bpp != 16 && s->fmt.bpp != 24 && s->fmt.bpp != 32))
+        return -1;
+    if ((l_pmult && s->pitch % l_pmult) || (l_pmax && s->pitch > l_pmax))
+        return -1;
+    off = (u32)(p - fb);
+    b = s->fmt.bpp / 8u;
+    while (l_align && (fb_phys + off) % l_align) {
+        if (off < b || ++k > l_align)           /* (before the screen's first pixel: the screen itself unaligned) */
+            return -1;
+        off -= b;
+    }
+    r->off = off;
+    r->pitch_bytes = (int)s->pitch;
+    r->bpp = bpp_of(s);
+    r->width = s->w + (int)k;
+    r->height = s->h;
+    *dx = (int)k;
+    return 0;
+}
+
+/* The engine takes a rectangle at (x, y), w by h, of a surface so moved: 1 */
+static int fits(int x, int y, int w, int h)
+{
+    return !l_coord || (x >= 0 && y >= 0 && (u32)x + (u32)w <= l_coord && (u32)y + (u32)h <= l_coord);
+}
+
+static void aim(const rg_surface *t, const struct gfx_rect *r, int dx)
+{
+    dev->target(t);
+    dev->clip(r->x + dx, r->y, r->x + dx + r->w, r->y + r->h);
+}
+
+static int r_fill(struct gfx_surface *s, const struct gfx_rect *r, unsigned px)
+{
+    rg_surface t;
+    int dx;
+    if (surf(s, &t, &dx) != 0 || !dev->fill || !fits(r->x + dx, r->y, r->w, r->h))
+        return 0;
+    aim(&t, r, dx);
+    dev->fill(r->x + dx, r->y, r->w, r->h, px);
+    return 1;
+}
+
+static int r_copy(struct gfx_surface *d, const struct gfx_rect *r, const struct gfx_surface *s, int sx, int sy)
+{
+    rg_surface t, f;
+    int dx, fdx;
+    if (surf(d, &t, &dx) != 0 || !fits(r->x + dx, r->y, r->w, r->h))
+        return 0;
+    if (surf(s, &f, &fdx) != 0) {               /* (from memory: its pixels in the screen's format) */
+        if (!dev->image || memcmp(&s->fmt, &d->fmt, sizeof s->fmt))   /* (the same pixels, fields and all) */
+            return 0;
+        aim(&t, r, dx);
+        dev->image(r->x + dx, r->y, r->w, r->h, s->pix + (u32)sy * s->pitch + (u32)sx * (s->fmt.bpp / 8u),
+                   (int)s->pitch);
+        return 1;
+    }
+    if (f.bpp != t.bpp || !fits(sx + fdx, sy, r->w, r->h))
+        return 0;
+    if (f.off == t.off && f.pitch_bytes == t.pitch_bytes) {   /* (one surface of the engine's, each its own move) */
+        if (!dev->copy)
+            return 0;
+        aim(&t, r, dx);
+        dev->copy(sx + fdx, sy, r->x + dx, r->y, r->w, r->h);
+        return 1;
+    }
+    if (!dev->copy_from)
+        return 0;
+    aim(&t, r, dx);
+    dev->copy_from(&f, sx + fdx, sy, r->x + dx, r->y, r->w, r->h);
+    return 1;
+}
+
+static int r_mono(struct gfx_surface *s, const struct gfx_rect *r, int x, int y, const unsigned char *bits, int w, int h,
+                  unsigned stride, unsigned fg, unsigned bg)
+{
+    rg_surface t;
+    int dx;
+    if (surf(s, &t, &dx) != 0 || !dev->mono || (bg == GFX_NONE && (dev->flags & RG_DEV_NO_MONO_TRANSPARENT))
+        || !fits(r->x + dx, r->y, r->w, r->h) || !fits(x + dx, y, w, h))
+        return 0;
+    aim(&t, r, dx);                             /* (the picture whole at (x, y), clipped to r: what gfx.c wants) */
+    dev->mono(x + dx, y, w, h, bits, (int)stride, fg, bg == GFX_NONE ? 0 : bg, bg == GFX_NONE ? RG_MONO_TRANSPARENT : 0);
+    return 1;
+}
+
+static void r_sync(const struct gfx_surface *s)
+{
+    (void)s;
+    if (dev && dev->sync)
+        dev->sync();
+}
+
+const struct gfx_dev rgdesk_dev = { r_fill, r_copy, r_mono, r_sync };
+
+#ifndef RGDESK_HOST_TEST
+static const struct gfx_mod *mod;
+
+int rgdesk_up(void *f, u32 phys, u32 pitch, u32 bpp, u32 width, u32 height)
+{
+    struct gfx_attach a;
+    const rg_device *d;
+    rgdesk_down();
+    if (!(mod = kmod_ops(KMOD_GFX)) || mod->size < sizeof *mod || !mod->attach) {
+        if (!kmod_gfx_over())                   /* (a mode set before the pack's graphics turn: said, not waited
+                                                   for, a mode set's context may be a trap's; the next one attaches) */
+            kprintf("GLOS-DISPLAY 2d not yet: the drivers' pack not read, the CPU draws until the next mode set\n");
+        mod = 0;
+        return 0;
+    }
+    memset(&a, 0, sizeof a);
+    a.size = sizeof a;
+    a.phys = phys, a.fb = f, a.pitch = pitch, a.width = width, a.height = height, a.bpp = bpp;
+    if (!(d = mod->attach(&a))) {
+        kprintf("GLOS-DISPLAY 2d attach refused: the CPU draws\n");
+        mod = 0;                                /* (nothing attached: nothing to detach) */
+        return 0;
+    }
+    rgdesk_use(d, f, phys, pitch * height, mod);
+    kprintf("GLOS-DISPLAY 2d engine=%s (a loadable module's, rgdesk)\n", d->name ? d->name : "?");
+    return 1;
+}
+
+/* glos display's accel line for a loadable family's engine (mga.c's, with no Matrox card): its length; 0, no
+   graphics module linked */
+u32 rgdesk_stat(char *buf, u32 max)
+{
+    if (dev && mod)
+        return (u32)ksnprintf(buf, max, "accel on %s (a loadable module's, rgdesk)\n", dev->name ? dev->name : "?");
+    if (kmod_ops(KMOD_GFX))
+        return (u32)ksnprintf(buf, max, "accel idle (a loadable module's: no desktop on its card)\n");
+    return 0;
+}
+
+void rgdesk_down(void)
+{
+    if (dev && dev->sync)
+        dev->sync();
+    if (mod && mod->detach)
+        mod->detach();
+    rgdesk_use(0, 0, 0, 0, 0);
+}
+#endif

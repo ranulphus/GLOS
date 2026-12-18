@@ -802,7 +802,9 @@ int desk_win_blit(struct app *a, u32 id, const struct desk_blit *b)
     s32 x0 = b->x, y0 = b->y, sx = 0, sy = 0, cw = b->w, ch = b->h, y;
     u32 sb = b->fmt.bpp / 8u, i;
     int r = 0;
-    if (!gfx_fmt_ok(&b->fmt) || b->w < 1 || b->h < 1 || b->w > 4096 || b->h > 4096 || b->pitch < (u32)b->w * sb)
+    if (b->fmt.bpp == 24 || !gfx_fmt_ok(&b->fmt) || b->w < 1 || b->h < 1 || b->w > 4096 || b->h > 4096
+        || b->pitch < (u32)b->w * sb)           /* (an app's pixels 8, 16 or 32 bits, as the API has them: gfx's packed
+                                                   24 is the ViRGE desktop's own since K5, not an app's format) */
         return GLOS_E_ARGUMENT;
     m = desk_lock();
     if (!(w = own(m, a, id))) {

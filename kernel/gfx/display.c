@@ -35,6 +35,7 @@
 
 #include "glos/bootinfo.h"
 #include "display.h"
+#include "gfxmod.h"
 #include "gpu.h"
 #include "dpmi.h"
 #include "arch.h"
@@ -167,6 +168,7 @@ static int vbe(struct rmregs *r)
     r->ss = vm.loader_cs;
     r->sp = (u16)vm.bi->kill_sp;
     r->flags = 2;
+    own_bios_mode_before(ax);                   /* (a ViRGE's 24-bit streams off first: own.c) */
     if (ax == 0x4F02)
         r->ebx = own_bios_bx(r->ebx);           /* (M8: a BIOS with no linear framebuffer isn't asked for one) */
     mm_vga_hide(0);
@@ -239,6 +241,7 @@ static int vbe_big(struct rmregs *r, u32 seg)   /* INT 10h on the block's stack:
     r->ss = (u16)seg;
     r->sp = BIG_PARAS * 16 - 2;
     r->flags = 2;
+    own_bios_mode_before(ax);
     if (ax == 0x4F02)
         r->ebx = own_bios_bx(r->ebx);
     mm_vga_hide(0);
@@ -1118,6 +1121,28 @@ static void own_list(void)
             }
             d.modes[k] = v;
         }
+    /* (2026-12-17) 24 bits packed: GLOS's own mode only (no BIOS lists one), where the family can (own_depth_ok: the
+       ViRGE/DX, its engine drawing it) and the BIOS has a 32-bit mode for its base; each size whose clock, row and
+       framebuffer the card takes (the ViRGE's streams: a row of 4088 bytes at most) */
+    if (own_depth_ok(24) && (depths & (1u << 4)))
+        for (i = 0; i < d.nown && d.nmodes < DISPLAY_MODES; i++) {
+            struct display_mode v, tmp;
+            u32 pitch = own_pitch_px(d.own[i].w, 24) * 3u, j;
+            if (d.own[i].zoom > 1 || d.own[i].centred || pitch > 4088u || (d.vbe_mem && pitch * d.own[i].h > d.vbe_mem)
+                || !own_clock_ok(d.own[i].t.pclk_khz, 24, d.own[i].zoom))
+                continue;
+            v.w = d.own[i].w, v.h = d.own[i].h, v.bits = 24, v.kind = d.own[i].kind;
+            v.flags = DISPLAY_MODE_OWN, v.mhz = hal_timing_mhz(&d.own[i].t);
+            for (j = 0; j < d.nmodes && (d.modes[j].w != v.w || d.modes[j].h != v.h || d.modes[j].bits != 24); j++) ;
+            if (j < d.nmodes)
+                continue;
+            for (k = d.nmodes++; k && (d.modes[k - 1].w > v.w || (d.modes[k - 1].w == v.w && (d.modes[k - 1].h > v.h
+                 || (d.modes[k - 1].h == v.h && d.modes[k - 1].bits > v.bits)))); k--) {
+                tmp = d.modes[k - 1];
+                d.modes[k] = tmp;
+            }
+            d.modes[k] = v;
+        }
     kprintf("GLOS-DISPLAY own-modes=%u max-pclk=%u family=%s\n", d.nown, max, own_family() ? own_family() : "none");
 }
 
@@ -1910,8 +1935,9 @@ static u32 own_base(u8 *m)
         return mode;
     n = bios_modes(list, ARRAY_SIZE(list));
     for (i = 0; i < n; i++)
-        if (describe(list[i], m) && le16(m + 0x12) <= 1600 && (m[0x19] == d.bpp || (m[0x19] == 15 && d.bpp == 16)))
-            return list[i];
+        if (describe(list[i], m) && le16(m + 0x12) <= 1600
+            && (m[0x19] == d.bpp || (m[0x19] == 15 && d.bpp == 16) || (m[0x19] == 32 && d.bpp == 24)))
+            return list[i];                     /* (24: GLOS's own packed mode over a 32-bit one, the ViRGE's) */
     return 0;
 }
 
@@ -1997,6 +2023,7 @@ static int mode_set(void)
        the EDID's override making the size a drawn quarter), which the doubled screen covers: every present wrote
        over them, and after a DOS session they came back as the desktop's colour (quarter draw-lcd, natively). */
     mga_display_down();
+    rgdesk_down();                          /* (K5: a family's 2D let go too) */
     /* From GLOS's own timing, the BIOS's mode set by way of its text mode: started from the own timing's registers
        and clock, the G400 BIOS's 4F02h clear of the card's memory crawled natively in 86Box (8.8 KB in 22 s:
        loopa-display's custom case after an EDID override; its mode sets from text mode, a session's end, were
@@ -2032,7 +2059,7 @@ static int mode_set(void)
             return -1;
         }
     }
-    f.bpp = (u8)(d.bpp == 8 ? 8 : d.bpp == 16 ? 16 : 32);
+    f.bpp = (u8)(d.bpp == 8 ? 8 : d.bpp == 16 ? 16 : d.bpp == 24 ? 24 : 32);    /* (24: packed, an own mode's) */
     if (f.bpp != 8)
         sis_dac_identity();                     /* (a killed Glide program's gamma ramp: not on the desktop) */
     display_card_unblank();                     /* (a Permedia 2 its guard blanked: shown again) */
@@ -2106,6 +2133,8 @@ static int mode_set(void)
         palette();
     if (mga_display_up(d.fb.pix, d.phys, pitch, f.bpp, d.h))
         d.fb.dev = &mga_dev;                    /* (the engine draws on it: M7 step D) */
+    else if (rgdesk_up(d.fb.pix, d.phys, pitch, f.bpp == 16 && f.gsize == 5 ? 15 : f.bpp, d.w, d.h))
+        d.fb.dev = &rgdesk_dev;                 /* (K5: another family's 2D, its loadable module's: rgdesk.c) */
     d.on = 1;
     mm_vga_hide(hidden());
     vkbc_desk(!d.held);
@@ -2129,6 +2158,15 @@ int display_own_now(u32 *w, u32 *h, u32 *pitch)
     return 1;
 }
 
+/* (2026-12-17) The own mode's depth while one is on, else 0: a 24-bit packed one is GLOS's over a 32-bit BIOS mode
+   (the ViRGE's), whose 4F01h block says 32: glos shot reads three bytes a pixel then (kernel/dos/shot.c). */
+u32 display_own_bpp(void) { return d.on && !d.held && d.own_i >= 0 ? d.bpp : 0; }
+
+/* (2026-12-17) The desktop's framebuffer, physical, while it has the screen (else 0): glos shot's, where the BIOS
+   lists no linear one (the ViRGE's: GLOS opens its window itself, own_lfb_fix), which read through the banked
+   window gave black at every depth. */
+u32 display_phys_now(void) { return d.on && !d.held ? d.phys : 0; }
+
 void display_painter(void (*paint)(struct gfx_surface *fb)) { d.paint = d.home = paint ? paint : blank; }
 
 /* The screen, while the desktop draws on it: not a session's, not the test card's. */
@@ -2138,7 +2176,12 @@ struct gfx_surface *display_fb(void) { return d.on && !d.held && d.paint != gfx_
    DRAW_GPU describe, as GPU and GLWIN are the desktop's even under a session): NULL without a desktop. */
 struct gfx_surface *display_desktop_fb(void) { return d.on && d.paint != gfx_testcard ? &d.fb : 0; }
 
-void display_sync(void) { mga_display_sync(); }
+void display_sync(void)
+{
+    mga_display_sync();
+    if (d.fb.dev == &rgdesk_dev)                /* (K5: a loadable family's engine, before the CPU reads or writes) */
+        rgdesk_dev.sync(&d.fb);
+}
 
 void display_cursor_image(const u8 *and_mask, const u8 *xor_mask) { mga_cursor_image(and_mask, xor_mask); }
 
@@ -2941,6 +2984,7 @@ static void turn(int what)
     if (what == DISPLAY_OFF) {
         mixer_desktop(0);
         mga_display_down();
+        rgdesk_down();                      /* (K5: a family's 2D let go too) */
         if (d.on) {
             d.on = 0;
             text_mode();
@@ -3020,6 +3064,7 @@ static void session(int begin)
         mixer_desktop(0);                       /* (the session's: the Sound Blaster too) */
         leaving();
         mga_display_down();
+        rgdesk_down();                      /* (K5: a family's 2D let go too) */
         d.held = 1;
         mm_vga_hide(0);
         vkbc_desk(0);
@@ -3087,6 +3132,7 @@ void display_leave(void)
     mixer_desktop(0);
     leaving();
     mga_display_down();
+    rgdesk_down();                          /* (K5: a family's 2D let go too) */
     d.on = 0;
     if (was)
         text_mode();
@@ -3299,6 +3345,7 @@ static int dos_set(struct trapframe *from, struct rmregs *r)   /* 4F02h, one of 
     /* (the base, its memory cleared unless the program said) */
     k.ebx = own_bios_bx(m->base | 0x4000u | (r->ebx & 0x8000u));
     d.dos_cur = 0;
+    own_bios_mode_before(0x4F02);
     if (!vbe_bios(from, r, &k)) {
         vbe_back(r, &k);
         return 1;

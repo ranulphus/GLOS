@@ -20,6 +20,10 @@ static u16 virge_device;
 static u32 virge_bar0;                          /* its PCI window (64 MB): the framebuffer at its start */
 static u32 virge_vram;
 static u8 virge_window;                         /* its BIOS has no linear framebuffer: GLOS opens the window */
+/* (2026-12-17, the owner's choice: the ViRGE/DX's true colour GLOS's own 24-bit packed mode, through its streams
+   processor, so that its 2D engine draws it: RetroGPU's virge_mode_set24) Its new MMIO window, BAR 0 + 16 MB. */
+static volatile u8 *virge_mmio;
+static u8 virge_24;                             /* the mode set is a 24-bit one: its start the streams processor's */
 /* (M8) NVIDIA's TNT and TNT2 (arch 4) and the NV34 (arch 30): the registers the setter writes, BAR0's first
    6.5 MB (PRMVIO 0C0000h to PRAMDAC 680000h), and the card's clocks. The NV11 (arch 10) has none: docs/nv10.md. */
 static u16 nv_device;
@@ -164,6 +168,8 @@ static int family(void)
             fam = F_VIRGE;
             virge_device = p->device;
             virge_bar0 = p->bar[0] & 0xFC000000u;
+            if (virge_device == 0x8A01 && virge_bar0)  /* (the ViRGE/DX/GX: its 24 bits proven, CR67 DCh) */
+                virge_mmio = mm_dev_map(virge_bar0 + 0x1000000u, 0x10000);
         } else {
             for (i = 0; (p = pci_at(i)) != 0 && fam == F_NONE; i++) {
                 if (p->class != 0x03)
@@ -230,7 +236,7 @@ int own_depth_ok(u32 bpp)
 {
     switch (family()) {
     case F_MATROX: return bpp == 8 || bpp == 16 || bpp == 32;
-    case F_VIRGE: return bpp == 8 || bpp == 16;
+    case F_VIRGE: return bpp == 8 || bpp == 16 || (bpp == 24 && virge_mmio);
     case F_NV:
     case F_RADEON:
     case F_R128: return bpp == 8 || bpp == 16 || bpp == 32;
@@ -244,7 +250,10 @@ int own_clock_ok(u32 pclk_khz, u32 bpp, u32 zoom)
         return 0;
     switch (family()) {
     case F_MATROX: return pclk_khz <= mga_own_max_khz();       /* (the zoom repeats pixels at t's clock) */
-    case F_VIRGE:                               /* (8 bits: 80 MHz without the DAC's pixel multiplexing, below) */
+    case F_VIRGE:                               /* (8 bits: 80 MHz without the DAC's pixel multiplexing, below; 24: a
+                                                   clock a pixel, through the streams processor, unzoomed) */
+        if (bpp == 24)
+            return zoom <= 1 && pclk_khz <= VIRGE_DCLK_MAX;
         return pclk_khz * (bpp == 16 ? 2u : 1u) / (zoom ? zoom : 1u) <= (bpp == 8 ? VIRGE_DCLK_8 : VIRGE_DCLK_MAX);
     case F_NV: {                                /* (and the FIFO's arbitration can feed it) */
         struct tnt2_arb a;
@@ -271,7 +280,7 @@ u32 own_pitch_px(u32 w, u32 bpp)
 {
     /* Matrox: the CRTC's offset counts 128 bits (16, 8, 4 pixels at 8, 16, 32 bits); the ViRGE's 8 bytes; NV and
        the Radeon 64 bytes (their CRTCs take 8, their engines' surfaces 64). */
-    u32 per = family() == F_VIRGE ? (bpp == 8 ? 8 : 4)
+    u32 per = family() == F_VIRGE ? (bpp == 8 || bpp == 24 ? 8 : 4)    /* (24: the streams' stride, 8 pixels) */
               : family() == F_NV || family() == F_RADEON || family() == F_R128 ? 64u / (bpp / 8u ? bpp / 8u : 1u)
               : (bpp == 8 ? 16 : bpp == 16 ? 8 : 4);
     return (w + per - 1) / per * per;
@@ -294,6 +303,18 @@ static int virge_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom
         kprintf("GLOS-VIRGE own refused=dclk dclk=%u\n", s.dclk_khz);
         return -1;
     }
+    if (bpp == 24) {                            /* (the streams processor's primary stream: the screen at 3 bytes) */
+        struct virge_stream24 st;
+        if (!virge_mmio || pitch_px * 3u > 4088u || virge_stream24_compute(t, 0, pitch_px, &st) != 0
+            || virge_mode_set24(&s, &p, &st, virge_mmio, virge_device) != 0) {
+            kprintf("GLOS-VIRGE own refused=stream24 %ux%u pitch=%u\n", t->h_active, t->v_active, pitch_px);
+            return -1;
+        }
+        virge_24 = 1;
+        *pclk_khz = p.khz;
+        return 0;
+    }
+    virge_24 = 0;
     virge_mode_set(&s, &p);
     /* (the pixel clock t's pixels run at: the DCLK is the pixel clock at both depths, halved for a quarter) */
     *pclk_khz = p.khz * (zoom ? zoom : 1u);
@@ -426,8 +447,14 @@ void own_start(u32 off)
         mga_dos_start(off);
         break;
     case F_VIRGE: {
-        /* (CR0C, CR0D and CR69 <4:0>: 4-byte units; S3's registers unlocked by the mode's set) */
-        u32 f = irq_save(), w = off >> 2;
+        /* (CR0C, CR0D and CR69 <4:0>: 4-byte units; S3's registers unlocked by the mode's set. At 24 bits the
+           streams processor shows the screen: its start, 8-byte aligned) */
+        u32 f, w = off >> 2;
+        if (virge_24 && virge_mmio) {
+            virge_stream24_start(virge_mmio, off & ~7u);
+            break;
+        }
+        f = irq_save();
         u8 ci = inb(0x3D4);
         outb(0x3D4, 0x0D), outb(0x3D5, (u8)w);
         outb(0x3D4, 0x0C), outb(0x3D5, (u8)(w >> 8));
@@ -586,6 +613,17 @@ void own_lfb_fix(u8 *m, u32 vram_bytes)
 }
 
 u32 own_bios_bx(u32 bx) { return family() == F_VIRGE && virge_window ? bx & ~0x4000u : bx; }
+
+/* Before any BIOS mode set (4F02h, or AH 00h: text mode too): the ViRGE's streams processor off if a 24-bit mode
+   had it on (X.org's s3virge and DOS-GL: a BIOS mode set over it can lock the card up). */
+void own_bios_mode_before(u32 ax)
+{
+    if ((ax & 0xFFFF) != 0x4F02 && (ax >> 8 & 0xFF))
+        return;
+    if (family() == F_VIRGE && virge_mmio && virge_streams_on())
+        virge_streams_off(virge_mmio);
+    virge_24 = 0;
+}
 
 void own_bios_mode_done(u32 ax, u32 bx)
 {
