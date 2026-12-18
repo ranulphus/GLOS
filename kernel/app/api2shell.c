@@ -252,7 +252,7 @@ void api2_shell_close(struct app *a, int kind, void *obj)
 void api2_shell_gone(struct app *a)
 {
     desk_tray_remove(a, 0);
-    desk_notify_remove(a, 0);
+    desk_notify_app_gone(a);            /* (2026-12-18, S5: a refused app's notice seen after its end) */
     desk_kick();
 }
 

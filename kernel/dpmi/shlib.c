@@ -134,6 +134,17 @@ static void expire(int all, const char *name, u32 stamp)
     }
 }
 
+/* (2026-12-18, the shared toolkit's S5) A copy of s's name with another stamp loaded after it (the list's newer end:
+   loads go in at its head): its file replaced, s is never mapped again (interrupts off). */
+static int superseded(const struct shlib *s)
+{
+    const struct shlib *o;
+    for (o = copies; o && o != s; o = o->next)
+        if (o->published && !strcmp(o->name, s->name) && o->h.stamp != s->h.stamp)
+            return 1;
+    return 0;
+}
+
 void shlib_drop(struct dpmi_ctx *c)
 {
     struct shlib *s = c->shlib, **pp;
@@ -148,7 +159,8 @@ void shlib_drop(struct dpmi_ctx *c)
         irq_restore(f);
         return;
     }
-    if (s->published && linger_s && room > s->ncode + s->ninit + 4 * KEEP) {
+    if (s->published && linger_s && room > s->ncode + s->ninit + 4 * KEEP && !superseded(s)) {   /* (a replaced
+                                                   one's last user gone: freed now, not kept its 30 s) */
         s->idle_since = timer_ticks() | 1;      /* (kept: its next MAP maps it from memory; |1 may be a tick ahead:
                                                    expire's differences are signed) */
         irq_restore(f);

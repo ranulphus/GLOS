@@ -22,6 +22,7 @@ static struct note mk(const char *title, const char *text, u32 life)
 
 int main(void)
 {
+    u32 life0;
     static struct notes s;
     struct note_news news;
     struct note_layout l;
@@ -96,6 +97,22 @@ int main(void)
     CHECK(notes_remove(&s, 10, 0) == 0 && s.n == 0);
     notes_turn(&s, now, 1, 0, &news);
     CHECK(!notes_shown(&s) && !news.id);
+
+    /* (2026-12-18) An app's end: its notes with no actions stay, nobody's (owner 0), with their time; those with
+       actions go; another app's untouched */
+    n = mk("Too old", "needs GUI.SHL 3", 5000);
+    a = notes_add(&s, &n, 20);
+    life0 = s.q[0].life;
+    n = mk("Save?", "", 0);
+    n.nactions = 1;
+    strcpy(n.action[0], "Save");
+    b = notes_add(&s, &n, 20);
+    n = mk("Other", "", 0);
+    notes_add(&s, &n, 21);
+    CHECK(notes_orphan(&s, 20) == 0 && s.n == 2 && s.q[0].id == a && s.q[0].owner == 0 && s.q[0].life == life0
+          && s.q[1].owner == 21);
+    CHECK(notes_remove(&s, 0, 0) == 0 && notes_remove(&s, 21, 0) == 0 && s.n == 0);
+    (void)b;
 
     /* Layout: a title alone; with text on one line; text wrapped at spaces; too long (cut); a word too long for a
        line; lines of its own; an icon; actions from the right. */
