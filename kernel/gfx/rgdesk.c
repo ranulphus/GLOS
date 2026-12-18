@@ -102,6 +102,11 @@ static int r_copy(struct gfx_surface *d, const struct gfx_rect *r, const struct 
     if (surf(s, &f, &fdx) != 0) {               /* (from memory: its pixels in the screen's format) */
         if (!dev->image || memcmp(&s->fmt, &d->fmt, sizeof s->fmt))   /* (the same pixels, fields and all) */
             return 0;
+        if ((dev->flags & RG_DEV_IMAGE_SCREEN_ONLY)     /* (2026-12-18, the Radeon's: image() into the attached
+                                                   screen alone, which every surface of surf()'s is inside, fb_bytes
+                                                   the screen's; kept so, should that ever change) */
+            && t.off + (u32)t.pitch_bytes * (u32)(r->y + r->h) > fb_bytes)
+            return 0;
         aim(&t, r, dx);
         dev->image(r->x + dx, r->y, r->w, r->h, s->pix + (u32)sy * s->pitch + (u32)sx * (s->fmt.bpp / 8u),
                    (int)s->pitch);
