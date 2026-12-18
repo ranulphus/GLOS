@@ -1374,13 +1374,15 @@ static int radeon_marker(volatile u32 *regs, u32 *reason)
     }
     if (!tail)
         return 0;
-    for (i = 0; i < 4; i++)
-        w[i] = tail[0x3F0 / 4 + i];
+    for (i = 0; i < 4; i++)                     /* (the page's last 16 bytes, 0xFF0: the memory's end less 16,
+                                                   DOS-GL's place; 0x3F0 was read before 2026-12-18, so no marker
+                                                   was ever seen) */
+        w[i] = tail[0xFF0 / 4 + i];
     if (w[0] != 0x444C4744u || w[1] != 0x45444152u || w[3] != marker_crc((const u8 *)w, 12))   /* "DGLD" "RADE" */
         return 0;
     *reason = w[2];
     for (i = 0; i < 4; i++)
-        tail[0x3F0 / 4 + i] = 0;
+        tail[0xFF0 / 4 + i] = 0;
     return 1;
 }
 
