@@ -40,6 +40,7 @@
 #   make loopa-games    Fifth Wheel (FIFTHWHEEL_DIR), PrBoom-plus and Duke3D (DOSPORTS_DIR) on plain DOS and windowed
 #   make loopa-m8       M8's exit: loopa-gpu, loopa-audio, loopa-glwin, loopa-sdlwin and loopa-games
 #   make gui-goldens    the toolkit's and the apps' pictures, drawn on the host (M9; tests/gui/*.txt)
+#   make tour-pictures  the welcome tour's pictures (help/*.PNG, committed) cut again from the host's drawing
 #   make floppy         GLOS's setup floppy, build/floppy/glos1440.img (docs/floppy.md; tools/floppy/install.py)
 #   make loopa-gui      GUITEST's scripts on the desktop against them (M9)
 #   make loopa-config   GLOS.CFG's settings over ssh, kept and written by the kernel (M9)
@@ -325,6 +326,9 @@ host-test-run: build/host/libpdfbr32.a
 	  && build/host/termsig_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/inflate_test tests/host/inflate_test.c loader/inflate.c \
 	  && build/host/inflate_test `python3 tests/host/inflate_cases.py build/host/inflate build/kernel/GLOSK.BIN`
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/helpdat_test tests/host/helpdat_test.c apps/help/helpdat.c \
+	  loader/inflate.c && python3 tests/host/helpdat_cases.py build/host/helpdat \
+	  && build/host/helpdat_test build/host/helpdat $(wildcard build/apps/HELP.DAT)
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/pciids_test tests/host/pciids_test.c apps/shared/pciids.c \
 	  loader/inflate.c && build/host/pciids_test apps/control/pciids/PCIIDS.DAT apps/control/usbids/USBIDS.DAT
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/deflate_test tests/host/deflate_test.c \
@@ -548,12 +552,26 @@ SKI_SRCS := apps/shared/skimount.c apps/shared/skirun.c apps/shared/skitable.c
 APP_HOST_LIBS_ski := $(SKI_SRCS)
 APP_LIBS_ski := $(SKI_SRCS)
 # Help (phase F): the user guide's pages (help/*.MD) as one file beside the programs, held to the guide's rules
-# as it is made (tools/mkhelp.py: a link that goes nowhere, a page not in the contents, stops the build).
+# as it is made (tools/mkhelp.py: a link that goes nowhere, a page not in the contents, stops the build). (Parity plan
+# S9) Its pictures (help/*.PNG) packed into it too, each shown by a page (the tour's, TOUR.MD's); HELP.EXE unpacks
+# them (apps/help/helpdat.c, loader/inflate.c).
 HELP_PAGES := $(wildcard help/*.MD)
+HELP_PICTURES := $(wildcard help/*.PNG)
 APP_DEPS_help := build/apps/HELP.DAT
-build/apps/HELP.DAT: $(HELP_PAGES) tools/mkhelp.py
+APP_LIBS_help := loader/inflate.c
+APP_HOST_LIBS_help := loader/inflate.c
+build/apps/HELP.DAT: $(HELP_PAGES) $(HELP_PICTURES) tools/mkhelp.py
 	@mkdir -p build/apps
-	$(Q)python3 tools/mkhelp.py $@ $(HELP_PAGES)
+	$(Q)python3 tools/mkhelp.py $@ $(HELP_PAGES) $(HELP_PICTURES)
+# The tour's pictures (help/*.PNG; S9), committed: GLOS's own screens as the host draws them (the GUI goldens' shots and
+# the window manager's demonstration desktop), cut and made smaller by tools/mktourpics.py. `make tour-pictures` (the
+# dev container's, as gui-goldens) makes them again when the look they show changes; then they are committed, and the
+# tour's scripts' pictures (help-tour.txt) change with them.
+.PHONY: tour-pictures tour-pictures-run
+tour-pictures:
+	$(Q)$(DEV) $(MAKE) -s tour-pictures-run
+tour-pictures-run: gui-goldens-run build/host/wm-desk-32.png
+	$(Q)python3 tools/mktourpics.py
 # GLOS's own wallpapers (owner, 2026-11-26): four synthwave scenes at 1600 by 1200, drawn by tools/mkwalls.py from
 # nothing (no outside picture), into GLOS's WALLS folder; the desktop's default stays the theme's colour.
 WALL_NAMES := SUNSET.PNG NIGHTCTY.PNG NEONROAD.PNG STARGRID.PNG
@@ -913,6 +931,13 @@ WM_SRCS := kernel/wm/wm.c kernel/wm/frame.c kernel/wm/demo.c
 GFX_SRCS := kernel/gfx/gfx.c kernel/gfx/pal.c kernel/gfx/font.c kernel/gfx/region.c kernel/gfx/testcard.c \
             kernel/gfx/convert.c \
             kernel/gfx/fonts/ui.c kernel/gfx/fonts/bold.c kernel/gfx/fonts/mono.c kernel/gfx/fonts/small.c
+# (S9's tour pictures, make tour-pictures: the window manager's demonstration desktop, as wm_test draws it in
+# host-test-run)
+build/host/wm-desk-32.png: tests/host/wm_test.c tests/host/qdev.c $(WM_SRCS) kernel/wm/theme.c $(GFX_SRCS) kernel/lib/png.c
+	@mkdir -p build/host
+	$(Q)$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/wm_test \
+	  tests/host/wm_test.c tests/host/qdev.c $(WM_SRCS) kernel/wm/theme.c $(GFX_SRCS) kernel/lib/png.c \
+	  && build/host/wm_test > /dev/null
 
 # ---- GLOSK.BIN: the kernel (host gcc -m32, linked at C0100000h) -------------
 KCFLAGS := -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protector \

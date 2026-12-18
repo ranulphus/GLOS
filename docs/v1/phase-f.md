@@ -1319,7 +1319,7 @@ The rest of Help's plan's first item (`docs/v1/apps/help.md`): the tour on GLOS'
   button's step opens the Start menu (SHOW), the notification area's starts the Mixer, the clock's the time
   settings (`CONTROL.EXE time`). `help-showme` (host-only: the menu opened over the desktop would take the
   script's keys on Loop A).
-- **Not yet:** pictures in the tour's steps.
+- **Not yet:** pictures in the tour's steps. (Built 2026-12-18: the parity plan's S9, `gui_tour2`.)
 
 ## The two games: pads, and the mouse on the slope (2026-11-22)
 

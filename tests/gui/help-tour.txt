@@ -2,10 +2,15 @@
 # installed): the guide's page TOUR.MD, its seven parts a step each by Enter, the four that name a part of the
 # desktop beside it (the Start button, the task bar, the notification area, the clock); at the end Help shows
 # its first page. Then from its own menu, Help, Tour, closed by Esc at the third step. (No picture of the
-# clock's step: the clock's width is its text's, which the host only guesses.)
+# clock's step, nor of the notification area's beside it: the clock's width is its text's, which the host only
+# guesses.)
+# (The parity plan's S9) Each step with its picture (TOUR.MD's "![...](NAME.PNG)" lines: help/*.PNG, packed into
+# HELP.DAT): the desktop, the Start menu, the task bar, the Games Library (the DOS programs' step, in the middle), the
+# Control Panel; the bubble laid out by the text's size, its heading a band in the accent's colours.
 run HELP.EXE /TOUR
 wait "The tour - Help"
 said HELP tour steps=7
+said HELP tour pictures=7
 wait "Tour"
 shot welcome "Tour"
 key enter
@@ -15,6 +20,7 @@ shot bar "Tour"
 key enter
 key enter
 key enter
+shot dosprogs "Tour"
 key enter
 shot settings "Tour"
 key enter
@@ -28,4 +34,5 @@ gone "Tour"
 said HELP tour ended step=3 finished=0
 key alt+f4
 gone "Welcome to GLOS - Help"
+expect HELP tour pictures=7
 expect HELP end

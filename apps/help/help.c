@@ -14,10 +14,14 @@
  * (gui_help), which starts HELP with the program's own name, so NOTEPAD's F1 is the page NOTEPAD.MD.
  *
  * The tour (HELP /TOUR, and Tour on the Help menu): the guide's page TOUR.MD, a step for each of its "## "
- * parts, shown by the toolkit's tour (gui_tour): a bubble with the part's words, beside the part of the
+ * parts, shown by the toolkit's tour (gui_tour2): a bubble with the part's words, beside the part of the
  * desktop it names in a line of its own ("*At the Start button.*": the Start button, the task bar, the
- * notification area, the clock), or in the middle of the screen. GLOS starts HELP /TOUR when the desktop first
- * comes on after GLOS is installed ([desktop] tour, which the kernel then turns off).
+ * notification area, the clock), or in the middle of the screen, and the picture a line of its own names
+ * ("![...](START.PNG)", parity plan S9). GLOS starts HELP /TOUR when the desktop first comes on after GLOS is
+ * installed ([desktop] tour, which the kernel then turns off).
+ *
+ * Pictures (S9): HELP.DAT holds them packed (mkhelp.py, from help/NAME.PNG); a page's are shown in it, and the tour's
+ * in its bubble, unpacked when first wanted and kept (helpdat.c).
  *
  * The tip of the day (HELP /TIP [N]): one of TIPS.MD's list in a small window of its own (the day's, or the
  * Nth), Next Tip, and a box for [desktop] tips, which GLOS starts it by each time the desktop comes on.
@@ -27,8 +31,7 @@
  * One Help for every F1: a HELP.EXE started while another is open hands it its page and ends (API 2.13's POST to
  * another app of the same program).
  *
- * Not yet: pictures in pages, the place in a page a link names (#part; the guide has no such links), a
- * dialog's own Help button.
+ * Not yet: the place in a page a link names (#part; the guide has no such links), a dialog's own Help button.
  *
  * The suite's lines (tests/gui/help.txt): "HELP ..." on the output. */
 #include <ctype.h>
@@ -42,25 +45,18 @@
 #include <glos/gui.h>
 
 #include "../shared/glosabout.h"
+#include "helpdat.h"
 
 enum { C_BACK = 1, C_FORWARD, C_HOME, C_FIND, C_CONTENTS, C_TOUR, C_EXIT };
 
-#define PAGES 96
 #define TRAIL 64
-
-struct page {
-    char name[16];                      /* NAME.MD */
-    char title[80];                     /* its first line's, less the "# " */
-    const char *text;
-    int len;
-    struct gui_node *node;              /* its line in the contents, or NULL */
-};
 
 static struct gui_window *win;
 static struct gui_widget *tabs, *tree, *field, *results, *view, *status;
 static char *dat;                       /* HELP.DAT, whole */
-static struct page pages[PAGES];
-static int npages, shown = -1;
+static struct helpdat guide;            /* its pages and pictures (a page's user: its line in the contents, or NULL) */
+static struct helpdat_page *pages = guide.page;
+static int shown = -1;
 static int trail[TRAIL], ntrail, at;    /* the pages seen; `at` the one shown */
 static int quiet;                       /* (the tree is being set to the page shown: not a choice of the user's) */
 
@@ -82,7 +78,6 @@ static int load(void)
 {
     FILE *f = gui_open_beside("HELP.DAT");
     long size;
-    char *p, *end;
     if (!f)
         return -1;
     fseek(f, 0, SEEK_END);
@@ -94,51 +89,12 @@ static int load(void)
     }
     fclose(f);
     dat[size] = 0;
-    end = dat + size;
-    if (strncmp(dat, "GLOSHELP 1\n", 11))
-        return -1;
-    for (p = dat + 11; p < end && npages < PAGES;) {
-        struct page *g = &pages[npages];
-        char *line_end = memchr(p, '\n', (size_t)(end - p)), *next;
-        size_t n;
-        if (strncmp(p, "=== ", 4) || !line_end)
-            return -1;
-        n = (size_t)(line_end - p - 4);
-        if (n == 0 || n >= sizeof g->name)
-            return -1;
-        memcpy(g->name, p + 4, n);
-        g->name[n] = 0;
-        p = line_end + 1;
-        for (next = p; next < end && (strncmp(next, "=== ", 4) || (next > p && next[-1] != '\n'));) {
-            char *nl = memchr(next, '\n', (size_t)(end - next));
-            next = nl ? nl + 1 : end;
-        }
-        g->text = p;
-        g->len = (int)(next - p);
-        memcpy(g->title, g->name, n + 1);       /* (its name, until its first line says better) */
-        if (g->len > 2 && p[0] == '#' && p[1] == ' ') {
-            const char *e = memchr(p, '\n', (size_t)g->len);
-            n = (size_t)((e ? e : p + g->len) - (p + 2));
-            if (n >= sizeof g->title)
-                n = sizeof g->title - 1;
-            memcpy(g->title, p + 2, n);
-            g->title[n] = 0;
-        }
-        npages++;
-        p = next;
-    }
-    return npages ? 0 : -1;
+    return helpdat_read(&guide, dat, size);
 }
 
 static int page_named(const char *name, size_t n)       /* n bytes, "FILES.MD" or "FILES": its place, or -1 */
 {
-    int i;
-    for (i = 0; i < npages; i++) {
-        size_t len = strlen(pages[i].name);
-        if (n && (n == len || (n + 3 == len && !strcmp(pages[i].name + n, ".MD"))) && !strncasecmp(name, pages[i].name, n))
-            return i;
-    }
-    return -1;
+    return helpdat_page(&guide, name, n);
 }
 
 /* ---- the contents: the first page's list of links, as a tree */
@@ -166,8 +122,8 @@ static void contents(void)
                 snprintf(title, sizeof title, "%.*s", (int)(t_end - t), t);
                 under[depth] = gui_tree_add(tree, depth ? under[depth - 1] : NULL, title, gui_icon("file-text", 0),
                                             (void *)(size_t)(k + 1), 0);
-                if (!pages[k].node)
-                    pages[k].node = under[depth];
+                if (!pages[k].user)
+                    pages[k].user = under[depth];
                 if (depth && under[depth - 1])
                     gui_tree_expand(tree, under[depth - 1], 1);
             }
@@ -181,9 +137,9 @@ static void contents(void)
 static void show(int k, int walked)     /* walked: by Back or Forward (the trail stays as it is) */
 {
     char title[120];
-    if (k < 0 || k >= npages)
+    if (k < 0 || k >= guide.npages)
         return;
-    gui_richview_set(view, gui_markdown(pages[k].text, pages[k].len, NULL, NULL));
+    gui_richview_set(view, gui_markdown(pages[k].text, pages[k].len, helpdat_picture, &guide));
     shown = k;
     if (!walked) {
         if (ntrail && at < ntrail - 1)
@@ -198,8 +154,8 @@ static void show(int k, int walked)     /* walked: by Back or Forward (the trail
     snprintf(title, sizeof title, GUI_T("%s - Help"), pages[k].title);
     gui_title(win, title);
     quiet = 1;
-    if (pages[k].node)
-        gui_tree_set(tree, pages[k].node);
+    if (pages[k].user)
+        gui_tree_set(tree, pages[k].user);
     quiet = 0;
     gui_set_text(status, pages[k].title);
     say("page %s", pages[k].name);
@@ -252,24 +208,6 @@ static int has(const char *line, size_t n, const char *words)   /* every word of
     return 1;
 }
 
-static void plain(const char *line, size_t n, char *out, size_t room)   /* a line of Markdown as the words it shows */
-{
-    size_t i, k = 0;
-    for (i = 0; i < n && (line[i] == '#' || line[i] == ' ' || line[i] == '-' || line[i] == '>' || line[i] == '|'); i++)
-        ;
-    for (; i < n && k + 1 < room; i++) {
-        if (line[i] == '*' || line[i] == '`' || line[i] == '[')
-            continue;
-        if (line[i] == ']' && i + 1 < n && line[i + 1] == '(') {       /* a link: its words, not where it goes */
-            while (i < n && line[i] != ')')
-                i++;
-            continue;
-        }
-        out[k++] = line[i] == '|' ? ' ' : line[i];
-    }
-    out[k] = 0;
-}
-
 static char first_word[40];             /* the search's first word: chosen in the page a result opens */
 
 static int count_word(const char *p, size_t n)  /* first_word's times in p's n bytes, in either case */
@@ -291,7 +229,7 @@ static void search(const char *words)
     if (!*words)
         return;
     snprintf(first_word, sizeof first_word, "%.*s", (int)strcspn(words, " "), words);
-    for (k = 0; k < npages && lines < 200; k++) {
+    for (k = 0; k < guide.npages && lines < 200; k++) {
         const char *p = pages[k].text, *end = p + pages[k].len;
         int here = 0;
         while (p < end && here < 4) {   /* (a page's first four lines that have them: the list is of pages) */
@@ -302,7 +240,7 @@ static void search(const char *words)
                 const char *cells[2];
                 int before = count_word(pages[k].text, (size_t)(p - pages[k].text));   /* (its times before the line:
                                                    the one on the line is the next) */
-                plain(p, n, text, sizeof text);
+                helpdat_plain(p, n, text, sizeof text);
                 cells[0] = pages[k].title, cells[1] = text;
                 gui_list_add(results, cells, gui_icon("file-text", 0),
                              (void *)(size_t)((unsigned)(k + 1) | (unsigned)(before < 0x7FFF ? before : 0x7FFF) << 16));
@@ -351,30 +289,8 @@ static void results_on(struct gui_widget *w, int what)
 
 #define STEPS 12
 
-static struct gui_tour_step steps[STEPS];
-static char step_title[STEPS][64], step_text[STEPS][400];
-
-/* The words of a part's lines (Markdown's marks left out), one line after another. */
-static void words_of(const char *p, const char *end, char *out, size_t room)
-{
-    size_t k = 0;
-    while (p < end) {
-        const char *e = memchr(p, '\n', (size_t)(end - p));
-        char line[400];
-        if (!e)
-            e = end;
-        plain(p, (size_t)(e - p), line, sizeof line);
-        if (line[0] && k + 2 < room)
-            k += (size_t)snprintf(out + k, room - k, "%s%s", k ? " " : "", line);
-        else if (!line[0] && k && k + 2 < room && out[k - 1] != '\n')
-            out[k++] = '\n', out[k] = 0;       /* (an empty line: the paragraph ends) */
-        if (k >= room)
-            k = room - 1;
-        p = e + 1;
-    }
-    while (k && (out[k - 1] == '\n' || out[k - 1] == ' '))
-        out[--k] = 0;
-}
+static struct gui_tour_step2 steps[STEPS];
+static struct helpdat_step parts[STEPS];
 
 /* (2026-11-23) A step's Show Me: the part it is about opened (2.14's SHOW for the Start menu). */
 static void show_me(int step)
@@ -392,45 +308,30 @@ static void show_me(int step)
     say("tour shown %s %s", what, rc == 0 ? "ok" : "refused");
 }
 
+/* TOUR.MD's parts as the toolkit's steps (helpdat_tour's): the place each names, its picture (S9: a picture the guide
+   hasn't, or can't unpack, leaves the step without one, and is said). */
 static int tour_steps(void)
 {
-    static const struct { const char *at; int point; } places[] = {
-        { "*At the Start button.*", GLOS_POINT_START }, { "*At the task bar.*", GLOS_POINT_BAR },
-        { "*At the notification area.*", GLOS_POINT_TRAY }, { "*At the clock.*", GLOS_POINT_CLOCK } };
-    int k = page_named("TOUR", 4), n = 0, i;
-    const char *p, *end, *part;
+    static const int points[HELPDAT_PLACES + 1] = { 0, GLOS_POINT_START, GLOS_POINT_BAR, GLOS_POINT_TRAY,
+                                                    GLOS_POINT_CLOCK };
+    int k = page_named("TOUR", 4), n, i, pictures = 0;
     if (k < 0)
         return 0;
-    p = pages[k].text, end = p + pages[k].len;
-    while (p < end && n < STEPS) {
-        const char *head = strstr(p, "\n## ");
-        const char *next, *body, *tail;
-        if (!head || head >= end)
-            break;
-        part = head + 4;
-        body = memchr(part, '\n', (size_t)(end - part));
-        if (!body)
-            break;
-        snprintf(step_title[n], sizeof step_title[n], "%.*s", (int)(body - part), part);
-        next = strstr(body, "\n## ");
-        tail = next && next < end ? next : end;
-        steps[n].point = 0;
-        steps[n].at = NULL;
-        for (i = 0; i < (int)(sizeof places / sizeof places[0]); i++) {
-            const char *m = strstr(body, places[i].at);
-            if (m && m < tail) {
-                steps[n].point = places[i].point;
-                body = m + strlen(places[i].at);
-            }
-        }
-        words_of(body + 1, tail, step_text[n], sizeof step_text[n]);
-        steps[n].show = steps[n].point == GLOS_POINT_START || steps[n].point == GLOS_POINT_TRAY
-                        || steps[n].point == GLOS_POINT_CLOCK ? show_me : NULL;
-        steps[n].title = step_title[n];
-        steps[n].text = step_text[n];
-        n++;
-        p = tail;
+    n = helpdat_tour(pages[k].text, pages[k].len, parts, STEPS);
+    for (i = 0; i < n; i++) {
+        struct gui_tour_step2 *st = &steps[i];
+        memset(st, 0, sizeof *st);
+        st->size = sizeof *st;
+        st->title = parts[i].title;
+        st->text = parts[i].text;
+        st->point = points[parts[i].place];
+        st->show = st->point == GLOS_POINT_START || st->point == GLOS_POINT_TRAY || st->point == GLOS_POINT_CLOCK
+                   ? show_me : NULL;
+        if (parts[i].picture[0] && helpdat_picture(&guide, parts[i].picture, &st->px, &st->pw, &st->ph) != 0)
+            say("tour picture %s missing", parts[i].picture);
+        pictures += st->px != NULL;
     }
+    say("tour pictures=%d", pictures);
     return n;
 }
 
@@ -450,7 +351,7 @@ static void tour(void)
     if (k >= 0)
         show(k, 0);
     say("tour steps=%d", n);
-    gui_tour(win, steps, n, tour_done);
+    gui_tour2(win, steps, n, tour_done);
 }
 
 /* ---- the tip of the day: TIPS.MD's list, one at a time, in a window of its own */
@@ -711,6 +612,7 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcasecmp(argv[1], "/TIP")) {    /* HELP /TIP [N]: the tip of the day, alone */
         int r = tip(argc > 2 ? argv[2] : NULL);
+        helpdat_free(&guide);
         free(dat);
         printf("HELP end\n");
         return r;
@@ -727,6 +629,7 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcasecmp(argv[1], "/TOUR"))     /* HELP /TOUR: the tour, over the guide's page of it */
         tour();
     gui_run();
+    helpdat_free(&guide);
     free(dat);
     printf("HELP end\n");
     return 0;
