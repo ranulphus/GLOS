@@ -6455,6 +6455,15 @@ static unsigned long dos_now(void *ctx)
     return local > 315532800u ? local - 315532800u : 0;        /* (seconds since 1980) */
 }
 
+static unsigned long dos_now_h(void *ctx, unsigned *hundredths)      /* (2026-12-18: INT 21h 2Ch's DL) */
+{
+    u32 h, local = clock_local_h(&h);
+
+    (void)ctx;
+    *hundredths = h;
+    return local > 315532800u ? local - 315532800u : 0;
+}
+
 /* A machine on the system VM's drives starts in its program's folder (as the shell runs a program: N6a), the
    path's as given ("C:\TEST\A\NDOSTEST.EXE": "\TEST\A"), upper case; the root if it doesn't fit. */
 static void in_its_folder(struct ndm *m, const char *path, int drive)
@@ -6616,7 +6625,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
         else
             in_its_folder(m, path, drive);
     }
-    m->dos.out = dos_out, m->dos.now = dos_now, m->dos.ctx = m;
+    m->dos.out = dos_out, m->dos.now = dos_now, m->dos.now_h = dos_now_h, m->dos.ctx = m;
     m->dos.print = lpt_print;                   /* (2026-12-11: PRN, LPT1-3 to the ports' printers; the machine
                                                    their owner) */
     m->dos.print_end = lpt_print_end;
