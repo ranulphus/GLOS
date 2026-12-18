@@ -28,6 +28,7 @@
 #include "tui.h"
 #include "disk.h"
 #include "fatnew.h"
+#include "fields.h"
 
 #define ITERATIONS 10000UL              /* (GLOS's SSH server takes 1000 to 1000000; the time on a real 486 unmeasured) */
 
@@ -252,25 +253,14 @@ static void hex(char *out, const unsigned char *b, unsigned n)
 static char name[16], password[64];          /* ([net] hostname: 15 at most) */
 static int start_glos = 1, wait_secs = 5;
 
+/* (parity plan V5) checked as SET checks [net] hostname: setup/fields.c, sdk/config's cfg_check */
 static int ask_name(void)
 {
-    char v[24];
-    unsigned i;
-
-    for (;;) {
-        if (tui_ask("The PC's name", "The name this PC answers to on the network (name.local). Letters, digits and "
-                    "hyphens.", "Name: ", name, sizeof name, 0) != 0)
-            return -1;
-        stir();
-        for (i = 0; name[i] && ((name[i] >= 'a' && name[i] <= 'z') || (name[i] >= 'A' && name[i] <= 'Z')
-                                || (name[i] >= '0' && name[i] <= '9') || name[i] == '-'); i++)
-            ;
-        if (i && !name[i] && name[0] != '-')
-            return 0;
-        strcpy(v, name);
-        tui_say("The PC's name", "Use letters, digits and hyphens only, not starting with a hyphen.", 1);
-        strcpy(name, v);
-    }
+    if (tui_ask("The PC's name", "The name this PC answers to on the network (name.local). Letters, digits and "
+                "hyphens.", "Name: ", name, sizeof name, 0, field_name) != 0)
+        return -1;
+    stir();
+    return 0;
 }
 
 static int ask_start(void)
@@ -301,15 +291,11 @@ static int ask_password(void)
     for (;;) {
         password[0] = 0, again[0] = 0;
         if (tui_ask("A password", "The password for logging in to this PC over the network (SSH, as the user "
-                    "glos). At least 6 characters.", "Password: ", password, sizeof password, 1) != 0)
+                    "glos). At least 6 characters.", "Password: ", password, sizeof password, 1, field_password) != 0)
             return -1;
         stir();
-        if (strlen(password) < 6) {
-            tui_say("A password", "That is too short: at least 6 characters, please.", 1);
-            continue;
-        }
         if (tui_ask("A password", "The same password again, to be sure of it.", "Again:    ", again, sizeof again,
-                    1) != 0)
+                    1, 0) != 0)
             return -1;
         stir();
         if (!strcmp(password, again))

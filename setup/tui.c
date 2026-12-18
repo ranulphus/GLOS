@@ -195,6 +195,18 @@ static void said(const char *title)
     tui_serial(line);
 }
 
+/* (a field's value refused at Enter) "HX-SETUP refused=TITLE why=REASON" */
+static void refused(const char *title, const char *why)
+{
+    char line[128];
+
+    strcpy(line, "HX-SETUP refused=");
+    strncat(line, title, 40);
+    strcat(line, " why=");
+    strncat(line, why, sizeof line - strlen(line) - 1);
+    tui_serial(line);
+}
+
 int tui_choose(const char *title, const char *intro, const char *const *items, unsigned n, unsigned at,
                unsigned long off)
 {
@@ -241,10 +253,13 @@ int tui_choose(const char *title, const char *intro, const char *const *items, u
     }
 }
 
-int tui_ask(const char *title, const char *intro, const char *label, char *buf, unsigned room, int hide)
+int tui_ask(const char *title, const char *intro, const char *label, char *buf, unsigned room, int hide,
+            tui_check_fn check)
 {
     unsigned w = 64, x = (80 - 64) / 2, lines = intro ? measure(w - 4, intro) : 0, h = lines + 5;
     unsigned y = (25 - h) / 2, fx = x + 3 + (unsigned)strlen(label), fw = x + w - 3 - fx, n = (unsigned)strlen(buf), k, i;
+    char why[64];
+    int marked = 0;                             /* (the reason shows, on the dialog's empty line under the field) */
 
     tui_frame(title, "Type, then Enter: go on   Esc: back");
     tui_dialog(x, y, w, h, title);
@@ -263,15 +278,28 @@ int tui_ask(const char *title, const char *intro, const char *label, char *buf, 
             return -1;
         }
         if (k == K_ENTER) {
+            if (check && check(buf, why, sizeof why) != 0) {
+                tui_text(fx, y + 3 + lines, why, A_WARN, fw);
+                refused(title, why);
+                marked = 1;
+                continue;
+            }
             cursor(0, 0, 0);
             return 0;
         }
         if (k == K_BKSP) {
-            if (n)
-                buf[--n] = 0;
+            if (!n)
+                continue;
+            buf[--n] = 0;
         } else if (k >= 0x20 && k < 0x100 && k != 0x7F && n + 1 < room) {
             buf[n++] = (char)k;
             buf[n] = 0;
+        } else {
+            continue;
+        }
+        if (marked) {                           /* (checked again as it is typed: gone once it is right) */
+            marked = check(buf, why, sizeof why) != 0;
+            tui_text(fx, y + 3 + lines, marked ? why : "", marked ? A_WARN : A_DLG, fw);
         }
     }
 }

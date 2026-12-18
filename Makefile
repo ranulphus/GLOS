@@ -305,6 +305,11 @@ host-test-run: build/host/libpdfbr32.a
 	  && rm -rf build/host/bk && mkdir -p build/host/bk && build/host/backup_test build/host/bk
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Itests/host/kstub -Ikernel/include -Iinclude \
 	  -o build/host/cfg_test tests/host/cfg_test.c $(CFG_SRCS) && build/host/cfg_test
+# (SETUP's fields' checks, parity plan V5: with cfg.c, and with the copy SETUP links, its schema's rows SETUP_CFG_KEEP)
+	@python3 tools/cfgstrip.py sdk/config/cfg.c build/host/cfg_setup.c --keep $(SETUP_CFG_KEEP) > /dev/null
+	@set -e; for c in sdk/config/cfg.c build/host/cfg_setup.c; do \
+	  $(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/setupfld_test tests/host/setupfld_test.c \
+	  setup/fields.c $$c sdk/config/tz.c; build/host/setupfld_test $$c; done
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/fslist_test \
 	  tests/host/fslist_test.c kernel/app/fslist.c $(CP_SRCS) && build/host/fslist_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/tz_test tests/host/tz_test.c sdk/config/tz.c \
@@ -795,7 +800,8 @@ build/ow/native/cfg.obj: build/ow/native/cfg_native.c include/glos/config.h incl
 	$(Q)echo "  WCC16   sdk/config/cfg.c (native, no labels)"
 	$(Q)$(NWCC) -isdk/config -fo=$@ $<
 # (templates, sdk/config/mask.c: parity plan V1. Built by the loader's compiler in the ordinary build, so that it
-# keeps to what 16-bit Open Watcom takes, but not linked: the loader asks nothing. SETUP links it at V5.)
+# keeps to what 16-bit Open Watcom takes, but not linked: the loader asks nothing, nor SETUP, whose fields have no
+# fixed shape: parity plan V5.)
 build/ow/native/mask.obj: sdk/config/mask.c include/glos/config.h
 	@mkdir -p $(dir $@)
 	$(Q)echo "  WCC16   $< (native, not linked)"
@@ -835,24 +841,41 @@ $(eval $(call dos_test,PCILIST,pcilist))
 # SETUP.EXE (docs/v1/setup.md): GLOS's installer for plain DOS and GLOS's own media, in GLOS's look. The large
 # model (its copy buffer and screens' tables far), 386 instructions. GLOS's own partition and format code
 # (kernel/disk/mbr.c, fatfmt.c) built 16-bit for it (SETUP16: the boot code's bytes from bootcode.h, made from
-# fdboot.S and mbrboot.S), so SETUP and DISK INSTALL lay disks out alike.
-SETUP_SRCS := setup/setup.c setup/tui.c setup/dosio.c setup/sha256.c setup/fatnew.c
+# fdboot.S and mbrboot.S), so SETUP and DISK INSTALL lay disks out alike. Its typed fields are checked by GLOS's own
+# checks (setup/fields.c; parity plan V5): sdk/config's cfg.c, as SET checks a setting (cfg_find, cfg_check), with
+# the schema's rows of the settings SETUP asks for alone (SETUP_CFG_KEEP; tools/cfgstrip.py --keep: the whole
+# schema was 9 KB more on the setup floppies), and tz.c, which cfg's classes' check calls, built for its large model
+# with each function in a segment of its own (-zm) that the link leaves out when nothing calls it (eliminate).
+SETUP_CFG_KEEP := net.hostname
+SETUP_SRCS := setup/setup.c setup/tui.c setup/dosio.c setup/sha256.c setup/fatnew.c setup/fields.c
 SETUP_KSRCS := kernel/disk/mbr.c kernel/disk/fatfmt.c
 SETUP_OBJS := $(patsubst setup/%.c,build/ow/setup/obj/%.obj,$(SETUP_SRCS)) \
-              $(patsubst kernel/disk/%.c,build/ow/setup/obj/k_%.obj,$(SETUP_KSRCS))
+              $(patsubst kernel/disk/%.c,build/ow/setup/obj/k_%.obj,$(SETUP_KSRCS)) \
+              build/ow/setup/obj/c_cfg.obj build/ow/setup/obj/c_tz.obj
 build/ow/setup/bootcode.h: kernel/disk/fdboot.S kernel/disk/mbrboot.S tools/setup/bootcode.py
 	@mkdir -p build/ow/setup
 	$(Q)python3 tools/setup/bootcode.py $@ kernel/disk/fdboot.S kernel/disk/mbrboot.S
-build/ow/setup/obj/%.obj: setup/%.c $(wildcard setup/*.h) kernel/disk/disk.h build/ow/setup/bootcode.h
+build/ow/setup/obj/%.obj: setup/%.c $(wildcard setup/*.h) kernel/disk/disk.h include/glos/config.h build/ow/setup/bootcode.h
 	@mkdir -p build/ow/setup/obj
 	$(Q)echo "  WCC16   $<"
-	$(Q)$(WCC16) -bt=dos -ml -3 -os -zq -we -i=build/ow/setup -i=kernel/disk -fo=$@ $<
+	$(Q)$(WCC16) -bt=dos -ml -3 -os -zq -we -i=build/ow/setup -i=kernel/disk -i=include -fo=$@ $<
+build/ow/setup/cfg_setup.c: sdk/config/cfg.c tools/cfgstrip.py Makefile
+	@mkdir -p build/ow/setup
+	$(Q)python3 tools/cfgstrip.py $< $@ --keep $(SETUP_CFG_KEEP) > /dev/null
+build/ow/setup/obj/c_cfg.obj: build/ow/setup/cfg_setup.c include/glos/config.h include/glos/tz.h
+	@mkdir -p build/ow/setup/obj
+	$(Q)echo "  WCC16   sdk/config/cfg.c (SETUP: $(SETUP_CFG_KEEP))"
+	$(Q)$(WCC16) -bt=dos -ml -3 -os -zq -we -zm -i=include -fo=$@ $<
+build/ow/setup/obj/c_tz.obj: sdk/config/tz.c include/glos/tz.h
+	@mkdir -p build/ow/setup/obj
+	$(Q)echo "  WCC16   $< (SETUP)"
+	$(Q)$(WCC16) -bt=dos -ml -3 -os -zq -we -zm -i=include -fo=$@ $<
 build/ow/setup/obj/k_%.obj: kernel/disk/%.c kernel/disk/disk.h build/ow/setup/bootcode.h
 	@mkdir -p build/ow/setup/obj
 	$(Q)echo "  WCC16   $< (SETUP16)"
 	$(Q)$(WCC16) -bt=dos -ml -3 -os -zq -we -za -dSETUP16 -i=build/ow/setup -i=kernel/disk -fo=$@ $<
 build/ow/SETUP.EXE: $(SETUP_OBJS)
-	$(Q)$(WLINK) system dos option quiet option stack=8k name $@ $(foreach o,$(SETUP_OBJS),file $(o))
+	$(Q)$(WLINK) system dos option quiet option stack=8k option eliminate name $@ $(foreach o,$(SETUP_OBJS),file $(o))
 $(eval $(call dos_test,SHAREDOS,sharedos))
 $(eval $(call dos_test,HOLDOPEN,holdopen))
 $(eval $(call dos_test,FCOPY,fcopy))

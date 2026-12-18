@@ -32,8 +32,14 @@ unsigned tui_wrap(unsigned x, unsigned y, unsigned w, const char *s, unsigned ch
    not choosable (bit i). */
 int tui_choose(const char *title, const char *intro, const char *const *items, unsigned n, unsigned at,
                unsigned long off);
-/* A dialog asking for a line of text: 0, or -1 (Esc). hide: a password's stars. */
-int tui_ask(const char *title, const char *intro, const char *label, char *buf, unsigned room, int hide);
+/* A field's check (setup/fields.h's): 0, or -1 with the reason in why (room bytes at most). */
+typedef int (*tui_check_fn)(const char *value, char *why, unsigned room);
+/* A dialog asking for a line of text: 0, or -1 (Esc). hide: a password's stars. check (0: none): Enter goes on only
+   when it finds the value right; while it doesn't, its reason shows on the line under the field (said on COM1 too,
+   "HX-SETUP refused=TITLE why=REASON") and the value is checked again at each change, the reason gone as soon as
+   it is right (the toolkit's marks' rule, parity plan V3). */
+int tui_ask(const char *title, const char *intro, const char *label, char *buf, unsigned room, int hide,
+            tui_check_fn check);
 /* A message: Enter (1) or Esc (0). */
 int tui_say(const char *title, const char *text, int warn);
 int tui_button(const char *title, const char *text, int warn, const char *button);     /* (its button's word) */

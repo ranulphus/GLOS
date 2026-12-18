@@ -7,7 +7,7 @@ blue desktop, cyan top bar, grey dialogs with EDIT's shadow and keys in the bott
 
     SETUP [/LOG]        /LOG: each screen and step said on COM1 ("HX-SETUP screen=NAME", for Loop A)
 
-Open Watcom, 16-bit real mode, large model, 386 instructions (`setup/`, built as `build/ow/SETUP.EXE`, 62 KB).
+Open Watcom, 16-bit real mode, large model, 386 instructions (`setup/`, built as `build/ow/SETUP.EXE`, 77 KB).
 It uses DOS's calls only, so it runs under any DOS and in GLOS's own DOS.
 
 ## The owner's choices (2026-12-03)
@@ -27,6 +27,26 @@ It uses DOS's calls only, so it runs under any DOS and in GLOS's own DOS.
 - **A password set at install, plus keys.** SSH logs in as `glos` with the password or with keys in
   `KEYS\AUTHKEYS`.
 - **A new host key on every install.** No medium's host key is ever copied.
+
+## The typed fields' checks (toolkit parity plan V5)
+
+The two typed fields are checked as GLOS checks them (`setup/fields.c`), not by SETUP's own copy of a rule:
+
+- **The PC's name** by sdk/config's `cfg_check` against the schema's `[net] hostname`: 1 to 15 characters of the
+  host class (letters, digits and hyphens, no hyphen first). This is the check the kernel's SET makes and the
+  Control Panel's field makes (`gui_check_setting`), with their reasons ("Letters, digits and hyphens only",
+  "Can't begin with a hyphen", "Empty"), begun with a capital as the Control Panel's marks show them. SETUP links
+  a copy of `cfg.c` whose schema keeps that row alone (`tools/cfgstrip.py --keep`, the Makefile's `SETUP_CFG_KEEP`:
+  the whole schema was 9 KB more on the setup floppies) and `tz.c`, which the classes' check calls, built for its
+  large model with each function in a segment of its own, which the link leaves out when nothing calls it.
+- **The password:** at least 6 characters ("Too short: at least 6 characters"). GLOS's SSH server takes any
+  length: the floor is SETUP's own. The second password is compared with the first after Enter, and a mismatch is
+  still a message, after which both are typed again.
+
+Enter is refused while a field's value is wrong. The reason shows in red on the dialog's empty line under the
+field, and `/LOG` says `HX-SETUP refused=TITLE why=REASON`. The value is then checked again at each key, and the
+reason goes as soon as the value is right (the toolkit's marks' rule). Before, a wrong name was a message after
+Enter. Nothing else of SETUP's screens changed.
 
 ## Files it writes
 
@@ -162,7 +182,8 @@ which is this `SETUP.EXE` (it replaced `SETUP.BAT`, 2026-12-04). SETUP knows it 
 
 `nboot_setup_text_case` (loopa-nboot, natively): GLOS's setup floppy and a blank disk. At the PC's own prompt,
 SETUP is first left at its first screen (the disk still blank). Then SETUP runs: a whole disk, the name
-setuppc, the menu's defaults, a password. DISK INSTALL runs with no `/FROM:`, its settings 3 and its keys given
+`setup.pc` (refused: `HX-SETUP refused=The PC's name why=Letters, digits and hyphens only`, the screen not left),
+then setuppc, the menu's defaults, a password. DISK INSTALL runs with no `/FROM:`, its settings 3 and its keys given
 (`GLOS-DISK install keys passwd=1 seed=1`). The checks after it:
 
 - no host key on the new volume;
