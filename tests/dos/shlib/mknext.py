@@ -2,7 +2,7 @@
 """The test library 1.(n+1)'s lists (docs/v1/shared-toolkit-plan.md, step S5): sdk/gui/exports.list and imports.list
 as the tree has them (1.n: their latest minor), then next.list's lines appended, each at 1.(n+1), into DIR. Make builds
 build/sdk/next/GUI.SHL from them (`tools/mkshlib.py --lists DIR --link`, with the toolkit's objects as GUI.SHL's,
-next.c's export and fb_glos_version.c's fallback) and its stub, build/sdk/next/libguis.a, which SHLNEXT links.
+next.c's export and fb_glos_time.c's fallback) and its stub, build/sdk/next/libguis.a, which SHLNEXT links.
 
   mknext.py DIR        DIR/exports.list and DIR/imports.list, each written only when it changes
 

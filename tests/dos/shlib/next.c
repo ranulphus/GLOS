@@ -1,6 +1,6 @@
 /* The test library 1.(n+1)'s new export, gui_next_probe (next.h; docs/v1/shared-toolkit-plan.md, step S5), linked into
  * build/sdk/next/GUI.SHL beside the toolkit's objects (make shlib-next). Library code: it may call only imports,
- * libgcc's and the toolkit's (no memset: not an import), and its one call is its new import's, glos_version, through
+ * libgcc's and the toolkit's (no memset: not an import), and its one call is its new import's, glos_time, through
  * the import stub tools/mkshlib.py generates for it (`jmp *` its slot in the app's own import table). */
 #include <glos/glos.h>
 
@@ -12,9 +12,9 @@ extern const unsigned __gui_imp_count;          /* (imps.s) */
 extern const unsigned __gui_lib_minor;          /* (imps.s) */
 extern unsigned __gui_app_minor;                /* (sdk/gui/shlib.c) the minor the app's stub said it was built for */
 
-int gui_next_probe(struct gui_next_probe *p, struct glos_version *v)
+int gui_next_probe(struct gui_next_probe *p, struct glos_time *t)
 {
-    unsigned last = __gui_imp_count - 1;       /* (glos_version: next.list's one import, so the list's last) */
+    unsigned last = __gui_imp_count - 1;       /* (glos_time: next.list's one import, so the list's last) */
 
     if (p->size < sizeof *p)
         return -1;
@@ -22,6 +22,6 @@ int gui_next_probe(struct gui_next_probe *p, struct glos_version *v)
     p->app_minor = __gui_app_minor;
     p->import = (unsigned)__gui_imp[last];
     p->fallback = __gui_imp[last] == __gui_imp_fallback[last];
-    p->result = glos_version(v);
+    p->result = glos_time(t);
     return 0;
 }

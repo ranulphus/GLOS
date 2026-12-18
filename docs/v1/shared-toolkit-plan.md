@@ -1029,9 +1029,9 @@ the host, and the three Loop A cases. What was done, and what the plan had wrong
 
 1. **The test library 1.(n+1)** (`make shlib-next`, never installed): `build/sdk/next/GUI.SHL` (with GUI.COF and
    GUI.map) linked from the same objects as GUI.SHL's (`$(SHLIB_OBJS)`) plus `tests/dos/shlib/next.c`, one export
-   (`gui_next_probe`), and `tests/dos/shlib/fb_glos_version.c`, the fallback of one import (`glos_version`, a libglos
-   one: the library's own `__gui_fb_glos_version`, VERSION over `glos_call`, the reserved 1.0 import, as libglos's own
-   `glos_version` does it).
+   (`gui_next_probe`), and `tests/dos/shlib/fb_glos_time.c`, the fallback of one import (`glos_time`, a libglos one:
+   the library's own `__gui_fb_glos_time`, TIME over `glos_call`, the reserved 1.0 import, as libglos's own
+   `glos_time` does it; `glos_version` when first built, below).
    - **Its lists** are the tree's with `tests/dos/shlib/next.list`'s two lines appended at the minor after the lists'
      latest (`tests/dos/shlib/mknext.py`, into `build/sdk/next/lists`), so it is 1.(n+1) whatever n is; mknext refuses a
      name the toolkit has taken meanwhile. `tools/mkshlib.py --lists DIR` links a library from lists other than
@@ -1056,15 +1056,15 @@ the host, and the three Loop A cases. What was done, and what the plan had wrong
    - `tests/host/shlib/shlib_test.py`'s next cases: the file (one minor, one slot and one import more, the same window,
      another stamp); every slot and variable of the tree's abs.s at the same address in the test library's (what an app
      of 1.n links), the one new symbol at the first slot past them, a jump to the export; the fallbacks' table (0 for
-     each of 1.n's imports, `__gui_fb_glos_version` for the new one; its one call `glos_call`'s import stub, `jmp *` the
-     app's slot) and the probe's one call `glos_version`'s stub; SHLTEST linked with each stub (the minor it needs;
+     each of 1.n's imports, `__gui_fb_glos_time` for the new one; its one call `glos_call`'s import stub, `jmp *` the
+     app's slot) and the probe's one call `glos_time`'s stub; SHLTEST linked with each stub (the minor it needs;
      `gui_next_probe` in SHLNEXT alone, at the new slot).
 3. **Loop A** (the shlib suite; each on shlib-two's desktops, the bf6's G200 at 16 bits and the 486's VBE at 8; the
    test library on the disk as `C:\TEST\GUINEXT.SHL`, copied over GUI.SHL by the case when it wants it there;
    `SHLIB_ONLY=old,refuse,update` or `s5`):
    - **shlib-old:** the test library copied in before anything maps GUI.SHL; SHLTEST (1.n) `map` (its code the file's,
      ver 1.(n+1)) and `next` (the new export by its slot: its import the library's fallback, answering as the app's own
-     `glos_version`); SHLNEXT `next` (its own `glos_version` in the slot); then CALC as built through its four scripts
+     `glos_time`); SHLNEXT `next` (its own `glos_time` in the slot); then CALC as built through its four scripts
      (`tests/gui/calc*.txt`) against their goldens, as the native suite plays them (`gui_case`, which gained `before`
      and `after` hooks); every load and map of GLOS's log the test library's, none refused.
    - **shlib-refuse:** SHLNEXT `refuse` on 1.n, from SSH (in a machine of its own): the stub's line on its output; its
@@ -1109,3 +1109,11 @@ failures both ways (the 1.0 stub bound on 1.0 and 1.1; the 1.1 stub refused on 1
 1.1 or later; this GLOS has 1.0. Update GLOS.", said and posted, and bound on 1.1). `make gui-goldens-run` as before
 (CALC's four scripts' goldens there at 8 and 16 bits). Loop A (`SHLIB_ONLY=s5 make loopa-shlib`): not run here (owed:
 a gate, or the coordinator's word).
+
+**The test library's import in gate11** (2026-12-18): `glos_time`, where S5 was built with `glos_version`. S7
+(branch about-s7) made the toolkit itself import `glos_version` (and `glos_home`) at 1.0, for `gui_about2`'s version
+line, so with both in one tree mknext refused next.list's import as the toolkit's ("give the test library a name of its
+own"), as it is meant to. `glos_time` is the same shape (a CORE call with a structure, any program's) and no import of
+the toolkit's: `fb_glos_time.c`, the probe's call, SHLTEST's `next` check (the probe's TIME as the app's own call says
+it just after: utc a second or two apart at most, the same `how` and offset) and its line (`... import=own|fallback
+time=UTC`, which the shlib-old case waits for), and shlib_test.py's names follow it.

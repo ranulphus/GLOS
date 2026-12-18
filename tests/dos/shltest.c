@@ -30,9 +30,9 @@
  *   SHLTEST next       the test library's new export, gui_next_probe, called: SHLNEXT by its symbol, SHLTEST (built
  *                      for 1.n) by its slot's address, the first past its own (guishl.h's GUI_SHL_SLOTS), once INFO
  *                      says the library has more slots than it knows. The export calls the library's new import,
- *                      glos_version, through its slot: SHLNEXT's own function, SHLTEST's the library's fallback (its
+ *                      glos_time, through its slot: SHLNEXT's own function, SHLTEST's the library's fallback (its
  *                      stub's import table ends before it). `SHLTEST next ok lib=1.N app=1.M import=own|fallback
- *                      api=2.K`; code 0. On a library without the export: `SHLTEST next none`, code 1
+ *                      time=UTC`; code 0. On a library without the export: `SHLTEST next none`, code 1
  *   SHLTEST refuse     (SHLNEXT on 1.n) gui_init must say -1: the stub has written its line ("SHLNEXT needs GLOS's
  *                      toolkit 1.N or later; this GLOS has 1.M. Update GLOS.") and made the program an app for the same
  *                      line as a notification. The program goes on, as an app, until GLOS says what became of that
@@ -371,9 +371,9 @@ int __gui_slot_lib_start(const void *const *imports, unsigned count, unsigned ne
 static int next_mode(void)
 {
     struct gui_next_probe p;
-    struct glos_version v, mine;
+    struct glos_time t, mine;
     struct glos_mod_info in;
-    int (*probe)(struct gui_next_probe *, struct glos_version *);
+    int (*probe)(struct gui_next_probe *, struct glos_time *);
     int r = mod_info(&in), fallback;
 
 #ifdef SHLTEST_NEXT
@@ -385,32 +385,33 @@ static int next_mode(void)
         printf("SHLTEST next none info=%d exports=%u mine=%u\n", r, in.exports, GUI_SHL_SLOTS);
         return 1;
     }
-    probe = (int (*)(struct gui_next_probe *, struct glos_version *))((char *)__gui_slot_lib_start + 8 * GUI_SHL_SLOTS);
+    probe = (int (*)(struct gui_next_probe *, struct glos_time *))((char *)__gui_slot_lib_start + 8 * GUI_SHL_SLOTS);
 #endif
     memset(&p, 0, sizeof p);
     p.size = sizeof p;
-    memset(&v, 0, sizeof v);
-    v.size = sizeof v;
+    memset(&t, 0, sizeof t);
+    t.size = sizeof t;
     memset(&mine, 0, sizeof mine);
     mine.size = sizeof mine;
-    r = probe(&p, &v);
+    r = probe(&p, &t);
     /* (an app built for a minor before the import's gets the fallback: the import is the test library's latest) */
     fallback = GUI_SHL_MINOR < p.lib_minor;
     check("probe", r == 0, "r=%d", r);
     check("lib", p.lib_minor == in.minor && p.lib_minor > 0, "lib=%u info=%u", p.lib_minor, in.minor);
     check("app", p.app_minor == GUI_SHL_MINOR, "app=%u mine=%u", p.app_minor, GUI_SHL_MINOR);
     check("slot", (int)p.fallback == fallback, "fallback=%u want=%d", p.fallback, fallback);
-    /* (the slot's function: the app's own glos_version, or the library's own code, in its read-only part) */
+    /* (the slot's function: the app's own glos_time, or the library's own code, in its read-only part) */
     check("import", fallback ? p.import >= GLOS_MOD_AT && p.import < GLOS_MOD_DATA_AT
-          : p.import == (unsigned)&glos_version, "import=%x own=%x", p.import, (unsigned)&glos_version);
-    check("version", p.result == 0 && glos_version(&mine) == 0 && v.major == mine.major && v.minor == mine.minor
-          && !memcmp(v.build, mine.build, sizeof v.build) && v.major == GLOS_MAJOR, "r=%d api=%u.%u mine=%u.%u",
-          p.result, v.major, v.minor, mine.major, mine.minor);
+          : p.import == (unsigned)&glos_time, "import=%x own=%x", p.import, (unsigned)&glos_time);
+    /* (TIME through the slot as the app's own call says it just after: the same clock, a second or two on at most) */
+    check("time", p.result == 0 && glos_time(&mine) == 0 && t.utc && mine.utc - t.utc <= 2 && t.how == mine.how
+          && t.offset == mine.offset, "r=%d utc=%u how=%u offset=%d mine=%u,%u,%d", p.result, t.utc, t.how, t.offset,
+          mine.utc, mine.how, mine.offset);
     if (fails)
         printf("SHLTEST next FAIL lib=1.%u app=1.%u fallback=%u\n", p.lib_minor, p.app_minor, p.fallback);
     else
-        printf("SHLTEST next ok lib=1.%u app=1.%u import=%s api=%u.%u\n", p.lib_minor, p.app_minor,
-               p.fallback ? "fallback" : "own", v.major, v.minor);
+        printf("SHLTEST next ok lib=1.%u app=1.%u import=%s time=%u\n", p.lib_minor, p.app_minor,
+               p.fallback ? "fallback" : "own", t.utc);
     return fails != 0;
 }
 

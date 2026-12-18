@@ -36,9 +36,9 @@ Step S5's (versions: the test library 1.(n+1), build/sdk/next, as make shlib-nex
   - its file: one minor past the toolkit's GUI.SHL, one slot and one import more, the same window, another stamp;
   - every address an app built for 1.n links (the tree's abs.s: each slot, each variable) is the same in it, and its
     one new symbol, gui_next_probe, is at the first slot past them, a jump to the export;
-  - its import table is the tree's with glos_version appended (guishl.h's list), and its fallbacks' table has 0 for
-    each of the tree's imports and the library's own __gui_fb_glos_version for the new one, whose one call is
-    glos_call's import stub (`jmp *` the app's slot); gui_next_probe's one call is glos_version's import stub;
+  - its import table is the tree's with glos_time appended (guishl.h's list), and its fallbacks' table has 0 for
+    each of the tree's imports and the library's own __gui_fb_glos_time for the new one, whose one call is
+    glos_call's import stub (`jmp *` the app's slot); gui_next_probe's one call is glos_time's import stub;
   - SHLTEST linked with each stub: with the tree's it needs 1.n and has no gui_next_probe; with the test library's
     (SHLNEXT, SHLTEST_NEXT) it needs 1.(n+1) and calls gui_next_probe at its slot, its other exports where the tree's
     stub has them.
@@ -608,38 +608,38 @@ def next_cases(work):
         print("shlib_test: next-places: the toolkit's %d slots and variables where they were in %s; gui_next_probe at "
               "the next slot, %08x" % (len(ta), nv, slot))
 
-    # (the import table: the tree's, then glos_version; its fallback the library's own, over glos_call's stub)
+    # (the import table: the tree's, then glos_time; its fallback the library's own, over glos_call's stub)
     wrong = []
-    if (nm_, ns, ni) != (tm + 1, ts + 1, ti + 1) or nl != tl + ["glos_version"]:
+    if (nm_, ns, ni) != (tm + 1, ts + 1, ti + 1) or nl != tl + ["glos_time"]:
         wrong.append("guishl.h: %d.%d, %d slots, %d imports ending %s (the toolkit's %d, %d, %d)" % (
             1, nm_, ns, ni, nl[-2:], tm, ts, ti))
-    val = {k: syms.get(k, (None, None))[1] for k in ("___gui_imp_fallback", "___gui_fb_glos_version", "___gui_imp_count",
+    val = {k: syms.get(k, (None, None))[1] for k in ("___gui_imp_fallback", "___gui_fb_glos_time", "___gui_imp_count",
                                                       "___gui_lib_minor", "_glos_call", "___imp_glos_call",
-                                                      "_glos_version", "___imp_glos_version", "_gui_next_probe")}
+                                                      "_glos_time", "___imp_glos_time", "_gui_next_probe")}
     if None in val.values():
         wrong.append("symbols missing: %s" % [k for k, v in val.items() if v is None])
     else:
         table = [word(data, secs, val["___gui_imp_fallback"] + 4 * i) for i in range(ni)]
-        if table[:-1] != [0] * (ni - 1) or table[-1] != val["___gui_fb_glos_version"]:
-            wrong.append("the fallbacks' table: %d not 0 of the toolkit's %d; its last %r, not __gui_fb_glos_version's "
-                         "%08x" % (sum(1 for x in table[:-1] if x), ni - 1, table[-1], val["___gui_fb_glos_version"]))
+        if table[:-1] != [0] * (ni - 1) or table[-1] != val["___gui_fb_glos_time"]:
+            wrong.append("the fallbacks' table: %d not 0 of the toolkit's %d; its last %r, not __gui_fb_glos_time's "
+                         "%08x" % (sum(1 for x in table[:-1] if x), ni - 1, table[-1], val["___gui_fb_glos_time"]))
         if word(data, secs, val["___gui_imp_count"]) != ni or word(data, secs, val["___gui_lib_minor"]) != nm_:
             wrong.append("__gui_imp_count %r, __gui_lib_minor %r" % (word(data, secs, val["___gui_imp_count"]),
                                                                      word(data, secs, val["___gui_lib_minor"])))
-        for stub, slotsym in (("_glos_call", "___imp_glos_call"), ("_glos_version", "___imp_glos_version")):
+        for stub, slotsym in (("_glos_call", "___imp_glos_call"), ("_glos_time", "___imp_glos_time")):
             if word(data, secs, val[stub]) & 0xFFFF != 0x25FF or word(data, secs, val[stub] + 2) != val[slotsym]:
                 wrong.append("%s in the library isn't `jmp *%s`" % (stub[1:], slotsym[1:]))
-        fb, probe = calls(dj, cof, syms, "___gui_fb_glos_version"), calls(dj, cof, syms, "_gui_next_probe")
+        fb, probe = calls(dj, cof, syms, "___gui_fb_glos_time"), calls(dj, cof, syms, "_gui_next_probe")
         if [c[1] for c in fb] != ["_glos_call"]:
-            wrong.append("__gui_fb_glos_version calls %s, not glos_call's import alone" % fb)
-        if [c[1] for c in probe] != ["_glos_version"]:
-            wrong.append("gui_next_probe calls %s, not glos_version's import alone" % probe)
+            wrong.append("__gui_fb_glos_time calls %s, not glos_call's import alone" % fb)
+        if [c[1] for c in probe] != ["_glos_time"]:
+            wrong.append("gui_next_probe calls %s, not glos_time's import alone" % probe)
     if wrong:
         bad("next-imports", "; ".join(wrong), [])
     else:
-        print("shlib_test: next-imports: the toolkit's %d imports, then glos_version: its fallback the library's own "
-              "(%08x, its one call glos_call's import stub), the others' 0; gui_next_probe's one call glos_version's "
-              "import stub" % (ti, val["___gui_fb_glos_version"]))
+        print("shlib_test: next-imports: the toolkit's %d imports, then glos_time: its fallback the library's own "
+              "(%08x, its one call glos_call's import stub), the others' 0; gui_next_probe's one call glos_time's "
+              "import stub" % (ti, val["___gui_fb_glos_time"]))
 
     # (SHLTEST linked with each stub: what it needs, and how it reaches the new export)
     for label, inc, lib, more in (("tree", os.path.join(tree, "shlib"), os.path.join(tree, "libguis.a"), []),

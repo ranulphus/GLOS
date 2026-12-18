@@ -1972,14 +1972,14 @@ build/sdk/libguis.a: sdk/gui/stub.c $(SHLIB_DIR)/gen.stamp build/sdk/GUI.SHL inc
 	$(Q)$(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-ar rcs $@ $(SHLIB_DIR)/abs.o $(SHLIB_DIR)/stub.o
 # The shared toolkit's step S5 (versions): a test library 1.(n+1), build/sdk/next/GUI.SHL (with GUI.COF and GUI.map),
 # one minor past the toolkit's lists whatever they are: the same objects as GUI.SHL's plus one export
-# (tests/dos/shlib/next.c: gui_next_probe) and one import with its fallback (glos_version, libglos's: the library's own
-# tests/dos/shlib/fb_glos_version.c over glos_call), its lists the tree's with tests/dos/shlib/next.list's lines
+# (tests/dos/shlib/next.c: gui_next_probe) and one import with its fallback (glos_time, libglos's: the library's own
+# tests/dos/shlib/fb_glos_time.c over glos_call), its lists the tree's with tests/dos/shlib/next.list's lines
 # appended at 1.(n+1) (tests/dos/shlib/mknext.py, into build/sdk/next/lists; tools/mkshlib.py --lists links from
 # them). Its stub, build/sdk/next/libguis.a, is SHLNEXT's: SHLTEST built needing 1.(n+1). Never installed: the shlib
 # suite's shlib-old, shlib-refuse and shlib-update put it on the disk as GUINEXT.SHL. `make shlib-next` (host-test-run
 # builds it; SHLNEXT.EXE wants it).
 SHLNEXT_DIR := build/sdk/next
-SHLNEXT_OBJS := $(SHLNEXT_DIR)/obj/next.o $(SHLNEXT_DIR)/obj/fb_glos_version.o
+SHLNEXT_OBJS := $(SHLNEXT_DIR)/obj/next.o $(SHLNEXT_DIR)/obj/fb_glos_time.o
 .PHONY: shlib-next
 shlib-next: $(SHLNEXT_DIR)/GUI.SHL $(SHLNEXT_DIR)/libguis.a
 $(SHLNEXT_DIR)/lists/exports.list: sdk/gui/exports.list sdk/gui/imports.list tests/dos/shlib/next.list tests/dos/shlib/mknext.py \

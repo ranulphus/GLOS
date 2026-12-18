@@ -23877,8 +23877,8 @@ def shlib_old_case(profile, vcard, card, bits):
     - SHLTEST, built for 1.n: map (gui_init through the library, its exports, its code the file's byte for byte, the
       version 1.(n+1)); next (the new export called by its slot's address, the first past SHLTEST's own: the export's
       new import reaches the library's own fallback, as the stub of 1.n left that slot to it, and answers as the app's
-      own glos_version does);
-    - SHLNEXT, built for 1.(n+1): next (the export by its symbol; the import's slot its own glos_version);
+      own glos_time does);
+    - SHLNEXT, built for 1.(n+1): next (the export by its symbol; the import's slot its own glos_time);
     then CALC as built (a SHARED_APP, of 1.n) through every one of its scripts (tests/gui/calc*.txt) on the desktop as
     the native suite runs them (gui_case: the same files and settings): every shot its golden, unchanged.
     GLOS's log: every load the test library's (its version and stamp), every map its copy, none refused."""
@@ -23898,9 +23898,9 @@ def shlib_old_case(profile, vcard, card, bits):
         checks["old-replaced"] = agent.ssh("COPY /Y C:\\TEST\\GUINEXT.SHL C:\\TEST\\GUI.SHL", timeout=300)[0] == 0
         shlib_typed(agent, "C:\\TEST\\SHLTEST.EXE map", "SHLTEST map ok lib=GUI ver=%s at=7f400000 theme=" % nxt["ver"],
                     "old-map", checks, notes, said)
-        shlib_typed(agent, "C:\\TEST\\SHLTEST.EXE next", "SHLTEST next ok lib=%s app=%s import=fallback api=" % (
+        shlib_typed(agent, "C:\\TEST\\SHLTEST.EXE next", "SHLTEST next ok lib=%s app=%s import=fallback time=" % (
             nxt["ver"], hdr["ver"]), "old-fallback", checks, notes, said)
-        shlib_typed(agent, "C:\\TEST\\SHLNEXT.EXE next", "SHLTEST next ok lib=%s app=%s import=own api=" % (
+        shlib_typed(agent, "C:\\TEST\\SHLNEXT.EXE next", "SHLTEST next ok lib=%s app=%s import=own time=" % (
             nxt["ver"], nxt["ver"]), "next-own", checks, notes, said)
 
     def after(text, checks, notes):
