@@ -531,7 +531,11 @@ static int style_set(struct gui_widget *w, const char *v)
     return gui_style_name(s, v);
 }
 
-static int wget(struct gui_widget *w, int i, char *o, int room)
+/* (wget and wset kept out of line, and not cloned for each property: the 90 wrappers below are a call each. Inlined,
+   gcc -O2 made each a copy of them: 26 KB in GUI.SHL, 29 KB in every static program with a resource.) */
+#define ONCE __attribute__((noinline, noclone))
+
+static ONCE int wget(struct gui_widget *w, int i, char *o, int room)
 {
     return gui_res_style_get(style_of(w), i, o, room);
 }
@@ -551,7 +555,7 @@ static int as_now(struct gui_widget *w, int i, const struct val *x)
     return !strcmp(now, then);
 }
 
-static int wset(struct gui_widget *w, int i, const char *v)
+static ONCE int wset(struct gui_widget *w, int i, const char *v)
 {
     struct val x;
     struct gui_style *s;
