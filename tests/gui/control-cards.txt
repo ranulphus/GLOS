@@ -1,0 +1,37 @@
+#host-only (the host's cards are made up, the same each run: tests/host/glosshim.c's G400, and its two network cards)
+# The Control Panel's settings that name a PCI card (2026-12-18; apps/control/cards.c): [display] card is a combo box,
+# its list read as the Display page is shown: auto, then the G400 by its address and name (PCIIDS.DAT). Dropped (F4):
+# the list; the card chosen (Down twice, Enter): its address alone in the field, as the file will have it. An address
+# typed wrong (1:00.0) and left is marked with SET's reason, the status bar saying it when the keyboard is back; typed
+# again, the list finds the card by its address's beginning (01, Down, Enter) and the mark goes; Apply writes the
+# address (it takes effect at the next start). The Network page's card: still a list of auto, off and usb, as every
+# choice is (the combo box of the PC's network cards, the Davicom among them, once GLOS's schema makes it a text of
+# the class netcard). The Network page's lines of how the network is now masked, as control-errors.txt's.
+run CONTROL.EXE
+wait "Control Panel"
+key alt+c
+key f4
+shot cards-dropped ""
+key down down enter
+shot cards-chosen "Control Panel"
+key home shift+end
+type 1:00.0
+key tab
+key shift+tab
+shot cards-wrong "Control Panel"
+key home shift+end
+type 01
+shot cards-found ""
+key down enter
+shot cards-right "Control Panel"
+key alt+p
+shot cards-applied "Control Panel"
+key ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab
+key alt+a
+shot cards-net "Control Panel" 146 262 440 82
+key esc
+gone "Control Panel"
+expect CONTROL start
+expect CONTROL cards [display] card: auto 01:00.0
+expect CONTROL set [display] card = 01:00.0
+expect CONTROL end

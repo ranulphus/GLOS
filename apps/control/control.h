@@ -50,6 +50,13 @@ void control_show_section(const char *section);
 void devices_poll(void);                /* read again every two seconds (the chosen one's lines with them) */
 void devices_sync(void);                /* (B4) the chosen one's lines, as the setting's field says now */
 
+/* cards.c (2026-12-18): the settings that name a PCI card ([display] card, class pciaddr; [net] card once it is of class
+   netcard), each a combo box of the class's words and the PC's cards of its kind */
+struct cfg_key;
+int cards_setting(const struct cfg_key *k);     /* 1: k is one (a text setting of the class pciaddr or netcard) */
+void cards_fill(struct gui_widget *combo, const struct cfg_key *k, int devices);       /* its list made again: the
+                                                   class's words, and (devices) the cards GLOS lists now, read */
+
 /* padmap.c: the Joystick page's "By pressing..." beside the Mapping field (its words found by moving and pressing) */
 void padmap_add(struct gui_widget *row, struct gui_widget *field);
 

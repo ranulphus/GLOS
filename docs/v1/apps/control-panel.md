@@ -9,6 +9,10 @@
   (`glos config set`, another app) shows at once where the user hasn't changed it, and what the other pages show of
   a setting (the wallpaper's picture, the services' list, the time zone's place, the saver, a device's state) follows
   its widget without polling. Apply is greyed while nothing is changed; Cancel gives up what was changed.
+- **The cards (2026-12-18):** a setting that names a PCI card (`[display] card`, and `[net] card` once GLOS's schema
+  makes it a text of the class netcard) is a combo box: typed into and checked as a field is, its list the class's
+  words (auto; off and usb for the network's) and the PC's cards of that kind, by address and name (SYS STAT's
+  DEVICE_LIST and PCIIDS.DAT), read as the page is shown; choosing a card puts its address alone in the field.
 
 **In v1:**
 - **Category pages, as Windows' Control Panel has applets:** each made for its subject, with what goes with it

@@ -4,7 +4,8 @@
  * for each of its sections (or for several, each in a group under its heading:
  * Updates' [update] and [report]), with a widget for each setting by its kind (a
  * check box for on and off, a list to choose from, a field, the screen's
- * modes (the ones the card has), lines for a program's environment); the programs' profiles (a list
+ * modes (the ones the card has), lines for a program's environment, a card's
+ * address typed or chosen from the PC's cards: cards.c); the programs' profiles (a list
  * of the [program NAME.EXT] sections, a form for the one chosen, New and
  * Remove); the kinds of file and what opens them ([open]). The pages' names
  * are a list down the left (phase D); over it a field that finds a setting
@@ -262,7 +263,7 @@ static int in_list(const char *list, const char *word)
 
 /* A setting's widget in form, by its kind (*kind): a check box for on and off (and 0|1), a list to choose from (the
    choices the card or the monitor can't take left out; *words its words, NULL-ended), the screen's modes, lines for
-   an environment, a field. Not bound yet. */
+   an environment, a combo box for a card's address (cards.c), a field. Not bound yet. */
 static struct gui_widget *setting_widget(struct gui_widget *form, const struct cfg_key *k, int *kind,
                                          const char ***words)
 {
@@ -310,6 +311,15 @@ static struct gui_widget *setting_widget(struct gui_widget *form, const struct c
         gui_size(w, 260, 56);
         gui_grow(w, 1);
         gui_check_setting(w, k->section, k->key);       /* (each line as SET checks it: parity plan V4) */
+    } else if (cards_setting(k)) {
+        /* (2026-12-18) a setting that names a PCI card ([display] card; [net] card once it is a text of the class
+           netcard): a combo box, typed into as the field was and checked so (V4), its list the class's words and the
+           PC's cards of its kind (cards.c: read as its page is shown), a card's address alone put in by choosing it */
+        *kind = W_FIELD;
+        row = gui_row(form, k->label, NULL);
+        w = gui_combo(row, field_chars);
+        cards_fill(w, k, 0);                    /* (its words for now: items of its own, so the binder adds none) */
+        gui_check_setting(w, k->section, k->key);
     } else {
         int padmap = !strcmp(k->section, "joystick") && !strcmp(k->key, "map");
         *kind = W_FIELD;
@@ -1278,11 +1288,24 @@ static void mirrors_sync(void)
     devices_sync();                             /* (the chosen device's state: devices.c) */
 }
 
-static void tabs_on(struct gui_widget *w, int what)    /* (another page: the saver runs small on its own alone) */
+/* (2026-12-18) The page shown: the lists of its settings that name a card made again from the cards GLOS lists now
+   (cards.c; read as a page is shown, not polled). */
+static void cards_shown(void)
+{
+    int i, p = gui_tabs_get(tabs);
+    for (i = 0; i < nctl; i++)
+        if (ctls[i].page == p && cards_setting(ctls[i].k))
+            cards_fill(ctls[i].w, ctls[i].k, 1);
+}
+
+static void tabs_on(struct gui_widget *w, int what)    /* (another page: the saver runs small on its own alone; the
+                                                   cards read for its settings that name one) */
 {
     (void)w;
-    if (what == GUI_ON_SELECT)
+    if (what == GUI_ON_SELECT) {
         status_settings_sync();
+        cards_shown();
+    }
 }
 
 static void events(const struct glos_ev *ev)   /* (after the binder's: it has shown the setting where it may) */
@@ -1509,12 +1532,15 @@ int main(int argc, char **argv)
         gui_list_set(prog_list, 0);
     prog_choose(nprogs ? 0 : -1);
     types_fill();
+    p = gui_tabs_get(tabs);
     gui_on(tabs, tabs_on, 0);
     for (s = 0; argc > 1 && cfg_sections[s]; s++)  /* CONTROL SECTION: at that page (the task bar's clock: time) */
         if (!strcasecmp(argv[1], cfg_sections[s]))
             gui_tabs_set(tabs, page_of(s));
     if (argc > 1 && !strcasecmp(argv[1], "secrets"))    /* (the page after the sections') */
         gui_tabs_set(tabs, npages);
+    if (gui_tabs_get(tabs) == p)
+        cards_shown();                          /* (the first page, shown with no change of page told: its cards) */
     win->on_focus = help_show;
     gui_on_event(events);
     glos_setting_watch("open", 1);             /* (the kinds of file: no widget's, so not the binder's to watch) */

@@ -244,6 +244,8 @@ static void status_lines(const struct dev *d, char *a, char *b, size_t room)
     } else if (!strcmp(d->state, "off")) {
         if (!strcmp(d->why, "net-setting"))
             snprintf(a, room, "%s", GUI_T("Off: the Network page's card setting is off."));
+        else if (!strcmp(d->why, "not-chosen"))         /* (2026-12-18: [net] card names another PCI card) */
+            snprintf(a, room, "%s", GUI_T("Off: the Network page's card setting names another card."));
         else if (!strcmp(d->why, "usb-setting"))
             snprintf(a, room, "%s", GUI_T("Off: the USB page's setting is off."));
         else if (!strcmp(d->why, "bios-disk"))
