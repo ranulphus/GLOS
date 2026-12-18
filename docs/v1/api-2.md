@@ -695,6 +695,9 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   getsockname of a connected socket says it and the PC's own address, as Linux does (on an older GLOS it falls back
   to PORT, the far end's). Tests: NETTEST bsd-accept (the connecting end's getsockname port the accepted peer's).
   ("May we end?", proposed as 2.39 in docs/v1/end-session.md, becomes 2.40 when its kernel half lands.)
+  2.39 is also the first minor whose kernel is sure to settle a Radeon or Rage 128 through RetroGPU's layer when a
+  machine is switched away from or ends (radeonhal: away drains its CP before its AGP goes off, an end quiets it;
+  landed in 2.38's last build, which 2.38 can't tell apart): DOS-GL gates its Radeon AGP default under GLOS on it.
 
 ### 0Ch SETTINGS
 
