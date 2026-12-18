@@ -1,6 +1,7 @@
 /* Sockets for GLOS apps (M10 step B; sdk/libglos/socket.c, DJGPP): a small
  * BSD layer on GLOS's NET (glos/api.h), for portable code that makes TCP
- * connections. IPv4 and TCP only, no listening.
+ * connections. IPv4, TCP and UDP; since 2026-12-17 TCP listening too (listen, accept), ioctl()/ioctlsocket()'s
+ * FIONBIO and FIONREAD, and gethostname (the DOS ports' net play).
  *
  *   socket, connect, send, recv, shutdown (SHUT_RD only), close, setsockopt
  *   (SO_RCVTIMEO, SO_SNDTIMEO, TCP_NODELAY), getsockopt (SO_ERROR, SO_TYPE),
@@ -22,6 +23,16 @@
 #include <stddef.h>
 #include <sys/types.h>
 #include <time.h>                       /* (struct timeval, select) */
+#include <sys/ioctl.h>                  /* (ioctl(); _IOR and _IOW for the two below) */
+
+/* (2026-12-17) BSD's FIONBIO and FIONREAD, which DJGPP's <sys/ioctl.h> hasn't got: ioctl() and ioctlsocket() on a
+   socket (below). */
+#ifndef FIONBIO
+#define FIONBIO  _IOW('f', 126, int)
+#endif
+#ifndef FIONREAD
+#define FIONREAD _IOR('f', 127, int)
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -130,6 +141,17 @@ int getpeername(int fd, struct sockaddr *addr, socklen_t *len);
    whose datagrams recv() takes. */
 int bind(int fd, const struct sockaddr *addr, socklen_t len);
 int getsockname(int fd, struct sockaddr *addr, socklen_t *len);
+/* (2026-12-17) A stream socket listening: bind() keeps its port (0, GLOS's choice); listen() opens it (backlog 1 to
+   8, more taken as 8); accept() the next connection, a new socket (EAGAIN at once if non-blocking and none waits;
+   SO_RCVTIMEO bounds a blocking one). select() says a listening socket is readable when one waits. */
+int listen(int fd, int backlog);
+int accept(int fd, struct sockaddr *addr, socklen_t *len);
+/* FIONBIO (*argp non-zero: non-blocking) and FIONREAD (*argp: the bytes waiting; a datagram socket's: the next
+   datagram's size, as Linux says it, 0 if none). ioctl(fd, FIONBIO or FIONREAD, &int) does the same. */
+int ioctlsocket(int fd, long cmd, unsigned long *argp);
+/* GLOS's name on the network (HOST.local's HOST; "glos" when none is set). DJGPP's own prototype (unistd.h's):
+   libglos's takes the place of its C library's, which knows no network name. */
+int gethostname(char *name, int len);
 ssize_t sendto(int fd, const void *buf, size_t n, int flags, const struct sockaddr *addr, socklen_t len);
 ssize_t recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *addr, socklen_t *len);
 unsigned glos_socket_handle(int fd);    /* GLOS's connection behind a socket (its handle), 0 before connect() */

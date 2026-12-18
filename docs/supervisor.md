@@ -2068,6 +2068,16 @@ and GLOS's:
     connection from a program that never becomes an app; three ports and a connection left open at its end
     are closed (the host sees the connection go, `sockets=0`); one killed in a wait for a datagram that never
     comes goes, and nothing is left.
+  - (2026-12-17, the DOS ports' net play) In a machine too. A program with no GLOSAPP mark that never INITs was
+    refused there (one session for the system VM would have been taken by any machine's); now `api2sess.c` keeps
+    a table of 8 sessions, one for each DPMI program that asks, in the system VM or in a machine (`GLOS-NET
+    session psp=...` as before). A machine's waits as a machine's app's do: on the session's own queue (the net
+    thread's news wakes it), capped at the machine's wait slice and cut for its interrupts (`GLOS_E_AGAIN`, the
+    call made again after the handler, §N6g.6b), and ended by its machine's kill (`ndm_stopping`). AUDIO's OUT
+    stays the system VM's: a machine's sound is its own virtual card.
+  - (2026-12-17) A datagram that comes in may be up to 16376 bytes (`GLOS_NET_DATAGRAM_IN_MAX`: the port's 16 KB
+    ring less its header): lwIP reassembles up to 12 fragments (`IP_REASS_MAX_PBUFS`, from the 48 pool buffers).
+    Sent ones stay one frame's, 1472.
 
 ### 17.12 VNC and capture (M10 step F, `kernel/wm/vnc.c`, `glos rec`)
 

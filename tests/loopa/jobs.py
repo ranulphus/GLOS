@@ -19306,7 +19306,14 @@ def netapp_case(profile, card):
     tag = "%s-%s" % (profile, card)
     echo = EchoServer()
     closed = free_port()
+    # (2026-12-17, the DOS ports' net play) NETTEST unmarked: a plain DOS program to the shell, which runs it in a
+    # machine of its own ([dos] machines' default); NETTEST's own mark (--system) keeps it in the system VM
+    plain = os.path.join(ROOT, "out", "netapp-%s-NETTESTM.EXE" % tag)
+    exe = bytearray(open(os.path.join(ROOT, "build/dj/NETTEST.EXE"), "rb").read())
+    exe[0x1C:0x24] = bytes(8)                   # (tools/glosmark.py's mark, cleared)
+    open(plain, "wb").write(exe)
     agent = Agent("netapp-" + tag, profile, card, ["--file", "build/dj/NETTEST.EXE=/TEST/NETTEST.EXE",
+        "--file", plain + "=/TEST/NETTESTM.EXE",
         "--cmd", "SERSAY HX-START netapp", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=2400)
     checks, notes = {"listen": agent.listening()}, []
     try:
@@ -19393,6 +19400,55 @@ def netapp_case(profile, card):
         checks["sess-kill-clean"] = "sockets=0" in agent.ssh("glos net")[1]
         if not all(checks[k] for k in ("sess-closed", "sess-blocked", "sess-kill", "sess-killed", "sess-kill-clean")):
             notes.append("session sockets: net=%r blocked=%r" % (agent.ssh("glos net")[1][-200:], bout[-200:]))
+        # ... and in a machine (2026-12-17): a session of its own there, its waits cut for the machine's interrupts
+        # (sess-clock: the machine's BIOS clock kept going through a 2 s wait), what it leaves open closed at its end,
+        # and one blocked in a wait ended by glos kill N
+        before = echo.open
+        mark = len(agent.log())
+        rc, o, e = agent.ssh("C:\\TEST\\NETTESTM.EXE udpsess 10.0.2.2 %d %d hold machine" % (udp.port, echo.port),
+                             timeout=300)
+        open(os.path.join(ROOT, "out", "netapp-%s-msess.out" % tag), "w").write(o + e)
+        for line in o.replace("\r", "").split("\n"):
+            m = re.match(r"NETTEST (sess-\S+|dg-\S+|dgbsd-\S+|bsd-\S+) (ok|FAIL) ?(.*)", line)
+            if m:
+                checks["msess:" + m.group(1)] = m.group(2) == "ok"
+                if m.group(2) != "ok":
+                    notes.append("machine udpsess %s: %s" % (m.group(1), m.group(3)))
+        checks["nt-msess-done"] = rc == 0 and "NETTEST-SESS-DONE failures=0" in o and "NETTEST holding 1" in o \
+            and all("msess:" + k in checks for k in ("sess-tcp", "sess-clock", "dg-queue", "dg-big", "bsd-accept"))
+        mlog = agent.log()[mark:]
+        checks["msess-machine"] = bool(re.search(r"GLOS-NDOS start prog=NETTESTM", mlog)) \
+            and "GLOS-NET session psp=" in mlog and "GLOS-APP implicit" not in mlog
+        t0 = time.time()
+        while time.time() - t0 < 30 and (echo.open > before or "sockets=0" not in agent.ssh("glos net")[1]):
+            time.sleep(0.5)
+        checks["msess-closed"] = echo.open == before and "sockets=0" in agent.ssh("glos net")[1]
+        blocked = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\NETTESTM.EXE udpsess 10.0.2.2 %d %d block "
+                                                 "machine" % (udp.port, echo.port)],
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        t0, mseq = time.time(), None
+        while time.time() - t0 < 60 and (mseq is None or "sockets=1" not in agent.ssh("glos net")[1]):
+            m = re.search(r"^job (\d+) running machine \S*NETTESTM", agent.ssh("glos ps")[1].replace("\r", ""),
+                          re.M | re.I)
+            mseq = int(m[1]) if m else mseq
+            time.sleep(0.5)
+        checks["msess-blocked"] = mseq is not None and "sockets=1" in agent.ssh("glos net")[1]
+        checks["msess-kill"] = mseq is not None and agent.ssh("glos kill %d" % mseq)[0] == 0
+        try:
+            blocked.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            blocked.kill()
+            checks["msess-kill"] = False
+        bout = blocked.stdout.read().decode("latin-1")
+        checks["msess-killed"] = "NETTEST blocking 1" in bout and "unblocked" not in bout
+        t0 = time.time()
+        while time.time() - t0 < 30 and "sockets=0" not in agent.ssh("glos net")[1]:
+            time.sleep(0.5)
+        checks["msess-kill-clean"] = "sockets=0" in agent.ssh("glos net")[1]
+        if not all(checks[k] for k in ("msess-machine", "msess-closed", "msess-blocked", "msess-kill", "msess-killed",
+                                       "msess-kill-clean")):
+            notes.append("machine session: net=%r ps=%r blocked=%r" % (agent.ssh("glos net")[1][-200:],
+                                                                         agent.ssh("glos ps")[1][-200:], bout[-200:]))
         checks["table-empty"] = "sockets=0" in agent.ssh("glos net")[1]
         # an app killed with connections open
         before = echo.open

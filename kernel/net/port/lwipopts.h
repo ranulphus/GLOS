@@ -82,6 +82,9 @@ extern unsigned char *glos_lwip_heap;
 #define MEMP_NUM_TCP_PCB            40      /* (apps' connections, 32 in all, and GLOS's own) */
 #define MEMP_NUM_TCP_PCB_LISTEN     8       /* (GLOS's own, and the ports apps listen on) */
 #define MEMP_NUM_UDP_PCB            24      /* (GLOS's own: DHCP, names, the clock; and apps' datagram ports) */
+#define IP_REASS_MAX_PBUFS          12      /* (2026-12-17) a datagram reassembled from at most 12 fragments (17 KB:
+                                               sock.c keeps 16376 bytes of one; a Quake server's signon is 2-3 KB),
+                                               out of PBUF_POOL_SIZE's 48 */
 #define MEMP_NUM_TCP_SEG            64
 #define PBUF_POOL_SIZE              48
 

@@ -1589,7 +1589,10 @@ struct glos_ev_midi {
 #define GLOS_NETS_LISTENING  5  /* a port listened on */
 #define GLOS_NETS_DATAGRAM   6  /* a datagram port */
 
-#define GLOS_NET_DATAGRAM_MAX 1472      /* a datagram's bytes at most (what one Ethernet frame carries) */
+#define GLOS_NET_DATAGRAM_MAX 1472      /* a datagram's bytes at most (what one Ethernet frame carries); SENDTO's */
+#define GLOS_NET_DATAGRAM_IN_MAX 16376  /* (2026-12-17) a datagram that comes in, at most: reassembled from IP
+                                           fragments (a Quake server's signon, 2 to 3 KB, is one); one that big
+                                           only while nothing else waits in the port (its 16 KB, less a header) */
 #define GLOS_NET_DATAGRAM_QUEUE 64      /* datagrams that wait to be read at most (and 16 KB of them): more are
                                            dropped, as UDP allows */
 

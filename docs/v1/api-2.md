@@ -649,6 +649,14 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   drive and a serial adapter's COM number. The tree is the caller's to draw from parent and port. Every record fits
   the call's own room (8 controllers and 16 devices at most). Tests: APITEST's sys-usb-list (each record well
   formed, the controllers first, each device's parent in the list, GLOS_E_ROOM with the whole count).
+- **With 2.36, no new functions (2026-12-17): the DOS ports' net play** (DOS-Ports' QuakeSpasm and Quake III).
+  A datagram that comes in is taken up to `GLOS_NET_DATAGRAM_IN_MAX` (16376 bytes), reassembled from IP fragments
+  (a Quake server's signon is 2 to 3 KB in one datagram); one that big only while nothing else waits in the port.
+  SENDTO's stays 1472 (`GLOS_NET_DATAGRAM_MAX`). A program in a machine that is not an app (no GLOSAPP mark, no
+  INIT) gets NET's calls as the system VM's full-screen ones have since 2.3, through a session of its own; AUDIO's
+  OUT stays the system VM's. A wait it makes may end with `GLOS_E_AGAIN` for its machine's interrupt, as a
+  machine's app's (libglos makes the call again). libglos's BSD layer gains `listen`, `accept`, `ioctl` and
+  `ioctlsocket` (FIONBIO, FIONREAD) and `gethostname` (`include/glos/net.h`). As built: supervisor.md §17.11.
 
 ### 0Ch SETTINGS
 

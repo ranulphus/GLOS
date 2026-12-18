@@ -900,8 +900,8 @@ int api2_call(struct trapframe *tf)
     /* (N6g.6b, apps in machines by default) A machine's program built as a GLOS app (glosmark's mark: kind 1 or 3)
        that skipped INIT, asking what the system VM gives programs that are not apps (API 2.3's NET, 2.5's stream
        out: api2_session_call): made its machine's app as INIT makes it, its calls an app's from there (a safety
-       net, GLOS's review: an app should INIT; WEB -dump now does). A plain DOS program stays refused: the system
-       VM's one session for programs that are not apps is the system VM's alone (api2sess.c). */
+       net, GLOS's review: an app should INIT; WEB -dump now does). A program with no mark gets NET's calls through a
+       session of its own instead, as in the system VM (2026-12-17: below; api2sess.c). */
     if (!a && in_machine && (area == GLOS_AREA_NET || fn == GLOS_AUDIO_OUT) && ndm_client_marked(dctx->machine)) {
         u32 id;
         int why = app_init_machine(dctx->machine, ndm_prog(dctx->machine), &id);
@@ -913,9 +913,10 @@ int api2_call(struct trapframe *tf)
         else
             kprintf("GLOS-APP refuse psp=%04x machine=%u why=%d (implicit)\n", dctx->psp, ndm_id(dctx->machine), why);
     }
-    /* (not the system VM's one session for a program that is not an app: a machine's would take it, api2sess.c) */
+    /* (2026-12-17) A machine's program that is not an app: NET's calls through a session of its own (api2sess.c:
+       one for each DPMI program), as the system VM's full-screen ones have had since 2.3; the rest refused */
     if (!a && in_machine)
-        return a2_fail(tf, GLOS_E_REFUSED);
+        return api2_session_call(tf, fn, &r) ? r : a2_fail(tf, GLOS_E_REFUSED);
     if (!a)                                     /* (not an app: the network's calls all the same, API 2.3) */
         return api2_session_call(tf, fn, &r) ? r : a2_fail(tf, GLOS_E_NOT_APP);
     if (!a->v2)

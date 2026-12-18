@@ -50,6 +50,7 @@
 #include "uart.h"
 #include "line.h"
 #include "usbline.h"
+#include "ndm.h"
 #include "vm.h"
 
 #define NSOCK 32
@@ -58,6 +59,7 @@
 #define RING 16384u                             /* (a power of two, and more than TCP_WND) */
 #define DG_HDR 8u                               /* a datagram in a ring: its length, the port, the address */
 #define DG_MAX GLOS_NET_DATAGRAM_MAX
+#define DG_IN_MAX GLOS_NET_DATAGRAM_IN_MAX     /* (RING less a header: a fragmented one, reassembled by lwIP) */
 #define DG_QUEUE GLOS_NET_DATAGRAM_QUEUE
 
 static struct sock {
@@ -175,10 +177,10 @@ static void notify(struct sock *s, int ev)
     if (a) {
         if (ev && (s->flags & GLOS_NETF_EVENTS) && a->v2 && !a->session)
             api2_net_event(a, id_of(s), s->state, waiting_of(s), room_of(s));
-        if (a->session)
+        if (a->session && !a->machine)
             vm_kick();                          /* (a full-screen program's: it waits on the VM's thread) */
         else
-            thread_wake(&a->wq);
+            thread_wake(&a->wq);                /* (an app's; a machine's session's, 2026-12-17) */
     }
     irq_restore(f);
 }
@@ -420,7 +422,7 @@ static void on_udp(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr
     u32 n = p->tot_len, at, first, f;
     int was_empty;
     (void)pcb;
-    if (!s || !s->rx || s->closing || n > DG_MAX || s->rx_n >= DG_QUEUE
+    if (!s || !s->rx || s->closing || n > DG_IN_MAX || s->rx_n >= DG_QUEUE
         || RING - (s->rx_in - s->rx_out) < DG_HDR + n) {
         if (s)
             s->dropped++;
@@ -726,8 +728,13 @@ static u32 ticks_of(u32 ms)
 
 /* Where a call waits, and whether its program is being ended: an app's thread on the app's queue; a full-screen
    program's calls (api2sess.c) on the VM's thread, on the VM's queue, which the net thread's news kicks. */
-static struct waitq *wq_of(struct app *a) { return a->session ? &vm.waitq : &a->wq; }
-static int killed(const struct app *a) { return a->session ? vm.kill_req != 0 : a->kill != 0; }
+static int vm_session(const struct app *a) { return a->session && !a->machine; }    /* (a machine's session: as
+                                                   a machine's app, its own queue, its waits cut, 2026-12-17) */
+static struct waitq *wq_of(struct app *a) { return vm_session(a) ? &vm.waitq : &a->wq; }
+static int killed(const struct app *a)
+{
+    return vm_session(a) ? vm.kill_req != 0 : a->session ? ndm_stopping(a->machine) : a->kill != 0;
+}
 
 /* Waits until ok(s), the time is up, or the app is killed: 1 if ok(s). cut (RECEIVE, RECVFROM, ACCEPT: nothing
    of theirs done yet): a machine's app's first thread's wait is cut short for its machine's interrupt (-1, the ms
@@ -735,7 +742,7 @@ static int killed(const struct app *a) { return a->session ? vm.kill_req != 0 : 
 static int wait_for(struct app *a, struct sock *s, int (*ok)(const struct sock *), u32 ms, int cut)
 {
     u32 until = ms == 0xFFFFFFFFu ? 0 : timer_ticks() + ticks_of(ms);
-    cut = cut && !a->session;
+    cut = cut && !vm_session(a);
     for (;;) {
         u32 f = irq_save(), to;
         if (ok(s)) {
@@ -783,7 +790,7 @@ int sock_resolve_cut(struct app *a, const char *name, u32 ms, u32 *addr, int *lk
     u8 ip[4];
     u32 until;
     int k = *lk, r;
-    cut = cut && !a->session;
+    cut = cut && !vm_session(a);
     if (k < 0) {
         if (!net_up())
             return GLOS_E_NET_DOWN;
