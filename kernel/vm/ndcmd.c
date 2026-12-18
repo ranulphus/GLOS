@@ -85,7 +85,7 @@ struct io {
     int r;
 };
 
-static struct waitq io_q;
+static struct waitq io_q = WAITQ("system vm");
 
 static int io_fn(struct vm_work *w, struct trapframe *tf)
 {

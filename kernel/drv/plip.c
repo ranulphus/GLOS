@@ -208,7 +208,7 @@ static void plip_thread(void *arg)
     for (;;) {
         u32 f = irq_save();
         if (!pl.woke && (!pl.on || pl.txh == pl.txt || pl.tx_tries))
-            thread_wait(&pl.wq, timer_ticks() + (pl.on && pl.txh != pl.txt ? 32 : pl.on ? 64 : 1024));     /* (a
+            thread_wait(waitq_named(&pl.wq, "cable"), timer_ticks() + (pl.on && pl.txh != pl.txt ? 32 : pl.on ? 64 : 1024));     /* (a
                                                    look now and then all the same: a port whose interrupt
                                                    never comes still moves packets) */
         pl.woke = 0;

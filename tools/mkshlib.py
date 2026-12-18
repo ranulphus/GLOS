@@ -797,6 +797,7 @@ SLOT0 = "lib_start"             # slot 0: the library's own start, __gui_lib_sta
 VAR_ROOM = {
     "gui_theme": 1024, "gui_font": 4, "gui_bold": 4, "gui_mono": 4,
     "gfx_fmt8": 8, "gfx_fmt565": 8, "gfx_fmt555": 8, "gfx_fmt888": 8, "gfx_palette": 768,
+    "gfx_fmt24": 8,                             # (K5's 24-bit packed format, 2026-12-18: a struct gfx_fmt as the others)
     "gfx_font_ui": 64, "gfx_font_bold": 64, "gfx_font_mono": 64,
 }
 # What the header (include/glos/shlib.h's struct glos_shl_header) has to say; its other fields are written 0.

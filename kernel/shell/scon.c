@@ -70,7 +70,7 @@ static void scon_thread(void *arg)
         }
         f = irq_save();
         if (!sc.woke && !sc.stop)
-            thread_wait(&sc.q, timer_ticks() + 128);    /* (and an eighth of a second: room to send again) */
+            thread_wait(waitq_named(&sc.q, "keys"), timer_ticks() + 128);    /* (and an eighth of a second: room to send again) */
         sc.woke = 0;
         irq_restore(f);
     }

@@ -16,7 +16,7 @@
 #define CFG_CHOICE  1                   /* one of `choices` ("on|off"; any case) */
 #define CFG_NUMBER  2                   /* min..max, or one of `choices` as well ("off") */
 #define CFG_TEXT    3                   /* up to max characters of the class `choices` names (CFG_CLASS_) */
-#define CFG_MODE    4                   /* none, or WIDTHxHEIGHTxBITS (320-1600 x 200-1200 x 8, 16 or 32) */
+#define CFG_MODE    4                   /* none, or WIDTHxHEIGHTxBITS (320-4096 x 200-4096 x 8, 16, 24 or 32) */
 #define CFG_PATH    5                   /* a DOS path, up to max characters */
 #define CFG_BLASTER 6                   /* a BLASTER line: A220 I5 D1 H5 (A, I, D, H, others kept) */
 #define CFG_ENV     7                   /* NAME=VALUE; the key may come more than once */

@@ -23,7 +23,7 @@
 #include "vm.h"
 
 static struct cpu_rating cur;           /* what programs are given */
-static struct waitq wq;
+static struct waitq wq = WAITQ("cpu rating");
 static volatile u32 done_seq[8], done_code[8], done_n;  /* (the last jobs' ends: one may end before its post returns) */
 static volatile u8 again;
 

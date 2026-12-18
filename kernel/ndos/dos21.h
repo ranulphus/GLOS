@@ -68,6 +68,8 @@ struct dos_m {
     struct dos_layout lay;              /* (the running program's PSP and its DTA are the SDA's: dos_cur_psp) */
     long time_offset;                   /* its own clock's offset from GLOS's (2Bh, 2Dh) */
     unsigned long (*now)(void *ctx);    /* GLOS's local time: seconds since 1980 */
+    unsigned long (*now_h)(void *ctx, unsigned *hundredths);    /* (2026-12-18) the same and its second's hundredths,
+                                           from one reading (INT 21h 2Ch's DL; 0: none, DL 0 as before) */
     void (*out)(void *ctx, const char *s, unsigned n);  /* CON's output */
     unsigned out_handle;                /* (during out) the handle 40h wrote CON by: 2 stderr; else 0 (N6g.1) */
     /* (2026-12-11) A printer's (PRN, LPT1-3; lpt 1 to 3): n bytes printed in the call's thread, *did of them; 0, or

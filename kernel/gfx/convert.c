@@ -6,8 +6,9 @@
 
 static unsigned rd(const unsigned char *p, int bytes)
 {
-    return bytes == 1 ? p[0] : bytes == 2 ? (unsigned)(p[0] | p[1] << 8) : (unsigned)p[0] | (unsigned)p[1] << 8
-         | (unsigned)p[2] << 16 | (unsigned)p[3] << 24;
+    return bytes == 1 ? p[0] : bytes == 2 ? (unsigned)(p[0] | p[1] << 8)
+         : bytes == 3 ? (unsigned)(p[0] | p[1] << 8 | p[2] << 16)
+         : (unsigned)p[0] | (unsigned)p[1] << 8 | (unsigned)p[2] << 16 | (unsigned)p[3] << 24;
 }
 
 static void wr(unsigned char *p, int bytes, unsigned v)
@@ -16,7 +17,9 @@ static void wr(unsigned char *p, int bytes, unsigned v)
     if (bytes > 1)
         p[1] = (unsigned char)(v >> 8);
     if (bytes > 2)
-        p[2] = (unsigned char)(v >> 16), p[3] = (unsigned char)(v >> 24);
+        p[2] = (unsigned char)(v >> 16);
+    if (bytes > 3)
+        p[3] = (unsigned char)(v >> 24);
 }
 
 /* A field of `size` bits as 8: its top bits repeated below, so that full is FFh. */
@@ -34,7 +37,7 @@ int gfx_fmt_ok(const struct gfx_fmt *f)
 {
     if (f->bpp == 8)
         return 1;
-    if (f->bpp != 16 && f->bpp != 32)
+    if (f->bpp != 16 && f->bpp != 24 && f->bpp != 32)    /* (24: packed, three bytes, 2026-12-17) */
         return 0;
     return f->rsize >= 1 && f->rsize <= 8 && f->gsize >= 1 && f->gsize <= 8 && f->bsize >= 1 && f->bsize <= 8
         && f->rpos + f->rsize <= f->bpp && f->gpos + f->gsize <= f->bpp && f->bpos + f->bsize <= f->bpp;

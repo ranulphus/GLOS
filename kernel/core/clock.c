@@ -121,6 +121,16 @@ u32 clock_local(void)
     return t + (u32)tz_offset(&k.z, t, 0);
 }
 
+/* (2026-12-18) Local time and the hundredths of its second, from one reading of the tick (two calls could straddle a
+   second's end and go back nearly a second): DOS's INT 21h 2Ch, whose DL DJGPP's gettimeofday() makes tv_usec of. */
+u32 clock_local_h(u32 *hundredths)
+{
+    u32 f = irq_save(), d = timer_ticks() - k.at, t = k.base + d / 1024;
+    irq_restore(f);
+    *hundredths = (d % 1024) * 100u / 1024u;
+    return t + (u32)tz_offset(&k.z, t, 0);
+}
+
 int clock_synced(void) { return k.synced; }
 
 int clock_how(void) { return !k.synced ? GLOS_TIME_RTC : !strcmp(k.how, "sntp") ? GLOS_TIME_SNTP : GLOS_TIME_HAND; }

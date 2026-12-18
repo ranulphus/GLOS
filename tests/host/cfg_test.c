@@ -22,9 +22,9 @@ static int fails;
 
 /* ---- the kernel's, for config.c */
 struct thread *current;
-void thread_block(struct waitq *q) { (void)q; }
+void thread_block_at(struct waitq *q, const char *why) { (void)q, (void)why; }
 int thread_wake(struct waitq *q) { (void)q; return 0; }
-int thread_wait(struct waitq *q, u32 tick) { (void)q, (void)tick; return 0; }
+int thread_wait_at(struct waitq *q, u32 tick, const char *why) { (void)q, (void)tick, (void)why; return 0; }
 struct thread *thread_create(const char *n, int p, void (*fn)(void *), void *a) { (void)n, (void)p, (void)fn, (void)a; return 0; }
 u32 timer_ticks(void) { return 0; }
 void *kmalloc(size_t n) { return malloc(n); }
@@ -174,7 +174,7 @@ static const struct { const char *sec, *key, *val; int ok; } values[] = {
     { "boot", "default", "partition 9", 0 }, { "boot", "default", "partition", 0 }, { "boot", "default", "windows", 0 },
     { "boot", "timeout", "0", 1 }, { "boot", "timeout", "off", 1 }, { "boot", "timeout", "61", 0 },
     { "boot", "dos_name", "Windows 98", 1 },
-    { "display", "mode", "800x600x16", 1 }, { "display", "mode", "none", 1 }, { "display", "mode", "800x600x24", 0 },
+    { "display", "mode", "800x600x16", 1 }, { "display", "mode", "none", 1 }, { "display", "mode", "800x600x24", 1 }, { "display", "mode", "800x600x12", 0 },
     { "display", "mode", "100x600x16", 0 }, { "display", "mode", "800x600", 0 }, { "display", "accel", "OFF", 1 },
     { "display", "accel", "maybe", 0 }, { "display", "gpu_watchdog", "500", 1 }, { "display", "gpu_watchdog", "off", 1 },
     { "display", "gpu_watchdog", "49", 0 }, { "display", "gpu_watchdog", "5x", 0 }, { "sound", "rate", "44100", 1 },
@@ -286,7 +286,8 @@ int main(void)
     CHECK(r == CFG_NOW && !strcmp(applied, "quarter"), "set quarter: %d %s", r, applied);
     CHECK(kcfg_set("display", "quarter", "sideways", why, sizeof why) < 0, "a wrong quarter way refused");
     CHECK(kcfg_set("display", "quarter", 0, why, sizeof why) == CFG_NOW, "unset quarter");     /* (the file below) */
-    CHECK(kcfg_set("display", "mode", "800x600x24", why, sizeof why) < 0 && why[0], "a wrong mode refused");
+    CHECK(kcfg_set("display", "mode", "800x600x12", why, sizeof why) < 0 && why[0], "a wrong mode refused");
+                                                /* (24 bits packed is a mode since K5, 2026-12-17: 12 isn't) */
     CHECK(kcfg_set("display", "colour", "red", why, sizeof why) < 0, "an unknown key refused");
     r = kcfg_set("input", "repeat_rate", "20", why, sizeof why);
     CHECK(r == CFG_NOW && !strcmp(applied, "typematic 500 20"), "set repeat rate: %d %s", r, applied);

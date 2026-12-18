@@ -25,7 +25,9 @@
 #include "vm.h"
 #include "disk.h"
 
-#define HEAD_PARAS 8u                   /* the block's first 128 bytes: the BIOS's packets */
+#define PACKET_PARAS 8u                 /* the block's first 128 bytes: the BIOS's packets */
+#define STACK_PARAS 128u                /* (2026-12-18) then 2 KB: the stack of the BIOS's INT 13h calls (bios()) */
+#define HEAD_PARAS (PACKET_PARAS + STACK_PARAS)
 #define WANT_PARAS (HEAD_PARAS + 64u * 512u / 16u)
 #define TAKE_TICKS (30u * 1024u)        /* how long the VM thread has to come round */
 
@@ -57,11 +59,29 @@ static int rm(struct rmregs *r, u8 vec)
     return rm_call(0, r, RM_INT, vec, 0, 0) == 0 && !(r->flags & 1);
 }
 
-/* INT 13h: 0, or the BIOS's error. */
+/* INT 13h: 0, or the BIOS's error. (2026-12-18) On a stack of its own, the block's 2 KB after its packets, not the
+   stub's spare one (kill_sp: 640 bytes, which a VBE 3.0 BIOS overran, memory stub-stack-256): a SATA or SCSI
+   card's BIOS may want more than an IDE one's (p4cuda: DISK said "The BIOS has no hard disk" under native GLOS
+   while the cache read its 80h by the BIOS's calls all day). The block is there for every call but buffer_take's
+   own, which are DOS's. */
 static int bios(struct rmregs *r)
 {
-    if (rm(r, 0x13))
+    int ok;
+    u32 ah0 = (r->eax >> 8) & 0xFF, dl0 = r->edx & 0xFF;
+    if (!b.seg)
+        ok = rm(r, 0x13);
+    else {
+        r->ss = b.seg;
+        r->sp = (u16)(HEAD_PARAS * 16);
+        r->flags = 2;
+        ok = rm_call(0, r, RM_INT, 0x13, 0, 0) == 0 && !(r->flags & 1);
+    }
+    if (ok)
         return 0;
+    if (ah0 == 0x08)                            /* (what the BIOS said of a drive it has not: once a DISK, for the
+                                                   log, so that a disk it should have shows why) */
+        kprintf("GLOS-DISK bios 08h drive=%02x cf=%u ax=%04x cx=%04x dx=%04x\n", dl0, r->flags & 1,
+                r->eax & 0xFFFF, r->ecx & 0xFFFF, r->edx & 0xFFFF);
     return (r->eax >> 8) & 0xFF ? (int)((r->eax >> 8) & 0xFF) : 0xFF;
 }
 
@@ -140,8 +160,12 @@ static int geo_ask(u8 drive, struct bdisk_geo *g)
     r.eax = 0x0800, r.edx = drive;
     if (bios(&r) != 0 || !(r.ecx & 0x3F))
         return BDISK_NONE;
-    if (drive >= 0x80 ? (r.edx & 0xFF) <= (u32)(drive - 0x80) : !(r.ebx & 0xFF) || (r.edx & 0xFF) <= drive)
+    if (drive >= 0x80 ? (r.edx & 0xFF) <= (u32)(drive - 0x80) : !(r.ebx & 0xFF) || (r.edx & 0xFF) <= drive) {
+        if (drive == 0x80)                      /* (2026-12-18: the first hard disk not there, by the count: why) */
+            kprintf("GLOS-DISK bios 08h drive=80 count=%u cx=%04x dx=%04x: none\n", r.edx & 0xFF, r.ecx & 0xFFFF,
+                    r.edx & 0xFFFF);
         return BDISK_NONE;                      /* (DL: how many there are; a floppy drive of no kind) */
+    }
     cyls = (((r.ecx >> 8) & 0xFF) | ((r.ecx & 0xC0) << 2)) + 1;
     heads = ((r.edx >> 8) & 0xFF) + 1;
     spt = r.ecx & 0x3F;
@@ -269,7 +293,7 @@ static int ask(u8 op, u8 drive, u32 lba, u32 count, u8 *data, struct bdisk_geo *
         return BDISK_NONE;
     f = irq_save();
     while (b.busy)
-        thread_block(&b.users);
+        thread_block(waitq_named(&b.users, "disk"));
     b.busy = 1;
     b.op = op, b.drive = drive, b.lba = lba, b.count = count, b.data = data, b.geo = geo;
     b.taken = b.done = 0;
@@ -277,7 +301,7 @@ static int ask(u8 op, u8 drive, u32 lba, u32 count, u8 *data, struct bdisk_geo *
     vm_kick();
     until = (timer_ticks() + TAKE_TICKS) | 1;
     while (!b.done) {
-        if (!thread_wait(&b.waitq, b.taken ? 0 : until) && !b.taken && !b.done) {
+        if (!thread_wait(waitq_named(&b.waitq, "disk"), b.taken ? 0 : until) && !b.taken && !b.done) {
             b.pending = 0;                      /* a program has the system VM: not now */
             b.result = BDISK_BUSY;
             break;

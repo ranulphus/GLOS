@@ -94,6 +94,7 @@ static void link_say(void)                      /* the PHY's link (the 8169's PH
     link_was = s;
     rtl.speed = (u16)(cplus ? 100u : !(s & 2) ? 0u : (s & 0x10) ? 1000u : (s & 0x08) ? 100u : (s & 0x04) ? 10u : 0u);
     rtl.duplex = (u8)(!(s & 2) ? 0 : cplus || (s & 1) ? 2 : 1);
+    rtl.link = (u8)((s & 2) ? NIC_LINK_UP : NIC_LINK_DOWN);
     kprintf("GLOS-NET %s link=%s speed=%u %s\n", rtl.name, (s & 2) ? "up" : "down", rtl.speed,
             rtl.duplex == 1 ? "half" : "full");
 }

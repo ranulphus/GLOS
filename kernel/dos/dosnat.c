@@ -110,7 +110,7 @@ static void worker(void *arg)
     for (;;) {
         f = irq_save();
         while (!x->head && !x->closing)
-            thread_block(&x->wq);
+            thread_block(waitq_named(&x->wq, "dos"));
         q = x->head;
         if (q) {
             x->head = q->next;

@@ -169,7 +169,7 @@ host-test-run: build/host/libpdfbr32.a
 	@cp build/host/kmod_kernel.bin build/host/kmod_kernel_pack.bin
 	@python3 tools/mkpack.py append build/host/kmod_kernel_pack.bin build/host/kmod_pack.bin build/host/kmod_kernel.bin >/dev/null
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/kmod_test \
-	  tests/host/kmod_test.c kernel/lib/kmodlink.c && build/host/kmod_test build/host/kmod_sample.o \
+	  tests/host/kmod_test.c kernel/lib/kmodlink.c loader/inflate.c && build/host/kmod_test build/host/kmod_sample.o \
 	  build/host/kmod_sample_abi.o build/host/kmod_kernel_pack.bin
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/vsb_test \
 	  tests/host/vsb_test.c kernel/vm/vsb.c kernel/vm/vdma.c && build/host/vsb_test
@@ -219,6 +219,9 @@ host-test-run: build/host/libpdfbr32.a
 	  $(TINYSSH_SRCS) && build/host/sshpw_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/gfx_test \
 	  tests/host/gfx_test.c tests/host/qdev.c $(GFX_SRCS) kernel/lib/png.c && build/host/gfx_test
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -DRGDESK_HOST_TEST -Ikernel/include -Iinclude \
+	  -I$(RETROGPU)/hal/include -I$(RETROGPU)/tests/hal -o build/host/rgdesk_test tests/host/rgdesk_test.c \
+	  kernel/gfx/rgdesk.c $(RETROGPU)/tests/hal/sw2d.c $(GFX_SRCS) kernel/lib/png.c && build/host/rgdesk_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/wm_test \
 	  tests/host/wm_test.c tests/host/qdev.c $(WM_SRCS) kernel/wm/theme.c $(GFX_SRCS) kernel/lib/png.c && build/host/wm_test
 	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
@@ -921,7 +924,8 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/app/fslist.c kernel/app/clipstore.c kernel/app/tsync.c kernel/app/handle.c kernel/app/dev.c \
          kernel/app/clip.c kernel/app/stat.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c \
          kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c \
-         kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/own.c kernel/gfx/radeon.c \
+         kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/rgdesk.c kernel/gfx/vdsrefuse.c \
+         kernel/gfx/own.c kernel/gfx/radeon.c \
          kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/mixer.c \
          kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c \
          kernel/drv/fmtab.c kernel/drv/softopl.c kernel/drv/softfm.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c \
@@ -930,7 +934,13 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/wm/deskapp.c kernel/wm/vnc.c kernel/wm/pstate.c kernel/wm/present.c
 KOBJS := $(patsubst kernel/%,build/kernel/%.o,$(KSRCS)) build/kernel/kexports.o build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/kernel/sdk_cp.o build/kernel/sdk_cp_tables.o build/kernel/sdk_assoc.o build/kernel/sdk_sched.o \
          build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/sdk_shell_digest.o build/kernel/gui_vt.o \
-         build/kernel/sdk_vgapix.o
+         build/kernel/sdk_vgapix.o build/kernel/loader_inflate.o
+# (kpackz, 2026-12-18) The loader's inflater, for the drivers' pack stored deflated (kernel/lib/kmodlink.c
+# kpack_unpack): inflate_stream_r alone (INFL_R_ONLY: its 4 KB state kmalloc'd, not in the image).
+build/kernel/loader_inflate.o: loader/inflate.c loader/inflate.h
+	@mkdir -p $(dir $@)
+	$(Q)echo "  KCC     $<"
+	$(Q)$(HOST_CC) $(KCFLAGS) -DINFL_R_ONLY -MMD -MP -c -o $@ $<
 # The toolkit's xterm screen (sdk/gui/vt.c, the terminal widget's; toolkit 2, C8) for the prompt on the PC's own text screen (kernel/shell/lcon.c,
 # S2d), at a text screen's sizes: 132 by 60 cells at most (two screens of them: about 127 KB, taken when the prompt
 # starts).
@@ -1076,9 +1086,25 @@ build/kmod/$(1).o: $(foreach o,$(subst +, ,$(3)),build/kmod/obj/drv/$(o).c.o) bu
 	$$(Q)ld -m elf_i386 -r -S -o $$@ $$^
 endef
 $(foreach k,$(SND_KMODS),$(eval $(call SND_KMOD,$(word 1,$(subst :, ,$(k))),$(word 2,$(subst :, ,$(k))),$(word 3,$(subst :, ,$(k))),$(shell echo $(word 1,$(subst :, ,$(k))) | tr a-z A-Z))))
-KMOD_OBJS := $(foreach k,$(NET_KMODS) $(SND_KMODS),build/kmod/$(word 1,$(subst :, ,$(k))).o)
+# The card families' 2D (K5, docs/v1/desktop-2d-plan.md): NAME:ORDER, each RetroGPU's attach and its family's 2D
+# (KMOD_<NAME>_SRCS, DOS-GL's list of its files, built here with the kernel's flags into build/kmod/obj/rgpu: never by
+# RetroGPU's own `make kmod-s3`, which writes into its tree) and GLOS's glue, kernel/gfx/NAME_kmod.c (its struct
+# gfx_mod: start by PCI ids, attach, detach, the engine's limits). Linked when the PC's card is the family's.
+GFX_KMODS := s3:1
+KMOD_S3_SRCS := hal/src/rg/s3_attach.c hal/src/s3/chip.c hal/src/s3/cursor.c hal/src/s3/engine2d.c
+build/kmod/obj/rgpu/%.c.o: $(RETROGPU)/%.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  KMODCC  $<"
+	$(Q)$(HOST_CC) $(KCFLAGS) -DMGA_GLOS=1 -fno-common -MMD -MP -c -o $@ $<
+build/kmod/obj/gfx/s3_kmod.c.o: KCFLAGS += -DMGA_GLOS=1
+build/kmod/s3.o: $(KMOD_S3_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/s3_kmod.c.o
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
+-include $(KMOD_S3_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
+KMOD_OBJS := $(foreach k,$(NET_KMODS) $(SND_KMODS) $(GFX_KMODS),build/kmod/$(word 1,$(subst :, ,$(k))).o)
 KMOD_ARGS := $(foreach k,$(NET_KMODS),$(word 1,$(subst :, ,$(k))):net:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o) \
-             $(foreach k,$(SND_KMODS),$(word 1,$(subst :, ,$(k))):sound:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o)
+             $(foreach k,$(SND_KMODS),$(word 1,$(subst :, ,$(k))):sound:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o) \
+             $(foreach k,$(GFX_KMODS),$(word 1,$(subst :, ,$(k))):gfx:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o)
 build/kernel/kpack.bin: $(KMOD_OBJS) tools/mkpack.py kernel/kexports.list
 	$(Q)python3 tools/mkpack.py pack $@ --exports kernel/kexports.list $(KMOD_ARGS) >/dev/null
 build/kernel/kpack-net.bin: $(KMOD_OBJS) tools/mkpack.py kernel/kexports.list

@@ -12,6 +12,7 @@
 #include "glos/bootinfo.h"
 #include "kfile.h"
 #include "kmod.h"
+#include "../../loader/inflate.h"
 #include "kprintf.h"
 #include "mm.h"
 #include "nic.h"
@@ -75,7 +76,9 @@ u32 kpack_after_image(const char *path, u32 limit)
         return 0;
     at = (hdr[2] + 3) & ~3u;
     if (at + sizeof ph + sizeof t > limit || kfile_read_at(path, at, &ph, sizeof ph, 0) != (int)sizeof ph
-        || ph.magic != KPACK_MAGIC || ph.bytes < sizeof ph || ph.bytes > limit - at - sizeof t
+        || (ph.magic != KPACK_MAGIC && ph.magic != KPACK_ZMAGIC)        /* (a deflated one's bytes where a pack's
+                                                   are: kmod.h's kpack_zhead) */
+        || ph.bytes < sizeof ph || ph.bytes > limit - at - sizeof t
         || kfile_read_at(path, at + ph.bytes, &t, sizeof t, 0) != (int)sizeof t || t.magic != KPACK_TRAILER
         || t.off != at || t.len != ph.bytes)
         return 0;
@@ -108,8 +111,31 @@ static int try_file(const char *path, u32 stamp)
         pack_why = "no-memory";
         return -1;
     }
-    if (kfile_read_at(path, t.off, pack, t.len, 0) != (int)t.len || kpack_adler(pack, t.len) != t.adler
-        || kpack_check(pack, t.len, &pack_why) != 0) {
+    if (kfile_read_at(path, t.off, pack, t.len, 0) != (int)t.len || kpack_adler(pack, t.len) != t.adler) {
+        pack_why = "bad-pack";
+        kfree(pack);
+        pack = 0;
+        return -1;
+    }
+    if (t.flags & KPACK_DEFLATED) {             /* (kpackz, 2026-12-18: stored deflated; unpacked here, the stored
+                                                   copy, the window and the inflater's state let go after) */
+        u32 raw = kpack_raw_size(pack, t.len);
+        u8 *out = raw && raw <= 16u << 20 ? kmalloc(raw) : 0, *win = kmalloc(INFL_WINDOW);
+        void *st = kmalloc(inflate_state_size());
+        int r = out && win && st ? kpack_unpack(pack, t.len, out, raw, st, win, &pack_why) : -1;
+        if (r != 0 && (!out || !win || !st))
+            pack_why = raw ? "no-memory" : "bad-zhead";
+        kfree(st);
+        kfree(win);
+        kfree(pack);
+        pack = r == 0 ? out : 0;
+        if (r != 0) {
+            kfree(out);
+            return -1;
+        }
+        t.len = raw;
+    }
+    if (kpack_check(pack, t.len, &pack_why) != 0) {
         if (!*pack_why || !strcmp(pack_why, ""))
             pack_why = "bad-pack";
         kfree(pack);
@@ -122,7 +148,7 @@ static int try_file(const char *path, u32 stamp)
 
 static const struct bootinfo *boot;
 static volatile u8 net_later, net_selftest, net_tried;
-static volatile u8 pack_read, net_done, sound_done;    /* (K4: the pack let go once both kinds have had their turn) */
+static volatile u8 pack_read, net_done, sound_done, gfx_done;    /* (K4: the pack let go once both kinds have had their turn) */
 
 static void read_pack(const struct bootinfo *bi);
 
@@ -135,6 +161,10 @@ static void runner(void *arg)
     (void)arg;
     read_pack(boot);
     pack_read = 1;
+    if (pack && kmod_probe(KMOD_GFX) == 0)     /* (K5: the PC's own card family's 2D, linked and kept; its start
+                                                   looks at PCI ids alone: gfxmod.h) */
+        kprintf("GLOS-KMOD gfx family linked\n");
+    gfx_done = 1;
     if (net_later) {
         if (nic_probe_own() == 0)
             net_card_late(net_selftest);
@@ -164,6 +194,18 @@ void kmod_sound_done(void)
 }
 
 const struct bootinfo *boot_info(void) { return vm.bi; }
+
+int kmod_gfx_over(void) { return gfx_done; }
+
+/* (K5) The first linked driver of a kind's ops (a KMOD_GFX module's struct gfx_mod), or 0. */
+const void *kmod_ops(u8 kind)
+{
+    u32 i;
+    for (i = 0; i < nlinked; i++)
+        if (linked[i].im.head->kind == kind)
+            return linked[i].im.head->ops;
+    return 0;
+}
 
 void kmod_init(const struct bootinfo *bi)
 {

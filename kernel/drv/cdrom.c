@@ -330,7 +330,7 @@ static int cdrom_toc_(int i, unsigned char *buf, unsigned len, int msf)
 static struct cdda cda;
 static volatile int cda_unit = -1;      /* the unit cda's play is (-1: none) */
 static unsigned char *cda_ring;
-static struct waitq cda_wq;
+static struct waitq cda_wq = WAITQ("cd audio");
 static struct thread *cda_thread;
 static signed char cda_can[CD_MAX];     /* 0: not asked yet; 1: the drive reads CD-DA; -1: it doesn't */
 static unsigned char cda_toc[804];      /* the disc's tracks, by LBA, taken at the play's start */

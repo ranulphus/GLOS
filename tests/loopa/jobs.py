@@ -3474,6 +3474,14 @@ def cli_case(profile, card):
         checks["sys-refused"] = rc != 0 or "would" in out.lower() or "/y" in out.lower()
         rc, out = run("fdisk")
         checks["fdisk"] = "DISK" in out
+        # (2026-12-18) a glos command with a pipe or a redirection: the shell's line (sshd.c k_exec), its GLOS
+        # built-in the command; it said "no such command" before (DOS-Ports' `glos log | find ...`)
+        rc, out = run("glos log | find \"GLOS-SSH exec\"")
+        lines = [l for l in out.replace("\r", "").split("\n") if l.strip()]
+        checks["glos-pipe"] = rc == 0 and len(lines) >= 2 and all("GLOS-SSH exec" in l for l in lines)
+        rc, out = run("glos ver > c:\\test\\ver.txt")
+        rc2, out2 = run("type c:\\test\\ver.txt")
+        checks["glos-redirect"] = rc == 0 and "GLOS" not in out and rc2 == 0 and "GLOS" in out2 and "API" in out2
         checks["net"] = agent.ssh("glos ver")[0] == 0
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
@@ -6966,6 +6974,10 @@ def sess(profile, boot, how):
     else:
         checks.update({"kept-" + k: v for k, v in (left or {}).items()})
         checks.update(sess_checks(serial))
+        # (2026-12-18) GLOS's INT 21h 2Ch's hundredths move (DJGPP's gettimeofday is made of them): TIMECHK's count
+        # over ~0.55 s, ~10 from a BIOS tick's; GLOS's native DOS gave one, 00 (not the base's: not SESSTEST's)
+        hund = re.findall(r"HX-TIME rtc=\S+ dos=\S+ diff=\d+ vec60=\w+ kbd=\w+ hund=(\d+)", serial)
+        checks["dos-hundredths"] = bool(hund) and all(int(h) >= 3 for h in hund)
         if how == "run":
             checks["exit0"] = "GLOS-EXIT code=0" in serial
     bad = [k for k, v in checks.items() if not v]
@@ -8025,7 +8037,7 @@ def display_case(profile, vcard, card, cfg_mode, accel="on"):
         rc, o, _ = agent.ssh("C:\\TEST\\APPTEST.EXE run A 2", timeout=600)     # (it writes to the console, and files)
         checks["app"] = rc == 40 and "APP-OK" in o and agent.log().count("GLOS-DISPLAY on ") == n \
             and same(shot("after-app"), card(32, line), "the card after an app")
-        rc, _, err = agent.ssh("glos display on 640x480x24")
+        rc, _, err = agent.ssh("glos display on 640x480x12")    # (no such depth: 24 is one since K5)
         checks["usage"] = rc == 2 and "usage" in err
         agent.ssh("glos display on 1234x567x8")         # (no such mode on any card)
         time.sleep(3)
@@ -8468,7 +8480,9 @@ def dosvbe_case(profile, vcard, card, how):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
-VIRGE_CASES = [("bf6", "virge", "ne2kpci", "1280x768x8"), ("bf6", "virge", "ne2kpci", "640x384x16")]
+VIRGE_CASES = [("bf6", "virge", "ne2kpci", "1280x768x8"), ("bf6", "virge", "ne2kpci", "640x384x16"),
+               ("bf6", "virge", "ne2kpci", "1280x768x24")]     # (2026-12-17: GLOS's own 24-bit packed mode, the
+                                                                 # streams processor's: the owner's choice)
 
 
 def virge_case(profile, vcard, card, mode):
@@ -8478,7 +8492,7 @@ def virge_case(profile, vcard, card, mode):
     of the depth. 640x384x16: the quarter, half the clock across and each line scanned twice (zoom=2). Either way
     the monitor's own rate (60.0 Hz) counted by the retraces, glos display's size, the shot's."""
     import time
-    tag = "%s-%s-%s" % (profile, vcard, mode.split("x")[0])
+    tag = "%s-%s-%s" % (profile, vcard, mode.split("x")[0] + ("-24" if mode.endswith("x24") else ""))
     w, h = (int(x) for x in mode.split("x")[:2])
     cfg = ["--file", batfile("virgeown-%s/GLOS.CFG" % tag, ["[display]", "mode = " + mode]) + "=/TEST/GLOS.CFG"]
     edid = made_edid("GLS", 0x1280, "GLOS WXGA 15", (68250, 1280, 48, 32, 80, 768, 3, 7, 12, 1, 0), ())
@@ -8495,6 +8509,10 @@ def virge_case(profile, vcard, card, mode):
             time.sleep(0.5)
         log = agent.log()
         checks["family"] = re.search(r"GLOS-DISPLAY own-modes=[1-9]\d* max-pclk=\d+ family=s3", log) is not None
+        # (K5) the s3 module from the drivers' pack, attached to the desktop's screen: the engine draws it
+        m2d = re.search(r"GLOS-DISPLAY 2d engine=(\S+)", log)
+        info += " 2d=%s" % (m2d.group(1) if m2d else "none")
+        checks["2d"] = "GLOS-KMOD linked name=s3 kind=3" in log and m2d is not None and "attach refused" not in log
         checks["set"] = ("GLOS-DISPLAY own %s total=1440x790 pclk=68250" % mode) in log \
             and (" ref=14318 " in log) and ("zoom=%d" % (1280 // w)) in log
         m = re.search(r"hz=(\d+)\.(\d+)", agent.ssh("glos display hz")[1])
@@ -8507,6 +8525,17 @@ def virge_case(profile, vcard, card, mode):
         pic = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
         info += " shot=%s" % ("%dx%d" % (pic[0], pic[1]) if pic else "none")
         checks["shot"] = pic is not None and pic[0] == w and pic[1] == h
+        if mode.endswith("x24"):                # (GLOS's own 24-bit packed mode, its desktop drawn at 3 bytes a
+            # pixel: the mode on, the shot's middle the desktop's colour, as a 32-bit reading would scramble)
+            checks["on24"] = re.search(r"GLOS-DISPLAY on mode=\w+ 1280x768x24 ", agent.log()) is not None \
+                and "GLOS-VIRGE own refused" not in agent.log()
+            agent.ssh("glos display card")      # (the test card, drawn at 3 bytes a pixel: glos shot sees it,
+            time.sleep(8)                       # the framebuffer GLOS opened read, not the BIOS's banked window)
+            p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+            card = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
+            n = len(set(card[2][i:i + 3] for i in range(0, len(card[2]), 3 * 31))) if card else 0
+            info += " card-colours=%d" % n
+            checks["card"] = n >= 20
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
@@ -9945,10 +9974,16 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
         if share:                               # (docs/devices.md, step D2: the network card took the line with the
             # sound chip made quiet; the sound driver's handler then chained to the network's; the whole case
             # after this is both of them at work on the one line)
+            # Since K4 the sound driver is in the drivers' pack and may take the line first: then the network card
+            # finds it GLOS's already, chains to it and makes nothing quiet (2026-12-18, statk2's gate: which comes
+            # first is the mixer's thread against the network's probe). Either way both drivers end on the line.
             lg = agent.log()
             m_sh = re.search(r"GLOS-PCI shareirq irq=(\d+) was=\d+", lg)
-            checks["share"] = (m_sh is not None and re.search(r"GLOS-DEV quiet \S+ id=1274:1371 class=es1371 irq=%s how="
-                                                              % m_sh.group(1), lg) is not None
+            es_first = "GLOS-ES start " in lg and "GLOS-NET card=" in lg \
+                and lg.index("GLOS-ES start ") < lg.index("GLOS-NET card=")
+            checks["share"] = (m_sh is not None
+                               and (re.search(r"GLOS-DEV quiet \S+ id=1274:1371 class=es1371 irq=%s how="
+                                              % m_sh.group(1), lg) is not None or es_first)
                                and "GLOS-DEV line irq=%s drivers=2" % m_sh.group(1) in lg)
             if not checks["share"]:
                 print("    %s share: %r" % (tag, re.findall(r"GLOS-(?:PCI shareirq|DEV)[^\n]*", lg)[:8]))
@@ -17340,7 +17375,10 @@ def thr_machine_case(profile, card):
         return ids[n - 1] if len(ids) >= n else None
 
     def kill(n, p):
-        m = machine_of(n)
+        t0, m = time.time(), machine_of(n)
+        while not m and time.time() - t0 < 30:  # (2026-12-18: the app's GLOS-APP start line comes by the serial log,
+            time.sleep(0.5)                     # which a loaded host writes later than SSH brings "THR spinning": ROSS's
+            m = machine_of(n)                   # gate's 486 kill-spin, 4 of 4 here unloaded)
         return bool(m) and agent.ssh("glos ndos kill " + m)[0] == 0 and p.wait(timeout=300) == 255
 
     try:
@@ -22474,7 +22512,7 @@ def config_case(profile, vcard, card):
             checks["%s.%s" % (sec.split(":")[0], key)] = ok
             if not ok:
                 notes.append("set %s %s %s: rc=%d %r %r" % (sec, key, val, rc, o.strip(), e.strip()))
-        rc, o, e = agent.ssh("glos config set display mode 800x600x24")
+        rc, o, e = agent.ssh("glos config set display mode 800x600x12")    # (no such depth: 24 is one since K5)
         checks["refused"] = rc == 1 and "WIDTHxHEIGHTxBITS" in e
         rc, o, e = agent.ssh("glos config set display colour red")
         checks["unknown"] = rc == 2

@@ -21,6 +21,8 @@ import zlib
 KINDS = {"net": 1, "sound": 2, "gfx": 3}
 KPACK_MAGIC = 0x4B41504B                        # "KPAK"
 TRAILER_MAGIC = 0x4B415047                      # "GPAK"
+ZMAGIC = 0x5A41504B                             # "KPAZ": a pack stored deflated (kmod.h's kpack_zhead)
+DEFLATED = 1                                    # the trailer's flags: KPACK_DEFLATED
 ENTRY = struct.Struct("<12sBBHIII")             # name, kind, order, pad, off, len, adler
 HEAD = struct.Struct("<IIII")                   # magic, count, bytes, adler
 TRAILER = struct.Struct("<IIIIII")              # magic, off, len, adler, flags, stamp
@@ -110,9 +112,14 @@ def append(kernel, packfile, image):
         sys.exit("mkpack: %s has a pack already" % kernel)
     k += b"\0" * ((-len(k)) % 4)
     off = len(k)
-    k += p + TRAILER.pack(TRAILER_MAGIC, off, len(p), adler(p), 0, stamp)
+    # (kpackz, 2026-12-18) stored deflated (raw deflate behind kmod.h's kpack_zhead: KPAZ, unpacked bytes, stored
+    # bytes, the unpacked pack's Adler-32), the trailer's flags KPACK_DEFLATED: 67 KB of network drivers in 25 KB
+    c = zlib.compressobj(9, zlib.DEFLATED, -15, 9)
+    z = c.compress(p) + c.flush()
+    s = struct.pack("<4I", ZMAGIC, len(p), 16 + len(z), adler(p)) + z
+    k += s + TRAILER.pack(TRAILER_MAGIC, off, len(s), adler(s), DEFLATED, stamp)
     open(kernel, "wb").write(k)
-    print("mkpack: %s: pack of %d bytes at %d, stamp %08x" % (kernel, len(p), off, stamp))
+    print("mkpack: %s: pack of %d bytes at %d, %d deflated, stamp %08x" % (kernel, len(p), off, len(s), stamp))
 
 
 def main():

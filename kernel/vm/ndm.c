@@ -176,6 +176,8 @@ struct ndm {
     u32 kb_poll_tick, kb_polls;         /* (#86) INT 16h AH=1's empty answers in the timer's tick kb_poll_tick */
     u32 agp_bridge, agp_card;           /* (N6g.6c) its AGP commands, the bridge's and its card's, put back on its
                                            return (agp_again) */
+    u32 cp_mark[4];                     /* (2026-12-18) a Radeon's CP as it left it (display_radeon_leave): at its end
+                                           while away, still its own if these are unchanged */
     u16 lent_seg;                       /* (N6g.6c, no PAT) its WC range on frames the system VM lent: that DOS block
                                            (its segment; 0: none, the PAT's way or no range) */
     u32 lent_at;                        /* ... the range's place in it (its first 64 KB step: physical, below 640 KB) */
@@ -1055,7 +1057,7 @@ void ndm_idle(void)
     struct ndm *m = machine();
 
     if (!vpic_pending(&m->pic) && !m->owed && !cmdcom_host_pending(&m->ch))
-        thread_wait(&m->wq, timer_ticks() + idle_ticks(m));
+        thread_wait(waitq_named(&m->wq, "machine"), timer_ticks() + idle_ticks(m));
     if (m->sw_req)
         screen_req(m);
 }
@@ -1382,6 +1384,8 @@ static void end(struct ndm *m, int code, const char *why)
         m->last_cursor = !(m->mem[0x461] & 0x20);
         memcpy(m->last, m->mem + TEXT_BASE, m->last_cols * m->last_rows * 2);
     }
+    if (m->away)                                /* (2026-12-18: a Radeon's CP it left, off if still its) */
+        display_radeon_leave(1, 0, m->cp_mark);
     agp_put_back(m, 1);                         /* (N6g.6c: a machine ended while away: its AGP given back) */
     cache_end(m);                               /* (N6g.6c: its DOS-GL rings write-back again, before its frames go) */
     kmutex_lock(&view_mx);                      /* (its viewer's copy done first: ndm_frame, N6e) */
@@ -1810,7 +1814,7 @@ static void answer_(struct ndm *m, struct trapframe *tf, u32 n)
 
         sti();
         while ((s32)(until - timer_ticks()) > 0 && !m->stop)
-            thread_wait(&m->wq, until);
+            thread_wait(waitq_named(&m->wq, "machine"), until);
         cli();
         tf->eflags &= ~EFL_CF;
     } else if (n == 0x2F && (tf->eax & 0xFFFF) == 0x1680) {
@@ -3458,6 +3462,9 @@ static void full_give(struct ndm *m)
     }
     screen_map(m, 0);
     nds_give(m->id);
+    if (display_radeon_leave(1, 1, m->cp_mark) != 0)    /* (2026-12-18: a Radeon's CP and write-backs off before
+                                                   its memory goes: DOS-GL's rings are in it) */
+        kprintf("GLOS-WARN radeon end prog=%s: the engine reset\n", m->name);
     agp_put_back(m, 1);                         /* (N6g.6c) */
 }
 
@@ -3491,12 +3498,15 @@ static void full_switch(struct ndm *m)
         m->mouse_on = 0;
     }
     screen_map(m, 0);
-    nds_give(m->id);
+    nds_give_away(m->id);                       /* (its CP kept: it comes back, 2026-12-18) */
+    if (display_radeon_leave(0, 1, m->cp_mark) != 0)    /* (2026-12-18: a Radeon's ring drained before its AGP goes
+                                                   off, its CP marked: at its end while away, off if still its) */
+        kprintf("GLOS-WARN radeon away prog=%s: the engine reset\n", m->name);
     agp_put_back(m, 0);                         /* (N6g.6c: its AGP off while it is away, the engine quiet first) */
     kprintf("GLOS-NDOS full prog=%s id=%u away\n", m->name, m->id);
     for (;;) {
         while (!m->sw_req && !m->stop)
-            thread_wait(&m->pq, 0);
+            thread_wait(waitq_named(&m->pq, "machine"), 0);
         if (m->stop)
             break;
         m->sw_req = 0;
@@ -5902,7 +5912,7 @@ void ndm_exception(struct trapframe *tf)
                                                    COMMAND.COM's wait ends at once when it has something to do) */
             tf->eip = (tf->eip + in.len) & 0xFFFF;
             if (!vpic_pending(&m->pic) && !m->owed && !cmdcom_host_pending(&m->ch))
-                thread_wait(&m->wq, timer_ticks() + idle_ticks(m));
+                thread_wait(waitq_named(&m->wq, "machine"), timer_ticks() + idle_ticks(m));
             return;
         case V86_IN:
             v = port_in(m, in.port_dx ? tf->edx & 0xFFFF : in.imm, in.width);
@@ -5955,7 +5965,7 @@ static void park(struct ndm *m)
     sti();
     m->parked = 1;
     while (m->park_req && timer_ticks() - t0 < 2048)
-        thread_wait(&m->wq, timer_ticks() + 16);
+        thread_wait(waitq_named(&m->wq, "machine"), timer_ticks() + 16);
     m->parked = 0;
     cli();
     irq_restore(fl);
@@ -6258,7 +6268,7 @@ static int key_wait(void *ctx)
                                                    (one the console's wait doesn't take waits for its next return);
                                                    the console's call the only one open (not under an INT 24h's) */
         app_machine_turn(m->app, 1, dos_cur_psp(&m->dos));
-    thread_wait(&m->kq, timer_ticks() + (m->seq_n ? 31 : 1024));
+    thread_wait(waitq_named(&m->kq, "keys"), timer_ticks() + (m->seq_n ? 31 : 1024));
     if (m->sw_req)
         screen_req(m);                          /* (its INT 16h's wait: a safe point too, N6f) */  /* (a second at most: then it looks again; a
                                                    held Esc's key in 30 ms) */
@@ -6461,6 +6471,15 @@ static unsigned long dos_now(void *ctx)
     return local > 315532800u ? local - 315532800u : 0;        /* (seconds since 1980) */
 }
 
+static unsigned long dos_now_h(void *ctx, unsigned *hundredths)      /* (2026-12-18: INT 21h 2Ch's DL) */
+{
+    u32 h, local = clock_local_h(&h);
+
+    (void)ctx;
+    *hundredths = h;
+    return local > 315532800u ? local - 315532800u : 0;
+}
+
 /* A machine on the system VM's drives starts in its program's folder (as the shell runs a program: N6a), the
    path's as given ("C:\TEST\A\NDOSTEST.EXE": "\TEST\A"), upper case; the root if it doesn't fit. */
 static void in_its_folder(struct ndm *m, const char *path, int drive)
@@ -6622,7 +6641,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
         else
             in_its_folder(m, path, drive);
     }
-    m->dos.out = dos_out, m->dos.now = dos_now, m->dos.ctx = m;
+    m->dos.out = dos_out, m->dos.now = dos_now, m->dos.now_h = dos_now_h, m->dos.ctx = m;
     m->dos.print = lpt_print;                   /* (2026-12-11: PRN, LPT1-3 to the ports' printers; the machine
                                                    their owner) */
     m->dos.print_end = lpt_print_end;

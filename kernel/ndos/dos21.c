@@ -3040,7 +3040,12 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
         struct dos_date dd;
         struct dos_time tt;
 
-        dos_get(m->now ? m->now(m->ctx) : 0, 0, m->time_offset, &dd, &tt);
+        unsigned h = 0;
+        unsigned long now = m->now_h ? m->now_h(m->ctx, &h) : m->now ? m->now(m->ctx) : 0;
+
+        dos_get(now, h, m->time_offset, &dd, &tt);      /* (2026-12-18, DOS-GL: DL was 0 always, so DJGPP's
+                                                   gettimeofday() moved in whole seconds: ClassiCube drew one frame a
+                                                   second. MS-DOS gives the BIOS tick's hundredths) */
         if (ah == 0x2A) {
             r->cx = dd.year, r->dx = dd.month << 8 | dd.day;
             set_al(r, dd.dow);

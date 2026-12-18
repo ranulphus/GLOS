@@ -585,8 +585,15 @@ static int grab_vbe(struct shot *s, struct trapframe *tf, const struct vga *v)
     pitch = le16(m + 0x10);
     own = display_own_now(&s->w, &s->h, &own_pitch);   /* (display modes M3: the BIOS's mode only its base) */
     bpp = m[0x19];
+    if (own && display_own_bpp() == 24)         /* (GLOS's 24-bit packed mode over a 32-bit one: the ViRGE's) */
+        bpp = 24;
     model = m[0x1B];
     lfb = (vbe.mode & 0x4000) ? le32(m + 0x28) : 0;
+    if (!lfb && display_phys_now()) {           /* (the desktop's, where the BIOS has no linear framebuffer: the
+                                                   ViRGE's, GLOS's own window over its memory) */
+        lfb = display_phys_now();
+        lin = 1;
+    }
     bytes = (bpp + 7) / 8;
     s->why = "a video mode glos shot doesn't know";
     if (s->w < 8 || s->w > 4096 || s->h < 8 || s->h > 4096)

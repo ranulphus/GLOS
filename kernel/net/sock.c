@@ -763,7 +763,7 @@ static int wait_for(struct app *a, struct sock *s, int (*ok)(const struct sock *
             return -1;
         }
         to = until ? until : timer_ticks() + 1024;      /* (for ever: a second at a time) */
-        thread_wait(wq_of(a), cut ? app_wait_cap(a, to) : to);
+        thread_wait(waitq_named(wq_of(a), "network"), cut ? app_wait_cap(a, to) : to);
         irq_restore(f);
     }
 }
@@ -810,7 +810,7 @@ int sock_resolve_cut(struct app *a, const char *name, u32 ms, u32 *addr, int *lk
             *lk = k;                            /* (running on: the call made again asks it) */
             return SOCK_AGAIN;
         }
-        thread_wait(wq_of(a), cut ? app_wait_cap(a, timer_ticks() + 32) : timer_ticks() + 32);     /* (the
+        thread_wait(waitq_named(wq_of(a), "network"), cut ? app_wait_cap(a, timer_ticks() + 32) : timer_ticks() + 32);     /* (the
                                                    resolver wakes its own queue: looked at often) */
         irq_restore(f);
     }
