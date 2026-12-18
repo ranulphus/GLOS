@@ -4,7 +4,9 @@
 # the chosen one's lines under the tree; Turn off asks
 # first for the network card (No: nothing written), and writes the field at once for the sound chip, Turn on
 # takes it out again; the pad's Its Settings shows its page (2026-11-23); Esc leaves without applying.
-# (The parity plan's S7: the presses 20 pixels lower than before, under the Help menu's bar.)
+# (The parity plan's S7: the presses 20 pixels lower than before, under the Help menu's bar. 2026-12-18: a second
+# network card, the Davicom DOS keeps (the Control Panel's cards: control-cards.txt), a row more under Network: the
+# sound chip pressed a row lower, USB's heading where its controller was, a Down more to the pad.)
 run CONTROL.EXE devices
 wait "Control Panel"
 pause 2500
@@ -17,7 +19,7 @@ wait "Turn Off a Device"
 shot cp-devices-ask "Turn Off a Device"
 key alt+n
 gone "Turn Off a Device"
-click "Control Panel" 260 175
+click "Control Panel" 260 191
 pause 2500
 key alt+o
 pause 1000
@@ -28,6 +30,7 @@ click "Control Panel" 260 207
 key down
 key down
 key down
+key down
 pause 1500
 shot cp-devices-usb "Control Panel"
 key alt+s
@@ -35,9 +38,9 @@ pause 500
 shot cp-devices-settings "Control Panel"
 key esc
 gone "Control Panel"
-expect CONTROL devices names=8 of 8
+expect CONTROL devices names=9 of 9
 expect CONTROL devices usb-names=7 of 7
-expect CONTROL devices=28
+expect CONTROL devices=29
 expect CONTROL usb devices=7
 expect CONTROL devices kept 00:03.0
 expect CONTROL devices off=crystal

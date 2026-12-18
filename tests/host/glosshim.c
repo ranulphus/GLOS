@@ -2327,7 +2327,8 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         return sizeof usb - 1 > room ? GLOS_E_ROOM : 0;
     }
     if (kind == GLOS_STAT_DEVICES) {            /* (made up: a PC like bench-g400, its USB devices as above; and
-                                                   three USB disks, the drives' (2.35: E:, F: and slot 2)) */
+                                                   three USB disks, the drives' (2.35: E:, F: and slot 2); a second
+                                                   network card, DOS's (2026-12-18: the Control Panel's cards)) */
         static const char devs[] =
             "00:00.0 kind=bridge state=dos vendor=8086 device=7190 class=060000 rev=03 mem=f0000000-f3ffffff\n"
             "00:01.0 kind=bridge state=dos vendor=8086 device=7191 class=060400 rev=03\n"
@@ -2341,6 +2342,8 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             "  card=i8255x io=7c60 irq=11 mac=00:06:29:26:d0:1b\n"
             "  ip=192.168.1.41 mask=255.255.255.0 gw=192.168.1.1 dns=192.168.1.1\n"
             "  rx=4867 tx=318 rx_errors=0 overruns=0\n"
+            "00:0b.0 kind=net state=dos vendor=1282 device=9102 class=020000 rev=31 irq=10 io=e400-e4ff "
+            "mem=f7900000-f79000ff\n"
             "01:00.0 kind=display state=on driver=mga vendor=102b device=0525 class=030000 rev=05 irq=9 "
             "mem=f4000000-f5ffffff,f77fc000-f77fffff,f7800000-f7ffffff\n"
             "  display on mode=111 640x480x16 pitch=1280 lfb=f4000000 rgb=5.6.5 dac=0\n"
@@ -2397,9 +2400,10 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             *length = sizeof disp - 1;
         return sizeof disp - 1 > room ? GLOS_E_ROOM : 0;
     }
-    if (kind == GLOS_STAT_PCI) {                /* (made up: the PC DEVICES has above, bench-g400's, and a sound card
-                                                   nobody drives) */
-        static const struct glos_sys_pci pci[9] = {
+    if (kind == GLOS_STAT_PCI) {                /* (made up: the PC DEVICES has above, bench-g400's, a sound card
+                                                   nobody drives, and (2026-12-18) a second network card, p4cuda's
+                                                   Davicom, that DOS keeps: the Control Panel's cards) */
+        static const struct glos_sys_pci pci[10] = {
             { sizeof(struct glos_sys_pci), 0, 0, 0, 0xFF, 0x8086, 0x7190, 0x06, 0x00, 0x00, GLOS_KEEPER_DOS },
             { sizeof(struct glos_sys_pci), 0, 1, 0, 0xFF, 0x8086, 0x7191, 0x06, 0x04, 0x00, GLOS_KEEPER_DOS },
             { sizeof(struct glos_sys_pci), 0, 2, 0, 0xFF, 0x8086, 0x7110, 0x06, 0x01, 0x00, GLOS_KEEPER_DOS },
@@ -2408,9 +2412,10 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             { sizeof(struct glos_sys_pci), 0, 2, 3, 0xFF, 0x8086, 0x7113, 0x06, 0x80, 0x00, GLOS_KEEPER_DOS },
             { sizeof(struct glos_sys_pci), 0, 3, 0, 11, 0x8086, 0x1229, 0x02, 0x00, 0x00, GLOS_KEEPER_GLOS },
             { sizeof(struct glos_sys_pci), 0, 4, 0, 10, 0x1274, 0x5880, 0x04, 0x01, 0x00, GLOS_KEEPER_QUIET },
+            { sizeof(struct glos_sys_pci), 0, 11, 0, 10, 0x1282, 0x9102, 0x02, 0x00, 0x00, GLOS_KEEPER_DOS },
             { sizeof(struct glos_sys_pci), 1, 0, 0, 9, 0x102B, 0x0525, 0x03, 0x00, 0x00, GLOS_KEEPER_GLOS },
         };
-        unsigned have = 9, give = room / sizeof pci[0] < have ? room / sizeof pci[0] : have;
+        unsigned have = 10, give = room / sizeof pci[0] < have ? room / sizeof pci[0] : have;
         memcpy(out, pci, give * sizeof pci[0]);
         if (length)
             *length = have * sizeof pci[0];
@@ -2467,7 +2472,8 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         return shim_records(n, sizeof n[0], 2, out, room, length, count);
     }
     if (kind == GLOS_STAT_DEVICE_LIST) {        /* (2.33; made up: the PCI functions above, bench-g400's, with the
-                                                   sound card nobody drives; DEVICES' other devices; an ISA Sound
+                                                   sound card nobody drives and the second network card DOS keeps
+                                                   (2026-12-18); DEVICES' other devices; an ISA Sound
                                                    Blaster its driver refused, an ISA NE2000 turned off, a kind this
                                                    GLOS hasn't (Monitor's "other"); the parallel ports PRINTERS has) */
 #define D(kind, id, name, drv, keeper, irq, io, pci, state) \
@@ -2482,6 +2488,7 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             D(GLOS_DEV_BRIDGE, "00:02.3", "", "", DOS, 0xFF, 0, 0x0013, OK),
             D(GLOS_DEV_NET, "00:03.0", "", "i8255x", GLOS, 11, 0x7C60, 0x0018, OK),
             D(GLOS_DEV_SOUND, "00:04.0", "", "", QUIET, 10, 0xE800, 0x0020, NO_DRIVER),
+            D(GLOS_DEV_NET, "00:0b.0", "", "", DOS, 10, 0xE400, 0x0058, OK),
             D(GLOS_DEV_DISPLAY, "01:00.0", "", "mga", GLOS, 9, 0, 0x0100, OK),
             D(GLOS_DEV_SOUND, "crystal", "", "crystal", GLOS, 5, 0x534, 0xFFFF, OK),
             D(GLOS_DEV_SOUND, "sb16", "", "sb16", DOS, 7, 0x240, 0xFFFF, FAILED),

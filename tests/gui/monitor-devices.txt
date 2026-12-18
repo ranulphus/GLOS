@@ -17,7 +17,7 @@ key down
 shot device-kind "Monitor" 0 342 560 18
 key down
 shot device-vga "Monitor" 0 342 560 18
-key down down down
+key down down down down
 shot device-off "Monitor" 0 342 560 18
 key down down
 shot device-quiet "Monitor" 0 342 560 18
@@ -32,6 +32,6 @@ gone "Monitor"
 expect MONITOR has kind Display
 expect MONITOR has kind Bridges
 expect MONITOR has kind System and other
-expect MONITOR devices names=9 of 9
-expect MONITOR devices 33 pci=9 ports=2
+expect MONITOR devices names=10 of 10
+expect MONITOR devices 34 pci=10 ports=2
 expect MONITOR end
