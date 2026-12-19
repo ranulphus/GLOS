@@ -1195,6 +1195,23 @@ static void cfg_trim(char *t)
         t[--n] = 0;
 }
 
+/* (gate11, 2026-12-19) The desktop's notifications held back, as Loop A's gui_case holds them for its scripts
+   ([desktop] quiet = on): the Control Panel's Desktop page then shows the same on both sides. A script's own
+   `config desktop quiet off`, or a GLOS.CFG that says otherwise, wins. */
+static void cfg_quiet(void)
+{
+    int i;
+    for (i = 0; i < ncfg; i++)
+        if (!strcmp(cfg[i].sec, "desktop") && !strcmp(cfg[i].key, "quiet"))
+            return;
+    if (ncfg < 128) {
+        snprintf(cfg[ncfg].sec, sizeof cfg[ncfg].sec, "desktop");
+        snprintf(cfg[ncfg].key, sizeof cfg[ncfg].key, "quiet");
+        snprintf(cfg[ncfg].val, sizeof cfg[ncfg].val, "on");
+        ncfg++;
+    }
+}
+
 static void cfg_load(void)
 {
     const char *root = getenv("GLOS_HOST_DRIVES");
@@ -1204,8 +1221,10 @@ static void cfg_load(void)
         return;
     cfg_read = 1;
     snprintf(path, sizeof path, "%s/C/GLOS/GLOS.CFG", root ? root : ".");
-    if (!(f = fopen(path, "r")))
+    if (!(f = fopen(path, "r"))) {
+        cfg_quiet();
         return;
+    }
     while (fgets(line, sizeof line, f) && ncfg < 128) {
         char *p = line, *eq;
         cfg_trim(line);
@@ -1230,6 +1249,7 @@ static void cfg_load(void)
         }
     }
     fclose(f);
+    cfg_quiet();
 }
 
 static int config_get(const char *section, const char *key, char *out, unsigned room)
