@@ -44,6 +44,7 @@
 #include "glos/api.h"
 #include "io.h"
 #include "kprintf.h"
+#include "gpucard.h"
 #include "mgadisp.h"
 #include "mm.h"
 #include "present.h"
@@ -51,7 +52,7 @@
 #include "timer.h"
 
 #define KERNEL ((const void *)1)                /* (g.prev: the kernel's HAL had it last) */
-#define REGS   0x4000u                          /* the registers' aperture */
+#define C      gpu_card()                       /* (W2) the card's part (gpucard.h): the Matrox's, or a Radeon's */
 
 static struct {
     struct thread *kt;                          /* a kernel thread has it (depth times) ... */
@@ -61,12 +62,16 @@ static struct {
     u8 reset;                                   /* the watchdog ended an app: reset before the next use */
     struct waitq q;
     u32 waiting;
+    volatile u32 kwaiting;                      /* (2026-12-19) kernel threads among them: BEGIN refused meanwhile */
     u32 limit;                                  /* the watchdog's, in ticks; 0: none */
     u32 turns, faults, watchdogs, hangs;
     u32 since;                                  /* (2.38) the tick the holder's turn began */
     u32 held;                                   /* (2.38) every turn's ticks once it ended, all told (wrapping) */
     struct app *open[16];                       /* the apps that asked for the card (GLOS_FN_GPU) */
 } g;
+
+/* (W2) The desktop's card's part: the Matrox's until W2's Radeon (G5). */
+const struct gpu_card *gpu_card(void) { return radeon_gpu_desk() ? &radeon_gpu_card : &mga_gpu_card; }
 
 void gpu_watchdog(u32 watchdog_ms)
 {
@@ -84,8 +89,9 @@ void gpu_init(u32 watchdog_ms)
 static void map_regs(struct app *a)             /* its own thread, its space */
 {
     u32 i;
-    for (i = 0; i < REGS; i += 4096)
-        mm_map(a->gpu.regs + i, mga_regs_phys() + i, MM_W | MM_U | MM_UC | MM_MAPPED);
+    const struct gpu_card_info *c = C->info();
+    for (i = 0; c && i < a->gpu.regs_bytes; i += 4096)
+        mm_map(a->gpu.regs + i, c->regs_phys + i, MM_W | MM_U | MM_UC | MM_MAPPED);
 }
 
 static void unmap_regs(struct app *a)           /* from anywhere */
@@ -93,7 +99,7 @@ static void unmap_regs(struct app *a)           /* from anywhere */
     u32 i;
     if (!a->ctx || !a->gpu.regs)
         return;
-    for (i = 0; i < REGS; i += 4096)
+    for (i = 0; i < a->gpu.regs_bytes; i += 4096)
         mm_space_set(a->ctx->cr3, a->gpu.regs + i, 0);
 }
 
@@ -161,7 +167,7 @@ static void handover(int kernel)
     const void *prev = g.prev;
     int reset = g.reset;
     g.turns++;
-    if (mga_handover(kernel, g.reset, prev && prev != KERNEL) < 0 && prev && prev != KERNEL) {
+    if (C->handover(kernel, g.reset, prev && prev != KERNEL) < 0 && prev && prev != KERNEL) {
         g.hangs++;                              /* (an app that is gone is no longer prev) */
         app_kill((struct app *)prev, "gpu-hang");
     }
@@ -183,9 +189,11 @@ static void take(int force)
         irq_restore(f);
         return;
     }
+    g.kwaiting++;
     do
         wait_turn(force, 0);
     while (g.kt || g.app);
+    g.kwaiting--;
     g.kt = current;
     g.since = timer_ticks();
     g.depth = 1;
@@ -197,6 +205,7 @@ static void take(int force)
 }
 
 void gpu_take(void) { take(0); }
+u32 gpu_kernel_waiting(void) { return g.kwaiting; }
 void gpu_take_force(void) { take(1); }
 
 void gpu_give(void)
@@ -214,7 +223,7 @@ void gpu_give(void)
 
 int gpu_app_open(struct app *a, struct glos_gpu *out)
 {
-    const mga_card_info *c = mga_card();
+    const struct gpu_card_info *c = C->info();
     struct gpu_app *ga = &a->gpu;
     if (!c)
         return GLOS_E_NO_GPU;
@@ -227,7 +236,7 @@ int gpu_app_open(struct app *a, struct glos_gpu *out)
             mm_win_free(s, 4096);
             return GLOS_E_MEMORY;
         }
-        if (lin_reserve(REGS, &ga->regs) != 0 || lin_reserve(c->vram, &ga->view) != 0) {
+        if (lin_reserve(c->regs_bytes, &ga->regs) != 0 || lin_reserve(c->vram, &ga->view) != 0) {
             if (ga->regs)
                 phys_unmap(ga->regs);
             phys_unmap(lin);
@@ -235,6 +244,7 @@ int gpu_app_open(struct app *a, struct glos_gpu *out)
             ga->regs = 0;
             return GLOS_E_MEMORY;
         }
+        ga->regs_bytes = c->regs_bytes;
         s->size = sizeof *s;
         s->lost = ga->lost_base;                /* (0, or past a released card's: moved) */
         ga->share_lin = lin;
@@ -247,8 +257,8 @@ int gpu_app_open(struct app *a, struct glos_gpu *out)
     }
     memset(out, 0, sizeof *out);
     out->size = sizeof *out;
-    out->vendor = 0x102B;                       /* (2.28: Matrox's) */
-    out->regs_bytes = REGS;
+    out->vendor = c->vendor;                    /* (2.28) */
+    out->regs_bytes = ga->regs_bytes;
     out->device = c->device;
     out->revision = c->revision;
     out->vram = c->vram;
@@ -274,10 +284,10 @@ int gpu_app_lock(struct app *a)
         return 0;
     }
     for (;;) {
-        while (!mga_card() && !a->kill)          /* no desktop on the card now: until there is (gpu_give wakes) */
+        while (!C->info() && !a->kill)          /* no desktop on the card now: until there is (gpu_give wakes) */
             thread_wait(waitq_named(&g.q, "gpu"), 0);
         wait_turn(0, a);
-        if ((!g.kt && !g.app && mga_card()) || a->kill)
+        if ((!g.kt && !g.app && C->info()) || a->kill)
             break;
     }
     if (a->kill) {
@@ -385,7 +395,7 @@ void gpu_safe_end(struct app *a)
 
 static void view_map(struct app *a, u32 off, u32 bytes)        /* its own thread */
 {
-    const mga_card_info *c = mga_card();
+    const struct gpu_card_info *c = C->info();
     u32 i, phys = c ? c->fb_phys : 0;
     for (i = 0; i < bytes && c; i += 4096)
         mm_map(a->gpu.view + off + i, phys + off + i, MM_W | MM_U | MM_UC | MM_MAPPED);
@@ -407,19 +417,21 @@ void gpu_views_out(void)
         struct app *a = g.open[i];
         if (!a)
             continue;
-        for (off = 0; off < mga_vram_size(); off = start + bytes)
-            if (mga_app_next(a->id, off, &start, &bytes))
+        for (off = 0; off < C->vram_size(); off = start + bytes)
+            if (C->next(a->id, off, &start, &bytes))
                 view_unmap(a, start, bytes);
             else
                 break;
+        for (off = 0; C->extra && C->extra(a->id, off, &start, &bytes); off++)
+            view_unmap(a, start, bytes);        /* (W2: a Radeon claimant's reserved ranges too) */
     }
 }
 
 int gpu_vram_alloc(struct app *a, u32 min, u32 max, u32 align, u32 *off, u32 *bytes)
 {
-    if (!a->gpu.share || !mga_card())
+    if (!a->gpu.share || !C->info())
         return GLOS_E_NO_GPU;
-    if (mga_app_vram(a->id, min, max, align, off, bytes) != 0)
+    if (C->vram(a->id, min, max, align, off, bytes) != 0)
         return GLOS_E_MEMORY;
     view_map(a, *off, *bytes);
     return 0;
@@ -427,31 +439,54 @@ int gpu_vram_alloc(struct app *a, u32 min, u32 max, u32 align, u32 *off, u32 *by
 
 int gpu_vram_free(struct app *a, u32 off)
 {
-    u32 bytes = a->gpu.share ? mga_app_vram_free(a->id, off) : 0;
+    u32 bytes = a->gpu.share ? C->vram_free(a->id, off) : 0;
     if (!bytes)
         return GLOS_E_ARGUMENT;
     view_unmap(a, off, bytes);
     return 0;
 }
 
+/* (W2, DOS-GL's review) A range of the card's memory in the app's view besides its blocks (the card's extra: a
+   Radeon's reserved ranges for its claimant), holding off: 1 and the range, or 0. */
+static int extra_of(struct app *a, u32 off, u32 *start, u32 *bytes)
+{
+    u32 k, s0, n;
+    for (k = 0; C->extra && C->extra(a->id, k, &s0, &n); k++)
+        if (off >= s0 && off - s0 < n) {
+            *start = s0, *bytes = n;
+            return 1;
+        }
+    return 0;
+}
+
+/* (W2 G6, DOS-GL's review (3)) The app's program ends (dpmi_end, a trap's context, before DOS frees its memory: a
+   Radeon claimant's ring and write-backs live there): the card's release, the engine settled now; the rest (the
+   claim's return) at the app's end (gpu_app_gone). */
+void gpu_app_ending(struct app *a)
+{
+    if (C->release && a->gpu.share)
+        C->release(a->id, g.prev == a || g.app == a, 0);
+}
+
 int gpu_fault(struct app *a, u32 lin)
 {
     u32 start, bytes;
-    if (a->gpu.regs && lin >= a->gpu.regs && lin - a->gpu.regs < REGS) {
+    if (a->gpu.regs && lin >= a->gpu.regs && lin - a->gpu.regs < a->gpu.regs_bytes) {
         g.faults++;
         gpu_app_lock(a);                        /* (ended meanwhile: its return to its code ends it) */
         return 1;
     }
-    if (!a->gpu.view || lin < a->gpu.view || lin - a->gpu.view >= mga_vram_size()
-        || !mga_app_block(a->id, lin - a->gpu.view, 1, &start, &bytes))
+    if (!a->gpu.view || lin < a->gpu.view || lin - a->gpu.view >= C->vram_size()
+        || (!C->block(a->id, lin - a->gpu.view, 1, &start, &bytes) && !extra_of(a, lin - a->gpu.view, &start, &bytes)))
         return 0;
-    while (!mga_card() && !a->kill) {           /* the card is a session's now: until the next desktop */
+    while (!C->info() && !a->kill) {            /* the card is a session's now: until the next desktop */
         u32 f = irq_save();
-        if (!mga_card())
+        if (!C->info())
             thread_wait(waitq_named(&g.q, "gpu"), 0);
         irq_restore(f);
     }
-    if (!a->kill && mga_app_block(a->id, lin - a->gpu.view, 1, &start, &bytes))
+    if (!a->kill && (C->block(a->id, lin - a->gpu.view, 1, &start, &bytes)
+                     || extra_of(a, lin - a->gpu.view, &start, &bytes)))
         view_map(a, start, bytes);
     return 1;
 }
@@ -462,6 +497,9 @@ void gpu_app_release(struct app *a)
     u32 f, i, start, bytes;
     if (!ga->share)
         return;
+    if (C->release)                             /* (W2 G6: the card's own end of it first: a Radeon's engine settled
+                                                   before any block or DOS memory of the app's goes) */
+        C->release(a->id, g.prev == a || g.app == a, 1);
     f = irq_save();
     if (g.app == a)
         revoke(a);
@@ -471,22 +509,25 @@ void gpu_app_release(struct app *a)
         if (g.open[i] == a)
             g.open[i] = 0;
     irq_restore(f);
-    while (mga_app_next(a->id, 0, &start, &bytes) && gpu_vram_free(a, start) == 0)
+    while (C->next(a->id, 0, &start, &bytes) && gpu_vram_free(a, start) == 0)
         ;
-    mga_app_gone(a->id);                        /* (any the card's absence kept: freed all the same) */
+    C->gone(a->id);                             /* (any the card's absence kept: freed all the same) */
     ga->lost_base = ga->share->lost + 1;        /* (a DRAW_GPU again: a fresh share page, its `lost` moved) */
     phys_unmap(ga->regs);                       /* (its own thread, its context: the ranges and what is mapped) */
     phys_unmap(ga->view);
     phys_unmap(ga->share_lin);
     mm_win_free(ga->share, 4096);
     ga->share = 0;
-    ga->regs = ga->view = ga->share_lin = 0;
+    ga->regs = ga->view = ga->share_lin = ga->regs_bytes = 0;
     kprintf("GLOS-GPU released app=%u\n", a->id);
 }
 
 void gpu_app_gone(struct app *a)
 {
-    u32 f = irq_save(), i;
+    u32 f, i;
+    if (C->release && a->gpu.share)             /* (W2 G6: as gpu_app_release's) */
+        C->release(a->id, g.prev == a || g.app == a, 1);
+    f = irq_save();
     if (g.app == a) {
         g.held += timer_ticks() - g.since;
         g.app = 0;
@@ -498,7 +539,7 @@ void gpu_app_gone(struct app *a)
         if (g.open[i] == a)
             g.open[i] = 0;
     irq_restore(f);
-    mga_app_gone(a->id);
+    C->gone(a->id);
     if (a->gpu.share)
         mm_win_free(a->gpu.share, 4096);        /* (its mappings went with its context) */
     a->gpu.share = 0;
@@ -506,13 +547,13 @@ void gpu_app_gone(struct app *a)
 
 int gpu_guards(u32 phys, u32 size)
 {
-    const mga_card_info *c = mga_card();
+    const struct gpu_card_info *c = C->info();
     u32 end = phys + size;
-    if (!mga_desktop_card() && !c)
+    if (!C->desktop() && !c)
         return 0;
     if (!c)
         return 1;                               /* (a session has the card: its apertures are still not an app's) */
-    return (phys < c->regs_phys + REGS && end > c->regs_phys) || (phys < c->fb_phys + c->vram && end > c->fb_phys);
+    return (phys < c->regs_phys + c->regs_bytes && end > c->regs_phys) || (phys < c->fb_phys + c->vram && end > c->fb_phys);
 }
 
 u32 gpu_stat(char *buf, u32 max)

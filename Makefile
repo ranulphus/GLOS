@@ -1011,7 +1011,7 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/app/clip.c kernel/app/stat.c kernel/app/endask.c kernel/app/endsess.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c \
          kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c \
          kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/rgdesk.c kernel/gfx/vdsrefuse.c \
-         kernel/gfx/own.c kernel/gfx/radeon.c \
+         kernel/gfx/own.c kernel/gfx/radeon.c kernel/gfx/radeon_gpu.c \
          kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/mixer.c \
          kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c \
          kernel/drv/fmtab.c kernel/drv/softopl.c kernel/drv/softfm.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c \
@@ -1058,7 +1058,7 @@ build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/ker
 # kernel (docs/milestones-m7.md step C). Its objects are built here; RetroGPU's tree is only read.
 MGAHAL := $(RETROGPU)/hal
 HAL_SRCS := $(addprefix $(MGAHAL)/src/,pci.c chip.c fifo.c engine.c blit.c cursor.c vram.c clocks.c crtc.c mode/edid.c \
-            mode/timing.c s3/mode.c nvidia/mode.c radeon/mode.c rage/mode.c rg/settle.c) \
+            mode/timing.c s3/mode.c nvidia/mode.c radeon/mode.c rage/mode.c rg/settle.c rg/vramres.c) \
             $(MGAHAL)/port/glos.c
 HAL_OBJS := $(patsubst $(MGAHAL)/%.c,build/mgahal/%.o,$(HAL_SRCS))
 build/mgahal/%.o: $(MGAHAL)/%.c $(wildcard $(MGAHAL)/include/mga/*.h $(MGAHAL)/include/mode/*.h \
