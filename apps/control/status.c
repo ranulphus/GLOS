@@ -364,8 +364,9 @@ void status_add_zone(struct gui_widget *page, struct gui_widget *field)
 
 /* ---- the clock */
 
-static struct gui_widget *clock_now, *clock_date, *clock_time, *clock_says;
+static struct gui_widget *clock_now, *clock_date, *clock_time, *clock_says, *clock_tabs;
 static unsigned clock_seen;
+static int clock_page;
 
 /* Seconds since 1970 as a date (yyyymmdd) and a time (hhmmss). */
 static void civil(unsigned t, int *date, int *hms)
@@ -397,7 +398,10 @@ static void clock_poll(void)
     char text[96], day[24];
     unsigned how = 0, now;
     int date, hms;
-    if (!clock_now || (now = local_now(&how)) == clock_seen)
+    /* (2026-12-19) Only while its page is shown (status_page_shown: at once as it is): a label's new text lays the
+       window out again, which draws all of it, so the clock hidden on another page drew the whole Control Panel
+       again every second, ~0.5 s of each second on the 486. */
+    if (!clock_now || gui_tabs_get(clock_tabs) != clock_page || (now = local_now(&how)) == clock_seen)
         return;
     clock_seen = now;
     civil(now, &date, &hms);
@@ -612,10 +616,11 @@ void status_add_update(struct gui_widget *tabs, int page_n, struct gui_widget *g
 }
 
 /* The Date and Time page's clock, under its settings. */
-void status_add_time(struct gui_widget *page)
+void status_add_time(struct gui_widget *tabs, int page_n, struct gui_widget *page)
 {
     struct gui_widget *row;
     int date = 0, hms = 0;
+    clock_tabs = tabs, clock_page = page_n;
     row = gui_hbox(page, 8, 0);
     gui_label(row, GUI_T("Now:"));
     clock_now = gui_label(row, "");
@@ -1113,6 +1118,11 @@ void status_settings_sync(void)
     zone_sync();
     sl_sync();
     saver_sync();
+}
+
+void status_page_shown(void)
+{
+    clock_poll();                               /* (the clock, told only while its page is shown) */
 }
 
 /* (2.38, SYS STAT's NETIFS link) The card's driver reads its PHY and finds no link: its cable is out. NET's state

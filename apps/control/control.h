@@ -20,7 +20,8 @@ void status_add_sound(struct gui_widget *page); /* the Sound page's Test sound *
 void status_add_display(struct gui_window *win, struct gui_widget *page);  /* the Display page's card, mode,
                                                    monitor and Custom Resolutions... */
 void status_add_services(struct gui_window *win, struct gui_widget *page, struct gui_widget *field);   /* its list */
-void status_add_time(struct gui_widget *page);  /* the Date and Time page's clock */
+void status_add_time(struct gui_widget *tabs, int page_n, struct gui_widget *page);    /* the Date and Time page's
+                                                   clock (page_n, as tabs number it: told only while it is shown) */
 void status_add_zone(struct gui_widget *page, struct gui_widget *field);        /* ... and its list of places */
 void status_add_saver(struct gui_widget *tabs, int page_n, struct gui_widget *page, struct gui_widget *choice,
                       const char *const *values, const char *argv0);    /* the Saver page's saver, running small */
@@ -33,6 +34,7 @@ void status_poll(void);                 /* the machine's state read again (the n
 void status_settings_sync(void);        /* (B4) what follows a setting's widget as it changes: the services' list, the
                                            time zone's place, the saver running small (and the page shown) */
 void status_display_changed(void);      /* (M5) the monitor's line read again at the next poll */
+void status_page_shown(void);           /* another page shown: what it says of the machine now, before it is drawn */
 
 /* custres.c (display modes M5): the monitor's EDID edited, as CRU edits one, and written as GLOS's override */
 void custres_open(struct gui_window *owner);
