@@ -16,8 +16,11 @@
 #include "gfxmod.h"
 
 #ifndef RGDESK_HOST_TEST
+#include "io.h"
 #include "kmod.h"
 #include "kprintf.h"
+#include "sched.h"
+#include "timer.h"
 #endif
 
 static const rg_device *dev;
@@ -84,7 +87,7 @@ static void aim(const rg_surface *t, const struct gfx_rect *r, int dx)
     dev->clip(r->x + dx, r->y, r->x + dx + r->w, r->y + r->h);
 }
 
-static int r_fill(struct gfx_surface *s, const struct gfx_rect *r, unsigned px)
+static int r_fill_now(struct gfx_surface *s, const struct gfx_rect *r, unsigned px)
 {
     rg_surface t;
     int dx;
@@ -95,7 +98,7 @@ static int r_fill(struct gfx_surface *s, const struct gfx_rect *r, unsigned px)
     return 1;
 }
 
-static int r_copy(struct gfx_surface *d, const struct gfx_rect *r, const struct gfx_surface *s, int sx, int sy)
+static int r_copy_now(struct gfx_surface *d, const struct gfx_rect *r, const struct gfx_surface *s, int sx, int sy)
 {
     rg_surface t, f;
     int dx, fdx;
@@ -130,7 +133,7 @@ static int r_copy(struct gfx_surface *d, const struct gfx_rect *r, const struct 
     return 1;
 }
 
-static int r_mono(struct gfx_surface *s, const struct gfx_rect *r, int x, int y, const unsigned char *bits, int w, int h,
+static int r_mono_now(struct gfx_surface *s, const struct gfx_rect *r, int x, int y, const unsigned char *bits, int w, int h,
                   unsigned stride, unsigned fg, unsigned bg)
 {
     rg_surface t;
@@ -143,11 +146,82 @@ static int r_mono(struct gfx_surface *s, const struct gfx_rect *r, int x, int y,
     return 1;
 }
 
-static void r_sync(const struct gfx_surface *s)
+static void r_sync_now(const struct gfx_surface *s)
 {
     (void)s;
     if (dev && !lent && dev->sync)
         dev->sync();
+}
+
+/* (2026-12-19, termfull on the ViRGE: the desk thread's wm_compose in r_copy faulted on the s3 module's registers,
+   which a session's rgdesk_down on the system VM's thread had just unmapped) Each op counted in and out; a detach
+   refuses new ones and waits for those under way (detach_now), so the module is never let go under a draw. An op
+   refused draws by the CPU (0), as with no device. */
+static volatile u32 in_op;
+static volatile u8 going;
+
+static int op_in(void)
+{
+#ifndef RGDESK_HOST_TEST
+    u32 f = irq_save();
+#endif
+    int ok = !going;
+    if (ok)
+        in_op++;
+#ifndef RGDESK_HOST_TEST
+    irq_restore(f);
+#endif
+    return ok;
+}
+
+static void op_out(void)
+{
+#ifndef RGDESK_HOST_TEST
+    u32 f = irq_save();
+#endif
+    in_op--;
+#ifndef RGDESK_HOST_TEST
+    irq_restore(f);
+#endif
+}
+
+static int r_fill(struct gfx_surface *s, const struct gfx_rect *r, unsigned px)
+{
+    int k;
+    if (!op_in())
+        return 0;
+    k = r_fill_now(s, r, px);
+    op_out();
+    return k;
+}
+
+static int r_copy(struct gfx_surface *d, const struct gfx_rect *r, const struct gfx_surface *s, int sx, int sy)
+{
+    int k;
+    if (!op_in())
+        return 0;
+    k = r_copy_now(d, r, s, sx, sy);
+    op_out();
+    return k;
+}
+
+static int r_mono(struct gfx_surface *s, const struct gfx_rect *r, int x, int y, const unsigned char *bits, int w, int h,
+                  unsigned stride, unsigned fg, unsigned bg)
+{
+    int k;
+    if (!op_in())
+        return 0;
+    k = r_mono_now(s, r, x, y, bits, w, h, stride, fg, bg);
+    op_out();
+    return k;
+}
+
+static void r_sync(const struct gfx_surface *s)
+{
+    if (!op_in())
+        return;
+    r_sync_now(s);
+    op_out();
 }
 
 const struct gfx_dev rgdesk_dev = { r_fill, r_copy, r_mono, r_sync };
@@ -158,11 +232,22 @@ static struct { void *f; u32 phys, pitch, bpp, width, height; u8 valid; } last; 
 
 static void detach_now(void)
 {
+    u32 f = irq_save(), t0 = timer_ticks();
+    going = 1;                                  /* (no op begins from here: rgdesk_dev's op_in) */
+    while (in_op && timer_ticks() - t0 < 1024) {        /* (the ones under way end: a draw is short) */
+        irq_restore(f);
+        thread_sleep_until(timer_ticks() + 1);
+        f = irq_save();
+    }
+    irq_restore(f);
+    if (in_op)
+        kprintf("GLOS-WARN rgdesk-detach ops=%u still under way after 1 s\n", in_op);
     if (dev && dev->sync)
         dev->sync();
     if (mod && mod->detach)
         mod->detach();
     rgdesk_use(0, 0, 0, 0, 0);
+    going = 0;
 }
 
 static u8 parked;                               /* (rgdesk_park: let go for a mode set's BIOS calls, last kept) */
