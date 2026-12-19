@@ -2858,8 +2858,8 @@ static int shim_device_list(const struct glos_sys_device *dv, unsigned have, voi
 int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, unsigned *count)
 {
     unsigned s = H.clock / 1000;
-    if (kind == GLOS_STAT_LOG_KINDS)            /* (2.41: the shim's log's own kinds) */
-        return shim_log_kinds(out, room, length, count);
+    if (kind == GLOS_STAT_LOG_KINDS)            /* (2.41: the shim's log's own kinds; `nostat log_kinds`: none) */
+        return shim_nostat & 1u << kind ? GLOS_E_ARGUMENT : shim_log_kinds(out, room, length, count);
     if (kind == GLOS_STAT_DRIVES) {             /* (2.35, U7: the made-up drives above) */
         struct glos_sys_drive o[SD_MAX];
         return shim_records(o, sizeof o[0], sd_records(o), out, room, length, count);
@@ -3283,6 +3283,18 @@ static char shim_log[8192] = "GLOS-DISPLAY on mode=640x480 bpp=16\nGLOS-APP star
                              "GLOS-USB port=2 addr=4 is=mouse\n";
 static unsigned shim_log_n, shim_log_told;
 static int shim_log_follow;
+static unsigned shim_log_end[128], shim_log_ms[128], shim_log_added;    /* (2.40) each line a script added: where
+                                                   it ends, and when it came (LOG_KINDS' last_ms; the made-up lines
+                                                   came as GLOS started, at 0) */
+
+static unsigned shim_line_ms(unsigned end)
+{
+    unsigned i;
+    for (i = 0; i < shim_log_added; i++)
+        if (shim_log_end[i] == end)
+            return shim_log_ms[i];
+    return 0;
+}
 
 int glos_sys_log(unsigned pos, char *buf, unsigned room, unsigned *next, int follow)
 {
@@ -3375,7 +3387,7 @@ static int shim_log_kinds(void *out, unsigned room, unsigned *length, unsigned *
                     k[j].warnings++;
                     break;
                 }
-            k[j].last_ms = H.clock;
+            k[j].last_ms = shim_line_ms(l);   /* (when it came: a script's `log`, or 0) */
         }
         i = l + 1;
     }
@@ -3398,6 +3410,8 @@ static void shim_log_line(const char *text)     /* (a script's `log TEXT`) */
         fail("log: the made-up log is full");
     memcpy(shim_log + shim_log_n, text, k);
     shim_log_n += (unsigned)k;
+    if (shim_log_added < sizeof shim_log_end / sizeof shim_log_end[0])        /* (2.40: when it came) */
+        shim_log_end[shim_log_added] = shim_log_n, shim_log_ms[shim_log_added++] = H.clock;
     shim_log[shim_log_n++] = '\n';
     if (shim_log_follow && shim_log_n != shim_log_told) {
         memset(&e, 0, sizeof e);
@@ -4240,14 +4254,16 @@ static int step(void)
                 fail("link nic0 up|down|unknown");
             shim_link = !strcmp(b, "up") ? GLOS_LINK_UP : !strcmp(b, "down") ? GLOS_LINK_DOWN : GLOS_LINK_UNKNOWN;
         } else if (!strcmp(cmd, "nostat")) {    /* nostat KIND: SYS STAT doesn't answer the kind from here on, as a
-                                                   GLOS before it (usb_list, thread_list, stream_list, gpu) */
+                                                   GLOS before it (usb_list, thread_list, stream_list, gpu; 2.40's
+                                                   log_kinds) */
             if (!word(&p, b, sizeof b))
                 fail("nostat: which kind?");
             shim_nostat |= !strcmp(b, "usb_list") ? 1u << GLOS_STAT_USB_LIST
                          : !strcmp(b, "thread_list") ? 1u << GLOS_STAT_THREAD_LIST
                          : !strcmp(b, "stream_list") ? 1u << GLOS_STAT_STREAM_LIST
+                         : !strcmp(b, "log_kinds") ? 1u << GLOS_STAT_LOG_KINDS
                          : !strcmp(b, "gpu") ? 1u << GLOS_STAT_GPU : (fail("nostat: usb_list, thread_list, "
-                                                                           "stream_list or gpu"), 0u);
+                                                                           "stream_list, gpu or log_kinds"), 0u);
         } else if (!strcmp(cmd, "oldrec")) {    /* oldrec device_list: DEVICE_LIST's records from here on as a GLOS
                                                    before 2.40 gives them (92 bytes: no why, flags, ranges, source) */
             if (!word(&p, b, sizeof b) || strcmp(b, "device_list"))

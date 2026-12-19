@@ -4,7 +4,8 @@
 # on the Performance page all under its Show: the parts' figures, its interfaces, the memory's names on two lines;
 # the Threads and Sound pages' rows and their lines under them: stage two's kinds, GLOS 2.38's, or a line saying the
 # GLOS hasn't them; the Threads list's scroll bar beside its heads too, as it is the rows': bf6's 16 threads scroll,
-# the host's 13 and the 486's don't).
+# the host's 13 and the 486's don't; and the Log page whole: its lines, and the kinds of line GLOS 2.41 lists over
+# them (their counts are the run's) where an older GLOS has a field for a word).
 run MONITOR.EXE
 wait "Monitor"
 run NOTEPAD.EXE
@@ -18,7 +19,7 @@ shot mon-performance "Monitor" 13 56 595 278 0 342 620 18
 key ctrl+tab
 shot mon-system "Monitor" 116 30 496 300 0 342 620 18
 key ctrl+tab
-shot mon-log "Monitor" 13 61 595 239 13 302 380 28 0 342 620 18
+shot mon-log "Monitor" 13 35 595 298 0 342 620 18
 key ctrl+tab
 shot mon-services "Monitor" 0 342 620 18
 key ctrl+tab

@@ -1,0 +1,57 @@
+#host-only (`log`: lines added to the host's made-up log, whose kinds the shim counts: Loop A's log is its PC's own)
+# Monitor's Log page on GLOS's kinds of line (API 2.40, ROSS's tmleft: SYS STAT's LOG_KINDS and LOG's prefixes;
+# apps/monitor/monlog.c, docs/v1/apps/task-manager.md): a grid of the kinds over the lines, each with its lines, its
+# warnings and when its last came, none ticked (every line). GLOS-USB ticked: its lines alone, as LOG gives them; a
+# GLOS-USB line logged shown at once, a GLOS-NET one not (the grid's counts take both). GLOS-NET ticked too: both
+# kinds' lines; their warnings alone (none). Every Kind: every line again. A line not GLOS's own (a program's, on
+# COM1): a kind more, "Other lines", ticked alone.
+run MONITOR.EXE
+wait "Monitor"
+key ctrl+tab ctrl+tab ctrl+tab
+pause 500
+shot kinds "Monitor" 0 342 620 18
+key alt+h
+key tab
+key down down down down
+key space
+pause 500
+shot kinds-usb "Monitor" 0 342 620 18
+log GLOS-USB port=1 addr=5 is=keyboard
+log GLOS-NET link up speed=100
+pause 1500
+shot kinds-followed "Monitor" 0 342 620 18
+key down down
+key space
+pause 500
+shot kinds-two "Monitor" 0 342 620 18
+key alt+h
+key down
+pause 500
+shot kinds-warnings "Monitor" 0 342 620 18
+key alt+h
+key up
+key alt+e
+pause 500
+shot kinds-every "Monitor" 0 342 620 18
+log C:\>TYPE README.TXT
+pause 1500
+key alt+h
+key tab
+key end
+key space
+pause 500
+shot kinds-other "Monitor" 0 342 620 18
+key alt+f4
+gone "Monitor"
+expect MONITOR log kinds 6
+expect MONITOR log with GLOS-USB
+expect MONITOR log 2 of 2
+expect MONITOR log 3 of 3
+expect MONITOR log with GLOS-USB,GLOS-NET
+expect MONITOR log 5 of 5
+expect MONITOR log 0 of 5
+expect MONITOR log with every kind
+expect MONITOR log kinds 7
+expect MONITOR log with other
+expect MONITOR log 1 of 1
+expect MONITOR end

@@ -407,6 +407,7 @@ static void sample(void *arg)
     case T_THREADS: threads_poll(); break;
     case T_SOUND: sound_poll(&sys); break;
     case T_DEVICES: devices_poll(0); break;
+    case T_LOG: log_poll(); break;
     }
 }
 

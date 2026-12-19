@@ -34,9 +34,10 @@ int perf_sample(const struct glos_sys_system *sys, const struct glos_sys_memory 
 void perf_shown(void);                  /* the page has just been shown */
 void perf_theme(void);                  /* the theme's text changed */
 
-/* The Log page (monlog.c): GLOS's log, followed while the page shows. */
+/* The Log page (monlog.c): GLOS's log, followed while the page shows; (2.40) chosen by its kinds of line. */
 void log_page(struct gui_window *win, struct gui_widget *page);
 void log_shown(void);                   /* the page has just been shown */
+void log_poll(void);                    /* each second while the page shows: (2.40) the kinds read again */
 void log_event(int shown);              /* GLOS_EV_LOG: the log has more (shown: the page is the one in front) */
 
 /* The Startup page (monstart.c): [desktop] start, each program ticked or not. */
