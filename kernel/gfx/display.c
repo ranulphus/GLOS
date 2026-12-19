@@ -3792,7 +3792,7 @@ u32 display_stat(char *buf, u32 max)
         n += caps_line(buf + n, max - n);
     if (n < max)
         n += mga_display_stat(buf + n, max - n);
-    if (n < max && mga_display_on())
+    if (n < max && (mga_display_on() || radeon_gpu_desk()))    /* (W2: a Radeon's lock too, DOS-GL's bench 12-19) */
         n += gpu_stat(buf + n, max - n);
     return n;
 }

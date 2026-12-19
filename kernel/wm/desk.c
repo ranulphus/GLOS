@@ -239,17 +239,23 @@ int desk_app_full(const struct app *a)
 struct wm *desk_lock(void)
 {
     u32 f = irq_save();
+    int want = 0;
     if (owner != current)
         for (;;) {
             while (owner && owner != current)
                 thread_block(&lockq);
             if (!present_shut())
                 break;
+            if (!want)                          /* (BEGIN refused until this holds the lock: presents back to back
+                                                   kept it at the gate for good, athlon64 2026-12-19) */
+                present_want(1), want = 1;
             irq_restore(f);
             screen_wait();
             f = irq_save();
         }
     owner = current;
+    if (want)
+        present_want(0);
     irq_restore(f);
     deskapp_fronts(&desk);
     return &desk;

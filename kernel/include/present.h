@@ -40,6 +40,8 @@ void screen_wait(void);                         /* until no present is open (its
                                                    desk_lock held, nor anything END needs */
 void screen_enter(void);                        /* ... and the screen GLOS's until screen_leave: no BEGIN between */
 int screen_try_enter(void);                     /* ... or 0 at once while one is open: the caller comes back later */
+void present_want(int on);                      /* (interrupts off) a desk_lock waits at the gate: BEGIN refused till
+                                                   it holds the lock (on 1, then 0) */
 void screen_leave(void);
 int present_shut(void);                         /* (interrupts off) a present is open, or ending */
 void present_poll(void);                        /* from anywhere, without waiting: one over its limit ended */

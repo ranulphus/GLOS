@@ -286,6 +286,14 @@ void screen_leave(void)
 
 int present_shut(void) { return pstate_shut(&ps); }
 
+/* (2026-12-19, athlon64's W2 run: sshd's `glos desk` never came back while TEXCUBE presented back to back on the
+   X1650) A desk_lock waiting at the gate woke at each END, found the lock free and a present open again (BEGIN's
+   desk_trylock had come first), and waited again, for good: the ssh thread with it. Now a waiter says so (wanted,
+   until it holds the lock), and BEGIN is refused meanwhile: the app's END names its frame outside a present, which
+   the waiter's turn composes. (interrupts off) */
+static volatile u32 wanted;
+void present_want(int on) { wanted += on ? 1u : (u32)-1; }
+
 int present_holds(const struct app *a) { return a && pstate_holds(&ps, app_id(a)); }
 
 /* ---- the API */
@@ -413,7 +421,7 @@ int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_
     if (!gpu_app_holds(a))
         return GLOS_E_REFUSED;                  /* (the engine the app's first: GPU_LOCK, or held in the share) */
     f = irq_save();
-    k = pstate_shut(&ps) || users;
+    k = pstate_shut(&ps) || users || wanted;
     irq_restore(f);
     if (k || !(m = desk_trylock()))
         return GLOS_E_REFUSED;                  /* (a present open, GLOS on the screen, the manager busy: no waiting
