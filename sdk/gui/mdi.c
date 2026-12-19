@@ -295,7 +295,7 @@ static void sync(struct mdi_area *a)
         if (k->win->active != on) {
             k->win->active = on;
             if (k->win->focus)
-                gui_damage(k->win->focus);
+                gui_damage_focus(k->win->focus);
         }
     }
 }

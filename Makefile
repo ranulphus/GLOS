@@ -246,6 +246,11 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	  -DGLOSSHIM_NO_MAIN \
 	  -o build/host/tour_test tests/host/tour_test.c tests/host/glosshim.c $(filter-out sdk/gui/tour.c,$(GUI_SRCS)) \
 	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/tour_test
+	@# (perf11: a picture view's ring alone damaged as its window gains or loses the keyboard)
+	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
+	  -DGLOSSHIM_NO_MAIN \
+	  -o build/host/viewfocus_test tests/host/viewfocus_test.c tests/host/glosshim.c $(GUI_SRCS) \
+	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/viewfocus_test
 	@# (checks and their marks: docs/v1/toolkit-parity-plan.md 3, step V3)
 	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
 	  -DGLOSSHIM_NO_MAIN \

@@ -344,6 +344,14 @@ void gui_damage(struct gui_widget *w)
         gui_damage_rect(w->win, w->ext && w->ext->edged ? &w->ext->outer : &w->r);  /* (its border, padding too) */
 }
 
+int (*gui_focus_damage_hook)(struct gui_widget *w);
+
+void gui_damage_focus(struct gui_widget *w)
+{
+    if (!gui_focus_damage_hook || !gui_focus_damage_hook(w))
+        gui_damage(w);
+}
+
 void gui_damage_rect(struct gui_window *win, const struct gfx_rect *r)
 {
     struct gfx_rect c = *r, all = { 0, 0, win->w, win->h };
@@ -2000,7 +2008,7 @@ static void dispatch(const struct os_event *ev)
     case OS_FOCUS:
         w->active = ev->down != 0;
         if (w->focus)
-            gui_damage(w->focus);
+            gui_damage_focus(w->focus);
         if (w->mdi)                             /* (parity plan M2: an MDI parent's active child, and its frame) */
             gui_mdi_ops->active(w);
         if (!ev->down && w->flags & GUI_W_POPUP && w->on_popdown)

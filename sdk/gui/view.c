@@ -573,9 +573,35 @@ void gui_image_view_mask(struct gui_widget *w, const unsigned char *mask, int x,
     gui_damage(w);
 }
 
+/* (perf11, 2026-12-19) A picture view's look as its window gains or loses the keyboard (gui_damage_focus): its ring
+   alone, the four edges cv_draw dots (none without GUI_CV_RING); image_draw draws nothing else by the focus. It was
+   the whole view: Paint's picture converted again, ~0.3 s on the 486 at 8 bits, at each menu or dialog opened and
+   closed (four times for an About box). A canvas view of the app's own drawing is damaged whole, as before. */
+static int image_focus_damage(struct gui_widget *w)
+{
+    struct cview *v = CV(w);
+    struct gfx_rect a;
+    int i;
+    if (w->cls != &cv_class || v->draw != image_draw)
+        return 0;
+    if (v->flags & GUI_CV_RING && w->win) {
+        place(v);                               /* (as cv_draw has it) */
+        a = area(v);
+        {
+            struct gfx_rect e[4] = { { a.x + 1, a.y + 1, a.w - 2, 1 }, { a.x + 1, a.y + a.h - 2, a.w - 2, 1 },
+                                     { a.x + 1, a.y + 1, 1, a.h - 2 }, { a.x + a.w - 2, a.y + 1, 1, a.h - 2 } };
+            for (i = 0; i < 4; i++)
+                if (e[i].w > 0 && e[i].h > 0)
+                    gui_damage_rect(w->win, &e[i]);
+        }
+    }
+    return 1;
+}
+
 struct gui_widget *gui_image_view(struct gui_widget *parent)
 {
     struct gui_widget *w = gui_canvas_view(parent, 1, 1, image_draw, NULL);
+    gui_focus_damage_hook = image_focus_damage;
     CV(w)->zoom = 0;
     CV(w)->flags = GUI_CV_CENTRE | GUI_CV_RING;
     CV(w)->cursor = GLOS_CURSOR_MOVE;
