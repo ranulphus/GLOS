@@ -3,7 +3,8 @@
 # figures are the machine's: the shots mask them and the status bar (the host's are made up, the same each run;
 # on the Performance page all under its Show: the parts' figures, its interfaces, the memory's names on two lines;
 # the Threads and Sound pages' rows and their lines under them: stage two's kinds, GLOS 2.38's, or a line saying the
-# GLOS hasn't them).
+# GLOS hasn't them; the Threads list's scroll bar beside its heads too, as it is the rows': bf6's 16 threads scroll,
+# the host's 13 and the 486's don't).
 run MONITOR.EXE
 wait "Monitor"
 run NOTEPAD.EXE
@@ -24,7 +25,7 @@ key ctrl+tab
 shot mon-windows "Monitor" 14 55 579 244 0 342 620 18
 key ctrl+tab
 pause 1500
-shot mon-threads "Monitor" 14 54 594 254 13 312 595 18 0 342 620 18
+shot mon-threads "Monitor" 14 54 594 254 593 35 14 19 13 312 595 18 0 342 620 18
 key ctrl+tab
 pause 1500
 shot mon-sound "Monitor" 14 54 594 254 13 312 595 18 0 342 620 18
