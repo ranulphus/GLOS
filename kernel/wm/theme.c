@@ -129,6 +129,18 @@ u32 theme_desk = THEME_DESK_THEME;
 
 u32 theme_desk_of(const struct theme *t) { return theme_desk != THEME_DESK_THEME ? theme_desk : t->colour[GLOS_ROLE_DESK]; }
 
+/* (2026-12-19) Half way from one colour to another, each part to the nearest of the palette's six levels (so the
+   same at every depth, as the themes' own colours are). */
+u32 theme_half(u32 a, u32 b)
+{
+    u32 r = 0, k, v;
+    for (k = 0; k < 24; k += 8) {
+        v = ((a >> k & 255) + (b >> k & 255) + 1) / 2;
+        r |= (v + 25) / 0x33 * 0x33 << k;
+    }
+    return r;
+}
+
 void theme_look(const struct theme *t, struct theme_look *l)
 {
     l->desk = theme_desk_of(t);
@@ -148,4 +160,6 @@ void theme_look(const struct theme *t, struct theme_look *l)
     l->glow = t->colour2[THEME_GLOW], l->shadow = t->colour2[THEME_SHADOW];
     l->style = t->style;
     l->border = t->border, l->title = t->title, l->box = t->box;
+    l->accent = t->colour[GLOS_ROLE_MARK];
+    l->bar_dim = t->flags & GLOS_THEME_CONTRAST ? t->colour[GLOS_ROLE_TITLE_OFF_TEXT] : theme_half(l->bar_text, l->bar);
 }

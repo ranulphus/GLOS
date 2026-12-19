@@ -19,6 +19,7 @@ const struct wm_look wm_look_default = {
                                                    the host's tests') */
     { THEME_FRAME_FLAT, THEME_FILL_SOLID, 0, THEME_BEVEL_RAISED, 0, 0, THEME_FACE_SANS },
     0,
+    0xCC6633, 0x999999,                 /* (the task bar's accent and minimised titles: Slate's orange and grey) */
 };
 
 /* The close box's cross, 10 by 10. */
@@ -38,6 +39,7 @@ void frame_look(struct wm_look *l, const struct theme_look *c)
     l->bold = c->style.face == THEME_FACE_MONO ? &gfx_font_mono : &gfx_font_bold;
     l->small = &gfx_font_small, l->tool_title = wm_look_default.tool_title;
     l->border = c->border, l->title_h = c->title, l->box = c->box;
+    l->accent = c->accent, l->bar_dim = c->bar_dim;
 }
 
 /* (2026-12-14) A tool window's title: the small font (ASCII and Latin-1), or, with a character past it, the UI font,

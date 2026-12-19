@@ -39,8 +39,14 @@ struct theme_look {
                                            colour, the desktop's, a neon edge (GFX_NONE: none), shadows' */
     struct theme_style style;
     s32 border, title, box;             /* a window's border, its title bar's height, a title box's side */
+    /* (2026-12-19, at the end: the toolkit's frame.c and mdi.c have it too) the task bar's: its accent
+       (GLOS_ROLE_MARK: a button that asks for attention, a window's work's progress), and a minimised window's
+       title (the bar's text half way to the bar, in the palette's cube; a high-contrast theme's own inactive
+       titles' text, which keeps its 7:1) */
+    u32 accent, bar_dim;
 };
 void theme_look(const struct theme *t, struct theme_look *l);
+u32 theme_half(u32 a, u32 b);           /* (2026-12-19) half way from a to b, in the palette's cube */
 
 extern const struct theme themes[];
 extern const u32 themes_n;

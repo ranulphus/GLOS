@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "glos/api.h"
 #include "wm.h"
 #include "qdev.h"
 #include "png.h"
@@ -953,7 +954,7 @@ static void button_span(const struct wm *m, const struct wm_window *w, s32 *left
 
 /* (2.40) The button of a window whose document isn't saved (WIN MODIFIED): a dot at its right end, in each theme at
    each depth, whatever the button's state: in front (in the focus's text colour), behind, minimised, flashing (in
-   the bar's: a minimised button's title has a dimmer colour, a flashing one's the mark's), and standing out from
+   the bar's: a minimised button's title has a dimmer colour, a flashing one's the accent), and standing out from
    the button beside it. Nothing else on the screen changes, the bar is damaged where it does, and all of it is as
    it was once saved again. A group's button has the dot if any of its windows has it. And a picture to look at
    (not compared): build/host/wm-bar-unsaved.png, the four themes' bars at 32 bits, every button marked but the
@@ -1093,6 +1094,101 @@ static void unsaved(void)
     }
 }
 
+/* (2026-12-19) A colour's light, WCAG's (0 to 1), each part taken as the nearest of the palette's six levels (as
+   theme_test's: a 16-bit screen's parts are near them). And the ratio of two: 1 to 21. */
+static double light_of(u32 rgb)
+{
+    static const double level[6] = { 0.0, 0.03310, 0.13287, 0.31855, 0.60383, 1.0 };
+    return 0.2126 * level[((rgb >> 16 & 255) + 25) / 0x33] + 0.7152 * level[((rgb >> 8 & 255) + 25) / 0x33]
+         + 0.0722 * level[((rgb & 255) + 25) / 0x33];
+}
+
+static double contrast_of(u32 a, u32 b)
+{
+    double la = light_of(a), lb = light_of(b);
+    return la > lb ? (la + 0.05) / (lb + 0.05) : (lb + 0.05) / (la + 0.05);
+}
+
+/* (2026-12-19) The task bar's buttons can be read in every theme at each depth: an ordinary one's title, the one in
+   front's, a minimised one's (dimmer than an ordinary one's, still 3:1 on the bar; 7:1 in a high-contrast theme,
+   as its every text is), a flashing one's (the theme's accent, GLOS_ROLE_MARK), and a progress bar (the accent too)
+   all 3:1 on what they are drawn on at least. The colours as the screen has them: inside each button, between its
+   edges, there are two (its ground, and its title and picture in one ink). Until then a minimised title was the
+   inactive title bar's colour and a flashing one the close box's: the bar's own in Classic, Terminal and
+   Ninety-Eight. */
+static void bar_inks(void)
+{
+    static const struct gfx_fmt *const fmts[3] = { &gfx_fmt8, &gfx_fmt565, &gfx_fmt888 };
+    static const char *const what[5] = { "ordinary", "in front", "minimised", "flashing", "progress" };
+    unsigned t, f, k;
+    for (t = 0; t < themes_n; t++)
+        for (f = 0; f < 3; f++) {
+            const struct gfx_fmt *fm = fmts[f];
+            struct wm m;
+            struct theme_look c;
+            struct gfx_surface scr;
+            struct wm_window *w[5];
+            u32 ink[5], ground[5], accent, bar;
+            double floor = themes[t].flags & GLOS_THEME_CONTRAST ? 7.0 : 3.0;
+            s32 bar_y, left, right, x, y;
+            wm_init(&m, &host, 640, 480, fm);
+            theme_look(&themes[t], &c);
+            wm_theme(&m, &c);
+            wm_bar(&m, 1);
+            wm_bar_group(&m, WG_NEVER);
+            for (k = 0; k < 5; k++) {
+                w[k] = wm_create(&m, 20 + 30 * (s32)k, 20 + 20 * (s32)k, 160, 100, what[k], WF_FRAME, 0);
+                wm_show(&m, w[k], 1);
+            }
+            wm_set_focus(&m, w[1]);
+            wm_state(&m, w[2], WS_MIN);
+            w[3]->flash = 1, w[4]->progress = 1 + 50;
+            wm_bar_again(&m);
+            screen_new(&scr, fm, 640, 480);
+            wm_compose(&m, &scr);
+            bar_y = m.bar->frame.y;
+            accent = gfx_rgb(fm, gfx_px(fm, themes[t].colour[GLOS_ROLE_MARK]));
+            bar = gfx_rgb(fm, gfx_px(fm, m.look.bar));
+            for (k = 0; k < 5; k++) {
+                u32 n = 0, others = 0;
+                button_span(&m, w[k], &left, &right);
+                ground[k] = gfx_rgb(fm, gfx_get(&scr, right - 4, bar_y + 10)), ink[k] = ground[k];
+                for (y = bar_y + 5; y < bar_y + 16; y++)
+                    for (x = left + 4; x < right - 3; x++) {
+                        u32 p = gfx_rgb(fm, gfx_get(&scr, x, y));
+                        if (p == ground[k])
+                            continue;
+                        if (!n++)
+                            ink[k] = p;
+                        else if (p != ink[k])
+                            others++;
+                    }
+                CHECK(n > 20 && others == 0);
+                if (contrast_of(ink[k], ground[k]) < (k == 2 ? floor : 3.0)) {
+                    printf("FAIL wm bar %s %u bits: the %s button's title %06x on %06x, %.2f:1\n", themes[t].name,
+                           fm->bpp, what[k], ink[k], ground[k], contrast_of(ink[k], ground[k]));
+                    fails++;
+                }
+            }
+            CHECK(ground[2] == bar && ground[3] == bar);
+            CHECK(contrast_of(ink[2], bar) < contrast_of(ink[0], bar));         /* (dimmer) */
+            CHECK(ink[3] == accent);
+            button_span(&m, w[4], &left, &right);
+            for (y = bar_y + 16; y < bar_y + 18; y++)   /* the progress bar: along the bottom (where the title's
+                                                   descenders don't reach: under its picture) */
+                CHECK(gfx_rgb(fm, gfx_get(&scr, left + 2, y)) == accent && gfx_rgb(fm, gfx_get(&scr, left + 17, y)) == accent);
+            if (contrast_of(accent, bar) < 3.0) {
+                printf("FAIL wm bar %s: the accent %06x on the bar %06x, %.2f:1\n", themes[t].name, accent, bar,
+                       contrast_of(accent, bar));
+                fails++;
+            }
+            for (k = 0; k < 5; k++)
+                wm_destroy(&m, w[k]);
+            wm_bar(&m, 0);
+            free(scr.pix);
+        }
+}
+
 /* (2.18) A size in steps: down to the last whole step, up to the least, down to the most. */
 static void steps(void)
 {
@@ -1134,6 +1230,7 @@ int main(void)
     groups();
     embeds();
     unsaved();
+    bar_inks();
     cursor_masks(&gfx_fmt8, "8");
     cursor_masks(&gfx_fmt565, "16");
     cursor_masks(&gfx_fmt888, "32");

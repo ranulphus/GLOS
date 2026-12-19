@@ -112,6 +112,7 @@ static void look(struct wm_look *l)
         tl.style.bevel = (u8)g->bevel, tl.style.corner = (u8)g->corner, tl.style.shadow = (u8)g->shadow;
         tl.style.face = (u8)g->face;
         tl.border = g->border, tl.title = g->title, tl.box = 10;
+        tl.accent = g->colour[GLOS_ROLE_MARK], tl.bar_dim = tl.bar_text;      /* (the task bar's: not a child's) */
     }
     if (g->box > 0)                             /* (2.31: GLOS's own side for the boxes) */
         tl.box = g->box;

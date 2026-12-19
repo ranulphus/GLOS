@@ -564,7 +564,9 @@ static void bar_paint(struct wm *m)
             group_label(m, w, count, label, sizeof label);
             title = label;
         }
-        ink = front ? l->bar_on_text : w->flags & WF_MIN && count == 1 ? l->face_off : l->bar_text;
+        /* (2026-12-19) a minimised one's title dimmer, in the look's bar_dim (until then the inactive title bar's
+           colour: since the theme overhaul often the bar's own) */
+        ink = front ? l->bar_on_text : w->flags & WF_MIN && count == 1 ? l->bar_dim : l->bar_text;
         x = BAR_NAME + (s32)k * bw;
         clip.x = x, clip.y = 1, clip.w = bw - 2, clip.h = s->h - 1;
         gfx_clip(s, &clip);
@@ -575,13 +577,14 @@ static void bar_paint(struct wm *m)
             if (front)
                 frame_bevel(s, x, 3, bw - 2, s->h - 5, l->shade, l->light);
             else
-                frame_bevel(s, x, 3, bw - 2, s->h - 5, l->light, flash && l->mark != GFX_NONE ? l->mark : l->shade);
+                frame_bevel(s, x, 3, bw - 2, s->h - 5, l->light, flash ? l->accent : l->shade);
         } else if (!front)
-            gfx_frame(s, x, 3, bw - 2, s->h - 5, flash && l->mark != GFX_NONE ? l->mark : l->edge);
-        if (flash && !front && l->mark != GFX_NONE)
-            ink = l->mark;                      /* it asks for attention: the mark's colour */
+            gfx_frame(s, x, 3, bw - 2, s->h - 5, flash ? l->accent : l->edge);
+        if (flash && !front)
+            ink = l->accent;                    /* it asks for attention: the theme's accent (2026-12-19: not the
+                                                   close box's colour, the bar's own in Classic and Ninety-Eight) */
         if (w->progress)                        /* how far its work is: along the button's bottom */
-            gfx_fill(s, x + 1, s->h - 4, (bw - 4) * (s32)(w->progress - 1) / 100, 2, front ? l->bar_on_text : l->mark);
+            gfx_fill(s, x + 1, s->h - 4, (bw - 4) * (s32)(w->progress - 1) / 100, 2, front ? l->bar_on_text : l->accent);
         clip.x += 4, clip.w -= 8;
         if (unsaved && bw >= 40) {              /* (2.40) a document not saved: a dot at the button's right end, in the
                                                    bar's text colour whatever the button's state (a minimised one's

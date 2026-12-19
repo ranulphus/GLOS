@@ -4535,9 +4535,9 @@ the step's subject:
 
 | Picture | Step | From | Size | PNG bytes |
 |---|---|---|---|---|
-| WELCOME.PNG | Welcome to GLOS | wm_test's demonstration desktop (kernel/wm/demo.c: windows, the task bar), the whole made smaller | 280 by 210 | 4,641 |
+| WELCOME.PNG | Welcome to GLOS | wm_test's demonstration desktop (kernel/wm/demo.c: windows, the task bar), the whole made smaller | 280 by 210 | 4,684 |
 | START.PNG | The Start button | start.txt's `search`: the Start menu, "con" typed | 280 by 140 | 1,058 |
-| TASKBAR.PNG | The task bar | the demonstration desktop's lower part, made half as large: two windows and their buttons | 280 by 140 | 3,128 |
+| TASKBAR.PNG | The task bar | the demonstration desktop's lower part, made half as large: two windows and their buttons | 280 by 140 | 3,204 |
 | TRAY.PNG | The notification area | mixer.txt's `two`: the Mixer's GLOS volume and the sound card's | 280 by 140 | 900 |
 | CLOCK.PNG | The clock | control-zone.txt's `place`: the Date and Time page's time server and zone | 280 by 112 | 982 |
 | DOSPROGS.PNG | DOS programs and games | games.txt's `grid`: the Games Library | 280 by 148 | 886 |

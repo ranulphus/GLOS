@@ -123,6 +123,8 @@ struct wm_look {
     u32 ground, light, shade, title2, desk2, glow, shadow;
     struct theme_style style;
     int effects;
+    u32 accent, bar_dim;                /* (2026-12-19, at the end) the task bar's accent and a minimised window's
+                                           title (theme_look's) */
 };
 
 /* What the core needs from its host. */
