@@ -153,11 +153,15 @@ const struct gfx_dev rgdesk_dev = { r_fill, r_copy, r_mono, r_sync };
 #ifndef RGDESK_HOST_TEST
 static const struct gfx_mod *mod;
 
+static struct gfx_attach parked;                /* (rgdesk_park's screen, size 0: none) */
+static struct gfx_attach last;                  /* (the screen attached now) */
+
 int rgdesk_up(void *f, u32 phys, u32 pitch, u32 bpp, u32 width, u32 height)
 {
     struct gfx_attach a;
     const rg_device *d;
     rgdesk_down();
+    parked.size = 0;
     if (!(mod = kmod_ops(KMOD_GFX)) || mod->size < sizeof *mod || !mod->attach) {
         if (!kmod_gfx_over())                   /* (a mode set before the pack's graphics turn: said, not waited
                                                    for, a mode set's context may be a trap's; the next one attaches) */
@@ -174,8 +178,43 @@ int rgdesk_up(void *f, u32 phys, u32 pitch, u32 bpp, u32 width, u32 height)
         return 0;
     }
     rgdesk_use(d, f, phys, pitch * height, mod);
+    last = a;
     kprintf("GLOS-DISPLAY 2d engine=%s (a loadable module's, rgdesk)\n", d->name ? d->name : "?");
     return 1;
+}
+
+/* (2026-12-19, the SiS 6326 on the P3) Before a mode set's BIOS calls: the family's 2D let go, so the card is as the
+   BIOS left it (the SiS attach opens its register window, SR0B D[6:5] and SR27 D6, and with it open the BIOS's 4F01h
+   gave no mode GLOS could use: every mode change from an attached desktop failed no-mode). 1 if one was attached;
+   rgdesk_unpark puts it back on the same screen (a mode set that found no mode), else the mode set's rgdesk_up. */
+int rgdesk_park(void)
+{
+    if (!dev || !mod)
+        return 0;
+    {
+        struct gfx_attach keep = last;
+        rgdesk_down();
+        parked = keep;
+    }
+    return 1;
+}
+
+void rgdesk_unpark(void)
+{
+    if (parked.size)
+        rgdesk_up(parked.fb, parked.phys, parked.pitch, parked.bpp, parked.width, parked.height);
+}
+
+/* (2026-12-19) The linked family's engine draws a desktop at bpp: its module's depths; one built before the field (or
+   saying 0), 8, 16 and 32; no graphics module linked, none (the CPU's depths are display.c's own rule). */
+int rgdesk_takes(u32 bpp)
+{
+    const struct gfx_mod *m = kmod_ops(KMOD_GFX);
+    if (!m)
+        return 0;
+    if (m->size < offsetof(struct gfx_mod, depths) + sizeof m->depths || !m->depths)
+        return bpp == 8 || bpp == 16 || bpp == 32;
+    return bpp < 64 && ((m->depths >> (bpp / 8)) & 1u);
 }
 
 /* glos display's accel line for a loadable family's engine (mga.c's, with no Matrox card): its length; 0, no

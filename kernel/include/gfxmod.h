@@ -38,6 +38,10 @@ struct gfx_mod {
        pitch_bytes at bpp (8, 15, 16, 24, 32); 0 (the pointer): pitch_mult's and pitch_max's rule alone. A module
        built with the struct before this field leaves it out (its size says so). */
     int (*pitch_ok)(u32 pitch_bytes, u32 bpp);
+    /* (2026-12-19, the SiS 6326) The depths the family's engine draws a desktop at, a bit each (1u << (bpp / 8)): GLOS
+       lists a BIOS's 24-bit modes for the desktop only where the linked family's has 24 (rgdesk_takes). 0, or a
+       module built before this field (its size says so): 8, 16 and 32. */
+    u32 depths;
 };
 
 /* The adapter (rgdesk.c): struct gfx_dev over an attached rg_device. */
@@ -49,6 +53,9 @@ void rgdesk_use(const rg_device *dev, void *fb, u32 phys, u32 fb_bytes, const st
    this screen. 1: rgdesk_dev draws there; 0: the CPU alone. */
 int rgdesk_up(void *fb, u32 phys, u32 pitch, u32 bpp, u32 width, u32 height);
 void rgdesk_down(void);                         /* the screen gone: detached */
+int rgdesk_park(void);                          /* a mode set's BIOS calls next: detached, the screen kept (1: was up) */
+void rgdesk_unpark(void);                       /* ... no mode after all: attached again to the screen kept */
 u32 rgdesk_stat(char *buf, u32 max);            /* glos display's accel line for it; 0: no graphics module linked */
+int rgdesk_takes(u32 bpp);                      /* the linked family's engine draws a desktop at bpp (gfx_mod.depths) */
 
 #endif
