@@ -1125,36 +1125,6 @@ int vdos_on(void) { return ready; }
 /* (N6g.5) The system VM's current drive and folder ("C:\\TEST"), read from its DOS's own tables (GLOS's DOS,
    natively): no DOS call, so a session that asks DOS nothing (`ssh pc PROG`) can still start a machine where the
    system VM's program would have run. 0, or -1 (not native, or no room). */
-void vdos_cwd_save(struct vdos_cwd *s, int drive)
-{
-    u32 f;
-    memset(s, 0, sizeof *s);
-    if (!ready)
-        return;
-    f = irq_save();
-    if (vd.cds.current >= 0 && vd.cds.current < DOS_DRIVES) {
-        s->current = (u8)vd.cds.current;
-        s->drive = (u8)(drive >= 0 && drive < DOS_DRIVES ? drive : vd.cds.current);
-        memcpy(s->cwd, vd.cds.cwd[s->drive], sizeof s->cwd < sizeof vd.cds.cwd[0] ? sizeof s->cwd : sizeof vd.cds.cwd[0]);
-        s->cwd[sizeof s->cwd - 1] = 0;
-        s->ok = 1;
-    }
-    irq_restore(f);
-}
-
-void vdos_cwd_restore(const struct vdos_cwd *s)
-{
-    u32 f;
-    if (!ready || !s->ok)
-        return;
-    f = irq_save();
-    if (s->drive < DOS_DRIVES && (vd.cds.valid & (1u << s->drive)))
-        memcpy(vd.cds.cwd[s->drive], s->cwd, sizeof s->cwd < sizeof vd.cds.cwd[0] ? sizeof s->cwd : sizeof vd.cds.cwd[0]);
-    if (s->current < DOS_DRIVES && (vd.cds.valid & (1u << s->current)))
-        vd.cds.current = s->current;
-    irq_restore(f);
-}
-
 int vdos_current_folder(char *out, u32 room)
 {
     u32 f, d;
