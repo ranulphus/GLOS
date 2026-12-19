@@ -1,14 +1,15 @@
 # The Control Panel's Date and Time page (apps/control/status.c; phase D, D5): the time zone by place: a place
 # chosen writes its string in the setting's field; a string typed there is found in the list. (The clock's rows are
-# the machine's: masked.) Cancel: nothing is set.
+# the machine's: masked; each picture once the page has said its place, not after a pause: gate11.) Cancel: nothing
+# is set.
 run CONTROL.EXE time
 wait "Control Panel"
 key alt+a tab end
-pause 400
+said CONTROL zone place=New Zealand
 shot place "Control Panel" 146 188 440 46
 key alt+z home shift+end
 type JST-9
-pause 600
+said CONTROL zone place=Japan, Korea
 shot typed "Control Panel" 146 188 440 46
 key esc
 gone "Control Panel"

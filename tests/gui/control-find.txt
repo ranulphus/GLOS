@@ -1,6 +1,7 @@
 # The Control Panel's search and the desktop's look (apps/control; phase D, D5): a setting found by a word of its
 # name or description (Ctrl+F, Enter; F3 the next); a word nothing has; the wallpaper's picture beside the Desktop
-# page following its field and its style. Cancel: nothing is set.
+# page following its field and its style (each picture once the page has said it made it: on the 486 it came after
+# a pause, gate11). Cancel: nothing is set.
 run CONTROL.EXE
 wait "Control Panel"
 key ctrl+f
@@ -16,10 +17,10 @@ key home shift+end
 type wallpaper\n
 key home shift+end
 type C:\\FM\\PICTURE.PNG
-pause 800
+said CONTROL look picture=1 fill C:\FM\PICTURE.PNG
 shot look "Control Panel"
 key alt+y home down down down
-pause 800
+said CONTROL look picture=1 tile C:\FM\PICTURE.PNG
 shot look-tile "Control Panel"
 key esc
 gone "Control Panel"

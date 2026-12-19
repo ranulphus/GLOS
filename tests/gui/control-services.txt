@@ -1,13 +1,14 @@
 # The Control Panel's Services page (apps/control/status.c; phase D, D5): the programs of [services] run as a list:
-# two written in the line, the first removed, Add...'s file dialog opened and left. Cancel: nothing is set.
+# two written in the line, the first removed, Add...'s file dialog opened and left. Cancel: nothing is set. (Each
+# picture once the list has said its rows: on the 486 the line's last key was still to come after a pause, gate11.)
 run CONTROL.EXE services
 wait "Control Panel"
 key alt+o
 type CHATD.EXE /Q; C:\\APPS\\LOG.EXE
-pause 400
+said CONTROL services rows=2: CHATD.EXE /Q | C:\APPS\LOG.EXE
 shot two "Control Panel"
 key alt+r
-pause 400
+said CONTROL services rows=1: C:\APPS\LOG.EXE
 shot one "Control Panel"
 key alt+a
 wait "Background App"

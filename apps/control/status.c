@@ -316,6 +316,14 @@ static const struct { const char *place, *tz; } zones[] = {
 static struct gui_widget *zone_list, *zone_field;
 static char zone_seen[64] = "\1";
 
+/* The place the list and the field agree on, said ("CONTROL zone place=Japan, Korea"): what a script waits for once
+   what it typed or chose is taken (control-zone; the Services page's list says its rows for the same, gate11). */
+static void zone_say(int i)
+{
+    printf("CONTROL zone place=%s\n", zones[i].place);
+    fflush(stdout);
+}
+
 /* A place chosen: its string written in the setting's field. */
 static void zone_chosen(struct gui_widget *w, int what)
 {
@@ -324,6 +332,7 @@ static void zone_chosen(struct gui_widget *w, int what)
         snprintf(zone_seen, sizeof zone_seen, "%s", zones[v].tz);
         gui_set_text(zone_field, zones[v].tz);
         gui_send(zone_field, GUI_ON_CHANGE);    /* (the binder's, Apply's to write, as typed) */
+        zone_say(v);
     }
 }
 
@@ -337,6 +346,7 @@ static void zone_sync(void)
     snprintf(zone_seen, sizeof zone_seen, "%s", t);
     for (i = NZONES - 1; i > 0 && strcmp(zones[i].tz, t); i--) ;
     gui_set_value(zone_list, i);
+    zone_say(i);
 }
 
 /* The Date and Time page's list of places, for its Time zone setting's field. */
@@ -648,22 +658,30 @@ static int sl_entry(const char *line, int k, char *out, size_t room)
     }
 }
 
+/* The list again from the field, and said: its rows ("CONTROL services rows=2: A | B"), what a script waits for once
+   what it typed or changed is taken (control-services: on the 486 the line's last key came after a pause's end). */
 static void sl_sync(void)
 {
     const char *line;
-    char one[160];
+    char one[160], said[300];
     int k, keep;
+    size_t n = 0;
     if (!sl_field || !strcmp(line = gui_get_text(sl_field), sl_seen))
         return;
     snprintf(sl_seen, sizeof sl_seen, "%s", line);
     keep = gui_list_get(sl_list);
     gui_list_clear(sl_list);
+    said[0] = 0;
     for (k = 0; k < SL_MAX && sl_entry(sl_seen, k, one, sizeof one); k++) {
         const char *cells[1] = { one };
         gui_list_add(sl_list, cells, NULL, NULL);
+        if (n < sizeof said)
+            n += (size_t)snprintf(said + n, sizeof said - n, "%s%s", k ? " | " : ": ", one);
     }
     if (k)
         gui_list_set(sl_list, keep >= 0 && keep < k ? keep : 0);
+    printf("CONTROL services rows=%d%s\n", k, said);
+    fflush(stdout);
 }
 
 /* Add... (1): a program chosen, at the line's end. Remove (2): the chosen row out of the line. */

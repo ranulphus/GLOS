@@ -3912,7 +3912,11 @@ static int step(void)
                                                    not waited for, a second and a half passing instead: a script
                                                    run by hand in the dev container, whose output is a pipe, pressed
                                                    End in Files with 256 of a folder's 3,040 files listed, and the
-                                                   list's last row looked unreachable.) */
+                                                   list's last row looked unreachable.) Time passes meanwhile, a
+                                                   tenth of a second at a go, whether or not the app has threads, as
+                                                   Loop A's driver waits: a line may come from an app's timer (the
+                                                   Control Panel's picture of the wallpaper, made once the typing
+                                                   stops: 2026-12-19). */
             static struct { char line[200]; int n; } heard[256];
             static int nheard, waited;
             struct stat st;
@@ -3938,8 +3942,8 @@ static int step(void)
                 if (f)
                     fclose(f);
                 if (have <= heard[k].n) {
-                    if (++waited > 600 || !threads_made())
-                        fail("said \"%s\": not said%s", a, threads_made() ? " after a minute" : "");
+                    if (++waited > 600)
+                        fail("said \"%s\": not said after a minute", a);
                     fseek(H.script, at, SEEK_SET);
                     H.line--;
                     H.clock += 100;

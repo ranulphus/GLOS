@@ -44,7 +44,9 @@ static unsigned back(void)
     return colour && cfg_colour(gui_get_text(colour), &rgb) == 0 ? rgb : GUI_ROLE(GLOS_ROLE_DESK);
 }
 
-/* The picture again, from what the page says now. */
+/* The picture again, from what the page says now; said ("CONTROL look picture=1 fill C:\FM\PICTURE.PNG": 0 for none,
+   the desktop's colour alone), what a script waits for once what it typed or chose is shown (control-find: on the
+   486 the picture came after a pause's end, gate11). */
 static void make(void)
 {
     struct glos_screen scr;
@@ -66,6 +68,8 @@ static void make(void)
         }
     }
     gui_damage(view);
+    printf("CONTROL look picture=%d %s%s%s\n", have, seen_style, seen_path[0] ? " " : "", seen_path);
+    fflush(stdout);
 }
 
 static void draw(struct gui_widget *w, struct gfx_surface *s)
