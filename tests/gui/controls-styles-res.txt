@@ -10,9 +10,10 @@
 # a scaled face, a panel with a picture by its name covering it and a white note on it, a field sunken on yellow, a
 # toggle with rounded corners and a picture, a margin over OK (`dialog`). Its widgets join "Properties of" (its heading
 # shown); a click on Controls' status bar gives Controls the keyboard; the heading's font set in the grid redraws the
-# dialog (`dialog-edited`). Save as Resource (Alt+V) writes it, reads that back and writes it again: the same text;
-# the page's Resource text shows what was written (`saved`). Alt+E again brings the dialog in front; closed by Enter
-# (its widgets off the list);
+# dialog, which Alt+E brings in front again (`dialog-edited`: on GLOS the click had put Controls over it, and the shot
+# is cut from the screen); Controls clicked again. Save as Resource (Alt+V) writes it, reads that back and writes it
+# again: the same text; the page's Resource text shows what was written (`saved`). Alt+E again brings the dialog in
+# front; closed by Enter (its widgets off the list);
 # Save again writes the page's own text exactly.
 config display font_smoothing on
 run CONTROLS.EXE styles -today 20261214
@@ -65,7 +66,10 @@ key home down down down down down down down down down down down down down down
 type Scaled Sans Bold 15px
 key enter
 said CONTROLS set Heading Font=Scaled Sans Bold 15px
+key alt+e
+said CONTROLS dialog in front
 shot dialog-edited "Styled Dialog"
+click "Controls" 300 420
 key alt+v
 said CONTROLS saved 58 lines, again the same
 key ctrl+f
