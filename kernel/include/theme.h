@@ -39,14 +39,17 @@ struct theme_look {
                                            colour, the desktop's, a neon edge (GFX_NONE: none), shadows' */
     struct theme_style style;
     s32 border, title, box;             /* a window's border, its title bar's height, a title box's side */
-    /* (2026-12-19, at the end: the toolkit's frame.c and mdi.c have it too) the task bar's: its accent
-       (GLOS_ROLE_MARK: a button that asks for attention, a window's work's progress), and a minimised window's
-       title (the bar's text half way to the bar, in the palette's cube; a high-contrast theme's own inactive
+    /* (2026-12-19, at the end: the toolkit's frame.c and mdi.c have it too) the task bar's: its accent (a button
+       that asks for attention, a window's work's progress, the count of notifications held back, a
+       notification's top line: GLOS_ROLE_MARK, or where that isn't apart from the bar's text, theme_apart, the
+       chosen colour, then the links'), and a minimised window's title, and what can't be used in the desk's
+       pop-ups (the bar's text half way to the bar, in the palette's cube; a high-contrast theme's own inactive
        titles' text, which keeps its 7:1) */
     u32 accent, bar_dim;
 };
 void theme_look(const struct theme *t, struct theme_look *l);
 u32 theme_half(u32 a, u32 b);           /* (2026-12-19) half way from a to b, in the palette's cube */
+int theme_apart(u32 a, u32 b);          /* (2026-12-19) 1: told apart at a glance (parts' differences 66h or more) */
 
 extern const struct theme themes[];
 extern const u32 themes_n;

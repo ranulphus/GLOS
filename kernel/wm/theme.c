@@ -141,6 +141,19 @@ u32 theme_half(u32 a, u32 b)
     return r;
 }
 
+/* (2026-12-19) Two colours told apart at a glance: their parts' differences add up to two of the palette's steps
+   (66h) or more. */
+int theme_apart(u32 a, u32 b)
+{
+    u32 k, d = 0;
+    s32 v;
+    for (k = 0; k < 24; k += 8) {
+        v = (s32)(a >> k & 255) - (s32)(b >> k & 255);
+        d += (u32)(v < 0 ? -v : v);
+    }
+    return d >= 0x66;
+}
+
 void theme_look(const struct theme *t, struct theme_look *l)
 {
     l->desk = theme_desk_of(t);
@@ -160,6 +173,12 @@ void theme_look(const struct theme *t, struct theme_look *l)
     l->glow = t->colour2[THEME_GLOW], l->shadow = t->colour2[THEME_SHADOW];
     l->style = t->style;
     l->border = t->border, l->title = t->title, l->box = t->box;
-    l->accent = t->colour[GLOS_ROLE_MARK];
+    l->accent = t->colour[GLOS_ROLE_MARK];      /* (the task bar's accent: told from the bar's text, or a button that
+                                                   asks for attention isn't; Synthwave's chosen colour, Terminal's
+                                                   links', whose mark is too near it or the same) */
+    if (!theme_apart(l->accent, l->bar_text))
+        l->accent = t->colour[GLOS_ROLE_CHOSEN];
+    if (!theme_apart(l->accent, l->bar_text))
+        l->accent = t->colour[GLOS_ROLE_LINK];
     l->bar_dim = t->flags & GLOS_THEME_CONTRAST ? t->colour[GLOS_ROLE_TITLE_OFF_TEXT] : theme_half(l->bar_text, l->bar);
 }

@@ -380,7 +380,7 @@ static void note_draw(struct wm *m, const struct note *n)
     s = &w->store;
     gfx_fill(s, 0, 0, note_l.w, note_l.h, c.edge);                      /* a line round it; the task bar's colours */
     gfx_fill(s, 1, 1, note_l.w - 2, note_l.h - 2, c.bar);
-    gfx_fill(s, 1, 1, note_l.w - 2, 2, c.mark);
+    gfx_fill(s, 1, 1, note_l.w - 2, 2, c.accent);      /* (its top line: the task bar's accent) */
     if (n->has_icon)
         for (j = 0; j < 16; j++)
             for (i = 0; i < 16; i += run) {

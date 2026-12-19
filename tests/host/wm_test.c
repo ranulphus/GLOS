@@ -1111,11 +1111,24 @@ static double contrast_of(u32 a, u32 b)
 
 /* (2026-12-19) The task bar's buttons can be read in every theme at each depth: an ordinary one's title, the one in
    front's, a minimised one's (dimmer than an ordinary one's, still 3:1 on the bar; 7:1 in a high-contrast theme,
-   as its every text is), a flashing one's (the theme's accent, GLOS_ROLE_MARK), and a progress bar (the accent too)
-   all 3:1 on what they are drawn on at least. The colours as the screen has them: inside each button, between its
-   edges, there are two (its ground, and its title and picture in one ink). Until then a minimised title was the
-   inactive title bar's colour and a flashing one the close box's: the bar's own in Classic, Terminal and
-   Ninety-Eight. */
+   as its every text is), a flashing one's (the look's accent), and a progress bar (the accent too) all 3:1 on what
+   they are drawn on at least; a flashing title told from an ordinary one at a glance (their parts' differences
+   add up to two of the palette's steps, 66h, or more: Synthwave's mark and Terminal's are too near their bar's
+   text, so the accent is their chosen colour, their links'). The count of notifications held back: on the
+   accent, in the bar's colour. The colours as the screen has them: inside each button, between its edges, there
+   are two (its ground, and its title and picture in one ink). The look's bar_dim and accent on the bar, as the
+   desk's pop-ups (deskpop.c: what can't be used, separators) and notifications (deskshell.c: the top line) have
+   them, kernel code alone. Until then a minimised title was the inactive title bar's colour, the pop-ups' dim
+   parts too, and a flashing one, the held count's ground and a notification's line the close box's: the bar's
+   own in Classic, Terminal and Ninety-Eight. */
+static u32 parts_apart(u32 a, u32 b)            /* (the parts' differences, added up) */
+{
+    u32 k, d = 0;
+    for (k = 0; k < 24; k += 8)
+        d += (a >> k & 255) > (b >> k & 255) ? (a >> k & 255) - (b >> k & 255) : (b >> k & 255) - (a >> k & 255);
+    return d;
+}
+
 static void bar_inks(void)
 {
     static const struct gfx_fmt *const fmts[3] = { &gfx_fmt8, &gfx_fmt565, &gfx_fmt888 };
@@ -1147,7 +1160,7 @@ static void bar_inks(void)
             screen_new(&scr, fm, 640, 480);
             wm_compose(&m, &scr);
             bar_y = m.bar->frame.y;
-            accent = gfx_rgb(fm, gfx_px(fm, themes[t].colour[GLOS_ROLE_MARK]));
+            accent = gfx_rgb(fm, gfx_px(fm, c.accent));
             bar = gfx_rgb(fm, gfx_px(fm, m.look.bar));
             for (k = 0; k < 5; k++) {
                 u32 n = 0, others = 0;
@@ -1173,6 +1186,27 @@ static void bar_inks(void)
             CHECK(ground[2] == bar && ground[3] == bar);
             CHECK(contrast_of(ink[2], bar) < contrast_of(ink[0], bar));         /* (dimmer) */
             CHECK(ink[3] == accent);
+            if (ink[3] == ink[0] || parts_apart(ink[3], ink[0]) < 0x66) {
+                printf("FAIL wm bar %s %u bits: a flashing title %06x too near an ordinary one %06x\n", themes[t].name,
+                       fm->bpp, ink[3], ink[0]);
+                fails++;
+            }
+            if (contrast_of(c.bar_dim, c.bar) < floor || contrast_of(c.accent, c.bar) < 3.0)
+                printf("FAIL wm bar %s: the pop-ups' dim parts %06x or the accent %06x on the bar %06x\n",
+                       themes[t].name, c.bar_dim, c.accent, c.bar), fails++;
+            {                                   /* the count held back: the accent, the digits in the bar's colour */
+                struct gfx_rect r;
+                u32 n = 0, others = 0;
+                wm_bar_held(&m, 7);
+                wm_compose(&m, &scr);
+                CHECK(wm_bar_part(&m, WB_HELD, 0, &r));
+                for (y = bar_y + 5; y < bar_y + 16; y++)
+                    for (x = r.x + 3; x < r.x + r.w - 3; x++) {
+                        u32 p = gfx_rgb(fm, gfx_get(&scr, x, y));
+                        n += p == bar, others += p != bar && p != accent;
+                    }
+                CHECK(gfx_rgb(fm, gfx_get(&scr, r.x + 3, bar_y + 5)) == accent && n > 10 && others == 0);
+            }
             button_span(&m, w[4], &left, &right);
             for (y = bar_y + 16; y < bar_y + 18; y++)   /* the progress bar: along the bottom (where the title's
                                                    descenders don't reach: under its picture) */

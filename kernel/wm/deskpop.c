@@ -77,13 +77,13 @@ static void draw(struct wm *m)
     for (i = 0; i < pop.pm.n; i++) {
         const struct pm_item *it = &pop.pm.it[i];
         s32 y = pm_item_y(&pop.pm, i);
-        u32 ink = it->flags & PMI_OFF ? c.face_off : c.bar_text;
+        u32 ink = it->flags & PMI_OFF ? c.bar_dim : c.bar_text;
         if (it->flags & PMI_TEXT) {             /* (a line of words: from the menu's left edge) */
             text_amp(s, pop.pm.pad + 6, y + 3, it->text, ink);
             continue;
         }
         if (it->flags & PMI_SEP) {
-            gfx_fill(s, pop.pm.pad + 4, y + pop.pm.sep_h / 2, pop.pm.w - 2 * pop.pm.pad - 8, 1, c.face_off);
+            gfx_fill(s, pop.pm.pad + 4, y + pop.pm.sep_h / 2, pop.pm.w - 2 * pop.pm.pad - 8, 1, c.bar_dim);
             continue;
         }
         if ((s32)i == pop.pm.cur) {
@@ -494,7 +494,7 @@ static void cal_draw(struct wm *m)
     gfx_text(s, 8, 4, &gfx_font_bold, "<", -1, c.bar_text);
     gfx_text(s, cal_w() - 14, 4, &gfx_font_bold, ">", -1, c.bar_text);
     for (i = 0; i < 7; i++)
-        gfx_text(s, 4 + i * CAL_W + 3, CAL_HEAD + 1, &gfx_font_ui, wdays[(i + cal.first) % 7], -1, c.face_off);
+        gfx_text(s, 4 + i * CAL_W + 3, CAL_HEAD + 1, &gfx_font_ui, wdays[(i + cal.first) % 7], -1, c.bar_dim);
     lead = (wday(cal.y, cal.m, 1) - cal.first + 7) % 7;
     for (d = 1; d <= mdays(cal.y, cal.m); d++) {
         s32 x, y;
@@ -634,10 +634,10 @@ static void vol_draw(struct wm *m)
     gfx_fill(s, 1, 1, VOL_W - 2, VOL_H - 2, c.bar);
     ksnprintf(t, sizeof t, "%u%%", (v * 100 + 128) / 256);
     tw = gfx_text_width(&gfx_font_bold, t, -1);
-    gfx_text(s, (VOL_W - tw) / 2, 5, &gfx_font_bold, t, -1, mute ? c.face_off : c.bar_text);
-    gfx_fill(s, VOL_W / 2 - 1, VOL_TOP, 2, VOL_LEN, c.face_off);
+    gfx_text(s, (VOL_W - tw) / 2, 5, &gfx_font_bold, t, -1, mute ? c.bar_dim : c.bar_text);
+    gfx_fill(s, VOL_W / 2 - 1, VOL_TOP, 2, VOL_LEN, c.bar_dim);
     ky = VOL_TOP + VOL_LEN - (s32)(v * VOL_LEN / 256);
-    gfx_fill(s, VOL_W / 2 - 1, ky, 2, VOL_TOP + VOL_LEN - ky, mute ? c.face_off : c.bar_on);
+    gfx_fill(s, VOL_W / 2 - 1, ky, 2, VOL_TOP + VOL_LEN - ky, mute ? c.bar_dim : c.bar_on);
     gfx_fill(s, VOL_W / 2 - 9, ky - 3, 18, 6, c.bar_text);
     gfx_frame(s, 10, VOL_TOP + VOL_LEN + 12, 11, 11, c.bar_text);
     if (mute)

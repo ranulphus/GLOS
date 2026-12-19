@@ -619,10 +619,12 @@ static void bar_paint(struct wm *m)
         gfx_fill(s, x + 1, 9, 2, 1, l->bar_text), gfx_fill(s, x + 5, 9, 2, 1, l->bar_text);
         gfx_fill(s, x, 10, 2, 1, l->bar_text), gfx_fill(s, x + 6, 10, 2, 1, l->bar_text);
     }
-    if (m->held) {                              /* notifications held back: how many, in the mark's colour */
+    if (m->held) {                              /* notifications held back: how many, on the accent in the bar's
+                                                   own colour (2026-12-19: 3:1 both ways; until then on the close
+                                                   box's colour, the bar's in Classic and Ninety-Eight) */
         x = tray_right(m) + 2;
-        gfx_fill(s, x, 4, held_w(m) - 4, BAR_H - 7, l->mark != GFX_NONE ? l->mark : l->bar_on);
-        gfx_text(s, x + 3, ty, l->bold, held_text, -1, l->bar_on_text);
+        gfx_fill(s, x, 4, held_w(m) - 4, BAR_H - 7, l->accent);
+        gfx_text(s, x + 3, ty, l->bold, held_text, -1, l->bar);
     }
     damage(m, &m->bar->frame);
 }
