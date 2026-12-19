@@ -121,6 +121,7 @@ static void revoke(struct app *a)
 #define TOOK_LATE 2                             /* (the second's fallback: anywhere in its frame) */
 #define TOOK_BEGIN 3                            /* (its BEGIN refused while a kernel thread waits: gpu_app_begin_turn) */
 #define TOOK_VM 4                               /* (waiting for the system VM's thread, the very thread that waits) */
+#define TOOK_SAFE 5                             /* (at its GLOS or DOS call, a safe point: gpu_safe_begin) */
 
 /* (W2, athlon64 12-19: step 7 stuck again on fe9bf561) A free engine isn't an app's while a kernel thread waits for it,
    on a Radeon: its END ended its turn for that thread, but the app's RG_GPU_ENTER right after END found the engine
@@ -283,7 +284,7 @@ static void take(int force)
         if (g.took_at && g.prev && g.prev != KERNEL)    /* (W2: which way a Radeon claimant's turn ended, said) */
             kprintf("GLOS-RGPU take app=%u at=%s waited=%ums begins=%u ends=%u last-end=%ums before=%ums rbbm-at-wait=%08x\n",
                     ((struct app *)g.prev)->id, g.took_at == TOOK_END ? "end" : g.took_at == TOOK_BEGIN ? "begin"
-                    : g.took_at == TOOK_VM ? "vm" : "late",
+                    : g.took_at == TOOK_VM ? "vm" : g.took_at == TOOK_SAFE ? "safe" : "late",
                     (u32)(((unsigned long long)(g.since - w_start) * 125) >> 7), present_begins() - w_begins,
                     g.ends - w_ends,
                     (u32)(((unsigned long long)(g.since - g.last_end) * 125) >> 7),
@@ -473,8 +474,11 @@ void gpu_safe_begin(struct app *a)
 {
     u32 f = irq_save();
     a->gpu.safe++;
-    if (g.app == a && g.waiting && !a->gpu.granting && !present_holds(a))
+    if (g.app == a && g.waiting && !a->gpu.granting && !present_holds(a)) {
         revoke(a);
+        if (gpu_card() == &radeon_gpu_card)     /* (athlon64 7b-2: a take with no line; said now) */
+            g.took_at = TOOK_SAFE;
+    }
     irq_restore(f);
 }
 
