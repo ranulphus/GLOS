@@ -733,6 +733,9 @@ void dpmi_end(struct trapframe *tf, u8 code, int killed)
     int d, app = dctx->app && dctx->nlv == 1 && !app_in_machine(dctx->app);
     if (a && !app_first())                      /* a thread the app made: its first ends the app */
         app_end_from_thread(a, code, killed);
+    if (dctx->app && dctx->nlv == 1)            /* (W2 G6, DOS-GL's review: a Radeon claimant's engine settled before
+                                                   DOS frees the memory its ring and write-backs are in) */
+        gpu_app_ending(dctx->app);
     kprintf("GLOS-DPMI exit code=%u%s level=%u\n", code, killed ? " killed" : "", dctx->nlv);
     if (mach()) {                               /* a machine's client (N6d): killed, the machine ends (its context
                                                    with it: dpmi_machine_end); else DOS ends the program */

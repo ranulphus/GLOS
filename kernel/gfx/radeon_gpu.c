@@ -18,6 +18,7 @@
 #include "present.h"
 #include "mga/hal.h"
 #include "rg/settle.h"
+#include "timer.h"
 
 #define OWN_APP    0x100u                       /* + an app's id: its blocks (as mga.c's) */
 #define RG_BLOCKS  64
@@ -58,7 +59,7 @@ static void ab_drop(struct rblk *b)
    don't fit there is ended. */
 static void apps_out(void)
 {
-    u32 i, p;
+    u32 i, p, t0 = timer_ticks(), n_all = 0;
     for (i = 0; i < RG_BLOCKS; i++) {
         struct rblk *b = &ab[i];
         u32 n = b->bytes >> 12;
@@ -80,13 +81,16 @@ static void apps_out(void)
         if (p < n)
             app_kill_id(b->id, "vram-lost");
         kprintf("GLOS-RGPU vram-out app=%u at=%x bytes=%u%s\n", b->id, b->off, b->bytes, p < n ? " lost=1" : "");
+        n_all += b->bytes;
     }
+    if (n_all)                                  /* (DOS-GL's review (4): the copy's cost through the uncached window) */
+        kprintf("GLOS-RGPU vram-out total=%uKB ms=%u\n", n_all / 1024, (timer_ticks() - t0) * 1000u / 1024u);
 }
 
 /* ... and back, at the same offsets, beside the new screen. */
 static void apps_in(void)
 {
-    u32 i, p;
+    u32 i, p, t0 = timer_ticks(), n_all = 0;
     for (i = 0; i < RG_BLOCKS; i++) {
         struct rblk *b = &ab[i];
         if (!b->id)
@@ -108,7 +112,10 @@ static void apps_in(void)
         kfree(b->saved);
         b->saved = 0;
         kprintf("GLOS-RGPU vram-in app=%u at=%x bytes=%u\n", b->id, b->off, b->bytes);
+        n_all += b->bytes;
     }
+    if (n_all)
+        kprintf("GLOS-RGPU vram-in total=%uKB ms=%u\n", n_all / 1024, (timer_ticks() - t0) * 1000u / 1024u);
 }
 
 void radeon_gpu_up(const struct radeon_gpu_desc *c, u32 phys, u32 pitch, u32 bpp, u32 height)
@@ -151,7 +158,9 @@ void radeon_gpu_up(const struct radeon_gpu_desc *c, u32 phys, u32 pitch, u32 bpp
             kprintf("GLOS-RGPU reserve at=%x bytes=%x refused\n", a, z - a);
     }
     r.gi.vendor = 0x1002, r.gi.device = c->device, r.gi.revision = c->revision;
-    r.gi.vram = end;                            /* (the app's view: offsets below the heap's end) */
+    r.gi.vram = c->vram < c->bar0_bytes ? c->vram : c->bar0_bytes;  /* (DOS-GL's review (1): the card's memory as
+                                                   measured, which DOS-GL places its cursor and PCIe table by; blocks
+                                                   come from the window's heap within it) */
     r.gi.bpp = bpp, r.gi.fb_phys = c->bar0, r.gi.regs_phys = c->regs_phys, r.gi.regs_bytes = c->regs_bytes;
     r.gi.option = r.gi.subsys = 0;
     radeon_present_card.regs_bytes = c->regs_bytes;
@@ -289,21 +298,52 @@ static u32 g_vram_size(void) { return r.gi.vram; }
    machine's DOS memory, where its ring and write-backs live, goes): the engine settled if it had it last or holds the
    claim (its CP stopped: nothing of its own read or drawn into after), then a claim's end lends the engine back to
    the desktop's 2D module (rgdesk_unlend: attached again on its screen). */
-static void g_release(u32 id, int was_owner)
+static u32 settled_for;                         /* (the app whose program's end settled it: not again at its end) */
+static int settled_how;                         /* ... and what rg_engine_settle said then */
+
+static void g_release(u32 id, int was_owner, int final)
 {
-    int s;
-    if ((was_owner || (id && id == r.claimant)) && r.c.regs) {
-        s = rg_engine_settle(0x1002, r.c.device, r.c.regs, r.c.bus_master);
-        kprintf("GLOS-RGPU release app=%u settle=%d%s\n", id, s, id == r.claimant ? " claim-end" : "");
+    int mine = (was_owner || (id && id == r.claimant)) && r.c.regs, at_exit = settled_for == id && id;
+    if (mine && !at_exit) {
+        settled_how = rg_engine_settle(0x1002, r.c.device, r.c.regs, r.c.bus_master);
+        settled_for = id;
     }
+    if (!final)                                 /* (its program's end, a trap's context: no line from there) */
+        return;
+    if (mine)                                   /* (said once, at the app's release or end: when, and what) */
+        kprintf("GLOS-RGPU release app=%u settle=%d%s%s\n", id, settled_how, at_exit ? " at-exit" : "",
+                id == r.claimant ? " claim-end" : "");
+    if (settled_for == id)
+        settled_for = 0;
     if (id && id == r.claimant) {
         r.claimant = 0;
         rgdesk_unlend();
     }
 }
 
+/* (DOS-GL's review (1)) The claimant's view also holds the card's reserved ranges (the PCIe GART table DOS-GL's cp.c
+   writes, its cursor), mapped read-write into its view alone, never lent to anyone else. */
+static int g_extra(u32 id, u32 k, u32 *start, u32 *bytes)
+{
+    u32 i, n = 0;
+    if (!id || id != r.claimant || !r.up)
+        return 0;
+    for (i = 0; i < (u32)r.c.nres; i++) {
+        u32 a = r.c.res[i].off & ~0xFFFu, z = (r.c.res[i].off + r.c.res[i].bytes + 0xFFFu) & ~0xFFFu;
+        if (a >= r.gi.vram || z <= a)
+            continue;
+        if (z > r.gi.vram)
+            z = r.gi.vram;
+        if (n++ == k) {
+            *start = a, *bytes = z - a;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 const struct gpu_card radeon_gpu_card = { g_info, g_desktop, g_handover, g_vram, g_vram_free, g_block, g_next, g_gone,
-                                          g_vram_size, g_release };
+                                          g_vram_size, g_release, g_extra };
 
 /* ---- (G5) its part of windowed GL's present path (present.h) */
 
@@ -319,6 +359,9 @@ static void p_lend(u32 app)                     /* (any context: present.c's, in
         r.claimant = app;
         rgdesk_lend(app);                       /* (every 2D op the CPU's from now: the engine's detach waits for the
                                                    claimant's first turn, g_handover) */
+        if (r.c.bus_master)                     /* (DOS-GL's review (2): the window's ring fetches; a BIOS or a dead
+                                                   settle may have left it off) */
+            r.c.bus_master(1);
     }                                           /* (0, the claim's end: its settle and the engine's return are
                                                    g_release's, from the claimant's own release or end) */
 }

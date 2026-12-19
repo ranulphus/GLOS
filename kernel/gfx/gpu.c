@@ -418,6 +418,8 @@ void gpu_views_out(void)
                 view_unmap(a, start, bytes);
             else
                 break;
+        for (off = 0; C->extra && C->extra(a->id, off, &start, &bytes); off++)
+            view_unmap(a, start, bytes);        /* (W2: a Radeon claimant's reserved ranges too) */
     }
 }
 
@@ -440,6 +442,28 @@ int gpu_vram_free(struct app *a, u32 off)
     return 0;
 }
 
+/* (W2, DOS-GL's review) A range of the card's memory in the app's view besides its blocks (the card's extra: a
+   Radeon's reserved ranges for its claimant), holding off: 1 and the range, or 0. */
+static int extra_of(struct app *a, u32 off, u32 *start, u32 *bytes)
+{
+    u32 k, s0, n;
+    for (k = 0; C->extra && C->extra(a->id, k, &s0, &n); k++)
+        if (off >= s0 && off - s0 < n) {
+            *start = s0, *bytes = n;
+            return 1;
+        }
+    return 0;
+}
+
+/* (W2 G6, DOS-GL's review (3)) The app's program ends (dpmi_end, a trap's context, before DOS frees its memory: a
+   Radeon claimant's ring and write-backs live there): the card's release, the engine settled now; the rest (the
+   claim's return) at the app's end (gpu_app_gone). */
+void gpu_app_ending(struct app *a)
+{
+    if (C->release && a->gpu.share)
+        C->release(a->id, g.prev == a || g.app == a, 0);
+}
+
 int gpu_fault(struct app *a, u32 lin)
 {
     u32 start, bytes;
@@ -449,7 +473,7 @@ int gpu_fault(struct app *a, u32 lin)
         return 1;
     }
     if (!a->gpu.view || lin < a->gpu.view || lin - a->gpu.view >= C->vram_size()
-        || !C->block(a->id, lin - a->gpu.view, 1, &start, &bytes))
+        || (!C->block(a->id, lin - a->gpu.view, 1, &start, &bytes) && !extra_of(a, lin - a->gpu.view, &start, &bytes)))
         return 0;
     while (!C->info() && !a->kill) {            /* the card is a session's now: until the next desktop */
         u32 f = irq_save();
@@ -457,7 +481,8 @@ int gpu_fault(struct app *a, u32 lin)
             thread_wait(waitq_named(&g.q, "gpu"), 0);
         irq_restore(f);
     }
-    if (!a->kill && C->block(a->id, lin - a->gpu.view, 1, &start, &bytes))
+    if (!a->kill && (C->block(a->id, lin - a->gpu.view, 1, &start, &bytes)
+                     || extra_of(a, lin - a->gpu.view, &start, &bytes)))
         view_map(a, start, bytes);
     return 1;
 }
@@ -470,7 +495,7 @@ void gpu_app_release(struct app *a)
         return;
     if (C->release)                             /* (W2 G6: the card's own end of it first: a Radeon's engine settled
                                                    before any block or DOS memory of the app's goes) */
-        C->release(a->id, g.prev == a || g.app == a);
+        C->release(a->id, g.prev == a || g.app == a, 1);
     f = irq_save();
     if (g.app == a)
         revoke(a);
@@ -497,7 +522,7 @@ void gpu_app_gone(struct app *a)
 {
     u32 f, i;
     if (C->release && a->gpu.share)             /* (W2 G6: as gpu_app_release's) */
-        C->release(a->id, g.prev == a || g.app == a);
+        C->release(a->id, g.prev == a || g.app == a, 1);
     f = irq_save();
     if (g.app == a) {
         g.held += timer_ticks() - g.since;
