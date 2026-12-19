@@ -49,6 +49,11 @@ void rgdesk_use(const rg_device *dev, void *fb, u32 phys, u32 fb_bytes, const st
    this screen. 1: rgdesk_dev draws there; 0: the CPU alone. */
 int rgdesk_up(void *fb, u32 phys, u32 pitch, u32 bpp, u32 width, u32 height);
 void rgdesk_down(void);                         /* the screen gone: detached */
+void rgdesk_lend(u32 app);                      /* (W2 G6) the engine windowed GL's claimant's: every op refused (any
+                                                   context); 0 is rgdesk_unlend's */
+u32 rgdesk_lent(void);
+void rgdesk_lent_sync(void);                    /* ... the engine idle and the module detached (a context that waits) */
+void rgdesk_unlend(void);                       /* ... the claim's end, its engine settled: attached again */
 u32 rgdesk_stat(char *buf, u32 max);            /* glos display's accel line for it; 0: no graphics module linked */
 
 #endif

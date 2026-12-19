@@ -25,6 +25,8 @@ static u8 *fb;
 static u32 fb_phys, fb_bytes;
 static u32 l_align, l_pmult, l_pmax, l_coord;   /* the module's limits (0: none) */
 static int (*l_pitch_ok)(u32 pitch_bytes, u32 bpp);     /* (2026-12-18) its own pitch rule (0: none) */
+static volatile u32 lent;                       /* (W2 G6) the engine lent to windowed GL's claimant (its app's id): the
+                                                   CPU draws the desktop from the claim's start to its end */
 
 void rgdesk_use(const rg_device *d, void *f, u32 phys, u32 bytes, const struct gfx_mod *m)
 {
@@ -48,7 +50,7 @@ static int surf(const struct gfx_surface *s, rg_surface *r, int *dx)
 {
     const u8 *p = s->pix;
     u32 off, b, k = 0;
-    if (!dev || !fb || p < fb || p >= fb + fb_bytes
+    if (!dev || lent || !fb || p < fb || p >= fb + fb_bytes
         || (s->fmt.bpp != 8 && s->fmt.bpp != 16 && s->fmt.bpp != 24 && s->fmt.bpp != 32))
         return -1;
     if ((l_pmult && s->pitch % l_pmult) || (l_pmax && s->pitch > l_pmax)
@@ -144,7 +146,7 @@ static int r_mono(struct gfx_surface *s, const struct gfx_rect *r, int x, int y,
 static void r_sync(const struct gfx_surface *s)
 {
     (void)s;
-    if (dev && dev->sync)
+    if (dev && !lent && dev->sync)
         dev->sync();
 }
 
@@ -152,12 +154,29 @@ const struct gfx_dev rgdesk_dev = { r_fill, r_copy, r_mono, r_sync };
 
 #ifndef RGDESK_HOST_TEST
 static const struct gfx_mod *mod;
+static struct { void *f; u32 phys, pitch, bpp, width, height; u8 valid; } last;    /* (W2 G6) the screen asked for */
+
+static void detach_now(void)
+{
+    if (dev && dev->sync)
+        dev->sync();
+    if (mod && mod->detach)
+        mod->detach();
+    rgdesk_use(0, 0, 0, 0, 0);
+}
 
 int rgdesk_up(void *f, u32 phys, u32 pitch, u32 bpp, u32 width, u32 height)
 {
     struct gfx_attach a;
     const rg_device *d;
-    rgdesk_down();
+    last.f = f, last.phys = phys, last.pitch = pitch, last.bpp = bpp, last.width = width, last.height = height;
+    last.valid = 1;
+    detach_now();
+    if (lent) {                                 /* (W2 G6: a mode set or a session's end while a claim holds: the CPU
+                                                   draws on until the claim's end, rgdesk_unlend) */
+        kprintf("GLOS-DISPLAY 2d lent app=%u: the CPU draws until the claim ends\n", lent);
+        return 0;
+    }
     if (!(mod = kmod_ops(KMOD_GFX)) || mod->size < sizeof *mod || !mod->attach) {
         if (!kmod_gfx_over())                   /* (a mode set before the pack's graphics turn: said, not waited
                                                    for, a mode set's context may be a trap's; the next one attaches) */
@@ -191,10 +210,40 @@ u32 rgdesk_stat(char *buf, u32 max)
 
 void rgdesk_down(void)
 {
-    if (dev && dev->sync)
-        dev->sync();
-    if (mod && mod->detach)
-        mod->detach();
-    rgdesk_use(0, 0, 0, 0, 0);
+    last.valid = 0;                             /* (the screen gone: nothing to attach to again at a claim's end) */
+    detach_now();
+}
+
+/* (W2 G6, DOS-GL's choice of 2026-12-19: lent for the whole claim) The engine lent to windowed GL's claimant from its
+   claim's start (rgdesk_lend: any context, interrupts off too: the flag alone, every op refused from then on) to its
+   end (rgdesk_unlend: after the claimant's engine was settled, the module attached again on the screen it last had,
+   which no mode set or session end could attach meanwhile). rgdesk_lent_sync: its engine idle and the module detached,
+   from a context that may wait, before the claimant's first turn. */
+void rgdesk_lend(u32 app) { lent = app; }
+
+u32 rgdesk_lent(void) { return lent; }
+
+void rgdesk_lent_sync(void)
+{
+    if (lent && (dev || mod)) {
+        const rg_device *d = dev;
+        if (d && d->sync)
+            d->sync();
+        if (mod && mod->detach)
+            mod->detach();
+        rgdesk_use(0, 0, 0, 0, 0);
+        kprintf("GLOS-DISPLAY 2d desktop=cpu app=%u (lent to its windowed GL)\n", lent);
+    }
+}
+
+void rgdesk_unlend(void)
+{
+    u32 was = lent;
+    if (!was)
+        return;
+    lent = 0;
+    kprintf("GLOS-DISPLAY 2d desktop=engine app=%u (its claim ended)\n", was);
+    if (last.valid)
+        rgdesk_up(last.f, last.phys, last.pitch, last.bpp, last.width, last.height);
 }
 #endif

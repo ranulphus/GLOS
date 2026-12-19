@@ -26,6 +26,8 @@ struct gpu_card {
     int (*next)(u32 id, u32 from, u32 *start, u32 *bytes);  /* the app's first block at or after from: 1, or 0 */
     void (*gone)(u32 id);                       /* the app's blocks freed */
     u32 (*vram_size)(void);
+    void (*release)(u32 id, int was_owner);     /* (W2 G6) an app lets the card go or ends, before its blocks are freed
+                                                   (was_owner: it had the engine last); 0: nothing to do */
 };
 
 extern const struct gpu_card mga_gpu_card;

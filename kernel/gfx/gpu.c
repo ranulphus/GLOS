@@ -70,7 +70,7 @@ static struct {
 } g;
 
 /* (W2) The desktop's card's part: the Matrox's until W2's Radeon (G5). */
-const struct gpu_card *gpu_card(void) { return &mga_gpu_card; }
+const struct gpu_card *gpu_card(void) { return radeon_gpu_desk() ? &radeon_gpu_card : &mga_gpu_card; }
 
 void gpu_watchdog(u32 watchdog_ms)
 {
@@ -468,6 +468,9 @@ void gpu_app_release(struct app *a)
     u32 f, i, start, bytes;
     if (!ga->share)
         return;
+    if (C->release)                             /* (W2 G6: the card's own end of it first: a Radeon's engine settled
+                                                   before any block or DOS memory of the app's goes) */
+        C->release(a->id, g.prev == a || g.app == a);
     f = irq_save();
     if (g.app == a)
         revoke(a);
@@ -492,7 +495,10 @@ void gpu_app_release(struct app *a)
 
 void gpu_app_gone(struct app *a)
 {
-    u32 f = irq_save(), i;
+    u32 f, i;
+    if (C->release && a->gpu.share)             /* (W2 G6: as gpu_app_release's) */
+        C->release(a->id, g.prev == a || g.app == a);
+    f = irq_save();
     if (g.app == a) {
         g.held += timer_ticks() - g.since;
         g.app = 0;

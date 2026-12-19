@@ -76,8 +76,7 @@ static struct pstate_rect content;              /* ... its window's content on t
 static u8 ptr_over;                             /* ... the software pointer over them (drawn again at its end) */
 static struct present_front fronts[PSTATE_WINDOWS];
 
-static const struct present_card *const cards[] = { &mga_present_card };     /* (the cards with a part so far; W2's
-                                                   Radeon's joins once its claims are safe: G5/G6) */
+static const struct present_card *const cards[] = { &mga_present_card, &radeon_present_card };    /* (W2 G5) */
 static const struct present_card *lent_card;    /* (W2 G6) the card whose engine the claim was lent: lent back at its end */
 
 u32 present_engine_lent(void) { return lent_card ? lent_card->lent() : 0; }

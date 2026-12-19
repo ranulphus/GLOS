@@ -9,10 +9,13 @@
 #include <string.h>
 
 #include "app.h"
+#include "gfxmod.h"
+#include "gpu.h"
 #include "gpucard.h"
 #include "io.h"
 #include "kprintf.h"
 #include "mm.h"
+#include "present.h"
 #include "mga/hal.h"
 #include "rg/settle.h"
 
@@ -28,6 +31,9 @@ static struct {
     mga_vram heap;                              /* [base, win_bytes) less the reserved ranges */
     u8 *win;                                    /* the card's first win_bytes, mapped for good at the first up */
     u32 win_bytes;
+    u32 screen_off;                             /* (G5) the screen's offset in the card's memory */
+    u32 taken;                                  /* (G5) the card taken (a mode set, a session) and given back: a count */
+    volatile u32 claimant;                      /* (G6) windowed GL's claimant (its app's id), 0: none */
 } r;
 
 static struct rblk {
@@ -127,6 +133,7 @@ void radeon_gpu_up(const struct radeon_gpu_desc *c, u32 phys, u32 pitch, u32 bpp
             return;
     }
     screen_off = phys - c->bar0;
+    r.screen_off = screen_off;
     base = (screen_off + pitch * height + 0xFFFFu) & ~0xFFFFu;  /* (64 KB past the screen's end) */
     end = r.win_bytes;
     if (base >= end) {
@@ -147,6 +154,7 @@ void radeon_gpu_up(const struct radeon_gpu_desc *c, u32 phys, u32 pitch, u32 bpp
     r.gi.vram = end;                            /* (the app's view: offsets below the heap's end) */
     r.gi.bpp = bpp, r.gi.fb_phys = c->bar0, r.gi.regs_phys = c->regs_phys, r.gi.regs_bytes = c->regs_bytes;
     r.gi.option = r.gi.subsys = 0;
+    radeon_present_card.regs_bytes = c->regs_bytes;
     apps_in();
     r.up = r.desk = 1;
     {
@@ -156,12 +164,19 @@ void radeon_gpu_up(const struct radeon_gpu_desc *c, u32 phys, u32 pitch, u32 bpp
     }
 }
 
+/* (G6, DOS-GL 12-19 (b)) Before a mode set, a session or GLOS's leaving: the engine taken through the lock first, so a
+   claimant's turn ends at a safe point and the handover settles its CP (g_handover) before radeon_settle and the
+   BIOS; the card down (info 0) so no app locks it again until the next desktop; apps' views out, their blocks out. */
 void radeon_gpu_down(void)
 {
     if (!r.up)
         return;
-    apps_out();
+    gpu_take();
     r.up = 0;
+    gpu_views_out();                            /* (apps touching their blocks now wait for the next desktop) */
+    apps_out();
+    r.taken++;
+    gpu_give();
 }
 
 void radeon_gpu_gone(void) { r.desk = 0; }      /* (the desktop's mode on another card, or GLOS leaving) */
@@ -173,8 +188,13 @@ static int g_desktop(void) { return r.desk; }
 static int g_handover(int kernel, int reset, int from_app)
 {
     int s;
-    (void)kernel;
-    if (!from_app || !r.c.regs)                 /* (GLOS's own use: its 2D module's, rgdesk, idles the engine) */
+    if (!from_app) {                            /* (G6: to the claimant from GLOS: the 2D module idle and detached, lent
+                                                   from the claim on: rgdesk_lent_sync, a context that may wait) */
+        if (!kernel && rgdesk_lent())
+            rgdesk_lent_sync();
+        return 0;
+    }
+    if (!r.c.regs)
         return 0;
     s = rg_engine_settle(0x1002, r.c.device, r.c.regs, r.c.bus_master);    /* (G4: the CP stopped, never drained) */
     if (s == RG_SETTLE_RESET || s == RG_SETTLE_DEAD)
@@ -265,7 +285,45 @@ static void g_gone(u32 id)
 
 static u32 g_vram_size(void) { return r.gi.vram; }
 
+/* (G6, DOS-GL 12-19 (c)) An app lets the card go or ends (gpu.c, before any of its blocks is freed, and before its
+   machine's DOS memory, where its ring and write-backs live, goes): the engine settled if it had it last or holds the
+   claim (its CP stopped: nothing of its own read or drawn into after), then a claim's end lends the engine back to
+   the desktop's 2D module (rgdesk_unlend: attached again on its screen). */
+static void g_release(u32 id, int was_owner)
+{
+    int s;
+    if ((was_owner || (id && id == r.claimant)) && r.c.regs) {
+        s = rg_engine_settle(0x1002, r.c.device, r.c.regs, r.c.bus_master);
+        kprintf("GLOS-RGPU release app=%u settle=%d%s\n", id, s, id == r.claimant ? " claim-end" : "");
+    }
+    if (id && id == r.claimant) {
+        r.claimant = 0;
+        rgdesk_unlend();
+    }
+}
+
 const struct gpu_card radeon_gpu_card = { g_info, g_desktop, g_handover, g_vram, g_vram_free, g_block, g_next, g_gone,
-                                          g_vram_size };
+                                          g_vram_size, g_release };
+
+/* ---- (G5) its part of windowed GL's present path (present.h) */
+
+static int p_up(void) { return r.up; }
+static void p_surface(u32 *offset) { *offset = r.screen_off; }
+static u32 p_taken(void) { return r.taken; }
+static int p_block(u32 app, u32 off, u32 len) { return g_block(app, off, len, 0, 0); }
+static void *p_ptr(u32 off) { return r.win && off < r.win_bytes ? r.win + off : 0; }
+
+static void p_lend(u32 app)                     /* (any context: present.c's, interrupts off) */
+{
+    if (app) {
+        r.claimant = app;
+        rgdesk_lend(app);                       /* (every 2D op the CPU's from now: the engine's detach waits for the
+                                                   claimant's first turn, g_handover) */
+    }                                           /* (0, the claim's end: its settle and the engine's return are
+                                                   g_release's, from the claimant's own release or end) */
+}
+
+struct present_card radeon_present_card = { p_up, g_desktop, p_surface, p_taken, p_block, p_ptr, 0x1002, 0x8000,
+                                            p_lend, rgdesk_lent, 1 };
 
 int radeon_gpu_desk(void) { return r.desk; }
