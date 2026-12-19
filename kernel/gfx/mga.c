@@ -654,6 +654,13 @@ void mga_display_sync(void)
     if (lent && !m.busy)                        /* (W1b: GLOS's own drawing all the CPU's, none of it in flight; the
                                                    app's engine work is its own, inside its presents) */
         return;
+    if (!m.up) {                                /* (2026-12-19: no Matrox desktop, nothing of its engine to wait for;
+                                                   the GPU lock may be another card's, a W2 Radeon claimant's: a glos
+                                                   shot's sync took it from the claimant mid-frame, and its settle met
+                                                   a busy R500, DEAD) */
+        m.busy = 0;
+        return;
+    }
     take();
     if (m.up && m.busy)
         drain("sync");

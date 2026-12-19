@@ -194,6 +194,25 @@ static const struct gpu_card_info *g_info(void) { return r.up ? &r.gi : 0; }
 
 static int g_desktop(void) { return r.desk; }
 
+/* (DOS-GL 12-19) A dead or reset settle's state said: RBBM_STATUS now and an R500's reset steps
+   (rg_settle_r500_status: before, after the units' reset, after the CP's, at its wait's end). */
+static void say_settle(const char *when, int s, int reset)
+{
+    const u32 *r5 = rg_settle_r500_status;
+    kprintf("GLOS-WARN rgpu-settle when=%s result=%s watchdog=%u rbbm=%08x r500=%08x,%08x,%08x,%08x\n", when,
+            s == RG_SETTLE_RESET ? "reset" : "dead", reset, r.c.regs[0x0E40 / 4], r5[0], r5[1], r5[2], r5[3]);
+}
+
+/* (DOS-GL 12-19, as a switch-away's: display_card_drain) The engine taken from a claimant: what it queued drained
+   first (rg_engine_drain, nothing written, ~1 s at most), the CP settled only if it's still busy after. */
+static int take_from_claimant(void)
+{
+    int i;
+    for (i = 0; i < 10 && rg_engine_drain(0x1002, r.c.device, r.c.regs) == RG_SETTLE_DEAD; i++)
+        ;                                       /* (drained: the settle below finds it idle and only stops its CP) */
+    return rg_engine_settle(0x1002, r.c.device, r.c.regs, r.c.bus_master);
+}
+
 static int g_handover(int kernel, int reset, int from_app)
 {
     int s;
@@ -205,10 +224,9 @@ static int g_handover(int kernel, int reset, int from_app)
     }
     if (!r.c.regs)
         return 0;
-    s = rg_engine_settle(0x1002, r.c.device, r.c.regs, r.c.bus_master);    /* (G4: the CP stopped, never drained) */
+    s = take_from_claimant();
     if (s == RG_SETTLE_RESET || s == RG_SETTLE_DEAD)
-        kprintf("GLOS-WARN rgpu-settle when=handover result=%s watchdog=%u\n", s == RG_SETTLE_RESET ? "reset" : "dead",
-                reset);
+        say_settle("handover", s, reset);
     return s == RG_SETTLE_DEAD ? -1 : 0;
 }
 
@@ -305,8 +323,10 @@ static void g_release(u32 id, int was_owner, int final)
 {
     int mine = (was_owner || (id && id == r.claimant)) && r.c.regs, at_exit = settled_for == id && id;
     if (mine && !at_exit) {
-        settled_how = rg_engine_settle(0x1002, r.c.device, r.c.regs, r.c.bus_master);
+        settled_how = take_from_claimant();
         settled_for = id;
+        if (settled_how == RG_SETTLE_DEAD && final)
+            say_settle("release", settled_how, 0);
     }
     if (!final)                                 /* (its program's end, a trap's context: no line from there) */
         return;
