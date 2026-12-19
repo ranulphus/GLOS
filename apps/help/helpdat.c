@@ -147,6 +147,8 @@ struct unpack {
     int y, bad;
     struct gfx_surface *surf;           /* where its rows go */
     unsigned lut[256];                  /* (16 and 32 bits) its colours in the surface's format */
+    int dithered;                       /* (8 bits, a palette's picture) dith made: each pixel a look-up */
+    unsigned char dith[16][256];        /* ... its colours dithered at each place of the 4 by 4 pattern (y & 3, x & 3) */
 };
 
 static void row_surf(struct unpack *u, const unsigned char *pixels);
@@ -232,6 +234,25 @@ static void row_surf(struct unpack *u, const unsigned char *pixels)
         for (x = 0; x < (size_t)u->g->colours; x++)
             u->lut[x] = gfx_px(&u->surf->fmt, (unsigned)u->pal[3 * x] << 16 | (unsigned)u->pal[3 * x + 1] << 8
                                               | u->pal[3 * x + 2]);
+    if (u->y == 0 && u->g->colours && u->surf->fmt.bpp == 8
+        && (size_t)u->g->w * (size_t)u->g->h >= 16u * (size_t)u->g->colours) {
+        /* (perf11, 2026-12-19) A palette's picture at 8 bits: its colours dithered once at each of the pattern's 16
+           places, then each pixel looked up; gfx_pal_dither's own answers, so the same pixels. It was gfx_pal_dither
+           a pixel, three divisions each: the tour's step on the 486 spent most of its time there (a 280 by 140
+           picture, ~40,000 of them). */
+        int i;
+        for (i = 0; i < 16; i++)
+            for (x = 0; x < (size_t)u->g->colours; x++)
+                u->dith[i][x] = gfx_pal_dither((unsigned)u->pal[3 * x] << 16 | (unsigned)u->pal[3 * x + 1] << 8
+                                               | u->pal[3 * x + 2], i & 3, i >> 2);
+        u->dithered = 1;
+    }
+    if (u->dithered) {
+        const unsigned char (*d)[256] = &u->dith[(u->y & 3) * 4];
+        for (x = 0; x < (size_t)u->g->w; x++)
+            o[x] = d[x & 3][pixels[x]];
+        return;
+    }
     for (x = 0; x < (size_t)u->g->w; x++) {
         if (u->surf->fmt.bpp == 8)              /* (dithered from its top left corner) */
             o[x] = gfx_pal_dither(colour(u, pixels, x), (int)x, u->y);
