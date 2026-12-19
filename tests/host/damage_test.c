@@ -4,8 +4,10 @@
  * change made behind the toolkit's back (a label's text replaced without gui_set_text). A code view given a line wider
  * than itself: its bar across with that line's range at once (it was measured as the lines were drawn, after the bar
  * was). A combo box's list closed by Enter with nothing on it chosen: its drop button up again (combo_close damaged
- * nothing). A window shown: its focus's look with the keyboard and a terminal's cursor drawn (the window is drawn
- * before it has the keyboard), and gone again as it loses it. */
+ * nothing). A grid with a frozen column and a bar across, its lower rows alone drawn again: the frozen column's edge
+ * down all of them (it stopped at the height of the rows drawn, from the top). A window shown: its focus's look with
+ * the keyboard and a terminal's cursor drawn (the window is drawn before it has the keyboard), and gone again as it
+ * loses it. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,6 +95,41 @@ static void combo_button(void)
     done(win);
 }
 
+/* A grid with its first column frozen and a bar across: the frozen column's edge, its lower rows drawn again alone. */
+static int g_count(void *ctx) { (void)ctx; return 40; }
+static unsigned long g_id(void *ctx, int row) { (void)ctx; return (unsigned long)row + 1; }
+static void g_cell(void *ctx, int row, int col, struct gui_cell *out)
+{
+    static char t[32];
+    (void)ctx;
+    snprintf(t, sizeof t, "r%d c%d", row, col);
+    out->text = t;
+}
+
+static void grid_edge(void)
+{
+    struct gui_window *win = gui_window("grid", 300, 200, 0);
+    struct gui_column cols[6];
+    struct gui_grid_model m;
+    struct gui_widget *g;
+    struct gfx_rect low;
+    int i;
+    memset(cols, 0, sizeof cols);
+    for (i = 0; i < 6; i++)
+        cols[i].size = sizeof cols[i], cols[i].head = "Col", cols[i].width = 90;
+    memset(&m, 0, sizeof m);
+    m.size = sizeof m, m.count = g_count, m.id = g_id, m.cell = g_cell;
+    g = gui_grid(win->root, cols, 6, &m);
+    gui_grow(g, 1);
+    gui_grid_frozen(g, 1);
+    gui_show(win, 1);
+    settled(win, "a grid with a frozen column shown");
+    low.x = g->r.x + 1, low.y = g->r.y + g->r.h * 2 / 3, low.w = g->r.w - 2, low.h = GUI_ROW_H;
+    gui_damage_rect(win, &low);                 /* (a row low in it drawn again: a cell changed there) */
+    settled(win, "a grid's low row drawn again");
+    done(win);
+}
+
 /* A window shown, then without the keyboard and with it again: its focus's look, a terminal's cursor. */
 static void activation(void)
 {
@@ -124,6 +161,7 @@ int main(void)
     checker();
     code_bar();
     combo_button();
+    grid_edge();
     activation();
     printf("damage_test: %s\n", fails ? "FAILED" : "each change's damage drawn alone is the window drawn whole");
     return fails != 0;
