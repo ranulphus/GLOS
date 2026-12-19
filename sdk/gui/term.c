@@ -136,13 +136,18 @@ static void measure_grid(struct term *t)
 static void tm_layout(struct gui_widget *w)    /* the window's size is the screen's: the app's program told */
 {
     struct term *t = TM(w);
+    int cw = t->cw, ch = t->ch;
     measure_grid(t);
     if (t->cols != t->vt->cols || t->rows != t->vt->rows) {
         vt_resize(t->vt, t->cols, t->rows);
         if (t->cb.resize && !t->ended)
             t->cb.resize(w, t->cols, t->rows);
+        gui_damage(w);
+    } else if (cw != t->cw || ch != t->ch) {
+        gui_damage(w);
     }
-    gui_damage(w);
+    /* (2026-12-19) Damaged only if its grid changed: a layout damages it if it moves or changes its size, and any
+       layout of its window (a label's new text) drew all of the screen again. */
 }
 
 /* A cell's colour: the program's, or for the default the terminal's own if it has them, else the theme's (a

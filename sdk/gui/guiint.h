@@ -377,6 +377,8 @@ void gui_draw_arrow(struct gfx_surface *s, int cx, int cy, int dir, unsigned rgb
 void gui_draw_check(struct gfx_surface *s, int x, int y, int on, int enabled);
 void gui_draw_radio(struct gfx_surface *s, int x, int y, int on, int enabled);
 void gui_strip_amp(char *out, const char *in, int room);       /* "&File" -> "File" */
+/* (2026-12-19) w's own scroll bar laid out again, was as it was: drawn again where it was and is if it changed */
+void gui_sb_relaid(struct gui_widget *w, const struct gui_sb *was, const struct gui_sb *b);
 
 /* ---- icons.c, glyphs.c */
 struct gui_glyph_def {
@@ -446,6 +448,7 @@ extern const struct gui_class gui_combo_class;
 /* ---- basic.c */
 void gui_tabs_fix(struct gui_widget *tabs);     /* pages came or went other than by the tabs: the chosen one kept
                                                    among them */
+void gui_tabs_title_damage(struct gui_widget *page);    /* a page's title changed: its tabs' strip drawn again */
 
 /* ---- split.c */
 void gui_split_gone(struct gui_widget *split, int which);      /* pane 1 or 2 folded away with the bar (0: back) */

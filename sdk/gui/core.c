@@ -300,6 +300,7 @@ void gui_adopt(struct gui_widget *w, struct gui_widget *parent)
         parent->first = w;
     parent->last = w;
     set_win(w, parent->win);
+    gui_damage(w);                              /* (in its new window: a layout damages it only if it moves) */
     if (parent->win)
         gui_relayout(parent->win);
 }
@@ -436,6 +437,9 @@ void gui_set_text(struct gui_widget *w, const char *text)
     t = strdup(text ? text : "");
     if (!t)
         abort();
+    if (w->parent && w->parent->cls == &gui_tabs_class)
+        gui_tabs_title_damage(w);               /* (a page's title, drawn by its tabs; a new size moves the page, which
+                                                   the layout damages) */
     free(w->text);
     w->text = t;
     gui_set_mnemonic(w, t);
@@ -942,12 +946,90 @@ static int surfaces(struct gui_window *win)
     return 0;
 }
 
+/* ---- (2026-12-19) A layout damages what it moved: each widget's place (its whole: its border too) before it, kept
+   for the time it takes, against its place after; one that moved or changed its size damaged where it was and where
+   it is, what is inside it with it (drawn inside it, clipped to it). What stayed where it was is left as it is: what
+   changed in it, its text, its value, its class's own state laid out (a scroll bar's range), damaged it already. The
+   whole window was damaged before at every layout, and any label's new text lays the window out: the Task Manager's
+   status line set each second, Notepad's at each key, the Control Panel's help line at each focus move drew all of
+   their windows again (a real cost on a 486). The whole as before if the tree changed while it was laid out (a class
+   that makes or takes widgets as it lays them out) or the layout is another's, inside it. */
+struct placed {
+    struct gui_widget *w;
+    struct gfx_rect r, whole;
+};
+
+static struct placed *places;
+static unsigned places_room, places_n;
+static int placing;
+
+static struct gfx_rect whole_of(const struct gui_widget *w)
+{
+    return w->ext && w->ext->edged ? w->ext->outer : w->r;
+}
+
+static int note_places(struct gui_widget *w)    /* w and what is in it, in order: 0, or -1 with no memory */
+{
+    struct gui_widget *c;
+    if (places_n == places_room) {
+        unsigned room = places_room ? places_room * 2 : 64;
+        struct placed *p = realloc(places, room * sizeof *p);
+        if (!p)
+            return -1;
+        places = p, places_room = room;
+    }
+    places[places_n].w = w, places[places_n].r = w->r, places[places_n].whole = whole_of(w);
+    places_n++;
+    for (c = w->first; c; c = c->next)
+        if (note_places(c) != 0)
+            return -1;
+    return 0;
+}
+
+static int same_rect(const struct gfx_rect *a, const struct gfx_rect *b)
+{
+    return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h;
+}
+
+/* w and what is in it against their places before (from *i on): what moved damaged (inside: in what moved, damaged
+   with it). -1 if the tree isn't the one that was. */
+static int damage_moved(struct gui_window *win, struct gui_widget *w, unsigned *i, int inside)
+{
+    struct gui_widget *c;
+    struct placed *p;
+    int moved = 0;
+    if (*i >= places_n || places[*i].w != w)
+        return -1;
+    p = &places[(*i)++];
+    if (!inside) {
+        struct gfx_rect now = whole_of(w);
+        if (!same_rect(&p->r, &w->r) || !same_rect(&p->whole, &now)) {
+            gui_damage_rect(win, &p->whole);
+            gui_damage_rect(win, &now);
+            moved = 1;
+        }
+    }
+    for (c = w->first; c; c = c->next)
+        if (damage_moved(win, c, i, inside || moved) != 0)
+            return -1;
+    return 0;
+}
+
 static void layout_window(struct gui_window *win)
 {
     struct gfx_rect all = { 0, 0, win->w, win->h };
+    unsigned i = 0;
+    int partial = 0;
     win->relayout = 0;
+    if (!placing) {
+        places_n = 0;
+        partial = note_places(win->root) == 0;
+    }
+    placing++;
     gui_place(win->root, 0, 0, win->w, win->h);
-    gfx_region_set(&win->dirty, &all);
+    placing--;
+    if (!partial || damage_moved(win, win->root, &i, 0) != 0 || i != places_n)
+        gfx_region_set(&win->dirty, &all);
 }
 
 /* What is damaged drawn into the window's back buffer, laid out first if it must be: 0 if nothing was. win->dirty

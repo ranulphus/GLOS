@@ -9,7 +9,11 @@
  * the keyboard and a terminal's cursor drawn (the window is drawn before it has the keyboard), and gone again as it
  * loses it. An editor's bar across alone drawn again: the range of the widest line shown (the rows in the piece drawn
  * measured it, none). A field's text and a code view's margin drawn inside what is drawn: the rest of the window as it
- * was (drawn past it, they were drawn again over themselves in each piece). */
+ * was (drawn past it, they were drawn again over themselves in each piece). A layout damages what moved: a label's new
+ * text of the same size, a status line's, its own place alone (with a terminal beside it too); a label grown, the
+ * button after it; a button hidden and shown, the one after it; a line added to a scrolling area and taken away, its
+ * bar; a page's title, its tabs' strip (of the same size, and grown); a widget given the focus lower in a scrolling
+ * area, the area scrolled and its bar. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +47,8 @@ static void done(struct gui_window *win)
     gui_close(win);
     gui_step(0);
 }
+
+static unsigned long area(const struct gui_widget *w) { return (unsigned long)w->r.w * (unsigned long)w->r.h; }
 
 /* The checks themselves: a label's text replaced behind the toolkit's back, then something else damaged and drawn. */
 static void checker(void)
@@ -219,6 +225,65 @@ static void inside_damage(void)
     done(win);
 }
 
+/* A layout damages what moved, and a change in place its own place alone. */
+static void relayout(void)
+{
+    struct gui_window *win = gui_window("relayout", 420, 320, 0);
+    struct gui_widget *lab = gui_label(win->root, "Status: ready"), *row = gui_hbox(win->root, -1, -1);
+    struct gui_widget *grow = gui_label(row, "Short"), *b1 = gui_button(row, "One", NULL, 0);
+    struct gui_widget *b2 = gui_button(row, "Two", NULL, 0), *tabs = gui_tabs(win->root), *sc, *low, *line;
+    struct gui_widget *p2, *st, *t;
+    unsigned long n;
+    int i;
+    gui_label(gui_tab(tabs, "First"), "On the first page");
+    p2 = gui_tab(tabs, "Second");
+    gui_label(p2, "On the second page");
+    sc = gui_scroll(win->root);
+    for (i = 0; i < 8; i++)
+        gui_label(sc, "A line in a scrolling area");
+    low = gui_button(sc, "Low down", NULL, 0);
+    t = gui_terminal(win->root, 0);
+    gui_size(t, 0, 40);
+    st = gui_status(win);
+    gui_set_text(st, "Ready");
+    gui_show(win, 1);
+    settled(win, "a window of widgets shown");
+    damage_drawn();
+
+    gui_set_text(lab, "Status: yaedr");         /* (the same letters: the same width) */
+    settled(win, "a label's text, its size the same");
+    n = damage_drawn();
+    CHECK(n && n <= area(lab), "a label's text, its size the same: %lu pixels drawn, the label %lu", n, area(lab));
+    gui_set_text(st, "Ydrea");
+    settled(win, "the status line's text, its size the same");
+    n = damage_drawn();
+    CHECK(n && n <= area(st), "the status line's text: %lu pixels drawn, the line %lu", n, area(st));
+    gui_set_text(grow, "Much longer than it was");
+    settled(win, "a label grown, the buttons after it moved");
+    gui_visible(b1, 0);
+    settled(win, "a button hidden, the one after it moved");
+    gui_visible(b1, 1);
+    settled(win, "the button shown again");
+    (void)b2;
+    line = gui_label(sc, "Another line");
+    settled(win, "a line added to a scrolling area: its bar");
+    gui_remove(line);
+    settled(win, "the line taken away again");
+    gui_set_text(p2, "Sceond");                 /* (the same letters: the strip's titles where they were) */
+    settled(win, "a page's title, its size the same: its tabs' strip");
+    gui_set_text(p2, "The second page");
+    settled(win, "a page's title grown");
+    gui_focus(low);
+    settled(win, "a widget low in a scrolling area given the focus: the area scrolled, its bar");
+    damage_drawn();
+    gui_set_text(lab, "Status: ready");
+    settled(win, "a label's text again, a terminal beside it");
+    n = damage_drawn();
+    CHECK(n && n <= area(lab), "a label's text with a terminal in the window: %lu pixels drawn, the label %lu", n,
+          area(lab));
+    done(win);
+}
+
 int main(void)
 {
     char *argv[] = { "C:\\GLOS\\DAMAGE.EXE", NULL };
@@ -233,6 +298,7 @@ int main(void)
     activation();
     editor_bar();
     inside_damage();
+    relayout();
     printf("damage_test: %s\n", fails ? "FAILED" : "each change's damage drawn alone is the window drawn whole");
     return fails != 0;
 }

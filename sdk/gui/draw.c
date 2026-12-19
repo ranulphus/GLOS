@@ -346,6 +346,18 @@ void gui_sb_clamp(struct gui_sb *b)
         b->pos = 0;
 }
 
+/* (2026-12-19) A widget's own bar laid out again, was as it was before: drawn again where it was and where it is if
+   anything of it changed (its place, its range, its page, its place in it). A layout damages only the widgets that
+   moved; a bar is drawn by its widget, which may stay where it is while its bar's range follows what is in it. */
+void gui_sb_relaid(struct gui_widget *w, const struct gui_sb *was, const struct gui_sb *b)
+{
+    if (!w->win || (was->pos == b->pos && was->page == b->page && was->total == b->total && was->r.x == b->r.x
+                    && was->r.y == b->r.y && was->r.w == b->r.w && was->r.h == b->r.h))
+        return;
+    gui_damage_rect(w->win, &was->r);
+    gui_damage_rect(w->win, &b->r);
+}
+
 void gui_sb_draw(struct gfx_surface *s, const struct gui_sb *b0, int enabled)
 {
     struct gui_sb cut = *b0;                    /* (short of the window's size grip, if it runs into it) */

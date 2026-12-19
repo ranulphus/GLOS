@@ -1244,6 +1244,7 @@ static void tabs_layout(struct gui_widget *w)
     struct gfx_rect r[TABS_MAX];
     struct gui_widget *c;
     int i = 0, room, n = 0;
+    struct gui_sb was = t->sb;
     if (t->style != GUI_TABS_ROWS)
         tabs_show(t);
     room = tabs_geom(t, w->r.x, w->r.y, w->r.w, w->r.h, r);
@@ -1254,6 +1255,7 @@ static void tabs_layout(struct gui_widget *w)
         t->sb.total = n, t->sb.page = (w->r.h - 1) / TAB_LINE, t->sb.pos = t->first;
         t->sb.r.x = w->r.x + room - GUI_SB, t->sb.r.y = w->r.y, t->sb.r.w = GUI_SB, t->sb.r.h = w->r.h;
     }
+    gui_sb_relaid(w, &was, &t->sb);
     for (c = w->first; c; c = c->next, i++) {
         c->flags = i == t->at ? c->flags & ~GUI_HIDDEN : c->flags | GUI_HIDDEN;
         if (i != t->at)
@@ -1747,6 +1749,7 @@ static void scroll_measure(struct gui_widget *w, int *pw, int *ph)
 static void scroll_layout(struct gui_widget *w)
 {
     struct scroll *s = (struct scroll *)w;
+    struct gui_sb was = s->sb;
     int a = 0, b = 0;
     if (!w->first)
         return;
@@ -1757,6 +1760,7 @@ static void scroll_layout(struct gui_widget *w)
     s->sb.r.x = w->r.x + w->r.w - GUI_SB, s->sb.r.y = w->r.y, s->sb.r.w = GUI_SB, s->sb.r.h = w->r.h;
     if (b <= w->r.h)
         s->sb.r.w = 0;
+    gui_sb_relaid(w, &was, &s->sb);             /* (its range follows what is in it, which may grow in place) */
     gui_place(w->first, w->r.x, w->r.y - s->sb.pos, w->r.w - (s->sb.r.w ? GUI_SB : 0), b > w->r.h ? b : w->r.h);
 }
 
@@ -1796,8 +1800,11 @@ static int scroll_to(struct gui_widget *p, struct gui_widget *w)
     gui_sb_clamp(&s->sb);
     if (s->sb.pos == old)
         return 0;
-    if (p->win)
+    if (p->win) {
+        gui_damage_rect(p->win, &s->sb.r);      /* (2026-12-19: its bar's thumb; what is in it moves as it is laid
+                                                   out, which damages it) */
         gui_relayout(p->win);
+    }
     return 1;
 }
 
@@ -1833,6 +1840,25 @@ int gui_tabs_show_page(struct gui_widget *page)
         return 0;
     tabs_go((struct tabs *)t, i);
     return 1;
+}
+
+/* (2026-12-19, core.c's gui_set_text) page's title, if it is a page of tabs, changed: the strip of titles damaged (the
+   tabs draw it, round the page; the page's own place is the layout's, which damages it if the title moves it). A
+   layout damaged the whole window before. */
+void gui_tabs_title_damage(struct gui_widget *page)
+{
+    struct tabs *t = (struct tabs *)page->parent;
+    struct gfx_rect r[TABS_MAX], strip;
+    int room;
+    if (!t || t->w.cls != &gui_tabs_class || !t->w.win)
+        return;
+    room = tabs_geom(t, t->w.r.x, t->w.r.y, t->w.r.w, t->w.r.h, r);
+    strip = t->w.r;
+    if (t->style == GUI_TABS_LIST)
+        strip.w = room + GUI_GAP + 1;
+    else
+        strip.h = room + 1;
+    gui_damage_rect(t->w.win, &strip);
 }
 
 struct gui_widget *gui_scroll(struct gui_widget *parent)
