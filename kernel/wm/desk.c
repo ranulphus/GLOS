@@ -236,24 +236,24 @@ int desk_app_full(const struct app *a)
 /* The manager, the caller's. An app's present open (API 2.28, kernel/wm/present.c) is waited out first, without
    the lock, as everything that draws or moves windows must; a holder taking it again passes (no present began
    while it held it). Then what an END left for the desktop (a window's new pixels) is applied. */
-/* (2026-12-19, athlon64's W2 run, the second stall: sshd's glos desk asleep on lockq while TEXCUBE presented at
-   1,070 fps) A woken waiter ran only when the presenting app was preempted, mostly inside BEGIN's desk_trylock'd
-   section, found the lock taken again and slept again, for good. Now a desk_lock queued for the lock makes
-   desk_trylock fail until it has it: BEGIN is refused and END goes outside the lock, and the waiter gets it at the
-   next unlock. */
-static volatile u32 queued_for_lock;
+/* (2026-12-19, athlon64's W2 runs: sshd's glos desk asleep on lockq while TEXCUBE presented at 1,070 fps) The lock
+   is taken in turn (tickets, served in order): a woken waiter that wasn't scheduled until the presenting app's next
+   desk_trylock (BEGIN's), or the composer's next desk_lock (kicked by every END outside a present), lost the race
+   each time and slept again, for good. desk_trylock takes it only while nobody waits: BEGIN is refused and END goes
+   outside the lock meanwhile. (thread_wake wakes every waiter; each looks whether its turn has come) */
+static volatile u32 tickets, serving;
 
 struct wm *desk_lock(void)
 {
     u32 f = irq_save();
     int want = 0, queued = 0;
+    u32 my = 0;
     if (owner != current)
         for (;;) {
-            while (owner && owner != current) {
-                if (!queued)
-                    queued_for_lock++, queued = 1;
+            if (!queued)
+                my = tickets++, queued = 1;
+            while ((owner && owner != current) || serving != my)
                 thread_block(&lockq);
-            }
             if (!present_shut())
                 break;
             if (!want)                          /* (BEGIN refused until this holds the lock: presents back to back
@@ -267,7 +267,7 @@ struct wm *desk_lock(void)
     if (want)
         present_want(0);
     if (queued)
-        queued_for_lock--;
+        serving++;                              /* (the next ticket's turn at the next unlock) */
     irq_restore(f);
     deskapp_fronts(&desk);
     return &desk;
@@ -277,7 +277,7 @@ struct wm *desk_lock(void)
 struct wm *desk_trylock(void)
 {
     u32 f = irq_save();
-    int got = !owner && !queued_for_lock;      /* (one waits for it: its turn first) */
+    int got = !owner && serving == tickets;    /* (one waits for it: its turn first) */
     if (got)
         owner = current;
     irq_restore(f);

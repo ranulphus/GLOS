@@ -119,6 +119,29 @@ static int safe(const struct app *a)
     return ((a->gpu.safe || a->gpu.share->quiet) && !a->gpu.granting && !present_holds(a)) || a->kill;
 }
 
+/* (W2, DOS-GL 12-19) An app's turn may end now. A Radeon claimant's ends only in its PRESENT_END (gpu_app_end_turn:
+   DOS-GL's fence comes before every END, so its ring is empty and the engine idle there; quiet isn't, it stays set
+   through most of a frame), forced or not, for up to a second: stopping a live ring left the RV530's GA stuck past
+   every reset (athlon64, a full-screen program over a GLQuake window). After the second, as before: drain and settle,
+   the fallback for an app that never calls END (hung, or a long load). */
+static int ready_for_take(const struct app *a, int force, u32 waited)
+{
+    if (a->kill)
+        return 1;
+    if (gpu_card() == &radeon_gpu_card && waited < 1024)
+        return 0;                               /* (its END ends it: gpu_app_end_turn) */
+    return force || safe(a);
+}
+
+/* (W2) A Radeon claimant's PRESENT_END (interrupts off): if anyone waits for the engine, the claimant's turn ends here,
+   its engine idle after DOS-GL's fence; the waiter's handover drains and settles an idle CP. The app's next engine use
+   (DOS-GL's RG_GPU_ENTER after END) waits for the lock and finds lost moved. */
+void gpu_app_end_turn(struct app *a)
+{
+    if (g.app == a && g.waiting)
+        revoke(a);
+}
+
 static void watchdog(struct app *a, u32 waited)
 {
     kprintf("GLOS-GPU watchdog app=%u waited=%ums\n", a->id, (u32)(((unsigned long long)waited * 125) >> 7));
@@ -134,10 +157,12 @@ static void watchdog(struct app *a, u32 waited)
 static void wait_turn(int force, struct app *me)
 {
     u32 start = timer_ticks();
+    u32 limit = g.limit && gpu_card() == &radeon_gpu_card ? g.limit + 1024 : g.limit;   /* (W2: a Radeon claimant's
+                                                   turn waits a second for its END first: the watchdog's after that) */
     for (;;) {
         if (!g.kt && !g.app)
             return;
-        if (g.app && g.app != me && (force || safe(g.app))) {
+        if (g.app && g.app != me && ready_for_take(g.app, force, timer_ticks() - start)) {
             revoke(g.app);
             return;
         }
@@ -147,7 +172,7 @@ static void wait_turn(int force, struct app *me)
             present_poll();
             if (!g.app || !present_holds(g.app))
                 continue;
-        } else if (g.app && g.limit && timer_ticks() - start >= g.limit) {
+        } else if (g.app && limit && timer_ticks() - start >= limit) {
             watchdog(g.app, timer_ticks() - start);
             continue;
         }

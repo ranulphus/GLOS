@@ -81,6 +81,17 @@ static const struct present_card *lent_card;    /* (W2 G6) the card whose engine
 
 u32 present_engine_lent(void) { return lent_card ? lent_card->lent() : 0; }
 
+/* (W2, DOS-GL 12-19) The app's front blocks' contents are undefined (its card was taken, its blocks not kept): its
+   windows aren't filled from them until its next END names a fresh front. */
+void present_front_drop(u32 app)
+{
+    u32 f = irq_save(), i;
+    for (i = 0; i < ARRAY_SIZE(fronts); i++)
+        if (fronts[i].app == app)
+            fronts[i].how = 0;
+    irq_restore(f);
+}
+
 /* desk: the desktop's card, also while a session holds the screen (what GPUWIN offers, END's checks); 0: the card
    the desktop is on now (the CPU's fills from a front block, BEGIN) */
 static const struct present_card *card(int desk)
@@ -554,6 +565,8 @@ int present_end(struct app *a, u32 win, const struct glos_present_end *q)
 
     if (!pstate_holds(&ps, id)) {
         r = end_outside(a, win, q, c);
+        if (c == &radeon_present_card)          /* (W2: after DOS-GL's fence either way, the engine idle) */
+            gpu_app_end_turn(a);
         irq_restore(f);
         return r;
     }
@@ -586,6 +599,9 @@ int present_end(struct app *a, u32 win, const struct glos_present_end *q)
     if (nvis > VIS && d.w > 0)
         gfx_region_set(&dmg, &d);
     thread_wake(&gate);
+    if (c == &radeon_present_card)              /* (W2, DOS-GL 12-19: a Radeon claimant's turn ends in its END, the
+                                                   engine idle after its fence, if anyone waits for it) */
+        gpu_app_end_turn(a);
     irq_restore(f);
     if (dmg.n && vnc_viewers())
         vnc_damage(&dmg, display_fb());

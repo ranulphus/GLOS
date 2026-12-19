@@ -727,6 +727,16 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   following one kind isn't woken for every line). libglos: `glos_sys_log_with()`. Tests: APITEST's sys-device-list
   (the new fields; the keyboard's two port ranges) and sys-log-kinds (the kinds; the busiest GLOS kind's lines alone;
   "other" has none of GLOS's).
+- **W2 (2026-12-19), windowed DOS-GL on the Radeons (R300-R500):** DRAW_GPU on a Radeon desktop answers only with the
+  gpuwin claim (`gpuwin` 1 asked and granted: the desktop's 2D module is lent for the whole claim, the desktop drawn by
+  the CPU), `vram` the card's memory as its family measures it, the reserved ranges (its PCIe GART table, its cursor)
+  mapped into the claimant's view alone, `engine` OWNED. GLOS takes the engine from a Radeon claimant only in its
+  PRESENT_END while something waits for the engine (inside a present or outside one; DOS-GL's fence comes before
+  every END, so its ring is empty there; `quiet` isn't enough, it stays set through most of a frame), for up to a
+  second; after that, for a claimant that never calls END, the old rule with a drain and settle. A session, a mode
+  set, its release and its end take it that way. **After `lost` moves on a Radeon, the claimant's blocks keep their offsets, their contents undefined**
+  (not copied out and back as the Matrox's are): its renew sends its state and textures again, and its window isn't
+  drawn from the old front until its next END.
 
 ### 0Ch SETTINGS
 
