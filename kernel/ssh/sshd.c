@@ -3471,21 +3471,21 @@ static void end_say_lines(struct ssh_chan *ch, u32 what, const char *news)
     }
 }
 
-/* The jobs that hold glos reboot back (agent_ps's and ndm_jobs's lines, "job N STATE[ app| machine][ killing] LINE"),
-   as "<cmd>: running: LINE (job N)", for the Start menu to name them before it asks "end them?" and runs --force.
-   How many. */
+/* The DOS programs that would be ended unasked (agent_ps's and ndm_jobs's lines, "job N STATE[ app| machine][ killing]
+   LINE", but an app's: an app is asked, Desktop 12-19), as "<cmd>: running: LINE (job N)" (ch 0: counted, not said),
+   for the Start menu to name them before it asks "end them?". How many: glos reboot refuses while any run. */
 static u32 end_running(struct ssh_chan *ch, u32 what)
 {
     char *buf = kmalloc(0x1800), *p, *q, t[200];
-    u32 n = 0, k = 0;
+    u32 n, k = 0;
     if (!buf)
         return 0;
-    n = agent_ps(buf, 0x0C00);
-    n += ndm_jobs(buf + n, 0x1800 - n - 1);
+    n = agent_ps(buf, 0x0C00);                  /* (the system VM's jobs: "job N STATE[ app][ killing] LINE") */
     buf[n] = 0;
     for (p = buf; *p; p = q) {
         u32 job = 0;
         char *line;
+        int app = 0;
         q = strchr(p, '\n');
         if (q)
             *q++ = 0;
@@ -3504,12 +3504,35 @@ static u32 end_running(struct ssh_chan *ch, u32 what)
                 ;
             if (w == ARRAY_SIZE(words))
                 break;
+            app |= w == 2;
             line += strlen(words[w]);
         }
+        if (app)
+            continue;                           /* (an app: it answers "may we end?") */
         if (strlen(line) > 140)
             line[140] = 0;                      /* (ksnprintf has no precision) */
-        ksnprintf(t, sizeof t, "%s: running: %s (job %u)\n", end_cmd[what], line, job);
-        say(ch, 0, t);
+        if (ch) {
+            ksnprintf(t, sizeof t, "%s: running: %s (job %u)\n", end_cmd[what], line, job);
+            say(ch, 0, t);
+        }
+        k++;
+    }
+    n = ndm_dos_list(buf, 0x1800 - 1);          /* (the machines': a desktop's or an app's too, "NAME ID") */
+    buf[n] = 0;
+    for (p = buf; *p; p = q) {
+        char *sp;
+        q = strchr(p, '\n');
+        if (q)
+            *q++ = 0;
+        else
+            q = p + strlen(p);
+        if (!(sp = strrchr(p, ' ')))
+            continue;
+        *sp++ = 0;
+        if (ch) {
+            ksnprintf(t, sizeof t, "%s: running: %s in machine %s\n", end_cmd[what], p, sp);
+            say(ch, 0, t);
+        }
         k++;
     }
     kfree(buf);
@@ -4855,16 +4878,18 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         u32 what = cmd[5] == 'r' && cmd[7] == 'b' ? ENDGO_REBOOT : cmd[5] == 'r' ? ENDGO_RESTART : ENDGO_EXIT;
         ssh_chan_exit(ch, end_running(ch, what) ? 1 : 0);
     } else if (!strcmp(cmd, "glos reboot") || !strcmp(cmd, "glos reboot --force")
-               || !strcmp(cmd, "glos reboot --update")) {
-        int force = !strcmp(cmd + 11, " --force");
-        if (!force && (agent_busy() || ndm_busy())) {       /* (N6g.5: a machine's job too) */
+               || !strcmp(cmd, "glos reboot --update") || !strcmp(cmd, "glos reboot --end-dos")) {
+        int force = !strcmp(cmd + 11, " --force"), end_dos = !strcmp(cmd + 11, " --end-dos");
+        if (!force && !end_dos && end_running(0, ENDGO_REBOOT)) {  /* (N6g.5: a machine's job too; 2.40: apps are
+                                                   asked instead, not counted; --end-dos: DOS's ended, the apps
+                                                   still asked, Desktop 12-19) */
             end_running(ch, ENDGO_REBOOT);      /* (2.40: which, a line each, for the Start menu) */
-            say(ch, 1, "glos reboot: a job is running or waiting (glos kill it, or glos reboot --force)\n");
+            say(ch, 1, "glos reboot: a job is running or waiting (glos kill it, or glos reboot --end-dos or --force)\n");
             ssh_chan_exit(ch, 1);
         } else if (force) {
             end_go(ch, ENDGO_REBOOT);
         } else {                                /* (2.40: the apps asked first; --update: an update's restart) */
-            end_begin(ch, cmd[11] ? GLOS_END_UPDATE : GLOS_END_RESTART, ENDGO_REBOOT);
+            end_begin(ch, !strcmp(cmd + 11, " --update") ? GLOS_END_UPDATE : GLOS_END_RESTART, ENDGO_REBOOT);
         }
     } else if (!strcmp(cmd, "glos log") || !strcmp(cmd, "glos ps")) {
         char *buf = kmalloc(0x4000);

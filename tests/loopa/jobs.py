@@ -3068,8 +3068,9 @@ def kernelkeep_case(profile, card):
 
 
 def reboot_case(profile, card):
-    """glos reboot (M5 A5): refused while a job runs, then the machine resets, comes up and starts GLOS again
-    (Loop A's boot runs the same RUN.BAT), which answers and leaves."""
+    """glos reboot (M5 A5): refused while a job runs (2.40: naming it, as --check does), then (--end-dos) the machine
+    resets with the job ended, comes up and starts GLOS again (Loop A's boot runs the same RUN.BAT), which answers
+    and leaves."""
     import time
     tag = "reboot-%s-%s" % (profile, card.replace(":", "-"))
     card, switch, _ = nic_card(card)            # (bench H: the bus masters stopped before the reset, vm_quiet_for_reset)
@@ -3083,10 +3084,15 @@ def reboot_case(profile, card):
         while time.time() - t0 < 120 and not re.search(r'cmd="WAITSEC 100"|GLOS-NDOS start prog=WAITSEC',
                                                          agent.log()):
             time.sleep(0.5)                     # (N6g.5: a machine's job, or the system VM's)
-        rc, _, err = agent.ssh("glos reboot")
-        checks["refused"] = rc == 1 and "a job is running" in err
-        checks["kill"] = agent.ssh("glos kill")[0] == 0 and slow.wait(timeout=120) == 255
-        checks["reboot"] = agent.ssh("glos reboot")[0] == 0
+        rc, out, err = agent.ssh("glos reboot")
+        checks["refused"] = rc == 1 and "a job is running" in err and "glos reboot: running: WAITSEC" in out
+        rc2, out2, _ = agent.ssh("glos exit --check")             # (2.40: what would end unasked, nothing ended;
+        checks["check"] = rc2 == 1 and "glos exit: running: WAITSEC" in out2 and slow.poll() is None  # a machine's:
+                                                # "WAITSEC.COM in machine N", the system VM's: "LINE (job N)")
+        # (2.40, Desktop's "Restart anyway") --end-dos: no refusal for the DOS job, the apps (none) asked, the PC
+        # reset with the job in it (its ssh isn't told: the client ended here)
+        checks["reboot"] = agent.ssh("glos reboot --end-dos")[0] == 0
+        slow.kill()
         t0 = time.time()
         while time.time() - t0 < 400 and agent.log().count("GLOS-SSH listen") < 2:
             time.sleep(1)
@@ -23831,6 +23837,8 @@ def main():
             return 0 if all(r[1] for r in matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")],  # its
                                                  a.jobs) + matrix(softno_case, [("bf6", "ne2kpci")], a.jobs)) else 1
                                                 # refusal where GLOS wasn't started by its own boot code)
+        if os.environ.get("SSH_ONLY") == "reboot":      # (SSH_ONLY=reboot: glos reboot refused with a DOS job, then done)
+            return 0 if all(r[1] for r in matrix(reboot_case, [("bf6", "ne2kpci")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "sshfull":     # (SSH_ONLY=sshfull: every slot held by idle masters)
             return 0 if all(r[1] for r in matrix(sshfull_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) \
                 else 1

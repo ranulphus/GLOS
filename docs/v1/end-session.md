@@ -132,7 +132,10 @@ bitmap gains function 13. GLOS_EV_END is unchanged.
   `<cmd>: waiting for X.EXE (asking its user)`, `X.EXE said yes`, `said no`, `ended`, `didn't answer: taken as
   yes`; the refusal on stderr. `glos reboot`'s refusal for running jobs lists them first, `<cmd>: running: LINE (job
   N)`; `glos reboot --check`, `glos restart --check` and `glos exit --check` print those lines alone, exit 1 if any
-  (0 if none), and end nothing (exit and restart end DOS programs unasked, as before).
+  (0 if none), and end nothing (exit and restart end DOS programs unasked, as before). Only DOS programs that can't
+  answer are listed and counted (a job or machine whose program is an app is asked instead: Desktop, 12-19), so
+  `glos reboot` no longer refuses for an app's job; `glos reboot --end-dos` ends the DOS programs without refusing
+  and still asks the apps (the Start menu's "Restart anyway").
 - **Log:** `GLOS-SESSION end-ask=N why=W apps=K`, then `end-ask=N may end`, `refused by ...` or `dropped: ...`.
 - **Tests:** tests/host/endask_test.c (the state machine); APITEST job's end-modified, end-none, end-refused,
   end-modified-waits, end-already, end-over (an APITEST endchild child that says NO, or is silent with a modified

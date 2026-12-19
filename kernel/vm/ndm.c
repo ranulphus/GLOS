@@ -1135,6 +1135,21 @@ int ndm_mouse(u32 id, int dx, int dy, unsigned buttons)
     return m ? 0 : -1;
 }
 
+/* (2.40, Desktop 12-19) The machines whose program can't be asked "may we end?" (not an app, nor one once), not
+   ending: "NAME ID" a line each, for glos reboot/restart/exit --check's "running: NAME in machine ID" (a program the
+   desktop or an app started has no job number: ndm_jobs doesn't list it). */
+u32 ndm_dos_list(char *buf, u32 room)
+{
+    u32 n = 0, f = irq_save();
+    struct ndm *m;
+
+    for (m = machines; m && n + sizeof m->name + 16 < room; m = m->next)
+        if (!m->done && !m->stop && !m->app && !m->was_app)
+            n += (u32)ksnprintf(buf + n, room - n, "%s %u\n", m->name, m->id);
+    irq_restore(f);
+    return n;
+}
+
 u32 ndm_list(char *buf, u32 room)
 {
     u32 n = 0, f = irq_save();

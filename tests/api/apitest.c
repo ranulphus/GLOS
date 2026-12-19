@@ -2937,14 +2937,15 @@ static void end_cases(void)
     check("end-already", up && r.code2 == 2 && strstr(r.out2, "already asking"), "code=%u out=%.80s", r.code2, r.out2);
     check("end-waiting-line", up && strstr(r.out, "glos exit: waiting for APITEST.EXE (asking its user)\n"), "out=%.200s",
           r.out);
-    {                                           /* --check: what would end unasked (this APITEST, a job) */
+    {                                           /* --check: the DOS programs that would end unasked: not this
+                                                   APITEST, an app job (it's asked: Desktop's rule, 12-19). A DOS job's
+                                                   line and --end-dos: jobs.py's reboot_case */
         glos_handle j = glos_job_shell("glos exit --check", 0, 0);
         out[0] = 0;
         code = j && job_take(j, out, sizeof out, 0, 0, 0, 30000, &st) ? st.code : 999;
         if (j)
             glos_close(j);
-        check("end-check", code == 1 && strstr(out, "glos exit: running: ") && strstr(out, "APITEST") && strstr(out, "(job "),
-              "code=%u out=%.160s", code, out);
+        check("end-check", code == 0 && !strstr(out, "running:"), "code=%u out=%.160s", code, out);
     }
     v = glos_end_reply(r.ask, GLOS_END_YES);
     check("end-over", r.ask && v == GLOS_E_HANDLE, "ask=%u r=%d", r.ask, v);
