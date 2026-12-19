@@ -886,8 +886,10 @@ static void list_modes(void)
         k = bpp == 8 && model == 4 ? 0 : bpp == 16 && m[0x21] == 6 ? 1 : bpp == 32 ? 2 : 3;
         if (k < 3 && (attr & 0x80) && (!d.dos_base[k] || (le16(m + 0x12) == 640 && le16(m + 0x14) == 480)))
             d.dos_base[k] = (u16)(n ? list[i] : 0x100 + i);     /* (M7: GLOS's modes' base at this depth) */
-        if (!(bpp == 8 && model == 4) && !((model == 6 || model == 4) && (bpp == 15 || bpp == 16 || bpp == 32)))
-            continue;
+        if (!(bpp == 8 && model == 4) && !((model == 6 || model == 4) && (bpp == 15 || bpp == 16 || bpp == 32))
+            && !(bpp == 24 && model == 6 && rgdesk_takes(24)))
+            continue;                           /* (24 bits packed: where the linked family's engine draws it, the
+                                                   SiS 6326, whose BIOS has 24-bit modes and no 32-bit ones) */
         v.w = (u16)le16(m + 0x12), v.h = (u16)le16(m + 0x14), v.bits = bpp == 15 ? 16 : (u16)bpp;
         v.kind = kind_of(v.w, v.h, DISPLAY_KIND_BIOS), v.flags = 0, v.mhz = 0;
         if (v.w < 320 || v.w > 4096 || v.h < 200 || v.h > 4096)     /* (display modes M1: no 1600x1200 cap) */
@@ -2159,6 +2161,8 @@ static int mode_set(void)
     u8 m[64];
     u32 pitch;
     void *fb;
+    int parked = rgdesk_park();                 /* (a family's 2D let go before any BIOS call: the SiS's open register
+                                                   window spoilt its 4F01h; put back if no mode is found) */
 
     if (!d.edid_asked) {                        /* (the monitor and its modes first: the size asked for may be one
                                                    only they have, display modes M3) */
@@ -2211,6 +2215,8 @@ static int mode_set(void)
     }
     if (!d.mode) {
         kprintf("GLOS-DISPLAY error=no-mode want=%ux%ux%u\n", d.w, d.h, d.bpp);
+        if (parked)
+            rgdesk_unpark();
         return -1;
     }
     /* The engine down (drained, apps' views out) before the BIOS sets a mode: the mode set (re)programs the card

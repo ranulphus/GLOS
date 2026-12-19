@@ -9,7 +9,9 @@ Loop A, as it is Intel gigabit's (tools/qemu/nictest.sh).
 Checks: the controller's line and the stick's (GLOS-MSC ready, GLOS-DISK xdisk attach) in the serial log; the
 stick's file read (TYPE); 1 MB put on C: by SFTP, copied to the stick and back, compared byte for byte (and the
 copy's speed); the stick pulled out (QEMU's monitor, device_del): its letter gone; put back (device_add): its
-letter again and the copied file still there. ehci: the image's GLOS.CFG gets [usb] ehci = on first (off by
+letter again and the copied file still there; the drive events (APITEST drivewatch's HX-DRIVE lines) and the
+desktop's notices of them (GLOS-DESK drive lines: came, safe, went, unclean, pulled-lost: GLOS.CFG gets a
+[display] mode, so that the desktop is there from the start). ehci: the image's GLOS.CFG gets [usb] ehci = on first (off by
 default, docs/v1/usb-storage.md U4). USBTEST_IRQ=off: [usb] irq = off too (the controllers polled, as before U8's
 interrupts). USBTEST_TRACE=usb_ohci_die,usb_ohci_td_*: QEMU's trace events, into qemu-usb-HOW.out. USBTEST_MEM=MB:
 the PC's memory (256 unless set). WORKDIR
@@ -97,12 +99,13 @@ def main():
         say("%s: FAIL the stick's image: %s %s" % (how, r.stderr[-200:], r2.stderr[-200:]))
         return 1
     usb_cfg = (["ehci = on"] if how == "ehci" else []) + (["irq = off"] if os.environ.get("USBTEST_IRQ") == "off" else [])
-    if usb_cfg:                                 # (GLOS drives EHCI only with [usb] ehci = on, U4; USBTEST_IRQ=off: the
-        at = "%s@@%d" % (img, part_offset(img))     # controllers polled, as before U8's interrupts)
-        cfg = os.path.join(work, "GLOS-%s.CFG" % how)
+    if True:                                    # (GLOS drives EHCI only with [usb] ehci = on, U4; USBTEST_IRQ=off: the
+        at = "%s@@%d" % (img, part_offset(img))     # controllers polled, as before U8's interrupts. [display] mode:
+        cfg = os.path.join(work, "GLOS-%s.CFG" % how)   # the desktop there from the start, its drive notices checked)
         got = mtools("mtype", "-i", at, "::GLOS/GLOS.CFG")
         open(cfg, "w", newline="").write(got.stdout.replace("\n", "\r\n").replace("\r\r\n", "\r\n")
-                                         + "\r\n[usb]\r\n" + "".join(l + "\r\n" for l in usb_cfg))
+                                         + ("\r\n[usb]\r\n" + "".join(l + "\r\n" for l in usb_cfg) if usb_cfg else "")
+                                         + "\r\n[display]\r\nmode = 640x480x16\r\n")
         r = mtools("mcopy", "-o", "-i", at, cfg, "::GLOS/GLOS.CFG")
         if r.returncode:
             say("%s: FAIL GLOS.CFG: %s" % (how, r.stderr[-200:]))
@@ -317,6 +320,12 @@ def main():
             checks["ev-pulled-lost"] = any(e[0] == 5 and e[2] == 1 for e in evs)
             checks["ev-own-watch"] = bool(evs) and all(e[3] == "1" for e in evs)
             info.append("drive-events=%s" % ",".join("%d/%d" % (e[0], e[2]) for e in evs))
+            # (U7's desktop end, kernel/wm/deskdrv.c) the desktop took each piece of news and said it: a line each,
+            # "GLOS-DESK drive WHAT E:" (a stick there when the desktop started is no news: its came is the re-plug's)
+            desk = [d[0] for d in re.findall(r"GLOS-DESK drive (came|went|safe|unclean|pulled|pulled-lost) (\S+)", log())]
+            for what in ("came", "safe", "went", "unclean", "pulled-lost"):
+                checks["desk-" + what] = what in desk
+            info.append("desk=%s" % ",".join(desk))
         checks["clean"] = "GLOS-PANIC" not in log()
     except (subprocess.TimeoutExpired, OSError) as e:
         checks["error"] = False
