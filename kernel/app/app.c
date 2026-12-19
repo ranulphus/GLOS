@@ -978,8 +978,9 @@ void app_return(struct app *a, struct trapframe *tf)
     for (;;) {
         u32 f = irq_save();                     /* (looked at and waited for in one piece: the session's end clears
                                                    it and wakes whoever waits, once) */
-        int wait = !a->kill && paused() && !(first && gpu_app_holds(a));   /* (with the engine: on to its next GLOS
-                                                   or DOS call, where its turn ends: gpu.c) */
+        int wait = !a->kill && paused() && !(first && (gpu_app_holds(a) || gpu_app_turn_radeon(a)));
+                                                /* (with the engine: on to its next GLOS or DOS call, where its turn
+                                                   ends: gpu.c; a Radeon claimant to its next BEGIN or END, W2) */
         if (wait)
             thread_block(&pauseq);              /* a session has the machine */
         irq_restore(f);

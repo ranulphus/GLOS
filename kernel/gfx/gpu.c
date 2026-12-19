@@ -425,6 +425,12 @@ void gpu_record(struct glos_sys_gpu *r)
 
 int gpu_app_holds(const struct app *a) { return g.app == a && !a->gpu.safe && !a->gpu.share->quiet; }
 
+/* (W2, athlon64 12-19: a claimant paused mid-frame at a session's start, wait=paused ran=0ms, the take a second late
+   and the engine dead) A Radeon claimant whose turn it is, quiet or not: not paused by a session (app_return) until
+   its turn has ended, at its next BEGIN (refused while a kernel thread waits: gpu_app_begin_turn) or END. DOS-GL's
+   quiet stays set through most of a frame, so gpu_app_holds isn't the test there. */
+int gpu_app_turn_radeon(const struct app *a) { return g.app == a && gpu_card() == &radeon_gpu_card; }
+
 int gpu_app_engine(const struct app *a) { return g.app == a; }
 
 int gpu_present_lost(struct app *a)
