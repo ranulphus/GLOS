@@ -8,7 +8,8 @@
  * down all of them (it stopped at the height of the rows drawn, from the top). A window shown: its focus's look with
  * the keyboard and a terminal's cursor drawn (the window is drawn before it has the keyboard), and gone again as it
  * loses it. An editor's bar across alone drawn again: the range of the widest line shown (the rows in the piece drawn
- * measured it, none). */
+ * measured it, none). A field's text and a code view's margin drawn inside what is drawn: the rest of the window as it
+ * was (drawn past it, they were drawn again over themselves in each piece). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -174,6 +175,50 @@ static void editor_bar(void)
     done(win);
 }
 
+/* What a widget draws stays inside what is drawn: the back buffer filled with a colour no widget draws, a piece of
+   it damaged and drawn (the checks off: they draw the window whole), the pixels outside the piece that changed. */
+static unsigned long outside(struct gui_window *win, const struct gfx_rect *piece)
+{
+    unsigned *px = win->back_mem;
+    unsigned long n = 0;
+    int x, y, was = gui_damage_checks;
+    for (y = 0; y < win->h; y++)
+        for (x = 0; x < win->w; x++)
+            px[y * win->w + x] = 0x123456;
+    gui_damage_checks = 0;
+    gui_damage_rect(win, piece);
+    gui_step(0);
+    gui_damage_checks = was;
+    for (y = 0; y < win->h; y++)
+        for (x = 0; x < win->w; x++)
+            if (px[y * win->w + x] != 0x123456 && (x < piece->x || y < piece->y || x >= piece->x + piece->w
+                                                   || y >= piece->y + piece->h))
+                n++;
+    damage_drawn();
+    return n;
+}
+
+static void inside_damage(void)
+{
+    struct gui_window *win = gui_window("inside", 320, 220, 0);
+    struct gui_widget *f = gui_field(win->root, 30), *c = gui_code(win->root);
+    struct gfx_rect piece;
+    char *text = strdup("one\ntwo\nthree\nfour\nfive\nsix\n");
+    unsigned long n;
+    gui_grow(c, 1);
+    gui_set_text(f, "Some text in a field, past its middle");
+    gui_code_set(c, text, strlen(text));
+    gui_show(win, 1);
+    settled(win, "a field and a code view shown");
+    piece.x = f->r.x, piece.y = f->r.y, piece.w = f->r.w / 3, piece.h = f->r.h;
+    n = outside(win, &piece);
+    CHECK(n == 0, "a field's left third drawn again: %lu pixels changed outside it", n);
+    piece.x = c->r.x + c->r.w / 2, piece.y = c->r.y + 4, piece.w = c->r.w / 4, piece.h = c->r.h / 2;
+    n = outside(win, &piece);
+    CHECK(n == 0, "a piece of a code view's text drawn again: %lu pixels changed outside it", n);
+    done(win);
+}
+
 int main(void)
 {
     char *argv[] = { "C:\\GLOS\\DAMAGE.EXE", NULL };
@@ -187,6 +232,7 @@ int main(void)
     grid_edge();
     activation();
     editor_bar();
+    inside_damage();
     printf("damage_test: %s\n", fails ? "FAILED" : "each change's damage drawn alone is the window drawn whole");
     return fails != 0;
 }

@@ -162,6 +162,8 @@ static void field_draw(struct gui_widget *w, struct gfx_surface *s)
     f_visible(f);
     x0 = w->r.x + 4 - f_width(f, f->off);
     gui_field_edge(w, s, &w->r, on, 1);         /* (over its padding to its edge: parity plan S2) */
+    gfx_rect_cut(&in, &clip);                   /* (2026-12-19: inside what is drawn now; the text drawn past it was
+                                                   drawn again over itself, darker, in each piece of the damage) */
     gfx_clip(s, &in);
     if (focus && a != b)
         gfx_fill(s, x0 + f_width(f, a), y, f_width(f, b) - f_width(f, a), gui_font->height, GUI_CHOSEN);

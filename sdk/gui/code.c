@@ -593,6 +593,8 @@ static void ce_draw(struct gui_widget *w, struct gfx_surface *s)
     gfx_frame(s, w->r.x, w->r.y, w->r.w - GUI_SB + 1, w->r.h - (c->style & GUI_CODE_WRAP ? 0 : GUI_SB - 1), GUI_LINE);
     mr.x = w->r.x + 1, mr.y = r.y, mr.w = mw - 1, mr.h = r.h;
     gfx_fill(s, mr.x, mr.y, mr.w, mr.h, GUI_FACE);
+    gfx_rect_cut(&mr, &clip);                   /* (2026-12-19: the margin's numbers inside what is drawn now, not
+                                                   drawn again over themselves in each piece of the damage) */
     for (row = 0; row <= rows_fit(c) && c->top + row < nrows(c); row++) {
         int c0, c1, line = row_line(c, c->top + row, &c0, &c1), y = r.y + row * c->ch, n, i, x, col, st;
         int last = c1 == NOEND;                 /* (wrapped: the row shows columns c0 to c1 of its line) */
