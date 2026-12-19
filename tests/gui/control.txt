@@ -9,7 +9,7 @@
 # build line masked.)
 run CONTROL.EXE
 wait "Control Panel"
-shot cp-display "Control Panel" 150 297 420 14 150 321 265 14
+shot cp-display "Control Panel" 150 317 420 14 150 341 265 14
 key ctrl+tab alt+s
 shot cp-input "Control Panel"
 key ctrl+tab
@@ -23,7 +23,7 @@ shot cp-network "Control Panel" 146 262 440 82
 key ctrl+tab
 shot cp-devices "Control Panel" 146 66 440 248
 key ctrl+tab
-shot cp-time "Control Panel" 146 168 440 46
+shot cp-time "Control Panel" 146 188 440 46
 key ctrl+tab
 shot cp-region "Control Panel"
 key ctrl+tab

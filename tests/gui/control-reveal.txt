@@ -11,7 +11,7 @@ type 5
 key ctrl+tab
 shot other "Control Panel"
 key alt+p
-shot revealed "Control Panel" 150 297 420 14 150 321 265 14
+shot revealed "Control Panel" 150 317 420 14 150 341 265 14
 key esc
 gone "Control Panel"
 expect CONTROL start

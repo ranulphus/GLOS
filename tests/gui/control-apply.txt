@@ -9,20 +9,20 @@
 # Date and Time page's clock rows are the machine's: masked, as control-zone.txt's.
 run CONTROL.EXE time
 wait "Control Panel"
-shot unchanged "Control Panel" 146 168 440 46
+shot unchanged "Control Panel" 146 188 440 46
 key alt+s end
 type x
-shot changed "Control Panel" 146 168 440 46
+shot changed "Control Panel" 146 188 440 46
 key backspace
-shot back "Control Panel" 146 168 440 46
+shot back "Control Panel" 146 188 440 46
 set time zone JST-9
 pause 300
-shot elsewhere "Control Panel" 146 168 440 46
+shot elsewhere "Control Panel" 146 188 440 46
 key alt+s home shift+end
 type mine.example.org
 set time server theirs.example.org
 pause 300
-shot kept "Control Panel" 146 168 440 46
+shot kept "Control Panel" 146 188 440 46
 key ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab
 key alt+a
 wait "Add"

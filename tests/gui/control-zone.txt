@@ -5,11 +5,11 @@ run CONTROL.EXE time
 wait "Control Panel"
 key alt+a tab end
 pause 400
-shot place "Control Panel" 146 168 440 46
+shot place "Control Panel" 146 188 440 46
 key alt+z home shift+end
 type JST-9
 pause 600
-shot typed "Control Panel" 146 168 440 46
+shot typed "Control Panel" 146 188 440 46
 key esc
 gone "Control Panel"
 expect CONTROL start
