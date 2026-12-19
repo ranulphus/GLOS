@@ -1995,6 +1995,13 @@ and GLOS's:
   command, so `glos/net.h` maps `fcntl` to `glos_fcntl`, which does O_NONBLOCK for sockets and hands the rest to
   DJGPP's (found by NETTEST: a non-blocking `recv` waited for ever). Headers named as POSIX has them are in
   `include/glos/posix`.
+  - **MSG_PEEK (2026-12-18, DOS-Ports: NFS II's TCP play, whose EA reader peeks a 2-byte length, then the whole
+    message, and reads it only when its handler takes it).** On a stream socket a peek tops up a per-socket held
+    buffer (malloc'd at the first, `PEEK_MAX` 16 KB) from the connection without waiting, and copies from it; with
+    nothing held a blocking socket waits for some (SO_RCVTIMEO), a non-blocking one says EAGAIN, a peer's close
+    says 0. The next `recv` or `read` has the held bytes first; FIONREAD adds them to WAITING and `select` says
+    readable while any are held. On a datagram socket a peek takes the next datagram into FIONREAD's stash and
+    leaves it there. libglos only: no API change (`MSG_PEEK` 2, as Winsock, Linux and BSD have it).
 - **Datagram ports (API 2.2, 2026-11-15: UDP).** `GLOS_NET_DATAGRAM` makes one (a port number, or any), SENDTO
   and RECVFROM move a datagram a call; the handle is a connection's kind, with STATE `GLOS_NETS_DATAGRAM`,
   WAITING the datagrams that wait, ROOM the longest SENDTO would take now, PORT its own port, and a BROADCAST

@@ -293,9 +293,46 @@ static void case_bsd_listen(void)
         e = errno;
     report("bsd-accepted-io", r == 5 && !memcmp(buf, "hello", 5) && r2 == 0 && e == EAGAIN, "recv=%d ioctl=%d errno=%d",
            r, r2, e);
+    {                                   /* (2026-12-18, DOS-Ports: NFS II's EA reader on a non-blocking socket) MSG_PEEK:
+                                           the 2-byte length, then the whole message, not taken (FIONREAD and select
+                                           count what's held), then read in two; EAGAIN with none; 0 after the peer's
+                                           close */
+        char pk[32];
+        unsigned long av = 0;
+        int p1 = -9, p2 = -9, p3, p4, p5, e5 = 0, p6 = -9, sel = -1, k;
+        r = (int)send(c, "\0\x08PEEKBODY", 10, 0);
+        FD_ZERO(&rd);
+        FD_SET(s, &rd);
+        tv.tv_sec = 5, tv.tv_usec = 0;
+        if (s >= 0 && select(s + 1, &rd, 0, 0, &tv) == 1)
+            p1 = (int)recv(s, pk, 2, MSG_PEEK);
+        for (k = 0; s >= 0 && k < 50 && (p2 = (int)recv(s, pk, 10, MSG_PEEK)) < 10; k++)
+            glos_sleep(100);            /* (not all there yet: as the game, again later) */
+        r2 = s >= 0 ? ioctlsocket(s, FIONREAD, &av) : -1;
+        FD_ZERO(&rd);
+        FD_SET(s, &rd);
+        tv.tv_sec = 0, tv.tv_usec = 0;
+        if (s >= 0)
+            sel = select(s + 1, &rd, 0, 0, &tv);
+        memset(pk, 0, sizeof pk);
+        p3 = s >= 0 ? (int)recv(s, pk, 4, 0) : -1;
+        p4 = s >= 0 ? (int)recv(s, pk + 4, sizeof pk - 4, 0) : -1;
+        p5 = s >= 0 ? (int)recv(s, buf, 2, MSG_PEEK) : 0;
+        if (p5 == -1)
+            e5 = errno;
+        close(c);
+        c = -1;
+        for (k = 0; s >= 0 && k < 50 && (p6 = (int)recv(s, buf, 2, MSG_PEEK)) == -1 && errno == EAGAIN; k++)
+            glos_sleep(100);
+        report("bsd-peek", r == 10 && p1 == 2 && p2 == 10 && r2 == 0 && av == 10 && sel == 1 && p3 == 4 && p4 == 6
+               && !memcmp(pk, "\0\x08PEEKBODY", 10) && p5 == -1 && e5 == EAGAIN && p6 == 0,
+               "send=%d peek2=%d peek10=%d fionread=%lu select=%d recv=%d,%d peek-none=%d errno=%d after-close=%d",
+               r, p1, p2, av, sel, p3, p4, p5, e5, p6);
+    }
     if (s >= 0)
         close(s);
-    close(c);
+    if (c >= 0)
+        close(c);
     close(l);
     memset(name, 0, sizeof name);
     r = gethostname(name, sizeof name);
@@ -609,6 +646,21 @@ static void case_udp_bsd(unsigned port)
                && !memcmp(buf, "fionread", 8) && e3 == 0 && r6 == 0,
                "sendto=%d select=%d ioctl=%d avail=%d select2=%d recvfrom=%d ioctlsocket=%d after=%d", r, r2, r3, got,
                r4, r5, e3, r6);
+    }
+    {                                   /* (2026-12-18) MSG_PEEK on a datagram socket: the next one, kept, then read whole */
+        int p1 = -9, p2;
+        r = (int)sendto(fd, "peekdgram", 9, 0, (struct sockaddr *)&to, sizeof to);
+        FD_ZERO(&rd);
+        FD_SET(fd, &rd);
+        tv.tv_sec = 5, tv.tv_usec = 0;
+        memset(buf, 0, sizeof buf);
+        if (select(fd + 1, &rd, 0, 0, &tv) == 1)
+            p1 = (int)recvfrom(fd, buf, 4, MSG_PEEK, 0, 0);
+        r2 = !memcmp(buf, "peek", 4);
+        memset(buf, 0, sizeof buf);
+        p2 = (int)recvfrom(fd, buf, sizeof buf, MSG_DONTWAIT, 0, 0);
+        report("dgbsd-peek", r == 9 && p1 == 4 && r2 && p2 == 9 && !memcmp(buf, "peekdgram", 9),
+               "sendto=%d peek=%d recvfrom=%d", r, p1, p2);
     }
 
     memset(buf, 'y', 300);
