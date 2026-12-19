@@ -602,6 +602,8 @@ int main(int argc, char **argv)
         glos_setting_watch("desktop", 1);
         diskwarn_start();                       /* (a disk nearly full is said: diskwarn.c) */
         desktop_items();
+        gui_damage(area);                       /* (2026-12-19: the picture and the icons, made after the window was
+                                                   first drawn: GLOS's focus event damaged the area, and drew them) */
         gui_focus(area);
         glos_shell(1);
         say("shell", files_home);
