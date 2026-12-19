@@ -629,11 +629,21 @@ static int list_event(struct gui_widget *w, struct gui_ev *e)
 
 static const struct gui_class list_class = { "combolist", 0, list_draw, list_event, NULL, NULL, NULL };
 
+/* (gate11) Where the dropped list goes: under the box, or over it where the screen less the task bar has no room for
+   it under the box and has over it (as a choice's menu goes up: Controls' combo box of colours near a 640 by 480
+   screen's foot dropped its list off the screen). */
+static int combo_list_y(const struct gui_widget *w, int oy, int h)
+{
+    int wx, wy, ww, wh, under = oy + w->r.y + w->r.h, over = oy + w->r.y - h;
+    gui_work_area(&wx, &wy, &ww, &wh);
+    return under + h > wy + wh && over >= wy ? over : under;
+}
+
 /* The list as it should be now: the items that begin with `typed` (all: NULL), dropped, or closed if none. */
 static void combo_show(struct combo *c, const char *typed)
 {
     struct gui_widget *w = &c->f.w;
-    int i, ox, oy, h;
+    int i, ox, oy, h, y, px, py;
     if (typed && c->source)
         c->source(w, typed);
     c->nmatch = 0;
@@ -649,15 +659,18 @@ static void combo_show(struct combo *c, const char *typed)
     h = (c->nmatch < COMBO_ROWS ? c->nmatch : COMBO_ROWS) * GUI_ROW_H + 2;
     if (c->hs || GUI_OWNER(w))
         own_heights(c, COMBO_ROWS, &h);         /* (S5: the app's items, each its own height) */
+    y = combo_list_y(w, oy, h);
     if (!c->pop) {
-        c->pop = gui_window_at("", ox + w->r.x, oy + w->r.y + w->r.h, w->r.w, h, GUI_W_POPUP | GUI_W_BARE);
+        c->pop = gui_window_at("", ox + w->r.x, y, w->r.w, h, GUI_W_POPUP | GUI_W_BARE);
         c->pop->owner = w->win;
         c->view = gui_new(c->pop->root, &list_class, sizeof *c->view);
         gui_grow(c->view, 1);
         c->view->user = c;
-        gui_show_nofocus(c->pop, ox + w->r.x, oy + w->r.y + w->r.h);
+        gui_show_nofocus(c->pop, ox + w->r.x, y);
     } else {
         gui_resize(c->pop, w->r.w, h);
+        if (c->pop->id && gui_origin(c->pop, &px, &py) == 0 && py != y)    /* (over the box: its foot kept on it) */
+            glos_move(c->pop->id, ox + w->r.x, y);
         gui_damage(c->view);
     }
 }
