@@ -36,7 +36,8 @@
  * operators' (+ - * / =) on the accent's, the rest as the theme has them, each a style the keys share; what is set
  * (Inv, the angles' unit, Signed, the base, the word's size) held in, a toggle's look; the display in the Mono face
  * two steps larger than the theme's text, right-aligned, sunken, and a step or two smaller when a number or a word
- * is too long for it at that size. Help is the toolkit's menu (Help Topics, Send a Report, About Calculator).
+ * is too long for it at that size (without PDFFONTS.DAT the bitmap Mono, in a display as tall: the window the same).
+ * Help is the toolkit's menu (Help Topics, Send a Report, About Calculator).
  *
  * "CALC ..." lines on stdout give each result (the suite's). */
 #include <math.h>
@@ -978,9 +979,12 @@ static struct gui_widget *key_button(struct gui_widget *row, const char *t, int 
 
 /* The display's text sizes: two steps above the theme's text size, one, the theme's own (pixels to the em: the
    bitmap sizes' 9, 11 and 14, and a quarter more a step beyond them). The largest the text fits in is shown (a long
-   number or word, an error's words, as a pocket calculator's get smaller); the display is as tall as the largest. */
+   number or word, an error's words, as a pocket calculator's get smaller); the display is as tall as the largest.
+   Without PDFFONTS.DAT (a GLOS installed without the scaled fonts: gui_font_scaled gives none) each is the bitmap
+   Mono of the largest of those sizes no larger than it, and the display as tall as the scaled Mono would make it,
+   the text centred in it: the window laid out as with the scaled fonts, only the glyphs not theirs. */
 static const int display_px[5] = { 9, 11, 14, 18, 22 };
-static const struct gfx_font *display_fonts[3]; /* [0] two steps up ... [2] the theme's; NULL: no scaled fonts */
+static const struct gfx_font *display_fonts[3]; /* [0] two steps up ... [2] the theme's */
 static const struct gfx_font *display_font;     /* the one the display has now */
 
 static void display_font_set(const struct gfx_font *f)
@@ -989,26 +993,41 @@ static void display_font_set(const struct gfx_font *f)
         gui_label_style(display, display_font = f, GFX_NONE, 1);
 }
 
+/* The Mono face at px pixels to the em: the scaled one, or without it the bitmap Mono no larger (FONTS.DAT's 9 and
+   14 pixels, the 11 built in). */
+static const struct gfx_font *display_font_at(int px)
+{
+    const struct gfx_font *f = gui_font_scaled(GUI_FAMILY_MONO, 0, px);
+    int size;
+    for (size = px >= 14 ? 2 : px >= 11 ? 1 : 0; !f && size >= 0; size--)
+        f = gui_font_get(GUI_FONT_MONO, size);
+    return f ? f : gui_mono;
+}
+
+/* The scaled Mono's height at px pixels to the em, made or not: as gui_font_scaled makes it, the face's ascender and
+   descender each rounded up to whole pixels (sdk/gui/scaled.c); PDFFONTS.DAT's Mono (apps/pdf/fonts/PDFMONO.TTF)
+   has hhea's 1705 and 615 of its 2048 units to the em. */
+static int mono_height(int px)
+{
+    const struct gfx_font *f = gui_font_scaled(GUI_FAMILY_MONO, 0, px);
+    return f ? f->height : (px * 1705 + 2047) / 2048 + (px * 615 + 2047) / 2048;
+}
+
 static void display_sizes(void)
 {
     int t = gui_theme.text < 0 ? 0 : gui_theme.text > 2 ? 2 : gui_theme.text, i;
     for (i = 0; i < 3; i++)
-        display_fonts[i] = gui_font_scaled(GUI_FAMILY_MONO, 0, display_px[t + 2 - i]);
+        display_fonts[i] = display_font_at(display_px[t + 2 - i]);
     display_font = NULL;
-    if (!display_fonts[0]) {                    /* (no PDFFONTS.DAT: the UI's bold, as before S7) */
-        display_font_set(gui_bold);
-        gui_size(display, 0, 26);
-        return;
-    }
     display_font_set(display_fonts[0]);
-    gui_size(display, 0, display_fonts[0]->height + 8);        /* (the sunken border's 4, and 2 above and below) */
+    gui_size(display, 0, mono_height(display_px[t + 2]) + 8);  /* (the sunken border's 4, and 2 above and below) */
 }
 
 static void display_fit(void)
 {
     const char *t = gui_get_text(display);
     int room = display->r.w - 12, i;            /* (a boxed label's text is 6 pixels in from either side) */
-    if (!display_fonts[0] || room <= 0)
+    if (room <= 0)
         return;
     for (i = 0; i < 2 && gfx_text_width(display_fonts[i], t, -1) > room; i++)
         ;

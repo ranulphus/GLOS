@@ -1,0 +1,47 @@
+#host-only (C:\GLOS without PDFFONTS.DAT: #fixture nofaces, tests/gui/mknofaces.py)
+#fixture nofaces
+# The Calculator without the scaled fonts (a GLOS installed without PDFFONTS.DAT: gui_font_scaled gives none): the
+# display in the bitmap Mono, centred in the height the scaled Mono would give it, so the window is laid out as with
+# the faces at each text size (calc-text.txt's 252x245, 252x253 and 252x239; the programmer mode's 404x353,
+# calc-prog.txt's). A step smaller when the text doesn't fit, as with them: a 64-bit word's 79 characters in base 2 in
+# the 11-pixel Mono (base 2's 39 for a 32-bit word fit the 14), the window as it was.
+run CALC.EXE -n
+wait "Calculator"
+shot normal "Calculator"
+type 1/0=
+shot normal-error "Calculator"
+key esc
+text large
+shot large "Calculator"
+text small
+shot small "Calculator"
+type 1/0=
+shot small-error "Calculator"
+key esc
+text normal
+shot normal-again "Calculator"
+same normal normal-again
+key alt+v p
+wait "Calculator"
+type 1<4=
+key f8
+shot prog-bin "Calculator"
+key f12
+shot prog-bin64 "Calculator"
+key f2
+key alt+v s
+wait "Calculator"
+pause 500
+key alt+f4
+gone "Calculator"
+expect SHOT normal 252x245
+expect SHOT normal-error 252x245
+expect SHOT large 252x253
+expect SHOT small 252x239
+expect SHOT small-error 252x239
+expect SHOT prog-bin 404x353
+expect SHOT prog-bin64 404x353
+expect CALC = error
+expect CALC = 16 10h
+expect CALC mode standard
+expect CALC end

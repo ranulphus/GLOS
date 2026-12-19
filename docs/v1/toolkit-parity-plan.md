@@ -4319,8 +4319,13 @@ Path (director&y) (a program's profile: every letter of "Path" is taken there, P
   14 and a quarter more a step), as tall as that font (its height and 8: 29 pixels at the normal size, 26 before); a
   text that doesn't fit is a step smaller, or two (`display_fit`: "Cannot divide by zero" in the standard window, base
   2's 39 characters in the programmer's). GLOS_EV_THEME (`gui_on_event`) sizes it again and fits the window
-  (calc-text.txt: at the large text size 22 pixels, the window 8 taller; at the small 14). Without PDFFONTS.DAT the
-  UI's bold at 26, as before. The keys are 3 pixels lower than before at the normal size.
+  (calc-text.txt: at the large text size 22 pixels, the window 8 taller; at the small 14). Without PDFFONTS.DAT
+  (2026-12-19; it was the UI's bold at 26, the window 3 pixels shorter) each step is the bitmap Mono of the largest
+  bitmap size no larger, centred in a display as tall as the scaled Mono's would be (`mono_height`: the face's hhea
+  1705 and 615 of 2048, each rounded up, as `gui_font_scaled` rounds them): the window the same with the faces or
+  without (calc-nofaces.txt, #host-only: `#fixture nofaces` takes PDFFONTS.DAT off the drives' copy; 252x245,
+  252x253, 252x239 and the programmer's 404x353, as calc-text.txt and calc-prog.txt). The keys are 3 pixels lower
+  than before at the normal size.
 - **Help:** the standard menu (`C_ABOUT` gone).
 
 **Tests:**

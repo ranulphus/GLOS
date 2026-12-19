@@ -701,7 +701,8 @@ build/host/control build/apps/CONTROL.EXE build/host/monitor build/apps/MONITOR.
 build/host/files build/apps/FILES.EXE build/host/control build/apps/CONTROL.EXE: apps/shared/endflow.h
 GUI_SCRIPTS := $(wildcard tests/gui/*.txt)
 # (A:, C:\HX, C:\OUT and C:\TEST are the Loop A machine's own, which the file manager's tree shows. A script's
-# `#fixture NAME` lines: tests/gui/mkNAME.py makes more on the drives' copy for its runs alone, mkbig.py's C:\BIG.)
+# `#fixture NAME` lines: tests/gui/mkNAME.py makes more on the drives' copy for its runs alone, mkbig.py's C:\BIG,
+# or takes some away, mknofaces.py's C:\GLOS\PDFFONTS.DAT.)
 gui-goldens:
 	$(Q)$(DEV) $(MAKE) -s gui-goldens-run
 gui-goldens-run: build/host/guitest $(addprefix build/host/,$(APPS)) build/apps/PDFFONTS.DAT build/apps/HELP.DAT \
