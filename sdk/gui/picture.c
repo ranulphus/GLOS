@@ -15,21 +15,24 @@
 
 #include "guiint.h"
 
-/* The source's pixel (sw by sh) for a place in a picture dw by dh made from it: the mean of the ones it covers when it
-   is made smaller, the nearest when larger. */
-static unsigned sample(const unsigned *src, int sw, int sh, int x, int y, int dw, int dh)
+/* A place p in a side d long made from a source's side n long: the source's places [*a, *b) it stands for (those it
+   covers when the side is made shorter, the nearest when longer). */
+static void span(int p, int n, int d, int *a, int *b)
 {
-    int x0 = (int)((long)x * sw / dw), x1 = (int)((long)(x + 1) * sw / dw);
-    int y0 = (int)((long)y * sh / dh), y1 = (int)((long)(y + 1) * sh / dh), i, j;
+    *a = (int)((long)p * n / d), *b = (int)((long)(p + 1) * n / d);
+    if (*b <= *a)
+        *b = *a + 1;
+    if (*b > n)
+        *b = n;
+}
+
+/* The mean of the source's pixels (sw a row) in [x0, x1) by [y0, y1): one pixel as it is, with no sum to divide. */
+static unsigned mean(const unsigned *src, int sw, int x0, int x1, int y0, int y1)
+{
     unsigned long r = 0, g = 0, b = 0, k;
-    if (x1 <= x0)
-        x1 = x0 + 1;
-    if (y1 <= y0)
-        y1 = y0 + 1;
-    if (x1 > sw)
-        x1 = sw;
-    if (y1 > sh)
-        y1 = sh;
+    int i, j;
+    if (x1 - x0 == 1 && y1 - y0 == 1)
+        return src[(size_t)y0 * (size_t)sw + (size_t)x0] & 0xFFFFFF;
     for (j = y0; j < y1; j++)
         for (i = x0; i < x1; i++) {
             unsigned c = src[(size_t)j * (size_t)sw + (size_t)i];
@@ -39,17 +42,38 @@ static unsigned sample(const unsigned *src, int sw, int sh, int x, int y, int dw
     return k ? (unsigned)(r / k << 16 | g / k << 8 | b / k) : 0;
 }
 
-/* dst, w by h: the part at ox, oy of the source made dw by dh. */
-static void scale(unsigned *dst, int w, int h, const unsigned *src, int sw, int sh, int dw, int dh, int ox, int oy)
+/* dst (`stride` pixels a row), w by h: the part at ox, oy of the source made dw by dh. Each place the mean of the
+   source's pixels it stands for (span), the nearest when made larger. (2026-12-19) The columns' spans are worked out
+   once, not at each pixel, and a row whose span is the one before's is a copy of it: the same pixels, without the
+   seven divisions a pixel (by their count alone some two seconds on a 486DX2-66 for the Control Panel's picture of
+   a 160 by 120 wallpaper made 640 by 460, which froze its window long enough to be called not answering: gate11). */
+static void scale(unsigned *dst, size_t stride, int w, int h, const unsigned *src, int sw, int sh, int dw, int dh,
+                  int ox, int oy)
 {
-    int x, y;
-    for (y = 0; y < h; y++)
-        for (x = 0; x < w; x++)
-            dst[(size_t)y * (size_t)w + (size_t)x] = sample(src, sw, sh, x + ox, y + oy, dw, dh);
+    int *xs = malloc((size_t)w * 2 * sizeof(int)), x, y, y0, y1, was0 = -1, was1 = -1, x0, x1;
+    for (x = 0; xs && x < w; x++)
+        span(x + ox, sw, dw, &xs[2 * x], &xs[2 * x + 1]);
+    for (y = 0; y < h; y++) {
+        unsigned *row = dst + (size_t)y * stride;
+        span(y + oy, sh, dh, &y0, &y1);
+        if (y0 == was0 && y1 == was1) {
+            memcpy(row, row - stride, (size_t)w * sizeof *row);
+            continue;
+        }
+        was0 = y0, was1 = y1;
+        for (x = 0; x < w; x++) {
+            if (xs)
+                x0 = xs[2 * x], x1 = xs[2 * x + 1];
+            else                                /* (no memory for the columns': each pixel's own) */
+                span(x + ox, sw, dw, &x0, &x1);
+            row[x] = mean(src, sw, x0, x1, y0, y1);
+        }
+    }
+    free(xs);
 }
 
 /* A picture pw by ph zoomed (fitted whole) or covering (cut) w by h: its size *dw by *dh (at most 32767 a side, so that
-   sample's products of a place and a source's side, 65535 at most, stay within a 32-bit long: a covering picture of
+   span's products of a place and a source's side, 65535 at most, stay within a 32-bit long: a covering picture of
    a shape that thin is cut short). */
 static void fitted(int layout, int pw, int ph, int w, int h, int *dw, int *dh)
 {
@@ -75,10 +99,11 @@ unsigned *gui_picture_fit(const unsigned *px, int pw, int ph, int layout, int w,
         || w > 16384 || h > 16384 || !(out = pixels(w, h)))
         return NULL;
     switch (layout) {
-    case GUI_PIC_TILE:
+    case GUI_PIC_TILE:                          /* (a row of the picture copied along, not two divisions a pixel) */
         for (y = 0; y < h; y++)
-            for (x = 0; x < w; x++)
-                out[(size_t)y * (size_t)w + (size_t)x] = px[(size_t)(y % ph) * (size_t)pw + (size_t)(x % pw)];
+            for (x = 0; x < w; x += pw)
+                memcpy(out + (size_t)y * (size_t)w + (size_t)x, px + (size_t)(y % ph) * (size_t)pw,
+                       (size_t)(w - x < pw ? w - x : pw) * sizeof *out);
         break;
     case GUI_PIC_CENTRE:
         ox = (w - pw) / 2, oy = (h - ph) / 2;
@@ -90,19 +115,20 @@ unsigned *gui_picture_fit(const unsigned *px, int pw, int ph, int layout, int w,
             }
         break;
     case GUI_PIC_STRETCH:
-        scale(out, w, h, px, pw, ph, w, h, 0, 0);
+        scale(out, (size_t)w, w, h, px, pw, ph, w, h, 0, 0);
         break;
     case GUI_PIC_ZOOM:                          /* (its bars back) */
         fitted(layout, pw, ph, w, h, &dw, &dh);
         ox = (w - dw) / 2, oy = (h - dh) / 2;
         for (y = 0; y < h; y++)
             for (x = 0; x < w; x++)
-                out[(size_t)y * (size_t)w + (size_t)x] = x < ox || y < oy || x >= ox + dw || y >= oy + dh ? back
-                    : sample(px, pw, ph, x - ox, y - oy, dw, dh);
+                if (x < ox || y < oy || x >= ox + dw || y >= oy + dh)
+                    out[(size_t)y * (size_t)w + (size_t)x] = back;
+        scale(out + (size_t)oy * (size_t)w + (size_t)ox, (size_t)w, dw, dh, px, pw, ph, dw, dh, 0, 0);
         break;
     default:                                    /* cover: its middle kept */
         fitted(layout, pw, ph, w, h, &dw, &dh);
-        scale(out, w, h, px, pw, ph, dw, dh, (dw - w) / 2, (dh - h) / 2);
+        scale(out, (size_t)w, w, h, px, pw, ph, dw, dh, (dw - w) / 2, (dh - h) / 2);
         break;
     }
     return out;
@@ -184,9 +210,10 @@ static void ground(struct gui_widget *w, struct gfx_surface *s, const struct gfx
             gui_picture_forget(w);
             if ((e->pic = pixels(at.w, at.h)) != NULL) {
                 if (p->layout == GUI_PIC_COVER)
-                    scale(e->pic, at.w, at.h, p->px, p->w, p->h, dw, dh, (dw - g->w) / 2, (dh - g->h) / 2);
+                    scale(e->pic, (size_t)at.w, at.w, at.h, p->px, p->w, p->h, dw, dh, (dw - g->w) / 2,
+                          (dh - g->h) / 2);
                 else
-                    scale(e->pic, at.w, at.h, p->px, p->w, p->h, dw, dh, 0, 0);
+                    scale(e->pic, (size_t)at.w, at.w, at.h, p->px, p->w, p->h, dw, dh, 0, 0);
                 e->pic_key = p->key, e->pic_w = g->w, e->pic_h = g->h;
                 gui_style_stats.copies++;
             }
