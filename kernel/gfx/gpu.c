@@ -64,6 +64,7 @@ static struct {
     u32 waiting;
     volatile u32 kwaiting;                      /* (2026-12-19) kernel threads among them: BEGIN refused meanwhile */
     u32 took_at;                                /* (W2) how a Radeon claimant's last turn ended: TOOK_END, TOOK_LATE */
+    u32 ends, last_end;                         /* (W2) a Radeon claimant's ENDs, and its last one's tick */
     u32 limit;                                  /* the watchdog's, in ticks; 0: none */
     u32 turns, faults, watchdogs, hangs;
     u32 since;                                  /* (2.38) the tick the holder's turn began */
@@ -150,6 +151,8 @@ static int ready_for_take(const struct app *a, int force, u32 waited)
    (DOS-GL's RG_GPU_ENTER after END) waits for the lock and finds lost moved. */
 void gpu_app_end_turn(struct app *a)
 {
+    g.ends++;
+    g.last_end = timer_ticks();
     if (g.app == a && g.waiting) {
         revoke(a);
         g.took_at = TOOK_END;
@@ -231,16 +234,26 @@ static void take(int force)
         return;
     }
     g.kwaiting++;
-    do
-        wait_turn(force, 0);
-    while (g.kt || g.app);
-    g.kwaiting--;
-    g.kt = current;
-    g.since = timer_ticks();
-    g.depth = 1;
-    irq_restore(f);
-    if (g.took_at && g.prev && g.prev != KERNEL) {   /* (W2: which way a Radeon claimant's turn ended, said) */
-        kprintf("GLOS-RGPU take app=%u at=%s\n", ((struct app *)g.prev)->id, g.took_at == TOOK_END ? "end" : "late");
+    {
+        /* (W2, DOS-GL 12-19) A wait for a Radeon claimant's turn: its ENDs and the engine's state at the start, said
+           with the take (whether its ENDs stopped, and whether the engine was busy before the wait began) */
+        int watch = g.app && gpu_card() == &radeon_gpu_card;
+        u32 w_start = timer_ticks(), w_ends = g.ends, w_age = w_start - g.last_end;
+        u32 w_rbbm = watch ? radeon_gpu_rbbm() : 0;
+        do
+            wait_turn(force, 0);
+        while (g.kt || g.app);
+        g.kwaiting--;
+        g.kt = current;
+        g.since = timer_ticks();
+        g.depth = 1;
+        irq_restore(f);
+        if (g.took_at && g.prev && g.prev != KERNEL)    /* (W2: which way a Radeon claimant's turn ended, said) */
+            kprintf("GLOS-RGPU take app=%u at=%s waited=%ums ends=%u last-end=%ums before=%ums rbbm-at-wait=%08x\n",
+                    ((struct app *)g.prev)->id, g.took_at == TOOK_END ? "end" : "late",
+                    (u32)(((unsigned long long)(g.since - w_start) * 125) >> 7), g.ends - w_ends,
+                    (u32)(((unsigned long long)(g.since - g.last_end) * 125) >> 7),
+                    (u32)(((unsigned long long)w_age * 125) >> 7), w_rbbm);
     }
     g.took_at = 0;
     if (g.prev != KERNEL || g.reset) {

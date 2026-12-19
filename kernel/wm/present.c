@@ -421,6 +421,29 @@ static struct pstate_win *record(struct wm *m, u32 win, u32 app)
     return pw;
 }
 
+/* (W2, DOS-GL 12-19) A refused BEGIN's reason said once per reason for each app (the last app's alone kept): which of
+   them holds where presents fail (athlon64's 32-bit desktop: nearly all refused, none at 16 bits). */
+#define REFUSE_HOLDS 1u                         /* the engine not the app's */
+#define REFUSE_BUSY 2u                          /* a present open, GLOS's screen users, wanted, a kernel thread waiting */
+#define REFUSE_DESK 4u                          /* the manager someone's */
+#define REFUSE_LATE 8u                          /* at the end: users, the engine gone, pstate */
+static u32 refused_app, refused_seen, refused_n[4];
+
+static int refuse(u32 id, u32 why)
+{
+    static const char *const what[4] = { "holds", "busy", "desk", "late" };
+    u32 i = why == REFUSE_HOLDS ? 0 : why == REFUSE_BUSY ? 1 : why == REFUSE_DESK ? 2 : 3;
+    if (refused_app != id)
+        refused_app = id, refused_seen = 0, memset(refused_n, 0, sizeof refused_n);
+    refused_n[i]++;
+    if (!(refused_seen & why)) {
+        refused_seen |= why;
+        kprintf("GLOS-PRESENT refused app=%u why=%s (first; so far holds=%u busy=%u desk=%u late=%u)\n", id, what[i],
+                refused_n[0], refused_n[1], refused_n[2], refused_n[3]);
+    }
+    return GLOS_E_REFUSED;
+}
+
 int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_put put, void *ctx)
 {
     u32 id = app_id(a), gen_in = q->gen, f, n = 0, flags, drawn, k;
@@ -437,15 +460,18 @@ int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_
         return GLOS_E_NO_GPU;                   /* (the card for windowed GL the app's, DRAW_GPU's gpuwin 1; and the
                                                    screen of its windows' fronts' format) */
     if (!gpu_app_holds(a))
-        return GLOS_E_REFUSED;                  /* (the engine the app's first: GPU_LOCK, or held in the share) */
+        return refuse(id, REFUSE_HOLDS);        /* (the engine the app's first: GPU_LOCK, or held in the share) */
     f = irq_save();
     k = pstate_shut(&ps) || users || wanted || gpu_kernel_waiting();    /* (2026-12-19: a kernel thread waiting for
                                                    the engine gets it at the app's next safe point, which an open present
                                                    never is: athlon64's glos shot behind TEXCUBE) */
     irq_restore(f);
-    if (k || !(m = desk_trylock()))
-        return GLOS_E_REFUSED;                  /* (a present open, GLOS on the screen, the manager busy: no waiting
-                                                   with the engine the app's; its END names the frame's block) */
+    if (k)
+        return refuse(id, REFUSE_BUSY);         /* (a present open, GLOS on the screen: no waiting with the engine the
+                                                   app's; its END names the frame's block) */
+    /* (the manager: on a Radeon, waited for a little while the desk thread has it, which needs no engine there) */
+    if (!(m = card(1) == &radeon_present_card ? desk_trylock_desk(20) : desk_trylock()))
+        return refuse(id, REFUSE_DESK);
     w = wm_find(m, win);
     if (!w || w->owner != (void *)a) {
         desk_unlock_quiet();
@@ -497,7 +523,7 @@ int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_
     if (users || !gpu_app_engine(a) || pstate_begin(&ps, id, win, q->gen, drawn, timer_ticks()) != 0) {
         irq_restore(f);                         /* (none of it moves without a wait, and there was none: a check) */
         desk_unlock_quiet();
-        return GLOS_E_REFUSED;
+        return refuse(id, REFUSE_LATE);
     }
     holder = a;
     pstate_sent(pw);
