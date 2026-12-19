@@ -4,8 +4,10 @@
  * Each is a line of GLOS's own shell (API 2.1's GLOS_RUN_SHELL: glos exit, glos restart, glos reboot), run as a job
  * and watched to its end, never waited for: the desktop goes on meanwhile.
  *
- *   1. `glos COMMAND --check` first: the DOS programs that would be ended unasked, "glos reboot: running: LINE (job
- *      N)" a line each (exit 1; 0: none). Some: "These DOS programs will be ended: WP.EXE (C:\WP). Restart anyway?"
+ *   1. `glos COMMAND --check` first: the DOS programs that would be ended unasked, a line each (exit 1; 0: none):
+ *      "glos reboot: running: WAITSEC.COM in machine 1" (a machine's program: its name alone) or "glos reboot:
+ *      running: C:\WP\WP.EXE (job 3)" (the system VM's job). Some: "These DOS programs will be ended: WAITSEC.COM,
+ *      WP.EXE (C:\WP). Restart anyway?"
  *      [Restart anyway] [Cancel]. Restart anyway: glos exit and glos restart run as in 2 (they end DOS programs
  *      unasked, the apps still asked); glos reboot refuses while they run, so `glos reboot --end-dos` (no refusal,
  *      the apps asked as in 2, the DOS programs ended after). A GLOS whose reboot rejects --end-dos (an early 2.40
@@ -263,7 +265,7 @@ static void prog_said(const char *name, size_t n, int state)
     say("power-line", prog_text(p, t, sizeof t));
 }
 
-/* "running: C:\WP\WP.EXE /X (job 3)": "WP.EXE (C:\WP)" */
+/* "running: C:\WP\WP.EXE /X (job 3)": "WP.EXE (C:\WP)"; "running: WAITSEC.COM in machine 1": "WAITSEC.COM" */
 static void dos_said(const char *l)
 {
     char cmd[120], *name, *job;
@@ -271,7 +273,7 @@ static void dos_said(const char *l)
     if (P.ndos == DOS_PROGS)
         return;
     snprintf(cmd, sizeof cmd, "%s", l);
-    if ((job = strstr(cmd, " (job ")) != NULL)
+    if ((job = strstr(cmd, " (job ")) != NULL || (job = strstr(cmd, " in machine ")) != NULL)
         *job = 0;
     cmd[strcspn(cmd, " ")] = 0;                 /* (the program, not its arguments) */
     for (name = cmd + strlen(cmd); name > cmd && name[-1] != '\\' && name[-1] != ':'; name--)

@@ -8,7 +8,8 @@
 # DOS program running: "This DOS program will be ended: WP.EXE (C:\WP). Restart anyway?", Cancel ends nothing; on
 # Restart GLOS, Restart anyway runs glos restart (the apps asked still); two on Restart the PC, glos reboot --end-dos;
 # a GLOS that rejects --end-dos (an early 2.40 build), asked again ("Unsaved work in open programs will be lost.",
-# Notepad's window open), then --force, and said at once the next time. Exit GLOS with a program that never answers:
+# Notepad's window open), then --force, and said at once the next time. A machine's program on Exit GLOS: its name
+# alone ("WAITSEC.COM"), Exit anyway running glos exit. Exit GLOS with a program that never answers:
 # "Exiting GLOS...", then GLOS ends when it is taken as yes. A GLOS before 2.40 (no --check, no lines): the line alone
 # as before, its refusal said.
 config program:NOTES.EXE title Notes
@@ -135,7 +136,7 @@ nowindow "Restarting..."
 pause 400
 # a DOS program running: asked about first; Cancel ends nothing
 power asks none
-power dos C:\WP\WP.EXE
+power dos job C:\WP\WP.EXE
 launch
 wait "Start"
 key alt+p
@@ -171,7 +172,7 @@ nowindow "Restart GLOS"
 pause 400
 said SHIM GLOS restart ends
 # two, Restart the PC, Notepad open: Restart anyway runs glos reboot --end-dos, which asks the apps still
-power dos C:\GAMES\DOOM\DOOM.EXE
+power dos job C:\GAMES\DOOM\DOOM.EXE
 power window Notepad
 launch
 wait "Start"
@@ -232,6 +233,26 @@ power enddos yes
 power window none
 power dos none
 power asks none
+# a machine's program (the usual DOS program, started from the desktop): its name alone; Exit anyway runs glos exit
+power dos machine WAITSEC.COM
+launch
+wait "Start"
+key alt+p
+key home
+key enter
+gone "Start"
+said SHIM GLOS exit --check
+pause 400
+said FILES power-dos WAITSEC.COM
+wait "Exit GLOS"
+shot dos-machine "Exit GLOS"
+key alt+e
+said FILES power-anyway exit
+said SHIM GLOS exit
+nowindow "Exit GLOS"
+pause 400
+said SHIM GLOS exit ends
+power dos none
 # Exit GLOS, a program that never answers: "Exiting GLOS..." until it is taken as yes 5 s on
 power asks MYAPP silent
 launch
@@ -308,6 +329,8 @@ expect FILES power-anyway reboot
 expect FILES shell glos reboot --end-dos
 expect FILES power-enddos no
 expect FILES power-lost reboot
+expect FILES power-dos WAITSEC.COM
+expect FILES power-anyway exit
 expect FILES start power exit
 expect FILES shell glos exit --check
 expect FILES power-window Exiting GLOS...

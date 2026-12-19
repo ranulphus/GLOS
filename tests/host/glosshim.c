@@ -35,7 +35,7 @@
  *   queryend WHY, endcancel    (2.40, host-only) GLOS asks whether it may end (restart, poweroff, exit, update),
  *                              or calls that off: "SHIM END ask=N answer=A" for each CORE END (shim_end_cmd)
  *   nowindow "TITLE"           (host-only) no window so titled is shown now (a question closed)
- *   power asks NAME HOW, power answer NAME HOW, power dos PATH, power old|new   (2.40, host-only) what the made-up
+ *   power asks NAME HOW, power answer NAME HOW, power dos job|machine X, power old|new   (2.40, host-only) the made-up
  *                              glos reboot, restart and exit (--check, --force) find: fake_power_run
  *   fswatch PATH               the app's watches on PATH (FS's WATCH) told it changed (GLOS_EV_FS), as GLOS tells
  *                              them when something writes there (Loop A: nothing; GLOS's own watches fire)
@@ -1671,8 +1671,9 @@ static char *word(char **p, char *buf, size_t room);
    them, with --check and --force (and glos reboot --update, as the line alone): "SHIM GLOS reboot ARGS" on stdout for
    each, the script's to wait for. Their output comes on its two streams as GLOS's does; nothing ends here (the script
    goes on), "SHIM GLOS reboot ends" said where GLOS would end.
-   - --check: the script's DOS programs (`power dos PATH`), "glos reboot: running: PATH (job N)" a line each, exit 1;
-     none, 0; 0.3 s.
+   - --check: the script's DOS programs, a line each, exit 1 (none, 0; 0.3 s on): `power dos job PATH` (or `power dos
+     PATH`), the system VM's job, "glos reboot: running: PATH (job N)"; `power dos machine NAME`, a machine's program,
+     "glos reboot: running: NAME in machine N".
    - --force: GLOS ends, 0.3 s on.
    - the line alone: glos reboot refused while a DOS program runs or after `reboot busy` ("SHIM GLOS reboot refused":
      the running lines, then "glos reboot: a job is running or waiting (glos kill it, or glos reboot --end-dos or
@@ -1698,6 +1699,8 @@ enum { PT_NONE, PT_YES, PT_NO, PT_ASKING, PT_ENDED, PT_SILENT };        /* what 
 static struct { char name[16]; int how, answer; } shim_asks[SHIM_ASKS];        /* answer: PT_ (`power answer`) */
 static int shim_nasks, shim_ndos, shim_power_old, shim_reboot_busy, shim_enddos = 1;
 static char shim_dos[6][100];
+static int shim_dos_machine[6];                 /* (`power dos machine NAME`: "in machine N", not "(job N)") */
+
 static struct {
     int used, what, asking, done, ends;         /* what: 0 reboot, 1 restart, 2 exit; asking: the apps' answers awaited;
                                                    ends: GLOS would end when it is done with 0 */
@@ -1716,6 +1719,17 @@ static int fake_power_of(glos_handle h)
 
 #define POWER_SAY(k, s, ...) (fake_power[k].n##s += (unsigned)snprintf(fake_power[k].s + fake_power[k].n##s, \
                                   sizeof fake_power[k].s - fake_power[k].n##s, __VA_ARGS__))
+
+/* The script's DOS programs as --check and reboot's refusal list them */
+static void shim_dos_lines(int k, const char *c)
+{
+    int i, m = 0;
+    for (i = 0; i < shim_ndos; i++)
+        if (shim_dos_machine[i])
+            POWER_SAY(k, out, "%s: running: %s in machine %d\n", c, shim_dos[i], ++m);
+        else
+            POWER_SAY(k, out, "%s: running: %s (job %d)\n", c, shim_dos[i], 3 + i);
+}
 
 /* The job as it is now: the apps' answers said as they come, and its end */
 static void fake_power_turn(int k)
@@ -1804,14 +1818,13 @@ static glos_handle fake_power_run(int what, const char *args)
         POWER_SAY(k, err, "glos: no such command (glos ver, echo, run, ... exit, restart, reboot)\n");
         fake_power[k].code = 127;
     } else if (check) {
-        for (i = 0; i < shim_ndos; i++)
-            POWER_SAY(k, out, "%s: running: %s (job %d)\n", c, shim_dos[i], 3 + i);
+        shim_dos_lines(k, c);
         fake_power[k].code = shim_ndos ? 1 : 0;
     } else if (force) {
         fake_power[k].ends = 1;
     } else if (what == 0 && !enddos && (shim_reboot_busy || shim_ndos)) {
-        for (i = 0; !shim_power_old && i < shim_ndos; i++)
-            POWER_SAY(k, out, "%s: running: %s (job %d)\n", c, shim_dos[i], 3 + i);
+        if (!shim_power_old)
+            shim_dos_lines(k, c);
         POWER_SAY(k, err, shim_power_old ? "glos reboot: a job is running or waiting (glos kill it, or glos reboot "
                   "--force)\n" : "glos reboot: a job is running or waiting (glos kill it, or glos reboot --end-dos or "
                   "--force)\n");
@@ -1879,13 +1892,21 @@ static void shim_power_cmd(char **p)
             shim_nwins = 0;
         else if (shim_nwins < 4)
             snprintf(shim_wins[shim_nwins++], sizeof shim_wins[0], "%s", name);
-    } else if (!strcmp(what, "dos")) {
+    } else if (!strcmp(what, "dos")) {      /* dos job PATH | dos machine NAME | dos PATH (a job) | dos none */
+        int machine = 0;
         if (!word(p, name, sizeof name))
-            fail("power dos PATH|none");
-        if (!strcmp(name, "none"))
+            fail("power dos job PATH|machine NAME|none");
+        if (!strcmp(name, "job") || !strcmp(name, "machine")) {
+            machine = name[0] == 'm';
+            if (!word(p, name, sizeof name))
+                fail("power dos job PATH|machine NAME");
+        }
+        if (!strcmp(name, "none")) {
             shim_ndos = 0;
-        else if (shim_ndos < 6)
+        } else if (shim_ndos < 6) {
+            shim_dos_machine[shim_ndos] = machine;
             snprintf(shim_dos[shim_ndos++], sizeof shim_dos[0], "%s", name);
+        }
     } else if (!strcmp(what, "asks") || !strcmp(what, "answer")) {
         if (!word(p, name, sizeof name))
             fail("power %s NAME HOW", what);
