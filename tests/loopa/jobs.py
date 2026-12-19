@@ -3089,9 +3089,11 @@ def reboot_case(profile, card):
         rc2, out2, _ = agent.ssh("glos exit --check")             # (2.40: what would end unasked, nothing ended;
         checks["check"] = rc2 == 1 and "glos exit: running: WAITSEC" in out2 and slow.poll() is None  # a machine's:
                                                 # "WAITSEC.COM in machine N", the system VM's: "LINE (job N)")
+        rc3, out3, _ = agent.ssh("glos reboot --update --check")  # (the update's Restart: the same lines, 12-19)
+        checks["update-check"] = rc3 == 1 and "glos reboot: running: WAITSEC" in out3 and slow.poll() is None
         # (2.40, Desktop's "Restart anyway") --end-dos: no refusal for the DOS job, the apps (none) asked, the PC
         # reset with the job in it (its ssh isn't told: the client ended here)
-        checks["reboot"] = agent.ssh("glos reboot --end-dos")[0] == 0
+        checks["reboot"] = agent.ssh("glos reboot --update --end-dos")[0] == 0     # (why=UPDATE: an update's)
         slow.kill()
         t0 = time.time()
         while time.time() - t0 < 400 and agent.log().count("GLOS-SSH listen") < 2:
@@ -3108,6 +3110,7 @@ def reboot_case(profile, card):
         checks["timeout"] = False
     text = agent.wait()
     checks["line"] = "GLOS-REBOOT\n" in text and said_lines(text, "HX-START reboot") == 2
+    checks["why"] = re.search(r"GLOS-SESSION end-ask=\d+ why=4 ", text) is not None    # (--update's asking)
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
     checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
     bad = [k for k, v in checks.items() if not v]

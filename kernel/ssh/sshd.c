@@ -4872,14 +4872,16 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         say(ch, 0, t);
         ssh_chan_exit(ch, 0);
     } else if (!strcmp(cmd, "glos reboot --check") || !strcmp(cmd, "glos restart --check")
-               || !strcmp(cmd, "glos exit --check")) {
+               || !strcmp(cmd, "glos exit --check") || !strcmp(cmd, "glos reboot --update --check")) {
         /* (2.40) what would be ended without asking: the jobs and machines' programs running ("running: LINE (job
            N)"), for the Start menu to ask its user first. Exit 1 if any, 0 if none; nothing ends */
         u32 what = cmd[5] == 'r' && cmd[7] == 'b' ? ENDGO_REBOOT : cmd[5] == 'r' ? ENDGO_RESTART : ENDGO_EXIT;
         ssh_chan_exit(ch, end_running(ch, what) ? 1 : 0);
     } else if (!strcmp(cmd, "glos reboot") || !strcmp(cmd, "glos reboot --force")
-               || !strcmp(cmd, "glos reboot --update") || !strcmp(cmd, "glos reboot --end-dos")) {
-        int force = !strcmp(cmd + 11, " --force"), end_dos = !strcmp(cmd + 11, " --end-dos");
+               || !strcmp(cmd, "glos reboot --update") || !strcmp(cmd, "glos reboot --end-dos")
+               || !strcmp(cmd, "glos reboot --update --end-dos")) {  /* (Desktop 12-19: the update's Restart anyway) */
+        int force = !strcmp(cmd + 11, " --force"), end_dos = strstr(cmd + 11, "--end-dos") != 0;
+        int update = strstr(cmd + 11, "--update") != 0;
         if (!force && !end_dos && end_running(0, ENDGO_REBOOT)) {  /* (N6g.5: a machine's job too; 2.40: apps are
                                                    asked instead, not counted; --end-dos: DOS's ended, the apps
                                                    still asked, Desktop 12-19) */
@@ -4889,7 +4891,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         } else if (force) {
             end_go(ch, ENDGO_REBOOT);
         } else {                                /* (2.40: the apps asked first; --update: an update's restart) */
-            end_begin(ch, !strcmp(cmd + 11, " --update") ? GLOS_END_UPDATE : GLOS_END_RESTART, ENDGO_REBOOT);
+            end_begin(ch, update ? GLOS_END_UPDATE : GLOS_END_RESTART, ENDGO_REBOOT);
         }
     } else if (!strcmp(cmd, "glos log") || !strcmp(cmd, "glos ps")) {
         char *buf = kmalloc(0x4000);
