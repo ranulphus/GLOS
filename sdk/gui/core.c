@@ -400,7 +400,16 @@ void gui_set_mnemonic(struct gui_widget *w, const char *text)
 
 void gui_set_text(struct gui_widget *w, const char *text)
 {
-    char *t = strdup(text ? text : "");
+    char *t;
+    if (w->text && !strcmp(w->text, text ? text : "") && w->cls != &gui_field_class && w->cls != &gui_combo_class) {
+        /* (2026-12-19) The text it has: nothing to lay out or draw again (its key from it as ever). The window's
+           layout damages all of it: the Control Panel's Eject, set as each key in a setting's field was taken, drew
+           the whole window again for every key, ~0.5 s a key on the 486 (gate10). A field's caret goes to the end
+           of the text it is given, so a field's and a combo box's text is set as before. */
+        gui_set_mnemonic(w, w->text);
+        return;
+    }
+    t = strdup(text ? text : "");
     if (!t)
         abort();
     free(w->text);
