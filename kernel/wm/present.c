@@ -603,9 +603,16 @@ static int end_outside(struct app *a, u32 win, const struct glos_present_end *q,
     if ((q->front_offset & 63) || (q->front_pitch & 63) || !c || !c->block(id, q->front_offset, 1)
         || (ww && !front_fits(c, id, q->front_offset, q->front_pitch, ww, wh, bpp)))
         return GLOS_E_ARGUMENT;
+    if (desk_refused_app == id && desk_refused_win == win) {
+        /* (its BEGIN found the manager busy, above: the front named but no fill asked for, PF_QUIET, the screen
+           keeping the frame before until the next present. Not just no kick: off the Matrox the pointer is the desk
+           thread's to draw, and over a presenting window each END's PF_POINTER gave the desk thread a turn, which
+           filled the window by the CPU from a front a refused BEGIN's END had left: athlon64 474e33b5, 258 of
+           20,000 presents, 11 of 971 at 32 bits) */
+        front_note(win, id, q->front_offset, q->front_pitch, bpp, PF_SET | PF_QUIET);
+        return 0;
+    }
     front_note(win, id, q->front_offset, q->front_pitch, bpp, PF_SET);
-    if (desk_refused_app == id && desk_refused_win == win)
-        return 0;                               /* (its BEGIN found the manager busy: no fill kicked, above) */
     desk_kick();
     return 0;
 }
