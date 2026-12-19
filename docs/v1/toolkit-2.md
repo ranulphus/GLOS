@@ -1351,8 +1351,12 @@ side (end-session.md's: the desk suite's Notepad and Restart).
 
 **The desk's side** (2026-12-18; apps/files/power.c): the Start menu's Exit GLOS, Restart GLOS and Restart the PC run
 `glos exit`, `glos restart` or `glos reboot` as a shell job, never waited for. `glos COMMAND --check` first: DOS
-programs running ("running: C:\WP\WP.EXE (job 3)") are asked about, "This DOS program will be ended: WP.EXE (C:\WP).
-Restart anyway?", Restart anyway running `--force`. Then the line alone, its progress lines read as they come ("asking
+programs running ("running: C:\WP\WP.EXE (job 3)"; GLOS lists only those that can't answer, its apps skipped) are
+asked about, "This DOS program will be ended: WP.EXE (C:\WP). Restart anyway?". Restart anyway runs `glos exit` or
+`glos restart` alone (they end DOS programs unasked) or `glos reboot --end-dos` (no refusal for them), so the apps are
+asked still; a GLOS whose reboot rejects --end-dos (an early 2.40 build) gets `--force`, asked about again first with
+"Unsaved work in open programs will be lost." while another program has a window. Then the line alone, its progress
+lines read as they come ("asking
 2 programs", "waiting for NOTEPAD.EXE (asking its user)", "NOTEPAD.EXE said yes"); still asking half a second on, a
 window ("Restarting...", "Exiting GLOS...") lists them by the programs' titles ("Waiting for Notepad: it's asking you
 about unsaved work"), with End anyway (the job closed, which calls the asking off, then `--force`) and Cancel (the job
@@ -1360,7 +1364,7 @@ closed: the asking dropped, the apps told END_CANCELLED); shown, it gives the ke
 that had it (an asked app's question). "refused by NOTEPAD.EXE" (exit 2): "Notepad cancelled the restart." A GLOS
 before 2.40 ("no such command" for --check, no progress lines): the line alone, as before. Check:
 tests/gui/files-power.txt (host-only: the shim's `power asks NAME yes|no|asking|silent`, `power answer`, `power dos
-PATH`, `power old`, and its "SHIM GLOS reboot ARGS" lines).
+PATH`, `power enddos no`, `power window TITLE`, `power old`, and its "SHIM GLOS reboot ARGS" lines).
 
 ## The standard Help menu and About's second form (2026-12-17: the parity plan's item 6, step S7)
 

@@ -6,7 +6,12 @@
  *
  *   1. `glos COMMAND --check` first: the DOS programs that would be ended unasked, "glos reboot: running: LINE (job
  *      N)" a line each (exit 1; 0: none). Some: "These DOS programs will be ended: WP.EXE (C:\WP). Restart anyway?"
- *      [Restart anyway] [Cancel]; Restart anyway runs `glos COMMAND --force` (glos reboot refuses while they run).
+ *      [Restart anyway] [Cancel]. Restart anyway: glos exit and glos restart run as in 2 (they end DOS programs
+ *      unasked, the apps still asked); glos reboot refuses while they run, so `glos reboot --end-dos` (no refusal,
+ *      the apps asked as in 2, the DOS programs ended after). A GLOS whose reboot rejects --end-dos (an early 2.40
+ *      build: "no such command", exit 127, or "unknown option"): `glos reboot --force`, asked about again first,
+ *      "Unsaved work in open programs will be lost.", while another program has a window (nobody is asked then).
+ *      --check lists only DOS programs that can't answer (GLOS skips its apps).
  *   2. Then `glos COMMAND`: GLOS asks its apps whether it may end, saying how that goes on the job's output as it
  *      goes ("glos reboot: asking 3 programs", "waiting for NOTEPAD.EXE (asking its user)", "NOTEPAD.EXE said
  *      yes" ...). Still asking half a second on: a small window, "Restarting...", lists it live, the programs by
@@ -39,6 +44,8 @@ static const char *const word[] = { "exit", "restart", "reboot" };
 static struct {
     int state, what;                    /* PW_; FILES_EXIT ... */
     int newer;                          /* GLOS has --check (2.40): it says how the asking goes; the window */
+    int enddos_no;                      /* GLOS's reboot rejected --end-dos (kept: GLOS changes only by a restart) */
+    int enddos_run;                     /* the line under way is glos reboot --end-dos */
     glos_handle job;
     unsigned began;                     /* when the asking's line was started (glos_ticks) */
     char part[200];                     /* a line of the job's output being read */
@@ -382,6 +389,7 @@ static int refused_text(char *t, size_t room)
 }
 
 static void dos_box(void);
+static int other_windows(void);
 
 static void ended(int code)
 {
@@ -399,6 +407,17 @@ static void ended(int code)
             P.newer = 0;                        /* (an older GLOS: "no such command"; the line as it always was) */
         }
         run("");
+        return;
+    }
+    if (state == PW_ASK && P.enddos_run && (code == 127 || strstr(P.err, "no such command")
+                                            || strstr(P.err, "unknown option"))) {
+        P.enddos_no = 1;                        /* (an early 2.40: --force alone ends DOS programs, nobody asked) */
+        window_gone();
+        say("power-enddos", "no");
+        if (other_windows())
+            dos_box();                          /* (asked again: their unsaved work would be lost) */
+        else
+            run("--force");
         return;
     }
     window_gone();
@@ -445,6 +464,7 @@ static int run(const char *args)
     P.npart = P.nout = P.nerr = 0;
     P.out[0] = P.err[0] = 0;
     P.state = !strcmp(args, "--check") ? PW_CHECK : !strcmp(args, "--force") ? PW_FORCE : PW_ASK;
+    P.enddos_run = !strcmp(args, "--end-dos");
     if (P.state == PW_CHECK)
         P.ndos = 0;
     if (P.state == PW_ASK)
@@ -469,9 +489,9 @@ static void box_answer(struct gui_widget *b, int what)
         gui_close_later(P.box);
     P.box = NULL;
     P.state = PW_IDLE;
-    if (b && b->id) {
-        say("power-force", word[P.what]);
-        run("--force");
+    if (b && b->id) {                           /* (Restart anyway: the apps asked still, as far as GLOS can) */
+        say("power-anyway", word[P.what]);
+        run(P.what != FILES_REBOOT ? "" : P.enddos_no ? "--force" : "--end-dos");
     } else {
         say("power-cancelled", word[P.what]);
     }
@@ -510,17 +530,40 @@ static void wrapped(struct gui_widget *box, const char *text, int width)
     }
 }
 
+/* Another program has a window on the desk (GLOS's own and Files' aside) */
+static int other_windows(void)
+{
+    struct glos_win_info all[24], own[24];
+    unsigned n = 0, m = 0, i, k;
+    int r = glos_windows(GLOS_ENUM_ALL, all, 24, &n);
+    if (r != 0 && r != GLOS_E_ROOM)
+        return 0;
+    r = glos_windows(0, own, 24, &m);
+    if (r != 0 && r != GLOS_E_ROOM)
+        m = 0;
+    for (i = 0; i < n && i < 24; i++) {
+        if (!all[i].app || all[i].state == GLOS_WS_HIDDEN || all[i].kind == GLOS_WK_DESKTOP)
+            continue;
+        for (k = 0; k < m && k < 24 && own[k].id != all[i].id; k++)
+            ;
+        if (k == m || k == 24)
+            return 1;
+    }
+    return 0;
+}
+
 static void dos_box(void)
 {
     struct gui_widget *box, *row, *c;
-    char list[600], t[800];
+    char list[600], t[900];
     size_t at = 0;
-    int i;
+    int i, lost = P.what == FILES_REBOOT && P.enddos_no && other_windows();        /* (--force: nobody asked) */
     list[0] = 0;
     for (i = 0; i < P.ndos && at < sizeof list; i++)
         at += (size_t)snprintf(list + at, sizeof list - at, "%s%s", i ? ", " : "", P.dos[i]);
-    snprintf(t, sizeof t, P.ndos == 1 ? GUI_T("This DOS program will be ended: %s. %s")
-                                      : GUI_T("These DOS programs will be ended: %s. %s"), list,
+    snprintf(t, sizeof t, P.ndos == 1 ? GUI_T("This DOS program will be ended: %s. %s%s")
+                                      : GUI_T("These DOS programs will be ended: %s. %s%s"), list,
+             lost ? GUI_T("Unsaved work in open programs will be lost. ") : "",
              P.what == FILES_EXIT ? GUI_T("Exit GLOS anyway?") : GUI_T("Restart anyway?"));
     P.state = PW_DOS;
     P.box = gui_window(title_of(P.what), 0, 0, GUI_W_DIALOG);
@@ -537,6 +580,8 @@ static void dos_box(void)
     P.box->focus = c;
     gui_show(P.box, 1);
     say("power-dos", list);
+    if (lost)
+        say("power-lost", word[P.what]);
 }
 
 void files_power(int what)

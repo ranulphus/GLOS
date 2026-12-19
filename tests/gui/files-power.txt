@@ -5,9 +5,12 @@
 # titles; Notepad's yes and GLOS ends, the window gone. Notepad saying no once the window is up: the window gone and
 # "Notepad cancelled the restart."; Notepad and Paint saying no at once: no window, one message naming both. End
 # anyway (Restart the PC): the asking dropped and glos reboot --force. Cancel: the asking dropped, nothing more. A
-# DOS program running: "This DOS program will be ended: WP.EXE (C:\WP). Restart anyway?", Cancel ends nothing; two,
-# Restart anyway runs --force. Exit GLOS with a program that never answers: "Exiting GLOS...", then GLOS ends when
-# it is taken as yes. A GLOS before 2.40 (no --check, no lines): the line alone as before, its refusal said.
+# DOS program running: "This DOS program will be ended: WP.EXE (C:\WP). Restart anyway?", Cancel ends nothing; on
+# Restart GLOS, Restart anyway runs glos restart (the apps asked still); two on Restart the PC, glos reboot --end-dos;
+# a GLOS that rejects --end-dos (an early 2.40 build), asked again ("Unsaved work in open programs will be lost.",
+# Notepad's window open), then --force, and said at once the next time. Exit GLOS with a program that never answers:
+# "Exiting GLOS...", then GLOS ends when it is taken as yes. A GLOS before 2.40 (no --check, no lines): the line alone
+# as before, its refusal said.
 config program:NOTES.EXE title Notes
 run FILES.EXE
 wait "Desktop"
@@ -149,8 +152,27 @@ shot dos "Restart the PC"
 key esc
 said FILES power-cancelled reboot
 nowindow "Restart the PC"
-# two: Restart anyway runs glos reboot --force
+# Restart GLOS: Restart anyway runs glos restart, which ends DOS programs unasked and asks the apps still
+power asks NOTEPAD yes
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key enter
+gone "Start"
+said SHIM GLOS restart --check
+pause 400
+said FILES power-dos WP.EXE (C:\WP)
+key alt+r
+said FILES power-anyway restart
+said SHIM GLOS restart
+nowindow "Restart GLOS"
+pause 400
+said SHIM GLOS restart ends
+# two, Restart the PC, Notepad open: Restart anyway runs glos reboot --end-dos, which asks the apps still
 power dos C:\GAMES\DOOM\DOOM.EXE
+power window Notepad
 launch
 wait "Start"
 key alt+p
@@ -164,11 +186,52 @@ pause 400
 said FILES power-dos WP.EXE (C:\WP), DOOM.EXE (C:\GAMES\DOOM)
 shot dos-two "Restart the PC"
 key alt+r
+said FILES power-anyway reboot
+said SHIM GLOS reboot --end-dos
+nowindow "Restart the PC"
+pause 400
+said SHIM GLOS reboot ends
+# an early 2.40 build whose reboot rejects --end-dos: asked again, unsaved work said to be lost; then --force
+power enddos no
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key down
+key enter
+gone "Start"
+pause 400
+key alt+r
+said SHIM GLOS reboot --end-dos
+pause 400
+said FILES power-enddos no
+said FILES power-lost reboot
+wait "Restart the PC"
+shot dos-lost "Restart the PC"
+key alt+r
 said SHIM GLOS reboot --force
 nowindow "Restart the PC"
 pause 400
 said SHIM GLOS reboot ends
+# ... and the next time, said at once; Cancel
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key down
+key enter
+gone "Start"
+pause 400
+said FILES power-lost reboot
+key esc
+said FILES power-cancelled reboot
+nowindow "Restart the PC"
+power enddos yes
+power window none
 power dos none
+power asks none
 # Exit GLOS, a program that never answers: "Exiting GLOS..." until it is taken as yes 5 s on
 power asks MYAPP silent
 launch
@@ -240,6 +303,11 @@ expect FILES power-cancelled restart
 expect FILES power-dos WP.EXE (C:\WP)
 expect FILES power-cancelled reboot
 expect FILES power-dos WP.EXE (C:\WP), DOOM.EXE (C:\GAMES\DOOM)
+expect FILES power-anyway restart
+expect FILES power-anyway reboot
+expect FILES shell glos reboot --end-dos
+expect FILES power-enddos no
+expect FILES power-lost reboot
 expect FILES start power exit
 expect FILES shell glos exit --check
 expect FILES power-window Exiting GLOS...

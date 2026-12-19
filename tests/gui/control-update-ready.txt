@@ -32,5 +32,5 @@ key esc
 gone "Control Panel"
 expect CONTROL start
 expect CONTROL update restart 1.3.0
-expect CONTROL update restart refused: glos reboot: a job is running or waiting (glos kill it, or glos reboot --force)
+expect CONTROL update restart refused: glos reboot: a job is running or waiting (glos kill it, or glos reboot --end-dos or --force)
 expect CONTROL end
