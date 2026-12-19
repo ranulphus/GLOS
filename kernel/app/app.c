@@ -1427,6 +1427,19 @@ int app_batch_int(u8 vec, struct rmregs *r)
     return rm_call(0, r, RM_INT, vec, 0, 0);
 }
 
+/* (W2, 2026-12-19) The app waits for the system VM's thread to make a call of its (in callq: a real-mode call, DOS's):
+   frozen inside a GLOS or DPMI call, its engine given all it committed. gpu.c's take for a session (the system VM's
+   thread itself waiting for a Radeon claimant's turn, which this app can't end until served). */
+int app_vm_waiting(const struct app *a)
+{
+    u32 f = irq_save();
+    const struct app *q;
+    for (q = callq; q && q != a; q = q->qnext)
+        ;
+    irq_restore(f);
+    return q != 0;
+}
+
 void app_vm_turn(void)
 {
     u32 t0 = timer_ticks(), n = 0;
