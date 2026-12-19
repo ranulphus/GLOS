@@ -72,6 +72,7 @@ static struct gui_widget *d_eject;
 static struct gui_window *d_win;
 static struct gui_widget *d_tree, *d_info, *d_button, *d_field, *d_set;
 static char d_sig[4096], d_shown[INFO * 120];
+static char d_followed[1024] = "\1";    /* ([devices] off's field as info() last showed it) */
 static struct pci_name names[40], unames[24];   /* (PCI's from PCIIDS.DAT; USB's from USBIDS.DAT, in the same form) */
 static int nnames, names_read, nunames, d_usb = -1, d_btn = -1;      /* d_btn: the button as last set */
 static int d_v40;                       /* (2.41) DEVICE_LIST's records have their details: the new words */
@@ -548,6 +549,7 @@ static void info(void)
     char t[INFO][120], a[120], b[120];
     const struct pci_name *n;
     int i, k = 0;
+    snprintf(d_followed, sizeof d_followed, "%s", d_field ? gui_get_text(d_field) : "");
     for (i = 0; i < INFO; i++)
         t[i][0] = 0;
     if (d_eject) {                              /* (U7) Eject for a removable drive's node, in its words */
@@ -804,9 +806,12 @@ void devices_poll(void)
     }
 }
 
-void devices_sync(void)                         /* (B4: the setting's field changed, here or elsewhere) */
+/* (B4) A setting's field changed, here or elsewhere: the lines again if it was [devices] off's (they follow it: Turn
+   off pressed, not yet applied). A key in another setting's field leaves them as they are (2026-12-19: each key
+   anywhere in the Control Panel made them again). */
+void devices_sync(void)
 {
-    if (d_tree)
+    if (d_tree && strcmp(gui_get_text(d_field), d_followed))
         info();
 }
 
