@@ -59,6 +59,7 @@
 #include "timer.h"
 #include "vm.h"
 #include "rg/settle.h"
+#include "rg/vramres.h"
 #include "rage/r128.h"
 #include "radeon/radeon.h"
 
@@ -1401,6 +1402,25 @@ static int radeon_known(u16 dev)
     return known;
 }
 
+/* (W2 G1, RetroGPU's docs/glwin-w2.md) A card's video memory by its family's own means and the ranges RetroGPU's layer
+   keeps for itself in it (rg/vramres.c), said once a card: what the VRAM heap a windowed program's blocks come from
+   (W2 G2) leaves out. The measured size is kept for it (vram_measured: 0, unknown). */
+static u32 vram_measured;
+
+static void vram_report(u16 vendor, u16 device, volatile u32 *regs)
+{
+    rg_range rr[12];
+    int n, i;
+    u32 vram = rg_vram_measure(vendor, device, regs, 0, 0);
+    vram_measured = vram;
+    n = vram ? rg_vram_reserved(vendor, device, vram, rr, (int)ARRAY_SIZE(rr)) : -1;
+    kprintf("GLOS-DISPLAY vram %04x:%04x measured=%uKB reserved=%d\n", vendor, device, vram / 1024, n);
+    for (i = 0; i < n && i < (int)ARRAY_SIZE(rr); i++)
+        kprintf("GLOS-DISPLAY vram reserved off=%08x bytes=%x %s%s %s\n", rr[i].off, rr[i].bytes,
+                rr[i].flags & RG_VRES_LAYER ? "layer" : "", rr[i].flags & RG_VRES_NO_TARGET ? " no-target" : "",
+                rr[i].what ? rr[i].what : "");
+}
+
 static volatile u32 *ati_map(int r128, const struct pci_dev **out)
 {
     struct pci_dev *pd;
@@ -1416,6 +1436,7 @@ static volatile u32 *ati_map(int r128, const struct pci_dev **out)
             continue;
         kprintf("GLOS-DISPLAY %s %04x at %02x:%02x.%u regs=%08x+%xh: settled by RetroGPU's layer\n",
                 r128 ? "rage128" : "radeon", pd->device, pd->bus, pd->dev, pd->fn, pd->bar[2] & ~15u, len);
+        vram_report(pd->vendor, pd->device, r);
         *out = pd;
         return r;
     }
