@@ -28,4 +28,4 @@ key alt+f4
 gone "C:\GUI\IMG - Files"
 expect FILES open C:\GUI\IMG\C.BMP
 expect FILES open C:\GUI\IMG\D.GIF
-expect FILES end
+expect FILES end 

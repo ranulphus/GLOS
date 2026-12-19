@@ -29,4 +29,4 @@ key alt+f4
 gone "C:\GLOS - Files"
 expect FILES open C:\GLOS\GUIDE.PDF
 expect FILES open C:\GLOS\LINKS.PDF
-expect FILES end
+expect FILES end 
