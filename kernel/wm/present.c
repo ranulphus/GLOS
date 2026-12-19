@@ -228,9 +228,15 @@ void present_poll(void)
 
 /* (interrupts off: *f the caller's flags) Until no present is open: over its limit, ended here; settling, settled
    here when nobody has the engine. */
+static volatile u32 wanted;
+
 static void gate_locked(u32 *f)
 {
+    int want = 0;
     while (pstate_shut(&ps)) {
+        if (!want)                              /* (2026-12-19: every waiter at the gate keeps BEGIN off while it
+                                                   waits, as desk_lock's: back-to-back presents starved them) */
+            wanted++, want = 1;
         u32 at;
         if (ps.state == PS_SETTLING) {
             irq_restore(*f);
@@ -247,6 +253,8 @@ static void gate_locked(u32 *f)
         at = ps.start + PSTATE_LIMIT;
         thread_wait(&gate, at ? at : 1);
     }
+    if (want)
+        wanted--;
 }
 
 void screen_wait(void)
@@ -291,7 +299,6 @@ int present_shut(void) { return pstate_shut(&ps); }
    desk_trylock had come first), and waited again, for good: the ssh thread with it. Now a waiter says so (wanted,
    until it holds the lock), and BEGIN is refused meanwhile: the app's END names its frame outside a present, which
    the waiter's turn composes. (interrupts off) */
-static volatile u32 wanted;
 void present_want(int on) { wanted += on ? 1u : (u32)-1; }
 
 int present_holds(const struct app *a) { return a && pstate_holds(&ps, app_id(a)); }
@@ -421,7 +428,9 @@ int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_
     if (!gpu_app_holds(a))
         return GLOS_E_REFUSED;                  /* (the engine the app's first: GPU_LOCK, or held in the share) */
     f = irq_save();
-    k = pstate_shut(&ps) || users || wanted;
+    k = pstate_shut(&ps) || users || wanted || gpu_kernel_waiting();    /* (2026-12-19: a kernel thread waiting for
+                                                   the engine gets it at the app's next safe point, which an open present
+                                                   never is: athlon64's glos shot behind TEXCUBE) */
     irq_restore(f);
     if (k || !(m = desk_trylock()))
         return GLOS_E_REFUSED;                  /* (a present open, GLOS on the screen, the manager busy: no waiting

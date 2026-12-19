@@ -62,6 +62,7 @@ static struct {
     u8 reset;                                   /* the watchdog ended an app: reset before the next use */
     struct waitq q;
     u32 waiting;
+    volatile u32 kwaiting;                      /* (2026-12-19) kernel threads among them: BEGIN refused meanwhile */
     u32 limit;                                  /* the watchdog's, in ticks; 0: none */
     u32 turns, faults, watchdogs, hangs;
     u32 since;                                  /* (2.38) the tick the holder's turn began */
@@ -188,9 +189,11 @@ static void take(int force)
         irq_restore(f);
         return;
     }
+    g.kwaiting++;
     do
         wait_turn(force, 0);
     while (g.kt || g.app);
+    g.kwaiting--;
     g.kt = current;
     g.since = timer_ticks();
     g.depth = 1;
@@ -202,6 +205,7 @@ static void take(int force)
 }
 
 void gpu_take(void) { take(0); }
+u32 gpu_kernel_waiting(void) { return g.kwaiting; }
 void gpu_take_force(void) { take(1); }
 
 void gpu_give(void)

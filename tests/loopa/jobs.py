@@ -12616,6 +12616,57 @@ def api_dbg_case(profile, vcard, card, machine=False):
 PRESENT_CASES = [("bf6", "g200", "ne2kpci", 16), ("bf6", "g400", "ne2kpci", 32)]
 
 
+def api_presentspin_case(profile, vcard, card, bits):
+    """(2026-12-19, athlon64's W2 stalls) An app presenting back to back (APITEST presentspin) while glos desk and
+    glos shot ask for the desktop's lock and the screen, five times each: every one answered within 20 s (before,
+    sshd starved behind the presents until the app stopped: the gate's waiters, and desk_lock's queue, lost every
+    race to BEGIN's desk_trylock), the app's presents counted. kernel/wm/present.c, desk.c, gpu.c."""
+    import time
+    tag = "%s-%s-%d" % (profile, vcard, bits)
+    agent = Agent("apispin-" + tag, profile, card, ["--card", vcard, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
+        "--cmd", "SERSAY HX-START apispin", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, info, spin, times = {"listen": agent.listening(), "answered": False, "spun": False}, "", None, []
+    try:
+        checks["on"] = agent.ssh("glos display on 640x480x%d" % bits)[0] == 0
+        checks["pin"] = pin_sysvm(agent, "APITEST.EXE")
+        spin = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\APITEST.EXE presentspin 20"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        t0 = time.time()
+        while time.time() - t0 < 60 and "GLOS-GPU gpuwin app=" not in agent.log():
+            time.sleep(0.5)
+        time.sleep(2)
+        ok = 0
+        for k in range(5):
+            t1 = time.time()
+            rc = agent.ssh("glos desk", timeout=20)[0]
+            times.append(round(time.time() - t1, 1))
+            ok += rc == 0
+            t1 = time.time()
+            rc = agent.ssh("glos shot", timeout=20)[0]
+            times.append(round(time.time() - t1, 1))
+            ok += rc == 0
+        checks["answered"] = ok == 10
+        out = spin.communicate(timeout=900)[0].decode("latin-1")      # (20 s of GLOS's clock: 86Box runs
+                                                # several times slower than that under the spin, 91 s alone)
+        m = re.search(r"SPIN presents=(\d+) refused=(\d+)", out)
+        checks["spun"] = spin.returncode == 0 and m is not None and int(m.group(1)) > 0
+        info += " times=%s spin=%s" % (times, m.group(0) if m else out[-120:])
+        agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        info += " timeout times=%s" % times
+        if spin:
+            spin.kill()
+            try:
+                info += " spin-out=%r" % spin.communicate(timeout=30)[0].decode("latin-1")[-300:]
+            except subprocess.TimeoutExpired:
+                pass
+    text = agent.wait()
+    checks["no-limit"] = "present-limit" not in text
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "ssh-stuck" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % ("apispin-" + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
+
+
 def api_present_case(profile, vcard, card, bits):
     """API 2.28's app-presented windows (APITEST present; docs/v1/glwin-api.md §4, kernel/wm/present.c) on a Matrox
     desktop at 16 or 32 bits, under the agent: VERSION's GPUWIN and DRAW 12 and 13; DRAW_GPU's 2.28 answer (Matrox's
@@ -24266,7 +24317,9 @@ def main():
             return 0 if all(r[1] for r in res) else 1
         if os.environ.get("API_ONLY") == "present":     # (2.28: app-presented windows, on the Matrox)
             cases = [c for c in PRESENT_CASES if not a.profile or c[0] in a.profile]
-            return 0 if all(r[1] for r in matrix(api_present_case, cases, a.jobs)) else 1
+            res = matrix(api_present_case, cases, a.jobs)
+            res += matrix(api_presentspin_case, cases[:1], a.jobs)      # (... and presents back to back, 12-19)
+            return 0 if all(r[1] for r in res) else 1
         if os.environ.get("API_ONLY") in ("job", "audio", "midi", "set", "sched", "cap", "dbg", "sec",
                                           "shell"):     # (one of the window cases' groups)
             wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
@@ -24297,6 +24350,8 @@ def main():
             res += matrix(api_sec_case, wins, a.jobs)   # ... and secrets kept
             res += matrix(api_present_case, [c for c in PRESENT_CASES if not a.profile or c[0] in a.profile],
                           a.jobs)                       # ... and windows the app presents itself (2.28)
+            res += matrix(api_presentspin_case, [c for c in PRESENT_CASES[:1] if not a.profile or c[0] in a.profile],
+                          a.jobs)               # (... and presents back to back beside glos desk and shot, 12-19)
             res += matrix(api_machine_case, [(c[0], c[2]) for c in wins], a.jobs)    # ... and in a machine (N6g.6a)
             res += matrix(api_net_machine_case, wins, a.jobs)   # ... and the network as a machine's app (N6g.6b)
             res += matrix(api_dnd_machine_case, wins, a.jobs)   # ... and a drag from a machine's app (N6g.6b)

@@ -236,14 +236,24 @@ int desk_app_full(const struct app *a)
 /* The manager, the caller's. An app's present open (API 2.28, kernel/wm/present.c) is waited out first, without
    the lock, as everything that draws or moves windows must; a holder taking it again passes (no present began
    while it held it). Then what an END left for the desktop (a window's new pixels) is applied. */
+/* (2026-12-19, athlon64's W2 run, the second stall: sshd's glos desk asleep on lockq while TEXCUBE presented at
+   1,070 fps) A woken waiter ran only when the presenting app was preempted, mostly inside BEGIN's desk_trylock'd
+   section, found the lock taken again and slept again, for good. Now a desk_lock queued for the lock makes
+   desk_trylock fail until it has it: BEGIN is refused and END goes outside the lock, and the waiter gets it at the
+   next unlock. */
+static volatile u32 queued_for_lock;
+
 struct wm *desk_lock(void)
 {
     u32 f = irq_save();
-    int want = 0;
+    int want = 0, queued = 0;
     if (owner != current)
         for (;;) {
-            while (owner && owner != current)
+            while (owner && owner != current) {
+                if (!queued)
+                    queued_for_lock++, queued = 1;
                 thread_block(&lockq);
+            }
             if (!present_shut())
                 break;
             if (!want)                          /* (BEGIN refused until this holds the lock: presents back to back
@@ -256,6 +266,8 @@ struct wm *desk_lock(void)
     owner = current;
     if (want)
         present_want(0);
+    if (queued)
+        queued_for_lock--;
     irq_restore(f);
     deskapp_fronts(&desk);
     return &desk;
@@ -265,7 +277,7 @@ struct wm *desk_lock(void)
 struct wm *desk_trylock(void)
 {
     u32 f = irq_save();
-    int got = !owner;
+    int got = !owner && !queued_for_lock;      /* (one waits for it: its turn first) */
     if (got)
         owner = current;
     irq_restore(f);

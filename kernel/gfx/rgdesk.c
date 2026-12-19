@@ -232,6 +232,8 @@ void rgdesk_lent_sync(void)
         if (mod && mod->detach)
             mod->detach();
         rgdesk_use(0, 0, 0, 0, 0);
+        mod = 0;                                /* (detached once: a later take from the claimant finds nothing to do;
+                                                   rgdesk_unlend's rgdesk_up looks the module up again) */
         kprintf("GLOS-DISPLAY 2d desktop=cpu app=%u (lent to its windowed GL)\n", lent);
     }
 }

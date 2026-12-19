@@ -47,7 +47,8 @@ int gpu_fault(struct app *a, u32 lin);          /* its page fault at lin: 1 if o
                                                    its blocks of VRAM (mapped again) */
 int gpu_vram_alloc(struct app *a, u32 min, u32 max, u32 align, u32 *off, u32 *bytes);  /* GLOS_FN_VRAM: 0, GLOS_E_ */
 int gpu_vram_free(struct app *a, u32 off);
-void gpu_app_ending(struct app *a);             /* (W2) its program ends (dpmi_end): the card's release, settled */
+void gpu_app_ending(struct app *a);
+u32 gpu_kernel_waiting(void);                   /* (2026-12-19) kernel threads waiting for the engine (present.c) */             /* (W2) its program ends (dpmi_end): the card's release, settled */
 void gpu_views_out(void);                       /* mga.c: the card is about to be another's: apps' blocks unmapped */
 void gpu_app_gone(struct app *a);               /* its end */
 void gpu_app_release(struct app *a);            /* (2.28, GLOS_GPU_RELEASE; its thread) its DRAW_GPU let go: as at its
