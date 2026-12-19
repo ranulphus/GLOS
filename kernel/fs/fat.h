@@ -189,6 +189,8 @@ int fat_rename(struct fat_vol *v, const char *from, const char *to);
 int fat_setattr(struct fat_vol *v, const char *path, unsigned char attr);
 int fat_settime(struct fat_vol *v, const char *path, unsigned short date, unsigned short time);
 /* ... the same, an entry by its slot (dir, index: an open file's, struct fat_file's) */
+/* (5704h/5705h) An entry's last access date (offset 18), by its slot: read (set 0), or written (set 1). */
+int fat_entry_access(struct fat_vol *v, unsigned long dir, unsigned long index, int set, unsigned short *date);
 int fat_entry_settime(struct fat_vol *v, unsigned long dir, unsigned long index, unsigned short date,
                       unsigned short time);
 /* (INT 21h 5704h, 5706h) An entry's other dates, read by its slot: its last-access date (12h) and its creation date

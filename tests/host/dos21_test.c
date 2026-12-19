@@ -251,7 +251,8 @@ int main(void)
     CHECK(r.cx == ((12u << 11) | (34u << 5) | 28u) && r.dx == ((20u << 9) | (6u << 5) | 15u), "5700h after 5701h: %x %x",
           r.cx, r.dx);
     {                                           /* (5704h-5707h, MS-DOS 7's: the entry's last-access and creation
-                                                   dates read; set, taken as 7143h's BL=5 and 7 are, the dates kept.
+                                                   dates read; 5705h's date kept as MS-DOS 7.1 keeps it (DOSDIFF,
+                                                   2026-12-19: then 5704h's), 5707h taken as 7143h's BL=7 is.
                                                    DJGPP's utime: 5701h, then 5705h with its time in CX) */
         struct fat_ent fe;
         CHECK(fsv_lookup(&vol, "\\OUT.TXT", &fe) == 0, "OUT.TXT's entry");
@@ -260,7 +261,7 @@ int main(void)
         CHECK(!(r.flags & 1), "5705h (CX a time, as utime's) cf=%u ax=%x", r.flags & 1, r.ax);
         r.bx = h, r.cx = r.dx = 0xFFFF;
         call(&r, 0x5704);
-        CHECK(!(r.flags & 1) && r.cx == 0 && r.dx == fe.adate, "5704h: %x %x, the entry's %x", r.cx, r.dx, fe.adate);
+        CHECK(!(r.flags & 1) && r.cx == 0 && r.dx == ((20u << 9) | (6u << 5) | 15u), "5704h: %x %x, 5705h's", r.cx, r.dx);
         r.bx = h, r.cx = r.dx = r.si = 0;
         call(&r, 0x5707);
         CHECK(!(r.flags & 1), "5707h cf=%u ax=%x", r.flags & 1, r.ax);
@@ -289,6 +290,35 @@ int main(void)
         CHECK(fsv_lookup(&vol, "\\OUT.TXT", &fe) == 0 && fe.wtime == ((12u << 11) | (34u << 5) | 28u)
               && fe.wdate == ((20u << 9) | (6u << 5) | 15u), "OUT.TXT's entry after 5701h: %x %x", fe.wtime, fe.wdate);
     }
+    r.dx = 0x300;                               /* (2026-12-18) 5704h/5705h, the last access date: set, then a write
+                                                   (the same byte back at 16), kept by the close, as MS-DOS 7.1's
+                                                   (DOSDIFF); 5706h/5707h: answered (gate10's tests) */
+    call(&r, 0x3D02);
+    CHECK(!(r.flags & 1), "3Dh OUT.TXT for 5705h %x", r.ax);
+    h = r.ax;
+    r.bx = h, r.cx = 0x1234, r.dx = 0;
+    call(&r, 0x5704);
+    CHECK(!(r.flags & 1) && r.cx == 0, "5704h cf=%u cx=%x", r.flags & 1, r.cx);
+    r.bx = h, r.cx = 1, r.dx = (19u << 9) | (12u << 5) | 31u;  /* (any CX: MS-DOS 7.1 takes it) */
+    call(&r, 0x5705);
+    CHECK(!(r.flags & 1), "5705h cf=%u ax=%x", r.flags & 1, r.ax);
+    r.bx = h, r.cx = 0, r.dx = 16;
+    call(&r, 0x4200);
+    r.bx = h, r.cx = 1, r.dx = 0x410;
+    call(&r, 0x4000);
+    r.bx = h, r.dx = 0;
+    call(&r, 0x5704);
+    CHECK(!(r.flags & 1) && r.dx == ((19u << 9) | (12u << 5) | 31u), "5704h after 5705h %x", r.dx);
+    r.bx = h;
+    call(&r, 0x3E00);
+    {
+        struct fat_ent fe;
+        CHECK(fsv_lookup(&vol, "\\OUT.TXT", &fe) == 0 && fe.adate == ((19u << 9) | (12u << 5) | 31u),
+              "OUT.TXT's access date after 5705h and a write: %x", fe.adate);
+    }
+    r.bx = 99;
+    call(&r, 0x5704);
+    CHECK((r.flags & 1) && r.ax == 6, "5704h not open cf=%u ax=%x", r.flags & 1, r.ax);
     r.dx = 0x300;                               /* (OUT.TXT again, still at 300h: set, then a write, the same byte
                                                    back at 16, "...pro[g]ram"; the close the clock's, as MS-DOS 7.1's:
                                                    DOSDIFF 7) */

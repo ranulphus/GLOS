@@ -12952,6 +12952,9 @@ DOSDIFF_KNOWN = {
     "5D06h": "GLOS's own swappable data area, 16 bytes",
     "71A0h": "long names: GLOS's own DOS answers the 71xxh calls, which MS-DOS 7.1 with no Windows refuses",
     "S5C0": "regions locked (5Ch): SHARE's call, built into GLOS's DOS; MS-DOS 7.1 says 01h until SHARE is loaded",
+    "5706h": "a creation date: GLOS's DOS answers 5706h and 5707h (as its 7143h BL=6, 7: long names); MS-DOS 7.1 says "
+             "01h (gate10, Desktop: DJGPP's utime)",
+    "5707h": "(as 5706h)",
 }
 
 

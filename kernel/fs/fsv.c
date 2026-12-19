@@ -132,7 +132,9 @@ static int node_out(struct fsv_vol *v, struct fsv_node *n)
     struct fat_file ff;
     int r = FAT_OK;
 
-    if (!n->changed && !n->time_due)
+    int committed = 0;
+
+    if (!n->changed && !n->time_due && !n->acc_due)
         return FAT_OK;
     if (n->changed) {
         memset(&ff, 0, sizeof ff);
@@ -144,12 +146,17 @@ static int node_out(struct fsv_vol *v, struct fsv_node *n)
         ff.changed = 1;
         r = fat_commit(&ff);                    /* (its written time the clock's ...) */
         if (!r)
-            n->changed = 0;
+            n->changed = 0, committed = 1;
     }
     if (!r && n->time_fixed && n->dir != FAT_NO_ENTRY) {    /* (... or the one set: 5701h) */
         r = fat_entry_settime(&v->fat, n->dir, n->index, n->fixed_date, n->fixed_time);
         if (!r)
             n->time_due = 0;
+    }
+    if (!r && n->acc_fixed && (committed || n->acc_due) && n->dir != FAT_NO_ENTRY) {
+        r = fat_entry_access(&v->fat, n->dir, n->index, 1, &n->acc_date);  /* (5705h's over the commit's today) */
+        if (!r)
+            n->acc_due = 0;
     }
     return r;
 }
@@ -182,6 +189,26 @@ int fsv_file_dates(struct fsv_file *f, struct fat_dates *d)
     return r;
 }
 
+int fsv_file_access(struct fsv_file *f, int set, unsigned short *date)
+{
+    int r = FAT_OK;
+    if (!f->n)
+        return FAT_EINVAL;
+    lock(f->v);
+    if (set) {
+        f->n->acc_date = *date;
+        f->n->acc_fixed = f->n->acc_due = 1;
+    } else if (f->n->acc_fixed) {
+        *date = f->n->acc_date;
+    } else if (f->n->dir != FAT_NO_ENTRY) {
+        r = fat_entry_access(&f->v->fat, f->n->dir, f->n->index, 0, date);
+    } else {
+        *date = 0;
+    }
+    unlock(f->v);
+    return r;
+}
+
 int fsv_dirty(const struct fsv_vol *v)
 {
     int i;
@@ -189,7 +216,7 @@ int fsv_dirty(const struct fsv_vol *v)
     if (v->fat.dirty)
         return 1;
     for (i = 0; i < FSV_NODES; i++)
-        if (v->node[i].refs && (v->node[i].changed || v->node[i].time_due))
+        if (v->node[i].refs && (v->node[i].changed || v->node[i].time_due || v->node[i].acc_due))
             return 1;
     return 0;
 }

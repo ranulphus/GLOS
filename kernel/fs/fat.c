@@ -2147,6 +2147,23 @@ int fat_entry_dates(struct fat_vol *v, unsigned long dir, unsigned long index, s
     return FAT_OK;
 }
 
+int fat_entry_access(struct fat_vol *v, unsigned long dir, unsigned long index, int set, unsigned short *date)
+{
+    unsigned char ent[32];
+    int r = set ? begin_write(v) : FAT_OK;
+
+    if (!r)
+        r = get_slot(v, dir, index, ent);
+    if (r)
+        return r;
+    if (!set) {
+        *date = (unsigned short)rd16(ent + 18);
+        return FAT_OK;
+    }
+    wr16(ent + 18, *date);
+    return put_slot(v, dir, index, ent);
+}
+
 /* ---- the volume's label, as MS-DOS 7.1 keeps it (tests/dos/dosdiff.c's L lines, its answers on a FAT12 floppy):
    an entry of the root folder, attribute 28h (a label, archive), its written time alone set; and the boot
    sector's copy, which making and deleting the entry set too ("NO NAME    " for none) and renaming doesn't.

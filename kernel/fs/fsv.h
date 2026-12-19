@@ -51,6 +51,10 @@ struct fsv_node {
     int time_fixed, time_due;           /* (5701h) its written date and time set: every write-back of its entry
                                            keeps them (not the clock's) until a write; due: not yet written */
     unsigned short fixed_date, fixed_time;
+    int acc_fixed, acc_due;             /* (5705h) its last access date set: kept by every write-back of its entry
+                                           while it's open, writes too (MS-DOS 7.1's DOSDIFF, 2026-12-18); due:
+                                           not yet written */
+    unsigned short acc_date;
 };
 
 struct fsv_vol {
@@ -127,6 +131,9 @@ int fsv_file_settime(struct fsv_file *f, unsigned short date, unsigned short tim
 /* (INT 21h 5704h, 5706h) An open file's last-access date and creation date and time, as its entry has them.
    FAT_EINVAL: closed, or deleted while open (no entry). */
 int fsv_file_dates(struct fsv_file *f, struct fat_dates *d);
+/* (5704h/5705h) A file's last access date: read (set 0: the one set, else its entry's), or set (set 1: its entry's
+   from its next write-back on). */
+int fsv_file_access(struct fsv_file *f, int set, unsigned short *date);
 int fsv_opendir(struct fsv_vol *v, const char *path, struct fat_dir *d);
 int fsv_readdir(struct fsv_vol *v, struct fat_dir *d, struct fat_ent *e);
 int fsv_free(struct fsv_vol *v, unsigned long *clusters);

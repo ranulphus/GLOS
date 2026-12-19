@@ -1012,6 +1012,20 @@ static void found(const char *name, const char *file)
         printf("%-22s time=%04X date=%04X\n", name, d[0x16] | d[0x17] << 8, d[0x18] | d[0x19] << 8);
 }
 
+/* (2026-12-18) 5704h/5706h: an entry's last access date, its creation date, time and hundredths (MS-DOS 7's). show:
+   its registers (CX DX SI) as they came back, for fixed dates set before; else only whether it answered. */
+static void get5x(const char *name, unsigned ax, unsigned h, int show)
+{
+    r.x.ax = ax, r.x.bx = h, r.x.cx = 0x1234, r.x.dx = 0x1234, r.x.si = 0x5678;
+    dos();
+    if (r.x.cflag)
+        printf("%-22s cf=1 ax=%04X\n", name, r.x.ax);
+    else if (show)
+        printf("%-22s cf=0 cx=%04X dx=%04X si=%04X\n", name, r.x.cx, r.x.dx, r.x.si);
+    else
+        printf("%-22s cf=0\n", name);
+}
+
 static void write4(unsigned h)
 {
     ds_es();
@@ -1058,6 +1072,47 @@ static void ftimes(void)
     dos();
     printf("write in a new open    %s\n", !r.x.cflag && r.x.dx == c_d && r.x.cx == c_t ? "kept" : "changed");
     close_(h);
+    /* (2026-12-18) 5704h-5707h: the last access date and the creation date, got on an open file (only whether they
+       answer: their values are the reference PC's clock's), set to fixed ones, got again, then after a close and an
+       open (kept or changed); 5705h with a time (CX not 0); 5707h's hundredths; a handle not open. (MS-DOS 7.1:
+       5704h and 5705h answered, 5706h and 5707h not: invalid function) */
+    h = handle("T.TXT", 0x3D02);
+    get5x("5704h access", 0x5704, h, 0);
+    get5x("5706h created", 0x5706, h, 0);
+    r.x.ax = 0x5705, r.x.bx = h, r.x.cx = 0, r.x.dx = a_d;
+    dos();
+    line("5705h set access");
+    r.x.ax = 0x5707, r.x.bx = h, r.x.cx = b_t, r.x.dx = b_d, r.x.si = 150;
+    dos();
+    line("5707h set created");
+    get5x("5704h after set", 0x5704, h, 1);
+    get5x("5706h after set", 0x5706, h, 1);
+    r.x.ax = 0x5705, r.x.bx = h, r.x.cx = 1, r.x.dx = a_d;
+    dos();
+    line("5705h with a time");
+    close_(h);
+    h = handle("T.TXT", 0x3D00);
+    r.x.ax = 0x5704, r.x.bx = h;
+    dos();
+    printf("5704h reopened         %s\n", r.x.cflag ? "cf=1" : r.x.dx == a_d ? "kept" : "changed");
+    r.x.ax = 0x5706, r.x.bx = h;
+    dos();
+    printf("5706h reopened         %s\n", r.x.cflag ? "cf=1" : r.x.dx == b_d && r.x.cx == b_t ? "kept" : "changed");
+    close_(h);
+    h = handle("T.TXT", 0x3D02);                /* set, then written: does the close keep the access date set */
+    r.x.ax = 0x5705, r.x.bx = h, r.x.cx = 0, r.x.dx = c_d;
+    dos();
+    write4(h);
+    close_(h);
+    h = handle("T.TXT", 0x3D00);
+    r.x.ax = 0x5704, r.x.bx = h;
+    dos();
+    printf("5705h then a write     %s\n", r.x.cflag ? "cf=1" : r.x.dx == c_d ? "kept" : "changed");
+    close_(h);
+    get5x("5704h not open", 0x5704, 99, 0);
+    r.x.ax = 0x5707, r.x.bx = 99, r.x.cx = b_t, r.x.dx = b_d, r.x.si = 0;
+    dos();
+    line("5707h not open");
     /* a device's handle, and a handle not open */
     h = handle("NUL", 0x3D02);
     set57(h, a_d, a_t);
