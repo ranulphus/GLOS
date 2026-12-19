@@ -42,7 +42,7 @@ const char *devname_driver(const char *drv)
         { "serial-ftdi", GUI_N("FTDI serial") }, { "serial-acm", GUI_N("USB serial (CDC ACM)") },
         { "net-ecm", GUI_N("USB network (CDC ECM)") }, { "net-ax88179", GUI_N("ASIX AX88179 network") },
         { "ohci", GUI_N("USB (OHCI)") }, { "ehci", GUI_N("USB 2.0 (EHCI)") },
-        { "vjoy", GUI_N("virtual game port") },        /* (2.40: GLOS's own game port, while it answers 201h) */
+        { "vjoy", GUI_N("virtual game port") },        /* (2.41: GLOS's own game port, while it answers 201h) */
         { 0, 0 } };
     int i;
     for (i = 0; t[i].d; i++)
@@ -51,7 +51,7 @@ const char *devname_driver(const char *drv)
     return drv;
 }
 
-/* ---- (2.40) DEVICE_LIST's details: the drivers' words (kernel/drv: their dev_note calls; devlist.c's own) */
+/* ---- (2.41) DEVICE_LIST's details: the drivers' words (kernel/drv: their dev_note calls; devlist.c's own) */
 
 void devname_why(const char *why, char *out, size_t room)
 {

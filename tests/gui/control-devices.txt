@@ -11,13 +11,13 @@
 # (The parity plan's S7: the presses 20 pixels lower than before, under the Help menu's bar. 2026-12-18: a second
 # network card, the Davicom DOS keeps (the Control Panel's cards: control-cards.txt), a row more under Network: the
 # sound chip pressed a row lower, USB's heading where its controller was, a Down more to the pad.)
-# (API 2.40, ROSS's tmleft: DEVICE_LIST's details. The shim's Sound Blaster refused with no IRQ, a row more under
+# (API 2.41, ROSS's tmleft: DEVICE_LIST's details. The shim's Sound Blaster refused with no IRQ, a row more under
 # Sound, where USB's heading was; GLOS's game port under Ports, reached from the tree's end; USB's heading from the
 # tree's top. Leave to DOS and Give back to GLOS for what Turn off and Turn on did: the network card's question in
 # their words; the sound chip left to DOS, "Apply leaves it to DOS from GLOS's next start"; Apply writes [devices]
 # off, and the tree marks the chip "off from the next start" (GLOS's record: GLOS.CFG names it now); given back, not
 # applied. Its resources as ranges, its memory on a line of its own (the network card); the Sound Blaster's refusal
-# in a sentence; the game port fed by the Xbox 360 pad. Then a GLOS before 2.40 (`oldrec device_list`): the sound
+# in a sentence; the game port fed by the Xbox 360 pad. Then a GLOS before 2.41 (`oldrec device_list`): the sound
 # chip with Turn off, as before.)
 run CONTROL.EXE devices
 wait "Control Panel"

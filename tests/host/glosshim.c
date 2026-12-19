@@ -2351,7 +2351,7 @@ static unsigned shim_link = GLOS_LINK_UNKNOWN;  /* (2.38, statk2 bf4a1fc5) the c
                                                    (unknown at first: the made-up i8255x's driver reads no PHY) */
 static unsigned shim_nostat;                    /* (stat kinds stage two) the kinds `nostat KIND` took away: a bit
                                                    each, as a GLOS before them (GLOS_E_ARGUMENT) */
-static int shim_oldrec;                         /* (2.40) `oldrec device_list`: DEVICE_LIST's records as a GLOS before
+static int shim_oldrec;                         /* (2.41) `oldrec device_list`: DEVICE_LIST's records as a GLOS before
                                                    2.40 gives them, without their details */
 
 /* A count that grows by per[k % 7] in the script's k'th second (and in proportion within the second it is in):
@@ -2764,7 +2764,7 @@ static unsigned shim_gpu_held_total(void)
     return shim_gpu_total + (shim_gpu_holder ? shim_run(shim_gpu_held) - shim_gpu_run_at : 0);
 }
 
-/* (2.40) Whether [devices] off names a device now (GLOS.CFG as the shim has it, a script's `config devices off ...`
+/* (2.41) Whether [devices] off names a device now (GLOS.CFG as the shim has it, a script's `config devices off ...`
    or the Control Panel's Apply), as kernel/drv/devlist.c's listed() looks: its words, or "all". */
 static int shim_dev_listed(const char *id)
 {
@@ -2786,7 +2786,7 @@ static int shim_dev_listed(const char *id)
     return 0;
 }
 
-/* (2.40) DEVICE_LIST's made-up records with their details, as glos devices' lines above say them: each one's ranges
+/* (2.41) DEVICE_LIST's made-up records with their details, as glos devices' lines above say them: each one's ranges
    and DMA channels, the devices GLOS's drivers have ([devices] off can leave them to DOS), the Sound Blaster refused
    with no IRQ, the NE2000 turned off by the setting (which names it, so it stays off), the USB devices on their
    controllers, GLOS's own game port fed by the Xbox 360 pad (usb0:1.3, joystick pad 1); [devices] off's names from
@@ -2892,7 +2892,7 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
                                                    three USB disks, the drives' (2.35: E:, F: and slot 2); USB_LIST's
                                                    receiver on the hub, an NEC card's OHCI and its three (2.36); a
                                                    second network card, DOS's (2026-12-18: the Control Panel's cards);
-                                                   and (2.40, as DEVICE_LIST has them) the Sound Blaster refused, with no
+                                                   and (2.41, as DEVICE_LIST has them) the Sound Blaster refused, with no
                                                    IRQ, and GLOS's game port fed by the Xbox 360 pad) */
         static const char devs[] =
             "00:00.0 kind=bridge state=dos vendor=8086 device=7190 class=060000 rev=03 mem=f0000000-f3ffffff\n"
@@ -3283,7 +3283,7 @@ static char shim_log[8192] = "GLOS-DISPLAY on mode=640x480 bpp=16\nGLOS-APP star
                              "GLOS-USB port=2 addr=4 is=mouse\n";
 static unsigned shim_log_n, shim_log_told;
 static int shim_log_follow;
-static unsigned shim_log_end[128], shim_log_ms[128], shim_log_added;    /* (2.40) each line a script added: where
+static unsigned shim_log_end[128], shim_log_ms[128], shim_log_added;    /* (2.41) each line a script added: where
                                                    it ends, and when it came (LOG_KINDS' last_ms; the made-up lines
                                                    came as GLOS started, at 0) */
 
@@ -3410,7 +3410,7 @@ static void shim_log_line(const char *text)     /* (a script's `log TEXT`) */
         fail("log: the made-up log is full");
     memcpy(shim_log + shim_log_n, text, k);
     shim_log_n += (unsigned)k;
-    if (shim_log_added < sizeof shim_log_end / sizeof shim_log_end[0])        /* (2.40: when it came) */
+    if (shim_log_added < sizeof shim_log_end / sizeof shim_log_end[0])        /* (2.41: when it came) */
         shim_log_end[shim_log_added] = shim_log_n, shim_log_ms[shim_log_added++] = H.clock;
     shim_log[shim_log_n++] = '\n';
     if (shim_log_follow && shim_log_n != shim_log_told) {

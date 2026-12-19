@@ -1,5 +1,5 @@
 #host-only (`log`: lines added to the host's made-up log, whose kinds the shim counts: Loop A's log is its PC's own)
-# Monitor's Log page on GLOS's kinds of line (API 2.40, ROSS's tmleft: SYS STAT's LOG_KINDS and LOG's prefixes;
+# Monitor's Log page on GLOS's kinds of line (API 2.41, ROSS's tmleft: SYS STAT's LOG_KINDS and LOG's prefixes;
 # apps/monitor/monlog.c, docs/v1/apps/task-manager.md): a grid of the kinds over the lines, each with its lines, its
 # warnings and when its last came, none ticked (every line). GLOS-USB ticked: its lines alone, as LOG gives them; a
 # GLOS-USB line logged shown at once, a GLOS-NET one not (the grid's counts take both). GLOS-NET ticked too: both

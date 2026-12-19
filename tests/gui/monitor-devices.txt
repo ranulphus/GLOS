@@ -12,11 +12,11 @@
 # which USBIDS.DAT doesn't know (its own maker and name);
 # the webcam with no driver (marked); the serial adapter at COM3. Then a GLOS before 2.36 (`nostat usb_list`): USB's
 # devices as DEVICE_LIST's, by their drivers' words, under the kind as before, the one chosen kept.
-# (API 2.40, ROSS's tmleft: DEVICE_LIST's details.) The one chosen in five lines: its resources (every port and memory
+# (API 2.41, ROSS's tmleft: DEVICE_LIST's details.) The one chosen in five lines: its resources (every port and memory
 # range, its DMA channels), why it isn't working in a sentence of its own (the Sound Blaster refused: no IRQ), what
 # [devices] off does with it (the NE2000 it names, off now and from the next start; the Crystal chip GLOS.CFG names
 # here, still working, marked "off from the next start" in the tree), the device it is on (a USB device's controller,
-# with USB_LIST gone), the game port fed by the Xbox 360 pad (GLOS's own port). Then a GLOS before 2.40 (`oldrec
+# with USB_LIST gone), the game port fed by the Xbox 360 pad (GLOS's own port). Then a GLOS before 2.41 (`oldrec
 # device_list`): the Sound Blaster in three lines, as before, no marks.
 config devices off crystal
 run MONITOR.EXE

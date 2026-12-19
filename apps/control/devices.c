@@ -26,7 +26,7 @@
  * what serves it, its counts, drive or COM port, its kind, numbers and own words. On a GLOS without USB_LIST, as
  * before: the list's usbdev lines under their controllers.
  *
- * (API 2.40) Where SYS STAT's DEVICE_LIST records have their details (why, flags, parent, every range, DMA, source),
+ * (API 2.41) Where SYS STAT's DEVICE_LIST records have their details (why, flags, parent, every range, DMA, source),
  * each device's are taken from its record (by its id): why it isn't working, or is off, in a sentence of its own
  * (apps/shared/devname.c, the Task Manager's words too); its resources as ranges; what it is on; what feeds the game
  * port. GLOS_DEVF_CAN_OFF's devices have Leave to DOS (Give back to GLOS for one the field names), which edits
@@ -56,8 +56,8 @@ struct dev {
     int ndet;
     char label[120];
     struct gui_node *node;
-    char source[16];                    /* (2.40) what feeds the game port */
-    int has40;                          /* (2.40) its DEVICE_LIST record's details below, and in why, listed, can */
+    char source[16];                    /* (2.41) what feeds the game port */
+    int has41;                          /* (2.41) its DEVICE_LIST record's details below, and in why, listed, can */
     struct glos_sys_device rec;
 };
 
@@ -74,11 +74,11 @@ static struct gui_widget *d_tree, *d_info, *d_button, *d_field, *d_set;
 static char d_sig[4096], d_shown[INFO * 120];
 static struct pci_name names[40], unames[24];   /* (PCI's from PCIIDS.DAT; USB's from USBIDS.DAT, in the same form) */
 static int nnames, names_read, nunames, d_usb = -1, d_btn = -1;      /* d_btn: the button as last set */
-static int d_v40;                       /* (2.40) DEVICE_LIST's records have their details: the new words */
+static int d_v40;                       /* (2.41) DEVICE_LIST's records have their details: the new words */
 #define RECS 128
 static struct glos_sys_device recs[RECS];
 
-/* The button: Turn off or Turn on (2.40: Leave to DOS or Give back to GLOS), usable or not (set only when that
+/* The button: Turn off or Turn on (2.41: Leave to DOS or Give back to GLOS), usable or not (set only when that
    changes: no drawing for nothing). */
 static void button(int listed, int can)
 {
@@ -86,14 +86,14 @@ static void button(int listed, int can)
     if (b == d_btn)
         return;
     d_btn = b;
-    if (d_v40)                                  /* (2.40: what [devices] off does, in its words) */
+    if (d_v40)                                  /* (2.41: what [devices] off does, in its words) */
         gui_set_text(d_button, listed ? GUI_T("Give back t&o GLOS") : GUI_T("Leave t&o DOS"));
     else
         gui_set_text(d_button, listed ? GUI_T("Turn &on") : GUI_T("Turn &off"));
     gui_enable(d_button, can);
 }
 
-/* (2.40) Each device's DEVICE_LIST record (by its id) where the records have their details: why, [devices] off's
+/* (2.41) Each device's DEVICE_LIST record (by its id) where the records have their details: why, [devices] off's
    flags, parent and source from it (the same as the list's words, from structures). */
 static void take_records(void)
 {
@@ -109,7 +109,7 @@ static void take_records(void)
             ;
         if (j == ndv)
             continue;
-        dv[j].has40 = 1;
+        dv[j].has41 = 1;
         dv[j].rec = *r;
         snprintf(dv[j].why, sizeof dv[j].why, "%s", r->why);
         dv[j].listed = (r->flags & GLOS_DEVF_LISTED) != 0;
@@ -285,12 +285,12 @@ static void label_of(struct dev *d)
         snprintf(d->label, sizeof d->label, "%s", d->name[0] ? GUI_T(d->name) : d->id);
 }
 
-/* Its node's text: its name; (2.40) one [devices] off names now marked "(off from the next start)", "(left to DOS)"
+/* Its node's text: its name; (2.41) one [devices] off names now marked "(off from the next start)", "(left to DOS)"
    when it is off already. */
 static const char *node_text(const struct dev *d)
 {
     static char t[160];
-    if (!d->has40 || !d->listed)
+    if (!d->has41 || !d->listed)
         return d->label;
     snprintf(t, sizeof t, "%s%s", d->label, strcmp(d->state, "off") ? GUI_T(" (off from the next start)")
                                                                     : GUI_T(" (left to DOS)"));
@@ -349,7 +349,7 @@ static void status_lines(const struct dev *d, char *a, char *b, size_t room)
         snprintf(b, room, "%s", GUI_T("It is turned on when GLOS starts again."));
 }
 
-/* (2.40) The same from DEVICE_LIST's record: its state; why, in a sentence of its own; what [devices] off will do
+/* (2.41) The same from DEVICE_LIST's record: its state; why, in a sentence of its own; what [devices] off will do
    (pending: the field names it now, Apply not yet pressed perhaps). Each "" for none. */
 static void status_lines40(const struct dev *d, int pending, char *a, char *b, char *c, size_t room)
 {
@@ -587,7 +587,7 @@ static void info(void)
                      (int)(strchr(d->id, '.') - d->id - 3), d->id + 3, strchr(d->id, '.') + 1);
         else
             snprintf(t[k++], sizeof t[0], GUI_T("Built into the PC, or an ISA card (%s)"), d->id);
-        if (d->has40 && d->parent[0] && !d->usb) {     /* (2.40: what it is on) */
+        if (d->has41 && d->parent[0] && !d->usb) {     /* (2.41: what it is on) */
             size_t m = strlen(t[k - 1]);
             int p;
             for (p = 0; p < ndv && strcmp(dv[p].id, d->parent); p++)
@@ -595,7 +595,7 @@ static void info(void)
             if (m < sizeof t[0])
                 snprintf(t[k - 1] + m, sizeof t[0] - m, GUI_T(", on %s"), p < ndv ? dv[p].label : d->parent);
         }
-        if (d->has40) {                         /* (2.40: why, and [devices] off, in lines of their own) */
+        if (d->has41) {                         /* (2.41: why, and [devices] off, in lines of their own) */
             char c[120];
             status_lines40(d, shown.listed, a, b, c, sizeof a);
             snprintf(t[k++], sizeof t[0], "%s", a);
@@ -759,7 +759,7 @@ void devices_poll(void)
             length = 0;
         text[length < sizeof text - 1 ? length : sizeof text - 1] = 0;
         parse(text);
-        take_records();                         /* (2.40: DEVICE_LIST's details over the list's words) */
+        take_records();                         /* (2.41: DEVICE_LIST's details over the list's words) */
         find_names();
         if (usbt_read(&d_ul) < 0)              /* (2.36: USB_LIST names the USB devices; before it, DEVICES' lines) */
             find_usb_names();

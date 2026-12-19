@@ -393,7 +393,7 @@ GLOS_REC_HAS: a record's `size`) and whether LOG_KINDS answers; on an older GLOS
 
   A device GLOS.CFG's [devices] off names now that still works has ", off from the next start" after its line in the
   tree. GLOS's own game port (driver vjoy) is GLOS's "virtual game port" in words. Monitor's room for records is 28 KB
-  now (128 of 2.40's 220-byte records; 12 KB before).
+  now (128 of 2.41's 220-byte records; 12 KB before).
 - **The Control Panel's Devices page** (apps/control/devices.c): it still reads DEVICES' lines (their drivers'
   details, the PCI numbers and the kinds aren't in DEVICE_LIST), and takes each device's details from its DEVICE_LIST
   record, by its id, where the records have them: why, the flags, parent and source (the lines' words, from
@@ -429,7 +429,7 @@ IRQ ("no-irq": its IRQ 7 gone), the NE2000 off by "setting" and LISTED, the USB 
 game port (vjoy) fed by the Xbox 360 pad (usb0:1.3, joystick pad 1: the made-up USB list's pad), and LISTED for what
 GLOS.CFG's [devices] off names as it is now (a script's `config devices off ...`, the Control Panel's Apply). Its
 DEVICES lines gain the Sound Blaster (refused, why=no-irq) and the game port (source=usb0:1.3). `oldrec device_list`:
-DEVICE_LIST's records from then on as a GLOS before 2.40 gives them (92 bytes). LOG_KINDS is ROSS's shim (the
+DEVICE_LIST's records from then on as a GLOS before 2.41 gives them (92 bytes). LOG_KINDS is ROSS's shim (the
 made-up log's kinds, its lines' WARNs), each kind's last_ms now when its last line came (0 for the made-up lines, the
 time of a script's `log`); `nostat log_kinds` refuses it. LOG's prefixes are ROSS's shim_wanted. Scripts (host-only):
 monitor-devices (with `config devices off crystal`: the Sound Blaster refused, in words; the NE2000 the setting keeps

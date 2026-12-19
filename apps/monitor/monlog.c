@@ -10,7 +10,7 @@
  * the code editor's own finding (gui_code_find_ex: case, whole words, expressions), as Notepad's; Copy puts the
  * lines shown on the clipboard.
  *
- * (API 2.40) Where GLOS lists the kinds of line its log has had (SYS STAT's LOG_KINDS: a GLOS line's first word,
+ * (API 2.41) Where GLOS lists the kinds of line its log has had (SYS STAT's LOG_KINDS: a GLOS line's first word,
  * "GLOS-NET", and "other" for the rest), they replace the typed word: a grid of them over the lines, each with its
  * lines, warnings and when its last came (read again each second while the page shows), each with a tick. None
  * ticked: every line; some ticked: only theirs, which LOG itself gives (glos_sys_log_with's prefixes: following, GLOS
@@ -34,11 +34,11 @@ static int stale;                       /* lines kept that the view doesn't show
 static struct gui_widget *view, *show, *word, *word_label, *counts;
 static struct gui_find fr;
 
-/* (2.40) The kinds of line (LOG_KINDS), and those ticked, by their prefixes. */
+/* (2.41) The kinds of line (LOG_KINDS), and those ticked, by their prefixes. */
 #define KINDS_MAX 64
 #define ROOM_PREFIXES 64                /* (struct glos_sys_log's prefixes: 63 characters and the 0) */
 static struct glos_sys_log_kind kinds[KINDS_MAX];
-static int nkinds, kinds_known = -1;    /* LOG_KINDS answered (1), refused (0: a GLOS before 2.40), not asked (-1) */
+static int nkinds, kinds_known = -1;    /* LOG_KINDS answered (1), refused (0: a GLOS before 2.41), not asked (-1) */
 static char ticked[KINDS_MAX][16];
 static int nticked;
 static char prefixes[ROOM_PREFIXES];    /* what LOG is given: the ticked ones, comma-separated ("": every line) */
@@ -80,7 +80,7 @@ static unsigned read_more(int follow)
         if (n > 0)
             keep(chunk, (unsigned)n);
         got += (unsigned)(n > 0 ? n : 0);
-    } while ((n > 0 || from != at) && ++turns < 32);   /* (2.40: none given, but lines of other kinds gone past) */
+    } while ((n > 0 || from != at) && ++turns < 32);   /* (2.41: none given, but lines of other kinds gone past) */
     return got;
 }
 
@@ -102,7 +102,7 @@ static int has(const char *line, size_t n, const char *what, int match_case)
     return !k;
 }
 
-/* (2.40) Whether a line (n bytes) is of a kind ticked, as GLOS's LOG looks: its first word one of them ("other": a
+/* (2.41) Whether a line (n bytes) is of a kind ticked, as GLOS's LOG looks: its first word one of them ("other": a
    line not GLOS's own); none ticked, every line. */
 static int of_kind(const char *l, size_t n)
 {
@@ -161,7 +161,7 @@ static void fill(void)
     fflush(stdout);
 }
 
-/* ---- (2.40) the kinds */
+/* ---- (2.41) the kinds */
 
 static int is_ticked(const char *prefix)
 {
@@ -235,7 +235,7 @@ static void read_kinds(void)
         gui_visible(summary, known);
         gui_visible(every, known);
         gui_visible(grid, known);
-        if (!known)                             /* (as a GLOS before 2.40: every line, the word typed) */
+        if (!known)                             /* (as a GLOS before 2.41: every line, the word typed) */
             nticked = 0, prefixes[0] = 0;
         else
             gui_set_text(word, "");
@@ -272,7 +272,7 @@ void log_event(int shown)
     }
 }
 
-/* ---- (2.40) the kinds' grid: a tick, the kind, its lines, its warnings, when its last came */
+/* ---- (2.41) the kinds' grid: a tick, the kind, its lines, its warnings, when its last came */
 enum { K_TICK, K_KIND, K_LINES, K_WARN, K_LAST, KCOLS };
 
 static int k_count(void *ctx) { (void)ctx; return nkinds; }
@@ -424,7 +424,7 @@ void log_page(struct gui_window *win, struct gui_widget *page)
     word = gui_field(row, 16);
     gui_grow(word, 1);
     gui_on(word, filter, 0);
-    summary = gui_label(row, "");               /* (2.40: the kinds ticked, in place of the word) */
+    summary = gui_label(row, "");               /* (2.41: the kinds ticked, in place of the word) */
     gui_grow(summary, 1);
     every = gui_button(row, GUI_T("&Every Kind"), every_kind, 0);
     memset(cols, 0, sizeof cols);
@@ -438,7 +438,7 @@ void log_page(struct gui_window *win, struct gui_widget *page)
     memset(&m, 0, sizeof m);
     m.size = sizeof m;
     m.count = k_count, m.id = k_id, m.cell = k_cell, m.set = k_set, m.find = k_find;
-    grid = gui_grid(page, cols, KCOLS, &m);     /* (2.40: the kinds, five rows in sight) */
+    grid = gui_grid(page, cols, KCOLS, &m);     /* (2.41: the kinds, five rows in sight) */
     gui_size(grid, 0, (gui_font->height + 2) * 6 + 5);
     view = gui_code(page);
     gui_code_style(view, GUI_CODE_PLAIN);

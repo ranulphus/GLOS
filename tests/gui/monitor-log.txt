@@ -1,7 +1,7 @@
 #host-only (`log`: lines added to the host's made-up log; Loop A's log is its PC's own, and monitor.txt masks it)
 # Monitor's Log page (apps/monitor; docs/v1/apps/task-manager.md): GLOS's log, followed (SYS's LOG with follow:
 # GLOS_EV_LOG) while the page shows, a line added shown at once; lines added while another page shows, shown when
-# it is back. The warnings alone (WARN), then the lines with a word (usb); Copy; Find. (A GLOS before 2.40: `nostat
+# it is back. The warnings alone (WARN), then the lines with a word (usb); Copy; Find. (A GLOS before 2.41: `nostat
 # log_kinds`, the page as it was; its kinds of line, monitor-log-kinds.txt.)
 run MONITOR.EXE
 wait "Monitor"
