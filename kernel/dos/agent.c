@@ -57,6 +57,7 @@
 #include "mm.h"
 #include "sched.h"
 #include "timer.h"
+#include "vdos.h"
 #include "vm.h"
 #include "watch.h"
 
@@ -113,6 +114,7 @@ struct agent_job {
     u32 nput;                                   /* bytes of its output kept so far (said when it ends: the log's) */
     u8 detach;                                  /* KRUN_DETACH: nobody's; no output kept */
     u8 dir_step;                                /* starting in dir: 1 its drive set, 2 its folder, 0 done */
+    struct vdos_cwd dir_back;                   /* (2026-12-19) the drive and folder before dir's: put back at its end */
     u8 told;                                    /* the GLOS_JOB_ state its app last heard of, FFh none */
     void *app_owner;                            /* its app (struct app), or NULL */
     void (*notify)(void *owner);                /* ... or app_owner is no app, and this tells it (agent_opts) */
@@ -287,6 +289,7 @@ int agent_post_run(void *owner, const char *cmd, int direct, int exclusive, cons
     j->out[0].head = j->out[0].tail = j->out[1].head = j->out[1].tail = 0;
     j->nput = 0;
     j->from_app = j->console = j->full = j->detach = j->dir_step = 0;
+    j->dir_back.ok = 0;
     j->told = 0xFF;
     j->app_owner = NULL;
     j->notify = 0;
@@ -399,6 +402,7 @@ int agent_post_job(void *app, const struct krun *r, const struct agent_opts *o, 
     j->console = (u8)(!j->detach && (r->flags & KRUN_CONSOLE));
     j->full = (u8)(j->console && (r->flags & KRUN_FULL));
     j->dir_step = 0;
+    j->dir_back.ok = 0;
     j->told = 0xFF;
     j->notify = o ? o->notify : 0;
     j->app_owner = j->detach ? NULL : app;
@@ -1188,6 +1192,11 @@ static void finish(struct agent_job *j)
         keys_left(j);
     j->t_end = timer_ticks();
     done_at = timer_ticks();
+    if (j->dir_back.ok) {                       /* (2026-12-19: its folder doesn't outlive it; an app's job keeps it:
+                                                   another job may have the system VM by its end) */
+        vdos_cwd_restore(&j->dir_back);
+        j->dir_back.ok = 0;
+    }
     j->state = J_DONE;
     kprintf("GLOS-AGENT done seq=%u code=%u via=%s%s slot=%u\n", j->seq, result & 0xFF, j->shell ? "comspec" : j->path,
             (result & 0x10000) ? " cannot-run" : "", (u32)(j - jobs));
@@ -1318,6 +1327,8 @@ int agent_vm_next(u32 result, const char *comspec, struct agent_exec *x)
         j->fs = 0;
         j->fstep = FS_OPEN;
         if (j->dir[0]) {                        /* its drive and folder first (the system VM's: DOS has one) */
+            char dl = upper(j->dir[0]);
+            vdos_cwd_save(&j->dir_back, j->dir[1] == ':' && dl >= 'A' && dl <= 'Z' ? dl - 'A' : -1);
             j->dir_step = 1;
             if (dir_call(j, x) == 3)
                 return 3;
