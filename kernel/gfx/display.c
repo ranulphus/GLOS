@@ -1475,8 +1475,13 @@ static int radeon_settle(int surfaces)
                                                    write-backs off either way) */
     if (surfaces && how != RADEON_DEAD)
         radeon_surfaces_clear(regs);            /* (a BIOS mode set next: SURFACE0's tiling off) */
-    if (how == RADEON_DEAD)
+    if (how == RADEON_DEAD) {
         card_dead = 1;                          /* (for good: until the PC is started again) */
+        /* (said: athlon64's RV530 after a kill mid-race, 2026-12-18 22:58, was found dead here with no line, and
+           DOS-GL's next program met its engine busy at RBBM_STATUS 94000140 with nothing in the log to say why) */
+        kprintf("GLOS-WARN radeon-dead by=settle rbbm=%08x: still busy after RetroGPU's settle, no mode set from now "
+                "until the PC restarts\n", regs[0x0E40 / 4]);
+    }
     return how;
 }
 
@@ -1938,8 +1943,11 @@ static void sis_dac_identity(void)
 int display_card_settle(void)
 {
     int how = radeon_settle(0);
-    if (how == RADEON_DEAD)
+    if (how == RADEON_DEAD) {                   /* (said too: 2026-12-18, a dead end left no line) */
+        if (radeon_regs)
+            kprintf("GLOS-DISPLAY end radeon settle=%d: dead, no mode set\n", how);
         return -1;
+    }
     if (radeon_regs) {                          /* (the program's CP and write-backs off before its memory is freed) */
         /* (each step said, so that a freeze names the one it stopped in: the P3, 2026-12-10, froze at a session's
            end after DOS-GL's engine reset, and the guard, which speaks only when it acts, had said nothing) */
