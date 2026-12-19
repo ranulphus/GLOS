@@ -60,6 +60,7 @@
 #include "vm.h"
 #include "rg/settle.h"
 #include "rg/vramres.h"
+#include "gpucard.h"
 #include "rage/r128.h"
 #include "radeon/radeon.h"
 
@@ -1406,16 +1407,20 @@ static int radeon_known(u16 dev)
    keeps for itself in it (rg/vramres.c), said once a card: what the VRAM heap a windowed program's blocks come from
    (W2 G2) leaves out. The measured size is kept for it (vram_measured: 0, unknown). */
 static u32 vram_measured;
+static rg_range vram_res[12];                  /* (rg_vram_reserved's, for radeon_gpu_up) */
+static int vram_nres;
+static u32 ati_regs_len;                        /* (the register BAR as ati_map mapped it) */
 
 static void vram_report(u16 vendor, u16 device, volatile u32 *regs)
 {
-    rg_range rr[12];
+    rg_range *rr = vram_res;
     int n, i;
     u32 vram = rg_vram_measure(vendor, device, regs, 0, 0);
     vram_measured = vram;
-    n = vram ? rg_vram_reserved(vendor, device, vram, rr, (int)ARRAY_SIZE(rr)) : -1;
+    n = vram ? rg_vram_reserved(vendor, device, vram, rr, (int)ARRAY_SIZE(vram_res)) : -1;
+    vram_nres = n < 0 ? 0 : n > (int)ARRAY_SIZE(vram_res) ? (int)ARRAY_SIZE(vram_res) : n;
     kprintf("GLOS-DISPLAY vram %04x:%04x measured=%uKB reserved=%d\n", vendor, device, vram / 1024, n);
-    for (i = 0; i < n && i < (int)ARRAY_SIZE(rr); i++)
+    for (i = 0; i < vram_nres; i++)
         kprintf("GLOS-DISPLAY vram reserved off=%08x bytes=%x %s%s %s\n", rr[i].off, rr[i].bytes,
                 rr[i].flags & RG_VRES_LAYER ? "layer" : "", rr[i].flags & RG_VRES_NO_TARGET ? " no-target" : "",
                 rr[i].what ? rr[i].what : "");
@@ -1436,6 +1441,7 @@ static volatile u32 *ati_map(int r128, const struct pci_dev **out)
             continue;
         kprintf("GLOS-DISPLAY %s %04x at %02x:%02x.%u regs=%08x+%xh: settled by RetroGPU's layer\n",
                 r128 ? "rage128" : "radeon", pd->device, pd->bus, pd->dev, pd->fn, pd->bar[2] & ~15u, len);
+        ati_regs_len = len;
         vram_report(pd->vendor, pd->device, r);
         *out = pd;
         return r;
@@ -2204,6 +2210,7 @@ static int mode_set(void)
        over them, and after a DOS session they came back as the desktop's colour (quarter draw-lcd, natively). */
     mga_display_down();
     rgdesk_down();                          /* (K5: a family's 2D let go too) */
+    radeon_gpu_down();                      /* (W2: its apps' blocks out of the card's memory) */
     /* From GLOS's own timing, the BIOS's mode set by way of its text mode: started from the own timing's registers
        and clock, the G400 BIOS's 4F02h clear of the card's memory crawled natively in 86Box (8.8 KB in 22 s:
        loopa-display's custom case after an EDID override; its mode sets from text mode, a session's end, were
@@ -2315,6 +2322,15 @@ static int mode_set(void)
         d.fb.dev = &mga_dev;                    /* (the engine draws on it: M7 step D) */
     else if (rgdesk_up(d.fb.pix, d.phys, pitch, f.bpp == 16 && f.gsize == 5 ? 15 : f.bpp, d.w, d.h))
         d.fb.dev = &rgdesk_dev;                 /* (K5: another family's 2D, its loadable module's: rgdesk.c) */
+    if (d.fb.dev != &mga_dev && radeon_pd && radeon_regs) {    /* (W2 G2: a Radeon's VRAM heap for windowed GL) */
+        struct radeon_gpu_desc rd;
+        memset(&rd, 0, sizeof rd);
+        rd.device = radeon_pd->device, rd.revision = radeon_pd->rev;
+        rd.bar0 = radeon_pd->bar[0] & ~15u, rd.bar0_bytes = radeon_pd->bar_size[0];
+        rd.regs_phys = radeon_pd->bar[2] & ~15u, rd.regs_bytes = ati_regs_len, rd.regs = radeon_regs;
+        rd.vram = vram_measured, rd.res = vram_res, rd.nres = vram_nres, rd.bus_master = radeon_bm;
+        radeon_gpu_up(&rd, d.phys, pitch, f.bpp, d.h);
+    }
     d.on = 1;
     mm_vga_hide(hidden());
     vkbc_desk(!d.held);
@@ -3165,6 +3181,7 @@ static void turn(int what)
         mixer_desktop(0);
         mga_display_down();
         rgdesk_down();                      /* (K5: a family's 2D let go too) */
+        radeon_gpu_down();                  /* (W2: its apps' blocks out of the card's memory) */
         if (d.on) {
             d.on = 0;
             text_mode();
@@ -3245,6 +3262,7 @@ static void session(int begin)
         leaving();
         mga_display_down();
         rgdesk_down();                      /* (K5: a family's 2D let go too) */
+        radeon_gpu_down();                  /* (W2: its apps' blocks out of the card's memory) */
         d.held = 1;
         mm_vga_hide(0);
         vkbc_desk(0);
@@ -3311,8 +3329,10 @@ void display_leave(void)
     screen_wait();                              /* (2.28: an app's present ends first; GLOS goes) */
     mixer_desktop(0);
     leaving();
+    radeon_gpu_gone();                          /* (W2: GLOS leaving: no desktop on it to come back to) */
     mga_display_down();
     rgdesk_down();                          /* (K5: a family's 2D let go too) */
+    radeon_gpu_down();                      /* (W2: its apps' blocks out of the card's memory) */
     d.on = 0;
     if (was)
         text_mode();

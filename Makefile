@@ -927,7 +927,7 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/app/clip.c kernel/app/stat.c kernel/app/endask.c kernel/app/endsess.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c \
          kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c \
          kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/rgdesk.c kernel/gfx/vdsrefuse.c \
-         kernel/gfx/own.c kernel/gfx/radeon.c \
+         kernel/gfx/own.c kernel/gfx/radeon.c kernel/gfx/radeon_gpu.c \
          kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/mixer.c \
          kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c \
          kernel/drv/fmtab.c kernel/drv/softopl.c kernel/drv/softfm.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c \

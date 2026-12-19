@@ -1,0 +1,271 @@
+/* W2 (RetroGPU's docs/glwin-w2.md, agreed with DOS-GL 2026-12-18): a Radeon's part of the GPU lock (gpucard.h), for
+ * windowed DOS-GL on the R300 to R500. G2: one VRAM heap for apps' blocks, the card's memory as its family measures
+ * it (rg_vram_measure: display.c's vram_report) less the screen and every range RetroGPU's layer keeps for itself
+ * (rg_vram_reserved: LAYER and NO_TARGET alike, never lent), inside one kernel window (DEV space, mapped once, kept)
+ * through which a block's contents leave the card while it is another's (a session, a mode set) and come back after,
+ * at the same offsets, as the Matrox's do (mga.c). Blocks are taken from the top, so a larger desktop mode later
+ * doesn't run into them. G4: a take from a claimant settles the engine (rg_engine_settle: its CP stopped, never
+ * drained for a claimant), a dead engine the claimant's to pay for, as a hang always was. */
+#include <string.h>
+
+#include "app.h"
+#include "gpucard.h"
+#include "io.h"
+#include "kprintf.h"
+#include "mm.h"
+#include "mga/hal.h"
+#include "rg/settle.h"
+
+#define OWN_APP    0x100u                       /* + an app's id: its blocks (as mga.c's) */
+#define RG_BLOCKS  64
+#define RG_WIN_MAX    (32u << 20)                  /* the kernel window's most: the DEV space it shares (40 MB) */
+
+static struct {
+    u8 up;                                      /* the desktop on the card now, its heap made */
+    u8 desk;                                    /* the desktop's last mode was on it (a session may have it now) */
+    struct radeon_gpu_desc c;                   /* the card, as display.c found it */
+    struct gpu_card_info gi;
+    mga_vram heap;                              /* [base, win_bytes) less the reserved ranges */
+    u8 *win;                                    /* the card's first win_bytes, mapped for good at the first up */
+    u32 win_bytes;
+} r;
+
+static struct rblk {
+    u32 id;                                     /* the app's (0: a free entry) */
+    u32 off, bytes;
+    u32 *saved;                                 /* its pages' frames while the card is another's, or 0 */
+} ab[RG_BLOCKS];
+
+static void ab_drop(struct rblk *b)
+{
+    u32 i;
+    if (b->saved) {
+        for (i = 0; i < b->bytes >> 12; i++)
+            if (b->saved[i])
+                pmm_free(b->saved[i]);
+        kfree(b->saved);
+    }
+    memset(b, 0, sizeof *b);
+}
+
+/* Their contents into the system's memory (the engine settled first by whoever takes the card): an app whose blocks
+   don't fit there is ended. */
+static void apps_out(void)
+{
+    u32 i, p;
+    for (i = 0; i < RG_BLOCKS; i++) {
+        struct rblk *b = &ab[i];
+        u32 n = b->bytes >> 12;
+        if (!b->id || b->saved)
+            continue;
+        if (!(b->saved = kmalloc(n * sizeof *b->saved))) {
+            app_kill_id(b->id, "vram-lost");
+            continue;
+        }
+        memset(b->saved, 0, n * sizeof *b->saved);
+        for (p = 0; p < n; p++) {
+            u8 *k;
+            if (!(b->saved[p] = pmm_alloc()))
+                break;
+            k = kmap(b->saved[p]);
+            memcpy(k, r.win + b->off + (p << 12), 4096);
+            kunmap(k);
+        }
+        if (p < n)
+            app_kill_id(b->id, "vram-lost");
+        kprintf("GLOS-RGPU vram-out app=%u at=%x bytes=%u%s\n", b->id, b->off, b->bytes, p < n ? " lost=1" : "");
+    }
+}
+
+/* ... and back, at the same offsets, beside the new screen. */
+static void apps_in(void)
+{
+    u32 i, p;
+    for (i = 0; i < RG_BLOCKS; i++) {
+        struct rblk *b = &ab[i];
+        if (!b->id)
+            continue;
+        if (vram_reserve(&r.heap, b->off, b->bytes, OWN_APP + b->id) != 0) {
+            kprintf("GLOS-RGPU vram-in app=%u at=%x bytes=%u lost=1\n", b->id, b->off, b->bytes);
+            app_kill_id(b->id, "vram-lost");
+            ab_drop(b);
+            continue;
+        }
+        if (!b->saved)
+            continue;
+        for (p = 0; p < b->bytes >> 12 && b->saved[p]; p++) {
+            u8 *k = kmap(b->saved[p]);
+            memcpy(r.win + b->off + (p << 12), k, 4096);
+            kunmap(k);
+            pmm_free(b->saved[p]);
+        }
+        kfree(b->saved);
+        b->saved = 0;
+        kprintf("GLOS-RGPU vram-in app=%u at=%x bytes=%u\n", b->id, b->off, b->bytes);
+    }
+}
+
+void radeon_gpu_up(const struct radeon_gpu_desc *c, u32 phys, u32 pitch, u32 bpp, u32 height)
+{
+    u32 screen_off, base, end, i;
+    if (r.up)
+        radeon_gpu_down();
+    if (!c->vram || phys < c->bar0 || phys - c->bar0 >= c->bar0_bytes)
+        return;                                 /* (a size the family's means didn't give, or a screen elsewhere) */
+    if (r.win && (c->bar0 != r.c.bar0 || c->device != r.c.device))
+        return;                                 /* (another card than the window's: not this one's turn) */
+    r.c = *c;
+    if (!r.win) {                               /* (once: DEV space is taken for good, a bump at a time) */
+        u32 want = c->vram < c->bar0_bytes ? c->vram : c->bar0_bytes;
+        if (want > RG_WIN_MAX)
+            want = RG_WIN_MAX;
+        for (; want >= (4u << 20) && !(r.win = mm_dev_map(c->bar0, want)); want -= 4u << 20)
+            ;
+        r.win_bytes = r.win ? want : 0;
+        kprintf("GLOS-RGPU window %uKB%s\n", r.win_bytes / 1024, r.win ? "" : ": no DEV space, no heap");
+        if (!r.win)
+            return;
+    }
+    screen_off = phys - c->bar0;
+    base = (screen_off + pitch * height + 0xFFFFu) & ~0xFFFFu;  /* (64 KB past the screen's end) */
+    end = r.win_bytes;
+    if (base >= end) {
+        kprintf("GLOS-RGPU heap none: the screen ends at %x, the window at %x\n", base, end);
+        return;
+    }
+    vram_init(&r.heap, base, end);
+    for (i = 0; i < (u32)c->nres; i++) {        /* (the layer's own ranges: never lent) */
+        u32 a = c->res[i].off, z = c->res[i].off + c->res[i].bytes;
+        if (z <= base || a >= end)
+            continue;
+        a = a < base ? base : a & ~0xFFFu;
+        z = z > end ? end : (z + 0xFFFu) & ~0xFFFu;
+        if (vram_reserve(&r.heap, a, z - a, 1) != 0)
+            kprintf("GLOS-RGPU reserve at=%x bytes=%x refused\n", a, z - a);
+    }
+    r.gi.vendor = 0x1002, r.gi.device = c->device, r.gi.revision = c->revision;
+    r.gi.vram = end;                            /* (the app's view: offsets below the heap's end) */
+    r.gi.bpp = bpp, r.gi.fb_phys = c->bar0, r.gi.regs_phys = c->regs_phys, r.gi.regs_bytes = c->regs_bytes;
+    r.gi.option = r.gi.subsys = 0;
+    apps_in();
+    r.up = r.desk = 1;
+    {
+        u32 largest = 0, free = vram_free_bytes(&r.heap, &largest);
+        kprintf("GLOS-RGPU up %04x heap=%x-%x free=%uKB largest=%uKB\n", c->device, base, end, free / 1024,
+                largest / 1024);
+    }
+}
+
+void radeon_gpu_down(void)
+{
+    if (!r.up)
+        return;
+    apps_out();
+    r.up = 0;
+}
+
+void radeon_gpu_gone(void) { r.desk = 0; }      /* (the desktop's mode on another card, or GLOS leaving) */
+
+static const struct gpu_card_info *g_info(void) { return r.up ? &r.gi : 0; }
+
+static int g_desktop(void) { return r.desk; }
+
+static int g_handover(int kernel, int reset, int from_app)
+{
+    int s;
+    (void)kernel;
+    if (!from_app || !r.c.regs)                 /* (GLOS's own use: its 2D module's, rgdesk, idles the engine) */
+        return 0;
+    s = rg_engine_settle(0x1002, r.c.device, r.c.regs, r.c.bus_master);    /* (G4: the CP stopped, never drained) */
+    if (s == RG_SETTLE_RESET || s == RG_SETTLE_DEAD)
+        kprintf("GLOS-WARN rgpu-settle when=handover result=%s watchdog=%u\n", s == RG_SETTLE_RESET ? "reset" : "dead",
+                reset);
+    return s == RG_SETTLE_DEAD ? -1 : 0;
+}
+
+static int g_vram(u32 id, u32 min, u32 max, u32 align, u32 *off, u32 *bytes)
+{
+    u32 f, largest, n, i;
+    int res = -1;
+    min = (min + 4095) & ~4095u;
+    max = max < min ? min : (max + 4095) & ~4095u;
+    if (align < 4096)
+        align = 4096;
+    if (!min || (align & (align - 1)))
+        return -1;
+    f = irq_save();
+    for (i = 0; i < RG_BLOCKS && ab[i].id; i++) ;
+    if (r.up && i < RG_BLOCKS) {
+        vram_free_bytes(&r.heap, &largest);
+        for (n = max < (largest & ~4095u) ? max : largest & ~4095u; n >= min; n -= 4096)
+            if (vram_alloc(&r.heap, n, align, MGA_VRAM_TOP, OWN_APP + id, off) == 0) {
+                ab[i].id = id;
+                ab[i].off = *off;
+                ab[i].bytes = *bytes = n;
+                res = 0;
+                break;
+            }
+    }
+    irq_restore(f);
+    return res;
+}
+
+static u32 g_vram_free(u32 id, u32 off)
+{
+    u32 f = irq_save(), i, bytes = 0;
+    for (i = 0; i < RG_BLOCKS; i++)
+        if (ab[i].id == id && ab[i].off == off) {
+            bytes = ab[i].bytes;
+            if (r.up && !ab[i].saved)
+                vram_free(&r.heap, off);
+            ab_drop(&ab[i]);
+            break;
+        }
+    irq_restore(f);
+    return bytes;
+}
+
+static int g_block(u32 id, u32 off, u32 len, u32 *start, u32 *bytes)
+{
+    u32 i;
+    for (i = 0; i < RG_BLOCKS; i++)
+        if (ab[i].id == id && off >= ab[i].off && len <= ab[i].bytes && off - ab[i].off <= ab[i].bytes - len) {
+            if (start)
+                *start = ab[i].off;
+            if (bytes)
+                *bytes = ab[i].bytes;
+            return 1;
+        }
+    return 0;
+}
+
+static int g_next(u32 id, u32 from, u32 *start, u32 *bytes)
+{
+    u32 i, best = 0xFFFFFFFFu;
+    for (i = 0; i < RG_BLOCKS; i++)
+        if (ab[i].id == id && ab[i].off >= from && ab[i].off < best) {
+            best = ab[i].off;
+            *bytes = ab[i].bytes;
+        }
+    *start = best;
+    return best != 0xFFFFFFFFu;
+}
+
+static void g_gone(u32 id)
+{
+    u32 f = irq_save(), i;
+    for (i = 0; i < RG_BLOCKS; i++)
+        if (ab[i].id == id) {
+            if (r.up && !ab[i].saved)
+                vram_free(&r.heap, ab[i].off);
+            ab_drop(&ab[i]);
+        }
+    irq_restore(f);
+}
+
+static u32 g_vram_size(void) { return r.gi.vram; }
+
+const struct gpu_card radeon_gpu_card = { g_info, g_desktop, g_handover, g_vram, g_vram_free, g_block, g_next, g_gone,
+                                          g_vram_size };
+
+int radeon_gpu_desk(void) { return r.desk; }

@@ -5,6 +5,7 @@
 #define K_GPUCARD_H
 
 #include "types.h"
+#include "rg/vramres.h"
 
 struct gpu_card_info {
     u32 vendor, device, revision;               /* PCI's */
@@ -29,5 +30,24 @@ struct gpu_card {
 
 extern const struct gpu_card mga_gpu_card;
 const struct gpu_card *gpu_card(void);          /* the desktop's card's (the Matrox's until W2's Radeon) */
+
+/* (W2 G2/G4) A Radeon's part: kernel/gfx/radeon_gpu.c. display.c describes the card it found (ati_map, vram_report)
+   at each desktop mode on it (radeon_gpu_up) and before the card is another's (radeon_gpu_down). */
+struct radeon_gpu_desc {
+    u16 device;
+    u8 revision;
+    u32 bar0, bar0_bytes;                       /* its memory's BAR (the CPU's window onto it) */
+    u32 regs_phys, regs_bytes;                  /* its registers' BAR, as mapped (32 KB R300/R400, 64 KB R500) */
+    volatile u32 *regs;                         /* ... in the kernel */
+    u32 vram;                                   /* rg_vram_measure's */
+    const rg_range *res;                        /* rg_vram_reserved's */
+    int nres;
+    void (*bus_master)(int on);                 /* rg_engine_settle's */
+};
+extern const struct gpu_card radeon_gpu_card;
+void radeon_gpu_up(const struct radeon_gpu_desc *c, u32 phys, u32 pitch, u32 bpp, u32 height);
+void radeon_gpu_down(void);                     /* its blocks out to the system's memory */
+void radeon_gpu_gone(void);                     /* the desktop on another card, or GLOS leaving */
+int radeon_gpu_desk(void);
 
 #endif
