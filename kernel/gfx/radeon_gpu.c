@@ -55,39 +55,8 @@ static void ab_drop(struct rblk *b)
     memset(b, 0, sizeof *b);
 }
 
-/* Their contents into the system's memory (the engine settled first by whoever takes the card): an app whose blocks
-   don't fit there is ended. */
-static void apps_out(void)
-{
-    u32 i, p, t0 = timer_ticks(), n_all = 0;
-    for (i = 0; i < RG_BLOCKS; i++) {
-        struct rblk *b = &ab[i];
-        u32 n = b->bytes >> 12;
-        if (!b->id || b->saved)
-            continue;
-        if (!(b->saved = kmalloc(n * sizeof *b->saved))) {
-            app_kill_id(b->id, "vram-lost");
-            continue;
-        }
-        memset(b->saved, 0, n * sizeof *b->saved);
-        for (p = 0; p < n; p++) {
-            u8 *k;
-            if (!(b->saved[p] = pmm_alloc()))
-                break;
-            k = kmap(b->saved[p]);
-            memcpy(k, r.win + b->off + (p << 12), 4096);
-            kunmap(k);
-        }
-        if (p < n)
-            app_kill_id(b->id, "vram-lost");
-        kprintf("GLOS-RGPU vram-out app=%u at=%x bytes=%u%s\n", b->id, b->off, b->bytes, p < n ? " lost=1" : "");
-        n_all += b->bytes;
-    }
-    if (n_all)                                  /* (DOS-GL's review (4): the copy's cost through the uncached window) */
-        kprintf("GLOS-RGPU vram-out total=%uKB ms=%u\n", n_all / 1024, (timer_ticks() - t0) * 1000u / 1024u);
-}
-
-/* ... and back, at the same offsets, beside the new screen. */
+/* Apps' blocks reserved again at their offsets beside the new screen (W2, DOS-GL 12-19: not copied out at a take,
+   their contents undefined after it; a block saved would be copied back). */
 static void apps_in(void)
 {
     u32 i, p, t0 = timer_ticks(), n_all = 0;
@@ -183,7 +152,11 @@ void radeon_gpu_down(void)
     gpu_take();
     r.up = 0;
     gpu_views_out();                            /* (apps touching their blocks now wait for the next desktop) */
-    apps_out();
+    /* (DOS-GL 12-19) No copy out: a claimant's blocks keep their offsets, their contents undefined after the take
+       (lost moves: DOS-GL's renew sends its state and textures again). The copy was 18 MB through the uncached
+       window with interrupts off (a session's start). Its window isn't filled from the old front meanwhile. */
+    if (r.claimant)
+        present_front_drop(r.claimant);
     r.taken++;
     gpu_give();
 }
