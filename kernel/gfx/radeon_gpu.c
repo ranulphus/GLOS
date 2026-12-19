@@ -161,7 +161,9 @@ void radeon_gpu_down(void)
     gpu_give();
 }
 
-void radeon_gpu_gone(void) { r.desk = 0; }      /* (the desktop's mode on another card, or GLOS leaving) */
+void radeon_gpu_gone(void) { r.desk = 0; }
+
+u32 radeon_gpu_rbbm(void) { return r.c.regs ? r.c.regs[0x0E40 / 4] : 0; }      /* (the desktop's mode on another card, or GLOS leaving) */
 
 static const struct gpu_card_info *g_info(void) { return r.up ? &r.gi : 0; }
 

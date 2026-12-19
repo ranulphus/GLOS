@@ -33,6 +33,7 @@
 #include "deskint.h"
 #include "display.h"
 #include "glos/region.h"
+#include "gpu.h"
 #include "idle.h"
 #include "saver.h"
 #include "io.h"
@@ -53,6 +54,7 @@ void wm_demo(struct wm *m);
 static struct wm desk;
 static struct waitq lockq = WAITQ("desktop"), wakeq = WAITQ("desktop");
 static struct thread *owner;                    /* who has the manager */
+static struct thread *desk_t;                   /* the desktop's thread (desk_thread) */
 static volatile u8 changed, repaint;
 static u8 demo;                                 /* the demonstration's windows are up: its clock stands */
 static char note[16];
@@ -287,6 +289,30 @@ struct wm *desk_trylock(void)
     return &desk;
 }
 
+/* (W2, athlon64 2026-12-19: a 32-bit window's BEGIN refused nearly every frame) For a present's BEGIN where the desktop
+   is the CPU's while the claim lasts (the Radeon's: its desk thread wants no engine): the manager, waited for up to
+   `ticks` while the desk thread has it (its turn, a window filled from a front: at 32 bits longer than a frame, so
+   each BEGIN found it busy with the fill the refused one before had asked for); anyone else's, a kernel thread
+   waiting for the engine (the app has it), or the time up: 0, as desk_trylock. */
+struct wm *desk_trylock_desk(u32 ticks)
+{
+    u32 until = timer_ticks() + ticks;
+    struct wm *m;
+    for (;;) {
+        u32 f;
+        int go;
+        if ((m = desk_trylock()) != 0)
+            return m;
+        f = irq_save();
+        go = desk_t && owner == desk_t && !gpu_kernel_waiting() && (s32)(until - timer_ticks()) > 0;
+        if (go)
+            thread_wait(&lockq, until);
+        irq_restore(f);
+        if (!go)
+            return 0;
+    }
+}
+
 void desk_unlock_quiet(void)
 {
     u32 f = irq_save();
@@ -438,6 +464,7 @@ static void desk_thread(void *arg)
     static u8 saved;                            /* the saver's black screen is drawn */
     static u32 wake_at;                         /* the tick the next turn must come by (0: the usual five seconds) */
     (void)arg;
+    desk_t = current;
     for (;;) {
         f = irq_save();
         if (!changed) {                         /* (the clock, at the latest; sooner for a notification's time) */

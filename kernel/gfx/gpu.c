@@ -50,6 +50,7 @@
 #include "present.h"
 #include "sched.h"
 #include "timer.h"
+#include "vm.h"
 
 #define KERNEL ((const void *)1)                /* (g.prev: the kernel's HAL had it last) */
 #define C      gpu_card()                       /* (W2) the card's part (gpucard.h): the Matrox's, or a Radeon's */
@@ -64,6 +65,7 @@ static struct {
     u32 waiting;
     volatile u32 kwaiting;                      /* (2026-12-19) kernel threads among them: BEGIN refused meanwhile */
     u32 took_at;                                /* (W2) how a Radeon claimant's last turn ended: TOOK_END, TOOK_LATE */
+    u32 ends, last_end;                         /* (W2) a Radeon claimant's ENDs, and its last one's tick */
     u32 limit;                                  /* the watchdog's, in ticks; 0: none */
     u32 turns, faults, watchdogs, hangs;
     u32 since;                                  /* (2.38) the tick the holder's turn began */
@@ -117,6 +119,9 @@ static void revoke(struct app *a)
 
 #define TOOK_END 1                              /* (in its PRESENT_END: gpu_app_end_turn) */
 #define TOOK_LATE 2                             /* (the second's fallback: anywhere in its frame) */
+#define TOOK_BEGIN 3                            /* (its BEGIN refused while a kernel thread waits: gpu_app_begin_turn) */
+#define TOOK_VM 4                               /* (waiting for the system VM's thread, the very thread that waits) */
+#define TOOK_SAFE 5                             /* (at its GLOS or DOS call, a safe point: gpu_safe_begin) */
 
 /* (W2, athlon64 12-19: step 7 stuck again on fe9bf561) A free engine isn't an app's while a kernel thread waits for it,
    on a Radeon: its END ended its turn for that thread, but the app's RG_GPU_ENTER right after END found the engine
@@ -140,19 +145,38 @@ static int ready_for_take(const struct app *a, int force, u32 waited)
 {
     if (a->kill)
         return 1;
+    /* (12-19: athlon64's GLQuake under a full-screen program's session start: its BIOS and DOS calls wait for the
+       system VM's thread, which is the one waiting here, inside the session's start: no END could come for the
+       second. Frozen inside that call, it has given its engine all it committed, whole packets and uploads
+       (DOS-GL's w2fix3): taken now, as safe as the second's fallback and a second sooner.) */
+    if (gpu_card() == &radeon_gpu_card && current == vm.thread && app_vm_waiting(a)) {
+        g.took_at = TOOK_VM;
+        return 1;
+    }
     if (gpu_card() == &radeon_gpu_card && waited < 1024)
         return 0;                               /* (its END ends it: gpu_app_end_turn) */
     return force || safe(a);
 }
 
-/* (W2) A Radeon claimant's PRESENT_END (interrupts off): if anyone waits for the engine, the claimant's turn ends here,
-   its engine idle after DOS-GL's fence; the waiter's handover drains and settles an idle CP. The app's next engine use
-   (DOS-GL's RG_GPU_ENTER after END) waits for the lock and finds lost moved. */
+/* (W2) A Radeon claimant's PRESENT_END, or its BEGIN refused while a kernel thread waits (interrupts off): if anyone
+   waits for the engine, the claimant's turn ends here, its engine idle (DOS-GL's fence before END, its drain before
+   BEGIN); the waiter's handover drains and settles an idle CP. The app's next engine use (DOS-GL's RG_GPU_ENTER)
+   waits for the lock and finds lost moved. */
 void gpu_app_end_turn(struct app *a)
 {
+    g.ends++;
+    g.last_end = timer_ticks();
     if (g.app == a && g.waiting) {
         revoke(a);
         g.took_at = TOOK_END;
+    }
+}
+
+void gpu_app_begin_turn(struct app *a)          /* (interrupts off) */
+{
+    if (g.app == a && g.waiting && g.kwaiting) {
+        revoke(a);
+        g.took_at = TOOK_BEGIN;
     }
 }
 
@@ -177,7 +201,7 @@ static void wait_turn(int force, struct app *me)
         if (!g.kt && !g.app && app_may_have(me))
             return;
         if (g.app && g.app != me && ready_for_take(g.app, force, timer_ticks() - start)) {
-            if (gpu_card() == &radeon_gpu_card)
+            if (gpu_card() == &radeon_gpu_card && g.took_at != TOOK_VM)
                 g.took_at = TOOK_LATE;
             revoke(g.app);
             return;
@@ -231,16 +255,40 @@ static void take(int force)
         return;
     }
     g.kwaiting++;
-    do
-        wait_turn(force, 0);
-    while (g.kt || g.app);
-    g.kwaiting--;
-    g.kt = current;
-    g.since = timer_ticks();
-    g.depth = 1;
-    irq_restore(f);
-    if (g.took_at && g.prev && g.prev != KERNEL) {   /* (W2: which way a Radeon claimant's turn ended, said) */
-        kprintf("GLOS-RGPU take app=%u at=%s\n", ((struct app *)g.prev)->id, g.took_at == TOOK_END ? "end" : "late");
+    {
+        /* (W2, DOS-GL 12-19) A wait for a Radeon claimant's turn: its ENDs and the engine's state at the start, said
+           with the take (whether its ENDs stopped, and whether the engine was busy before the wait began) */
+        int watch = g.app && gpu_card() == &radeon_gpu_card;
+        u32 w_start = timer_ticks(), w_ends = g.ends, w_age = w_start - g.last_end, w_begins = present_begins();
+        u32 w_rbbm = watch ? radeon_gpu_rbbm() : 0;
+        /* (DOS-GL 12-19: begins=0 ends=0 at a late take: where was its thread?) its switches and ticks at the start */
+        const struct app *w_app = watch ? g.app : 0;
+        const struct thread *w_t = w_app ? w_app->thread : 0;
+        u32 w_sw = w_t ? w_t->switches : 0, w_tk = w_t ? w_t->ticks : 0;
+        do
+            wait_turn(force, 0);
+        while (g.kt || g.app);
+        g.kwaiting--;
+        g.kt = current;
+        g.since = timer_ticks();
+        g.depth = 1;
+        irq_restore(f);
+        if (g.took_at && g.prev && g.prev != KERNEL && w_t && g.prev == (const void *)w_app && w_app->thread == w_t) {
+            static const char *const st[4] = { "ready", "running", "blocked", "dead" };
+            const char *on = w_t->waiting_on && w_t->waiting_on->name ? w_t->waiting_on->name
+                           : w_t->wait_why ? w_t->wait_why : "-";
+            kprintf("GLOS-RGPU claimant app=%u thread=%s state=%s wait=%s switches=%u ran=%ums\n", w_app->id,
+                    w_t->name ? w_t->name : "?", st[w_t->state & 3], w_t->state == T_BLOCKED ? on : "-",
+                    w_t->switches - w_sw, (u32)(((unsigned long long)(w_t->ticks - w_tk) * 125) >> 7));
+        }
+        if (g.took_at && g.prev && g.prev != KERNEL)    /* (W2: which way a Radeon claimant's turn ended, said) */
+            kprintf("GLOS-RGPU take app=%u at=%s waited=%ums begins=%u ends=%u last-end=%ums before=%ums rbbm-at-wait=%08x\n",
+                    ((struct app *)g.prev)->id, g.took_at == TOOK_END ? "end" : g.took_at == TOOK_BEGIN ? "begin"
+                    : g.took_at == TOOK_VM ? "vm" : g.took_at == TOOK_SAFE ? "safe" : "late",
+                    (u32)(((unsigned long long)(g.since - w_start) * 125) >> 7), present_begins() - w_begins,
+                    g.ends - w_ends,
+                    (u32)(((unsigned long long)(g.since - g.last_end) * 125) >> 7),
+                    (u32)(((unsigned long long)w_age * 125) >> 7), w_rbbm);
     }
     g.took_at = 0;
     if (g.prev != KERNEL || g.reset) {
@@ -378,6 +426,12 @@ void gpu_record(struct glos_sys_gpu *r)
 
 int gpu_app_holds(const struct app *a) { return g.app == a && !a->gpu.safe && !a->gpu.share->quiet; }
 
+/* (W2, athlon64 12-19: a claimant paused mid-frame at a session's start, wait=paused ran=0ms, the take a second late
+   and the engine dead) A Radeon claimant whose turn it is, quiet or not: not paused by a session (app_return) until
+   its turn has ended, at its next BEGIN (refused while a kernel thread waits: gpu_app_begin_turn) or END. DOS-GL's
+   quiet stays set through most of a frame, so gpu_app_holds isn't the test there. */
+int gpu_app_turn_radeon(const struct app *a) { return g.app == a && gpu_card() == &radeon_gpu_card; }
+
 int gpu_app_engine(const struct app *a) { return g.app == a; }
 
 int gpu_present_lost(struct app *a)
@@ -420,8 +474,11 @@ void gpu_safe_begin(struct app *a)
 {
     u32 f = irq_save();
     a->gpu.safe++;
-    if (g.app == a && g.waiting && !a->gpu.granting && !present_holds(a))
+    if (g.app == a && g.waiting && !a->gpu.granting && !present_holds(a)) {
         revoke(a);
+        if (gpu_card() == &radeon_gpu_card)     /* (athlon64 7b-2: a take with no line; said now) */
+            g.took_at = TOOK_SAFE;
+    }
     irq_restore(f);
 }
 

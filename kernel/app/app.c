@@ -978,8 +978,9 @@ void app_return(struct app *a, struct trapframe *tf)
     for (;;) {
         u32 f = irq_save();                     /* (looked at and waited for in one piece: the session's end clears
                                                    it and wakes whoever waits, once) */
-        int wait = !a->kill && paused() && !(first && gpu_app_holds(a));   /* (with the engine: on to its next GLOS
-                                                   or DOS call, where its turn ends: gpu.c) */
+        int wait = !a->kill && paused() && !(first && (gpu_app_holds(a) || gpu_app_turn_radeon(a)));
+                                                /* (with the engine: on to its next GLOS or DOS call, where its turn
+                                                   ends: gpu.c; a Radeon claimant to its next BEGIN or END, W2) */
         if (wait)
             thread_block(&pauseq);              /* a session has the machine */
         irq_restore(f);
@@ -1425,6 +1426,19 @@ int app_batch_int(u8 vec, struct rmregs *r)
     r->sp = (u16)vm.bi->kill_sp;
     r->flags = 2;
     return rm_call(0, r, RM_INT, vec, 0, 0);
+}
+
+/* (W2, 2026-12-19) The app waits for the system VM's thread to make a call of its (in callq: a real-mode call, DOS's):
+   frozen inside a GLOS or DPMI call, its engine given all it committed. gpu.c's take for a session (the system VM's
+   thread itself waiting for a Radeon claimant's turn, which this app can't end until served). */
+int app_vm_waiting(const struct app *a)
+{
+    u32 f = irq_save();
+    const struct app *q;
+    for (q = callq; q && q != a; q = q->qnext)
+        ;
+    irq_restore(f);
+    return q != 0;
 }
 
 void app_vm_turn(void)

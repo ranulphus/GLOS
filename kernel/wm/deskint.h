@@ -11,6 +11,7 @@ struct app;
    nobody has it (no present open: the caller's to know), else NULL; and let go without the composer told
    (nothing changed). Unless it says otherwise, the rest is called with desk_lock's lock. */
 struct wm *desk_trylock(void);
+struct wm *desk_trylock_desk(u32 ticks);        /* (W2) ... or waited for while the desk thread has it, so long */
 void desk_unlock_quiet(void);
 
 /* deskin.c: the keyboard and the mouse. */
