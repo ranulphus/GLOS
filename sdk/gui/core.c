@@ -365,6 +365,22 @@ void gui_relayout(struct gui_window *w)
         w->relayout = 1;
 }
 
+void (*gui_active_damage_hook)(struct gui_window *win);
+
+/* (2026-12-19) win gained or lost the keyboard (its `active` set): its focus's look damaged, and what else is drawn by
+   whether its window has it (gui_active_damage_hook, term.c's once a terminal is made: a terminal's cursor shows while
+   its window is active, whatever has its focus). A layout damaged the whole window soon after before, which hid it. */
+void gui_active_changed(struct gui_window *win)
+{
+    if (win->focus)
+        gui_damage_focus(win->focus);
+    if (gui_active_damage_hook && win->root)
+        gui_active_damage_hook(win);
+    if (win->mdi && !(win->flags & GUI_W_CHILD))       /* (parity plan M2: an MDI parent's active child, its frame,
+                                                   a maximised one's boxes in the menu bar) */
+        gui_mdi_ops->active(win);
+}
+
 void gui_enable(struct gui_widget *w, int on)
 {
     unsigned f = on ? w->flags & ~GUI_DISABLED : w->flags | GUI_DISABLED;
@@ -1416,8 +1432,14 @@ void gui_show(struct gui_window *w, int on)
     w->shown = on;
     if (on) {
         grip_state(w, GLOS_WS_NORMAL);          /* (as it is about to be shown) */
+        if (!w->active) {                       /* (2026-12-19: drawn as it will be, with the keyboard; it was drawn
+                                                   without it and made active after, which damaged nothing: its
+                                                   focus's look, Paint's MDI boxes and a terminal's cursor waited for
+                                                   GLOS's focus event or a layout's whole damage) */
+            w->active = 1;
+            gui_active_changed(w);
+        }
         redraw(w);                              /* (drawn before it is seen) */
-        w->active = 1;
         if (gui_tracing && w->focus)            /* (the first focus's place: laid out now) */
             trace_focus(w->focus);
     }
@@ -2121,10 +2143,7 @@ static void dispatch(const struct os_event *ev)
         break;
     case OS_FOCUS:
         w->active = ev->down != 0;
-        if (w->focus)
-            gui_damage_focus(w->focus);
-        if (w->mdi)                             /* (parity plan M2: an MDI parent's active child, and its frame) */
-            gui_mdi_ops->active(w);
+        gui_active_changed(w);
         if (!ev->down && w->flags & GUI_W_POPUP && w->on_popdown)
             w->on_popdown(w);
         if (ev->down && deaf(w) && G.modal->id)

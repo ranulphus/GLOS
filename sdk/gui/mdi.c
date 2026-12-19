@@ -294,8 +294,7 @@ static void sync(struct mdi_area *a)
         int on = has && k == a->active && !k->min && k->win->shown;
         if (k->win->active != on) {
             k->win->active = on;
-            if (k->win->focus)
-                gui_damage_focus(k->win->focus);
+            gui_active_changed(k->win);
         }
     }
 }

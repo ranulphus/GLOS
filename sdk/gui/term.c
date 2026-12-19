@@ -545,9 +545,29 @@ static void tm_destroy(struct gui_widget *w)
 static const struct gui_class tm_class = { "terminal", GUI_C_FOCUS, tm_draw, tm_event, tm_measure, tm_layout,
                                            tm_destroy };
 
+/* (2026-12-19, gui_active_changed) A window gained or lost the keyboard: its terminals' cursors, drawn while it is
+   active (tm_draw), damaged: their rows. Only its focus was damaged: a terminal in a window whose focus is elsewhere
+   (the Terminal's file pane, the Controls page) kept its cursor as it was until the window was drawn again. */
+static void cursor_rows(struct gui_widget *w)
+{
+    struct gui_widget *c;
+    if (w->cls == &tm_class) {
+        struct term *t = TM(w);
+        if (t->cursor_y >= 0 && t->ch > 0 && w->win) {
+            struct gfx_rect r = { w->r.x + 1, w->r.y + 2 + t->cursor_y * t->ch, w->r.w - GUI_SB - 1, t->ch };
+            gui_damage_rect(w->win, &r);
+        }
+    }
+    for (c = w->first; c; c = c->next)
+        cursor_rows(c);
+}
+
+static void term_active_damage(struct gui_window *win) { cursor_rows(win->root); }
+
 struct gui_widget *gui_terminal(struct gui_widget *parent, int lines_kept)
 {
     struct term *t = (struct term *)gui_new(parent, &tm_class, sizeof *t);
+    gui_active_damage_hook = term_active_damage;
     t->vt = calloc(1, sizeof *t->vt);
     t->room = lines_kept > 0 ? lines_kept : 0;
     t->kept = t->room ? calloc((size_t)t->room, sizeof *t->kept) : NULL;

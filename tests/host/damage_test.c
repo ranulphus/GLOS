@@ -1,7 +1,9 @@
 /* damage_test.c - what a change damages, drawn alone, is what the window drawn whole shows (make host-test;
  * 2026-12-19). Each present here also draws its window whole and compares (damagecheck.h, core.c's gui_damage_check);
  * each check makes a change, draws what it damaged and finds no place drawn otherwise than whole. The checks find a
- * change made behind the toolkit's back (a label's text replaced without gui_set_text). */
+ * change made behind the toolkit's back (a label's text replaced without gui_set_text). A window shown: its focus's
+ * look with the keyboard and a terminal's cursor drawn (the window is drawn before it has the keyboard), and gone
+ * again as it loses it. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +46,27 @@ static void checker(void)
     done(win);
 }
 
+/* A window shown, then without the keyboard and with it again: its focus's look, a terminal's cursor. */
+static void activation(void)
+{
+    struct gui_window *win = gui_window("active", 320, 220, 0);
+    struct gui_widget *b = gui_button(win->root, "Focus", NULL, 0), *l = gui_label(win->root, "A label");
+    struct gui_widget *t = gui_terminal(win->root, 0);
+    gui_grow(t, 1);
+    gui_term_feed(t, "C:\\>", 4);
+    gui_show(win, 1);
+    CHECK(win->focus == b, "the first focus: %p, not the button", (void *)win->focus);
+    gui_damage(l);                              /* (something drawn: the window compared whole) */
+    settled(win, "a window shown: its focus and a terminal's cursor with the keyboard's look");
+    win->active = 0;
+    gui_active_changed(win);
+    settled(win, "the window without the keyboard");
+    win->active = 1;
+    gui_active_changed(win);
+    settled(win, "the window with the keyboard again");
+    done(win);
+}
+
 int main(void)
 {
     char *argv[] = { "C:\\GLOS\\DAMAGE.EXE", NULL };
@@ -52,6 +75,7 @@ int main(void)
         return printf("damage_test: no gui_init\n"), 1;
     damage_checks_on();
     checker();
+    activation();
     printf("damage_test: %s\n", fails ? "FAILED" : "each change's damage drawn alone is the window drawn whole");
     return fails != 0;
 }

@@ -406,6 +406,11 @@ extern const struct gui_class gui_toolbar_class;
    menu's, shortcut's, toolbar's and resource button's command goes through it. */
 void gui_do_command(struct gui_window *w, int id);
 extern int (*gui_help_hook)(struct gui_window *w, int id);
+/* (2026-12-19) win gained or lost the keyboard (core.c's GLOS_EV_FOCUS and gui_show, an MDI child made active or not):
+   its focus's look damaged (gui_damage_focus), and what else is drawn by whether win is active
+   (gui_active_damage_hook, term.c's once a terminal is made: its cursor). */
+void gui_active_changed(struct gui_window *win);
+extern void (*gui_active_damage_hook)(struct gui_window *win);
 /* (perf11) The focused widget's look as its window gains or loses the keyboard (core.c's GLOS_EV_FOCUS, an MDI child
    made active or not): damaged (gui_damage_focus), or what of it shows the focus, when its class says where that is
    (gui_focus_damage_hook, view.c's once a picture view is made: 1 if it damaged its widget's, a picture view's
