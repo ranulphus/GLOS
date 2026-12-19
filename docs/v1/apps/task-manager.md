@@ -169,13 +169,9 @@ PCIIDS.DAT beside it where GLOS is installed (install.py's list had it for the C
 abi.txt's gui_vrow is 60 bytes): a row's text, and a one-colour icon, drawn in GUI_DIM, as a disabled list draws;
 it stays with the row as the list is sorted. Every other list draws as before.
 
-**Not in SYS's kinds yet** (the plan's, for GLOS; stage two's kinds, 2026-12-17, brought the GPU lock, the
+**Not in SYS's kinds yet:** nothing the plan wanted (stage two's kinds, 2026-12-17, brought the GPU lock, the
 streams, the USB tree, the threads, the drives' counts and the card's link and send errors: "As built: stage two"
-below):
-
-- Devices: why a device failed or is off (`why=`: the record says to look in GLOS's log); whether [devices] off can
-  name it (`can=`); a device's other ports, memory and DMA; the game port's source.
-- Log: kinds of line beyond WARN; a driver's lines are found by the word for now.
+below; the last round, 2026-12-18, the devices' details and the log's kinds: "As built: the last stat round").
 
 **[desktop] start_off (GLOS approved the proposal, 2026-12-14).** [desktop] start alone could not keep a program
 that is off. start_off is a key of the same form (names with spaces between them, at most 120 characters): the
@@ -365,3 +361,94 @@ The masks of monitor.txt's shots (Loop A's) are 60 pixels wider, as the lists an
 (Disk C:, E:, F:) come before the network's in the parts list (monitor-perf, monitor-network: its keys to the card
 three more), and the disk cache's graph has a third series (monitor-perf); monitor.txt's Performance shot masks all
 under its Show already, the drives' figures with the rest. The card's Sent line has its send errors (monitor-network).
+
+## As built: the last stat round (2026-12-18)
+
+On ROSS's GLOS branch tmleft (c7b6eada, on main f8346a28; its API number is fixed when it lands, after GLOS's 2.39):
+DEVICE_LIST's records grow by `why`, `flags` (GLOS_DEVF_LISTED, GLOS_DEVF_CAN_OFF), `parent`, `io_ranges`,
+`mem_ranges`, `dma` and `source`; SYS STAT's LOG_KINDS (13) gives each kind of line the log has had; LOG's `prefixes`
+give only those kinds' lines, and wake a following app only for them (libglos: glos_sys_log_with). include/glos/api.h's,
+glos.h's and libglos's additions, and the host shim's parts of c7b6eada, were copied to build against (GLOS_MINOR not
+set; the copy goes when tmleft lands). Each page asks whether the records have the new fields (MON_HAS,
+GLOS_REC_HAS: a record's `size`) and whether LOG_KINDS answers; on an older GLOS the pages are as they were.
+
+- **Devices** (mondev.c): where DEVICE_LIST's records have the details, the one chosen is said in five lines under
+  the tree (three, as before, on an older GLOS, the two more labels hidden):
+  - where it is and what, and what it is on (`parent`, named: "usb1:3, USB: USB serial adapter, on NEC OHCI USB
+    Controller (00:05.0)", where USB_LIST doesn't say it);
+  - who serves it, with why it isn't working or is off in a sentence of its own: the drivers' words in
+    apps/shared/devname.c's devname_why ("No IRQ was given to it.", "No I/O ports were given to it.", "Its I/O ports
+    conflict with another device.", "Its IRQ is shared with 01:00.0.", "Nothing answered where the setting says it
+    is.", "It is an older Sound Blaster, not a 16.", "No codec answered on it.", the Network and USB pages' settings,
+    the BIOS's disk, a DOS packet driver ...; a word it doesn't know as it is). "setting" is the sentence there was
+    already: "Turned off by a setting ([devices] off): GLOS leaves it to DOS.";
+  - its resources: "IRQ 5; I/O ports 534-537h, 388-38Bh, 220-22Fh; DMA 0, 1", with its memory ranges after them
+    (devname_resources, the Control Panel's too; "No IRQ" without one);
+  - its PCI numbers, or for the game port what feeds it (devname_source): "Fed by: A USB pad, Microsoft Xbox360
+    Controller (usb0:1.3)", the pad named as USB_LIST names it; "SSH (glos joy)"; "The card's own port"; "Nothing
+    feeds it now";
+  - what [devices] off does with it: "Off from GLOS's next start: [devices] off names it.", "[devices] off names it:
+    it stays DOS's from GLOS's next start too.", "GLOS has it again from its next start: [devices] off no longer
+    names it.", "The Control Panel's Devices page can leave it to DOS ([devices] off)."
+
+  A device GLOS.CFG's [devices] off names now that still works has ", off from the next start" after its line in the
+  tree. GLOS's own game port (driver vjoy) is GLOS's "virtual game port" in words. Monitor's room for records is 28 KB
+  now (128 of 2.40's 220-byte records; 12 KB before).
+- **The Control Panel's Devices page** (apps/control/devices.c): it still reads DEVICES' lines (their drivers'
+  details, the PCI numbers and the kinds aren't in DEVICE_LIST), and takes each device's details from its DEVICE_LIST
+  record, by its id, where the records have them: why, the flags, parent and source (the lines' words, from
+  structures). Then Turn off and Turn on are **Leave to DOS** and **Give back to GLOS** (Alt+O for both, as before),
+  for GLOS_DEVF_CAN_OFF's devices: they edit the page's setting, [devices] off ("Left to DOS"), and Apply writes it, as
+  before. The chosen one's lines: its state; why, on its own line; what [devices] off will do ("Apply leaves it to DOS
+  from GLOS's next start." while the field names it and GLOS.CFG doesn't yet; "Off from GLOS's next start: [devices]
+  off names it." once it does; "Apply gives it back to GLOS from its next start."; "It stays DOS's from GLOS's next
+  start" for one off already); its resources, its memory on a line of its own (the list is narrow; no line for a device
+  with none); what it is on; what feeds the game port. A device GLOS.CFG names (GLOS_DEVF_LISTED) has "(off from the
+  next start)" after its name in the tree ("(left to DOS)" when it is off already); the lines under it name it without.
+  The network card's and a USB controller's question is "Leave a Device to DOS", in its words.
+- **Log** (monlog.c): where LOG_KINDS answers, a grid of the kinds over the lines in place of Lines with's field: Show
+  (a tick), Kind ("Other lines" for "other"), Lines, Warnings, Last line ("12 s ago"); five rows in sight; read again
+  each second while the page shows, and only then. None ticked: every line ("Every kind shown: tick kinds to show
+  theirs alone."); a kind ticked (Space, or a press on its box): only the ticked kinds' lines, read again from the
+  log's oldest with LOG's prefixes (glos_sys_log_with: following, GLOS wakes Monitor only for such a line); the row
+  above says which ("Shown: GLOS-USB, GLOS-NET"), and Every Kind (Alt+E) unticks them all. Monitor looks at each line's
+  first word too, so that ticks longer than LOG's 63 characters (LOG then given none: every line) still show only
+  theirs. Show's Warnings goes with them. Reading goes on while LOG passes lines of other kinds and gives none. On a
+  GLOS without LOG_KINDS: the word typed, as before (the page turns to it if LOG_KINDS stops answering, and back).
+- **Words** (apps/shared/devname.c): devname_why, devname_source, devname_ranges, devname_dma, devname_resources;
+  "vjoy".
+- **Help:** CONTROL.MD's Devices section (Leave to DOS, Give back to GLOS, the mark, the game port's feed; an older
+  GLOS's Turn off and Turn on); MONITOR.MD's Log (the kinds ticked).
+
+**What the records lack:** nothing these pages wanted. The game port's record is GLOS's own port whenever it answers
+201h; a second real port behind it isn't listed then.
+
+**Tests:** the host shim's DEVICE_LIST records have the details, the same each run, as its DEVICES lines say them:
+every device's ranges and DMA channels, the drivers' devices GLOS_DEVF_CAN_OFF, the Sound Blaster refused with no
+IRQ ("no-irq": its IRQ 7 gone), the NE2000 off by "setting" and LISTED, the USB devices on their controllers, GLOS's
+game port (vjoy) fed by the Xbox 360 pad (usb0:1.3, joystick pad 1: the made-up USB list's pad), and LISTED for what
+GLOS.CFG's [devices] off names as it is now (a script's `config devices off ...`, the Control Panel's Apply). Its
+DEVICES lines gain the Sound Blaster (refused, why=no-irq) and the game port (source=usb0:1.3). `oldrec device_list`:
+DEVICE_LIST's records from then on as a GLOS before 2.40 gives them (92 bytes). LOG_KINDS is ROSS's shim (the
+made-up log's kinds, its lines' WARNs), each kind's last_ms now when its last line came (0 for the made-up lines, the
+time of a script's `log`); `nostat log_kinds` refuses it. LOG's prefixes are ROSS's shim_wanted. Scripts (host-only):
+monitor-devices (with `config devices off crystal`: the Sound Blaster refused, in words; the NE2000 the setting keeps
+off; the Crystal chip marked "off from the next start"; the game port fed by the pad; a USB device on its controller
+with USB_LIST gone; then `oldrec device_list`, the Sound Blaster in three lines as before), the new monitor-log-kinds
+(the kinds; GLOS-USB ticked, a GLOS-USB line followed and a GLOS-NET one not; GLOS-NET too; their warnings; Every
+Kind; a line not GLOS's, "Other lines", alone), monitor-log (now with `nostat log_kinds`: the page as before, its
+pictures the same, byte for byte, as before this change's), control-devices (the network card's question in its
+words; the chip left to DOS, applied: "CONTROL set [devices] off = crystal" and the mark; given back; the Sound
+Blaster's refusal; the game port; then `oldrec device_list`: Turn off) and control-drives (its press on USB's heading).
+monitor.txt's Log shot masks the whole page and control.txt's Devices shot its buttons (Loop A's GLOS may be older or
+newer than the host's shim).
+
+**Pictures changed:** every monitor-devices picture (the five lines; the shim's Sound Blaster, game port and the
+chip's mark in the tree), and three new (device-listed, device-game, devices-before); monitor-drives' two (the
+Devices page's five lines, its rows); monitor.txt's mon-log (its mask); the new monitor-log-kinds' seven; every
+control-devices picture (the tree's Sound Blaster and game port, the lines, Leave to DOS, the question's words), and
+five new (cp-devices-listed, -back, -refused, -game, -before); control-drives' two (the tree's row more);
+control.txt's cp-devices (its mask). monitor-log's, the other Monitor scripts' and the other Control Panel scripts'
+are as they were (compared with the host's pictures before this change).
+
+**Size:** MONITOR.EXE 786,770 bytes on this change's base, 795,657 after; CONTROL.EXE 926,725 -> 933,108.
