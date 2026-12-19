@@ -589,4 +589,15 @@ const char *gui_printer_words(const struct glos_sys_printer *p);
 void gui_rdoc_drop_last(struct gui_rdoc *d);
 int gui_rdoc_last_empty(const struct gui_rdoc *d);
 
+#ifndef __DJGPP__
+/* (host, 2026-12-19: core.c's damage checks) win's back buffer, drawn where it was damaged, drawn whole again and the
+   two compared: 1 (said on stderr, counted in gui_damage_misses, the place added to win->dirty) if they differ;
+   gui_damage_area counts the pixels the damage drew. Each present does it with GUI_DAMAGE_CHECK=1 in the
+   environment, or gui_damage_checks 1 (tests/host/damagecheck.h; -1: as the environment says). */
+int gui_damage_check(struct gui_window *win);
+void gui_damage_check_shown(void);      /* (with the checks on) each shown window checked so (a script's shot) */
+extern int gui_damage_misses, gui_damage_checks;
+extern unsigned long gui_damage_area;
+#endif
+
 #endif

@@ -122,6 +122,10 @@ static struct {
     unsigned buttons;
 } H;
 
+int glosshim_line(void);
+int glosshim_line(void) { return H.line; }     /* (the toolkit's damage checks say where: GUI_DAMAGE_CHECK) */
+void gui_damage_check_shown(void) __attribute__((weak));       /* (and are made as each shot is taken) */
+
 static void fail(const char *fmt, ...)
 {
     va_list ap;
@@ -4342,6 +4346,8 @@ static int step(void)
             char title[64];
             if (!word(&p, a, sizeof a) || !word(&p, title, sizeof title) || !(w = by_title(title)))
                 fail("shot: no window \"%s\"", title);
+            if (gui_damage_check_shown)
+                gui_damage_check_shown();
             for (nmask = 0; nmask < 8 && word(&p, b, sizeof b); nmask++) {
                 if (!nmask && !strcmp(b, "pointer") && !word(&p, b, sizeof b))
                     break;                      /* (shot_pointer's: not parked) */

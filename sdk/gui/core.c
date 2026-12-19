@@ -876,6 +876,29 @@ static void draw_tree(struct gui_widget *w, struct gfx_surface *s, struct gfx_re
         draw_tree(c, s, r);
 }
 
+/* win->dirty drawn into its back buffer: the widgets (in the scope sc entered, left after), the size grip last, over
+   what they drew. */
+static void draw_dirty(struct gui_window *win, struct gui_scope *sc)
+{
+    unsigned i;
+    gui_painting = win;
+    for (i = 0; i < win->dirty.n; i++)
+        draw_tree(win->root, &win->back, win->dirty.r[i]);
+    gui_painting = NULL;
+    gui_scope_leave(sc);
+    if (win->grip) {                            /* (last: over what the widgets drew) */
+        struct gfx_rect g = { win->w - GUI_SB, win->h - GUI_SB, GUI_SB, GUI_SB }, r;
+        for (i = 0; i < win->dirty.n; i++) {
+            r = g;
+            if (gfx_rect_cut(&r, &win->dirty.r[i])) {
+                gfx_clip(&win->back, &r);
+                grip_draw(win, &win->back);
+            }
+        }
+        gfx_clip(&win->back, NULL);
+    }
+}
+
 /* The window's pixels and back buffer, found again (an app's memory may have moved: glos_ptr). */
 static int surfaces(struct gui_window *win)
 {
@@ -917,7 +940,6 @@ static int paint(struct gui_window *win)
 {
     struct gfx_rect all = { 0, 0, win->w, win->h };
     struct gui_scope sc;
-    unsigned i;
     if (gui_style_epoch)                        /* (a style changed: its widgets damaged and laid out again) */
         gui_style_sweep(win);
     gui_scope_base(&sc);                        /* (a window drawn from a class's event, a pop-up's: from the theme) */
@@ -933,24 +955,108 @@ static int paint(struct gui_window *win)
     if (win->dirty.rough) {                     /* (too many pieces: all of it, once) */
         gfx_region_set(&win->dirty, &all);
     }
-    gui_painting = win;
-    for (i = 0; i < win->dirty.n; i++)
-        draw_tree(win->root, &win->back, win->dirty.r[i]);
-    gui_painting = NULL;
-    gui_scope_leave(&sc);
-    if (win->grip) {                            /* (last: over what the widgets drew) */
-        struct gfx_rect g = { win->w - GUI_SB, win->h - GUI_SB, GUI_SB, GUI_SB }, r;
-        for (i = 0; i < win->dirty.n; i++) {
-            r = g;
-            if (gfx_rect_cut(&r, &win->dirty.r[i])) {
-                gfx_clip(&win->back, &r);
-                grip_draw(win, &win->back);
-            }
-        }
-        gfx_clip(&win->back, NULL);
-    }
+    draw_dirty(win, &sc);
     return 1;
 }
+
+#ifndef __DJGPP__
+/* ---- (host, 2026-12-19) GUI_DAMAGE_CHECK=1 in the environment: each window drawn where it is damaged, then whole
+   again, and the two compared (gui_damage_check). A place drawn otherwise than it is drawn whole is one whose change
+   damaged too little: what the window showed there was old. Said on stderr (with the script's line, on the host's
+   player) and counted; the window then shows what it is drawn whole, so that each such place is said once, where it
+   happened. With GUI_DAMAGE_DUMP=DIR too, at 32 bits, its two pictures are written there (dmgNNN-part.ppm, as the
+   damage drew it, and dmgNNN-whole.ppm). */
+int gui_damage_misses;
+unsigned long gui_damage_area;
+int glosshim_line(void) __attribute__((weak));
+
+int gui_damage_check(struct gui_window *win)
+{
+    struct gfx_rect all = { 0, 0, win->w, win->h }, bad;
+    struct gfx_region was = win->dirty;
+    struct gui_scope sc;
+    int bpp = win->back.fmt.bpp / 8, x0 = win->w, y0 = win->h, x1 = -1, y1 = -1, y;
+    size_t row = (size_t)win->w * (size_t)bpp, size = (size_t)win->back.pitch * (size_t)win->h;
+    unsigned char *part, *px = win->back_mem;
+    unsigned i;
+    for (i = 0; i < win->dirty.n; i++)          /* (the pixels the damage drew) */
+        gui_damage_area += (unsigned long)win->dirty.r[i].w * (unsigned long)win->dirty.r[i].h;
+    if (!px || win->w <= 0 || win->h <= 0 || win->back.w != win->w || win->back.h != win->h || !(part = malloc(size)))
+        return 0;
+    memcpy(part, px, size);
+    gfx_region_set(&win->dirty, &all);
+    gui_scope_base(&sc);
+    draw_dirty(win, &sc);
+    win->dirty = was;
+    for (y = 0; y < win->h; y++) {
+        const unsigned char *a = part + (size_t)y * win->back.pitch, *b = px + (size_t)y * win->back.pitch;
+        size_t i, j;
+        if (!memcmp(a, b, row))
+            continue;
+        for (i = 0; i < row && a[i] == b[i]; i++)
+            ;
+        for (j = row; j > i && a[j - 1] == b[j - 1]; j--)
+            ;
+        if ((int)(i / (size_t)bpp) < x0)
+            x0 = (int)(i / (size_t)bpp);
+        if ((int)((j - 1) / (size_t)bpp) > x1)
+            x1 = (int)((j - 1) / (size_t)bpp);
+        if (y < y0)
+            y0 = y;
+        y1 = y;
+    }
+    if (y1 >= 0 && bpp == 4 && getenv("GUI_DAMAGE_DUMP")) {    /* (the place's two pictures, at 32 bits) */
+        static int k;
+        char fn[256];
+        int pass, xx, yy;
+        for (pass = 0; pass < 2; pass++) {
+            FILE *f;
+            snprintf(fn, sizeof fn, "%s/dmg%03d-%s.ppm", getenv("GUI_DAMAGE_DUMP"), k, pass ? "whole" : "part");
+            if (!(f = fopen(fn, "wb")))
+                break;
+            fprintf(f, "P6\n%d %d\n255\n", x1 - x0 + 1, y1 - y0 + 1);
+            for (yy = y0; yy <= y1; yy++)
+                for (xx = x0; xx <= x1; xx++) {
+                    const unsigned char *q = (pass ? px : part) + (size_t)yy * win->back.pitch + (size_t)xx * 4;
+                    fputc(q[2], f), fputc(q[1], f), fputc(q[0], f);
+                }
+            fclose(f);
+        }
+        k++;
+    }
+    free(part);
+    if (y1 < 0)
+        return 0;
+    bad.x = x0, bad.y = y0, bad.w = x1 - x0 + 1, bad.h = y1 - y0 + 1;
+    gfx_region_add(&win->dirty, &bad);          /* (shown as drawn whole) */
+    gui_damage_misses++;
+    fprintf(stderr, "GUI-DAMAGE line %d: window \"%s\" %dx%d: %d,%d %dx%d drawn otherwise than whole\n",
+            glosshim_line ? glosshim_line() : 0, win->gw.title, win->w, win->h, bad.x, bad.y, bad.w, bad.h);
+    return 1;
+}
+
+int gui_damage_checks = -1;
+
+/* (the host's player, as a script's shot is taken) Each shown window as it is against it drawn whole: a change that
+   damaged nothing at all is drawn by no present, which leaves it for a later one to find, or none. */
+void gui_damage_check_shown(void)
+{
+    struct gui_window *w;
+    if (gui_damage_checks > 0)
+        for (w = G.wins; w; w = w->next)
+            if (w->id && w->shown && !w->closing && w->back_mem)
+                gui_damage_check(w);
+}
+
+static int damage_checking(void)
+{
+    if (gui_damage_checks < 0) {
+        const char *e = getenv("GUI_DAMAGE_CHECK");
+        gui_damage_checks = e && e[0] && strcmp(e, "0");
+    }
+    return gui_damage_checks;
+}
+#endif
 
 static void redraw(struct gui_window *win)
 {
@@ -961,6 +1067,10 @@ static void redraw(struct gui_window *win)
         return;
     if (!paint(win))
         return;
+#ifndef __DJGPP__
+    if (damage_checking())
+        gui_damage_check(win);
+#endif
     gfx_clip(&win->s, NULL);
     for (i = 0; i < win->dirty.n; i++) {
         const struct gfx_rect *r = &win->dirty.r[i];
@@ -993,6 +1103,10 @@ int gui_win_paint(struct gui_window *win, const struct gfx_fmt *fmt, struct gfx_
     }
     if (!paint(win))
         return 0;
+#ifndef __DJGPP__
+    if (damage_checking())
+        gui_damage_check(win);
+#endif
     gfx_region_bounds(&win->dirty, b);
     gfx_region_set(&win->dirty, NULL);
     return 1;
