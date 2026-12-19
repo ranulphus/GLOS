@@ -1,0 +1,33 @@
+/* The card an app's windowed GL claims through the GPU lock (kernel/gfx/gpu.c; docs/v1/glwin-api.md): what the lock
+ * and DRAW_GPU need of it, apart from its family. The Matrox's is in kernel/gfx/mga.c; W2 (RetroGPU's
+ * docs/glwin-w2.md, agreed 2026-12-18) adds the Radeon's. One at a time: the desktop's card's (gpu_card). */
+#ifndef K_GPUCARD_H
+#define K_GPUCARD_H
+
+#include "types.h"
+
+struct gpu_card_info {
+    u32 vendor, device, revision;               /* PCI's */
+    u32 vram;                                   /* its memory's size (the app's view is as large) */
+    u32 bpp;                                    /* the desktop's */
+    u32 fb_phys, regs_phys, regs_bytes;         /* its memory's and its registers' BARs (regs_bytes: mapped into the app
+                                                   while it holds the lock) */
+    u32 option, subsys;                         /* (the Matrox's OPTION and its subsystem's ids; 0 for others) */
+};
+
+struct gpu_card {
+    const struct gpu_card_info *(*info)(void);  /* while its engine draws the desktop (the lock's), else 0 */
+    int (*desktop)(void);                       /* the desktop's last mode was on it (a session may have it now) */
+    int (*handover)(int kernel, int reset, int from_app);  /* the engine changes hands: settled; -1 if it had hung */
+    int (*vram)(u32 id, u32 min, u32 max, u32 align, u32 *off, u32 *bytes);    /* an app's block: 0, or -1 */
+    u32 (*vram_free)(u32 id, u32 off);          /* its size, or 0 if it was no block of the app's */
+    int (*block)(u32 id, u32 off, u32 len, u32 *start, u32 *bytes);   /* [off, off + len) in one block: 1, or 0 */
+    int (*next)(u32 id, u32 from, u32 *start, u32 *bytes);  /* the app's first block at or after from: 1, or 0 */
+    void (*gone)(u32 id);                       /* the app's blocks freed */
+    u32 (*vram_size)(void);
+};
+
+extern const struct gpu_card mga_gpu_card;
+const struct gpu_card *gpu_card(void);          /* the desktop's card's (the Matrox's until W2's Radeon) */
+
+#endif

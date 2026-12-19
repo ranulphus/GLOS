@@ -10,7 +10,8 @@ struct glos_gpu_share;
 
 /* What GLOS keeps of an app's use of the card (in its struct app). */
 struct gpu_app {
-    u32 regs;                                   /* the registers' place in the app (16 KB), 0 before GLOS_FN_GPU */
+    u32 regs;                                   /* the registers' place in the app, 0 before GLOS_FN_GPU ... */
+    u32 regs_bytes;                             /* ... and their size (W2: the card's, gpucard.h) */
     u32 view;                                   /* the card's memory as the app sees it: its own blocks mapped */
     u32 share_lin;                              /* the page GLOS shares with it, in the app ... */
     struct glos_gpu_share *share;               /* ... and in the kernel */
