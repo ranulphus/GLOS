@@ -1,36 +1,101 @@
-#host-only (GLOS's UPDATE folder made up by the shim; Restart... runs glos reboot, made up there too)
+#host-only (GLOS's UPDATE folder made up by the shim; Restart now's glos reboot --update lines, made up there too)
 # The Control Panel's Updates page (2026-12-17, the desktop's side of updates: docs/v1/update-plan.md 3): an update
 # staged (UPDATE\PENDING.TXT) is said under the update settings, "GLOS 1.3.0 is ready: restart to install it.", with
-# Restart...; Restart... asks first, No leaves it, Yes runs glos reboot as the Start menu's Restart the PC does. Refused
-# while a job runs (sshd.c's words), GLOS's words are said in a message.
+# Restart now, which asks GLOS to end as the Start menu's Restart the PC does (apps/shared/endflow.c, 2026-12-19):
+# glos reboot --update --check first; nothing running and nobody to ask, glos reboot --update and GLOS ends. Notepad
+# asking its user (the asking's why an update's): "Restarting..." half a second on; Notepad says no, "Notepad cancelled
+# the restart.". A DOS program running: "This DOS program will be ended: WP.EXE (C:\WP). Restart to install GLOS
+# 1.3.0 anyway?", Cancel ends nothing, Restart anyway runs glos reboot --update --end-dos (Notepad asked still, says
+# yes, GLOS ends). A GLOS without --update --check (an early 2.40 build): glos reboot --update alone, refused while
+# the job runs, the shell's words in a message.
 update staged 1.3.0
 run CONTROL.EXE update
 wait "Control Panel"
 said CONTROL update ready 1.3.0
 shot ready "Control Panel"
+# nothing running, nobody to ask: glos reboot --update, and GLOS ends
 key alt+t
-wait "Restart"
-shot ask "Restart"
-key alt+n
-gone "Restart"
-key alt+t
-wait "Restart"
-key alt+y
-said SHIM GLOS reboot
-reboot busy
-pause 500
-key alt+t
-wait "Restart"
-key alt+y
-said SHIM GLOS reboot refused
+said SHIM GLOS reboot --update --check
 pause 400
+said SHIM GLOS reboot --update
+pause 400
+said SHIM GLOS reboot ends
+nowindow "Restarting..."
+# Notepad asks its user: "Restarting..." half a second on; Notepad says no, who cancelled said
+power asks NOTEPAD asking
+key alt+t
+said SHIM GLOS reboot --update --check
+pause 400
+said SHIM GLOS reboot --update
+said SHIM GLOS reboot asks why=update
+pause 200
+nowindow "Restarting..."
+pause 400
+said CONTROL power-window Restarting...
+shot asking "Restarting..."
+power answer NOTEPAD no
+pause 200
+said SHIM GLOS reboot refused by NOTEPAD.EXE
+nowindow "Restarting..."
 wait "Restart"
+said CONTROL power-refused Notepad cancelled the restart.
 shot refused "Restart"
 key enter
-gone "Restart"
+nowindow "Restart"
+power asks none
+# a DOS program running: asked about first; Cancel ends nothing
+power dos job C:\WP\WP.EXE
+key alt+t
+said SHIM GLOS reboot --update --check
+pause 400
+said CONTROL power-dos WP.EXE (C:\WP)
+wait "Restart"
+shot dos "Restart"
+key esc
+said CONTROL power-cancelled reboot
+nowindow "Restart"
+# ... Restart anyway: glos reboot --update --end-dos, the apps asked still (Notepad says yes), and GLOS ends
+power asks NOTEPAD yes
+key alt+t
+said SHIM GLOS reboot --update --check
+pause 400
+said CONTROL power-dos WP.EXE (C:\WP)
+key alt+r
+said CONTROL power-anyway reboot
+said SHIM GLOS reboot --update --end-dos
+said SHIM GLOS reboot asks why=update
+nowindow "Restart"
+pause 400
+said SHIM GLOS reboot ends
+power asks none
+# a GLOS without --update --check (an early 2.40 build): glos reboot --update alone, refused while the job runs
+power enddos no
+key alt+t
+said SHIM GLOS reboot --update --check
+pause 400
+said SHIM GLOS reboot --update refused
+pause 400
+wait "Restart"
+said CONTROL power-refused glos reboot: a job is running or waiting (glos kill it, or glos reboot --end-dos or --force)
+shot refused-job "Restart"
+key enter
+nowindow "Restart"
+power enddos yes
+power dos none
 key esc
 gone "Control Panel"
 expect CONTROL start
 expect CONTROL update restart 1.3.0
-expect CONTROL update restart refused: glos reboot: a job is running or waiting (glos kill it, or glos reboot --end-dos or --force)
+expect CONTROL shell glos reboot --update --check
+expect CONTROL shell glos reboot --update
+expect CONTROL power-window Restarting...
+expect CONTROL power-line Asking 1 program whether GLOS may end.
+expect CONTROL power-line Waiting for Notepad: it's asking you about unsaved work
+expect CONTROL power-line Notepad said no
+expect CONTROL power-refused Notepad cancelled the restart.
+expect CONTROL power-dos WP.EXE (C:\WP)
+expect CONTROL power-cancelled reboot
+expect CONTROL power-anyway reboot
+expect CONTROL shell glos reboot --update --end-dos
+expect CONTROL power-line Notepad is ready
 expect CONTROL end

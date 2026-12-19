@@ -1491,7 +1491,7 @@ int main(int argc, char **argv)
         if (saver)
             status_add_saver(tabs, p, page, saver->w, saver->choice, argv[0]);  /* (the saver chosen, running small) */
         if (!strcmp(sec, "update") && form)
-            status_add_update(tabs, p, form->parent);   /* (the update staged, Restart...; or the last one's end) */
+            status_add_update(tabs, p, form->parent);   /* (the update staged, Restart now; or the last one's end) */
         if (!strcmp(sec, "report") && form)
             status_add_report(form->parent);    /* (Send a Report..., in the Crash reports group: REPORTS.EXE) */
     }

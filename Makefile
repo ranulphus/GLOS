@@ -536,9 +536,9 @@ ARC_SRCS := apps/shared/arc.c apps/shared/arc7z.c apps/shared/lzh.c apps/shared/
 # Pictures read and written: one code in the viewer and the editor (apps/shared/picfile.c).
 # (... and folders on other computers over SFTP, phase F: apps/shared/remote.c on the SSH client's library.)
 APP_HOST_LIBS_files := $(ARC_SRCS) apps/shared/picfile.c apps/shared/thumbs.c apps/shared/remote.c apps/shared/sessions.c \
-    build/host/libsshc32.a apps/shared/drives.c
+    build/host/libsshc32.a apps/shared/drives.c apps/shared/endflow.c
 APP_LIBS_files := $(ARC_SRCS) apps/shared/picfile.c apps/shared/thumbs.c apps/shared/remote.c apps/shared/sessions.c \
-    build/sdk/libsshc.a apps/shared/drives.c
+    build/sdk/libsshc.a apps/shared/drives.c apps/shared/endflow.c
 APP_HOST_LIBS_images := apps/shared/picfile.c apps/shared/thumbs.c
 APP_HOST_LIBS_paint := apps/shared/picfile.c $(ARC_SRCS)     # (its layered pictures: OpenRaster's ZIPs)
 APP_LIBS_images := apps/shared/picfile.c apps/shared/thumbs.c
@@ -649,10 +649,11 @@ APP_AFTER_pdf := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/PDF
 # (The Startup lists, the Control Panel's and the Task Manager's: [desktop] start and start_off as one list.)
 DEVNAME_SRCS := apps/shared/pciids.c apps/shared/devname.c loader/inflate.c apps/shared/drives.c \
                 apps/shared/usbtree.c   # (drives.c: U7's drives under their devices; usbtree.c: USB_LIST's tree, 2.36)
+# (The Updates page's Restart now: GLOS asked to end as the Start menu asks it, apps/shared/endflow.c, FILES' too.)
 APP_LIBS_control := $(DEVNAME_SRCS) $(RETROGPU)/hal/src/mode/edid.c $(RETROGPU)/hal/src/mode/timing.c \
-                    apps/shared/startup.c
+                    apps/shared/startup.c apps/shared/endflow.c
 APP_HOST_LIBS_control := $(DEVNAME_SRCS) $(RETROGPU)/hal/src/mode/edid.c \
-                         $(RETROGPU)/hal/src/mode/timing.c apps/shared/startup.c
+                         $(RETROGPU)/hal/src/mode/timing.c apps/shared/startup.c apps/shared/endflow.c
 APP_LIBS_monitor := apps/shared/startup.c $(DEVNAME_SRCS)
 APP_HOST_LIBS_monitor := apps/shared/startup.c $(DEVNAME_SRCS)
 APP_CFLAGS_control := -I$(RETROGPU)/hal/include
@@ -697,6 +698,7 @@ build/host/control build/apps/CONTROL.EXE: apps/files/wallmake.h
 build/host/files build/apps/FILES.EXE build/host/disks build/apps/DISKS.EXE build/host/control build/apps/CONTROL.EXE \
 build/host/monitor build/apps/MONITOR.EXE: apps/shared/drives.h
 build/host/control build/apps/CONTROL.EXE build/host/monitor build/apps/MONITOR.EXE: apps/shared/usbtree.h
+build/host/files build/apps/FILES.EXE build/host/control build/apps/CONTROL.EXE: apps/shared/endflow.h
 GUI_SCRIPTS := $(wildcard tests/gui/*.txt)
 # (A:, C:\HX, C:\OUT and C:\TEST are the Loop A machine's own, which the file manager's tree shows. A script's
 # `#fixture NAME` lines: tests/gui/mkNAME.py makes more on the drives' copy for its runs alone, mkbig.py's C:\BIG.)
