@@ -3062,13 +3062,37 @@ static int job_mode(void)
     check("job-events", n >= 2 && job_last == GLOS_JS_DONE && glos_close(j) == 0 && glos_job_status(j, &st) == GLOS_E_HANDLE,
           "events=%d last=%u", n, job_last);
 
-    /* Its folder and its environment. */
-    out[0] = 0;
-    j = glos_job_run(TOOL("where JT"), "C:\\", "JT=hello\0", GLOS_RUN_HIDDEN, 0, 0);
-    r = job_take(j, out, sizeof out, 0, 0, 0, 60000, &st);
-    check("job-where", r && (strstr(out, "cwd=c:/ ") || strstr(out, "cwd=C:/ ") || strstr(out, "cwd=C:\\ ")) && strstr(out, "JT=hello"),
-          "r=%d out=%s", r, out);
-    glos_close(j);
+    /* Its folder and its environment. (2026-12-19) The folder before it is the next job's again: a job's own folder
+       doesn't outlive it (an RD of it was refused as the current folder, DOS-GL's bench). */
+    {
+        static char before[160], after[160], mid[160];
+        char *c;
+        before[0] = after[0] = 0;
+        j = glos_job_run(TOOL("where JT"), 0, 0, GLOS_RUN_HIDDEN, 0, 0);
+        job_take(j, before, sizeof before, 0, 0, 0, 60000, &st);
+        glos_close(j);
+        out[0] = 0;
+        j = glos_job_run(TOOL("where JT"), "C:\\", "JT=hello\0", GLOS_RUN_HIDDEN, 0, 0);
+        r = job_take(j, out, sizeof out, 0, 0, 0, 60000, &st);
+        check("job-where", r && (strstr(out, "cwd=c:/ ") || strstr(out, "cwd=C:/ ") || strstr(out, "cwd=C:\\ ")) && strstr(out, "JT=hello"),
+              "r=%d out=%s", r, out);
+        glos_close(j);
+        mid[0] = 0;                             /* (a folder of its own that isn't the one before: APITEST's) */
+        j = glos_job_run(TOOL("where JT"), hp("%s"), 0, GLOS_RUN_HIDDEN, 0, 0);
+        job_take(j, mid, sizeof mid, 0, 0, 0, 60000, &st);
+        glos_close(j);
+        j = glos_job_run(TOOL("where JT"), 0, 0, GLOS_RUN_HIDDEN, 0, 0);
+        job_take(j, after, sizeof after, 0, 0, 0, 60000, &st);
+        glos_close(j);
+        for (c = before; *c && *c != ' '; c++) ;       /* ("cwd=X JT=..." : the folder's part alone) */
+        *c = 0;
+        for (c = after; *c && *c != ' '; c++) ;
+        *c = 0;
+        for (c = mid; *c && *c != ' '; c++) ;
+        *c = 0;
+        check("job-dir-back", before[0] && strcmp(before, mid) && !strcmp(before, after), "before=%s its own=%s after=%s",
+              before, mid, after);
+    }
 
     /* Its two outputs apart; its exit code. */
     out[0] = err[0] = 0;

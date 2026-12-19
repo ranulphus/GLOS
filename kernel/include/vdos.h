@@ -11,6 +11,16 @@ int vdos_usb_bios(void);                /* ... and may be a USB disk: the USB co
 int vdos_init(struct bootinfo *bi);     /* (vm_start, BI_F_NATIVE): the loader adopted, DOS's tables made; bootinfo's
                                            indos, sda and lol filled; 0, or -1 */
 int vdos_on(void);
+/* (2026-12-19) The system VM's current drive and a drive's folder, kept and put back around a job run in a folder of
+   its own (agent.c: GLOS_JOB_RUN's dir, glos run's): the job's folder doesn't outlive it (an RD of it was refused
+   as the current folder, DOS-GL's bench). A cd in a command line is the command's, and stays, as in DOS. */
+struct vdos_cwd {
+    u8 ok;
+    u8 current, drive;
+    char cwd[65];
+};
+void vdos_cwd_save(struct vdos_cwd *s, int drive);     /* drive: the job folder's (0 A:), or -1: the current one */
+void vdos_cwd_restore(const struct vdos_cwd *s);
 int vdos_current_folder(char *out, u32 room);   /* (N6g.5) the system VM's drive and folder, "C:\\TEST": 0, or -1 */                      /* 1 once it answers the system VM's INT 20h and 21h */
 int vdos_drives_up(void);               /* 1 once its drives are mounted (its first DOS call): kfile.c */
 void vdos_idle_flush(void);               /* (U7) the VM at its idle: volumes' writes left for later out when due
