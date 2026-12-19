@@ -76,7 +76,11 @@ static struct pstate_rect content;              /* ... its window's content on t
 static u8 ptr_over;                             /* ... the software pointer over them (drawn again at its end) */
 static struct present_front fronts[PSTATE_WINDOWS];
 
-static const struct present_card *const cards[] = { &mga_present_card };     /* (the cards with a part so far) */
+static const struct present_card *const cards[] = { &mga_present_card };     /* (the cards with a part so far; W2's
+                                                   Radeon's joins once its claims are safe: G5/G6) */
+static const struct present_card *lent_card;    /* (W2 G6) the card whose engine the claim was lent: lent back at its end */
+
+u32 present_engine_lent(void) { return lent_card ? lent_card->lent() : 0; }
 
 /* desk: the desktop's card, also while a session holds the screen (what GPUWIN offers, END's checks); 0: the card
    the desktop is on now (the CPU's fills from a front block, BEGIN) */
@@ -331,9 +335,12 @@ void present_gpu(struct app *a, struct glos_gpu *g, u32 want)
                 kprintf("GLOS-GPU gpuwin app=%u\n", app_id(a));
             gpuwin_app = app_id(a);
             g->gpuwin = 1;
-            mga_engine_lend(gpuwin_app);        /* (W1b: the desktop the CPU's meanwhile) */
-            if (s.c->vendor == 0x102B)          /* (2.30, W1b: the Matrox's handovers from an app settle its ring
-                                                   and WARPs: mga_handover) */
+            if (lent_card && lent_card != s.c)
+                lent_card->lend(0);
+            lent_card = s.c;
+            s.c->lend(gpuwin_app);              /* (W1b, W2 G6: the desktop the CPU's meanwhile) */
+            if (s.c->owned)                     /* (2.30, W1b: the Matrox's handovers from an app settle its ring
+                                                   and WARPs, mga_handover; W2: a Radeon's its CP, radeon_gpu.c) */
                 g->engine = GLOS_GPU_ENGINE_OWNED;
         }
     }
@@ -346,7 +353,9 @@ static void forget(u32 id)
     u32 i;
     if (gpuwin_app == id) {
         gpuwin_app = 0;
-        mga_engine_lend(0);                     /* (W1b: the engine the desktop's again at its next draw) */
+        if (lent_card)                          /* (W1b, W2 G6: the engine the desktop's again) */
+            lent_card->lend(0);
+        lent_card = 0;
     }
     pstate_app_gone(&ps, id);
     for (i = 0; i < ARRAY_SIZE(fronts); i++)

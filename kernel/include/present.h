@@ -25,8 +25,14 @@ struct present_card {
     int (*block)(u32 app, u32 off, u32 len);    /* [off, off + len) lies in one block of the app's: 1 */
     void *(*ptr)(u32 off);                      /* the kernel's address of an offset in the card's memory */
     u32 vendor, regs_bytes;                     /* DRAW_GPU's 2.28 numbers (regs2: none so far) */
+    /* (W1b; W2 G6) The engine lent to windowed GL's claimant: the desktop drawn by the CPU meanwhile, the engine
+       back at the claim's end (app 0); lent: whose it is (0: the desktop's); owned: DRAW_GPU says ENGINE_OWNED */
+    void (*lend)(u32 app);
+    u32 (*lent)(void);
+    u32 owned;
 };
 extern const struct present_card mga_present_card;
+u32 present_engine_lent(void);                  /* the claimant the engine is lent to, 0: none (desk.c's ext_own) */
 
 /* ---- the gate: GLOS's own use of the screen's pixels while an app's present may be open */
 void screen_wait(void);                         /* until no present is open (its limit ends one); never call with

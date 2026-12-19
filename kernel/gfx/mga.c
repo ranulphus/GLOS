@@ -835,7 +835,8 @@ static int pc_block(u32 app, u32 off, u32 len) { return mga_app_block(app, off, 
 const struct gpu_card mga_gpu_card = { gc_info, mga_desktop_card, mga_handover, mga_app_vram, mga_app_vram_free,
                                        mga_app_block, mga_app_next, mga_app_gone, mga_vram_size };
 
-const struct present_card mga_present_card = { pc_up, pc_desk, pc_surface, pc_taken, pc_block, mga_vram_ptr, 0x102B, 0x4000 };
+const struct present_card mga_present_card = { pc_up, pc_desk, pc_surface, pc_taken, pc_block, mga_vram_ptr, 0x102B, 0x4000,
+                                               mga_engine_lend, mga_engine_lent, 1 };
 
 /* ---- the desktop's windows' pixels (step E) */
 

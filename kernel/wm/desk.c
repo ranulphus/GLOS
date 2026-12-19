@@ -177,11 +177,11 @@ static void d_free(void *p, u32 bytes, int kind)
         mm_win_free(p, bytes);
 }
 
-/* (W1b) A window whose outside pixels are the engine's owner's (present.c's claim: mga_engine_lent): it presents
-   them itself, so the desktop doesn't read them back from the card's memory with the CPU. */
+/* (W1b) A window whose outside pixels are the engine's owner's (present.c's claim: present_engine_lent, the Matrox's
+   or W2's Radeon's): it presents them itself, so the desktop doesn't read them back from the card's memory. */
 static int d_ext_own(const struct wm_window *w)
 {
-    u32 lent = mga_engine_lent();
+    u32 lent = present_engine_lent();
     return lent && w->owner && app_id((const struct app *)w->owner) == lent;
 }
 
