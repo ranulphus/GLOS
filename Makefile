@@ -157,7 +157,9 @@ softopl-test-run:
 # (loadable drivers, K0: a driver built as the kernel builds one, for kmod_test to link and run)
 KMOD_SAMPLE_CFLAGS := -m32 -O1 -ffreestanding -fno-pic -fno-pie -fno-common -fno-asynchronous-unwind-tables \
                       -fno-stack-protector -mgeneral-regs-only -Ikernel/include
-host-test-run: build/host/libpdfbr32.a
+# (The real guide, HELP.DAT, made here: helpdat_test checks the tour's pictures in it, and a checkout's old one, left by
+# `git clean` as build/ is ignored, was read instead when `make all` (which leaves the programs alone) came first.)
+host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	@mkdir -p build/host
 	@set -e; for t in $(HOST_TESTS); do n=$${t%%:*}; src=$${t#*:}; \
 	  $(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/$$n tests/host/$$n.c $$src; \
@@ -334,7 +336,7 @@ host-test-run: build/host/libpdfbr32.a
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/helpdat_test \
 	  tests/host/helpdat_test.c apps/help/helpdat.c loader/inflate.c $(LIBGLOS_GFX) \
 	  && python3 tests/host/helpdat_cases.py build/host/helpdat \
-	  && build/host/helpdat_test build/host/helpdat $(wildcard build/apps/HELP.DAT)
+	  && build/host/helpdat_test build/host/helpdat build/apps/HELP.DAT
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/pciids_test tests/host/pciids_test.c apps/shared/pciids.c \
 	  loader/inflate.c && build/host/pciids_test apps/control/pciids/PCIIDS.DAT apps/control/usbids/USBIDS.DAT
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/deflate_test tests/host/deflate_test.c \
