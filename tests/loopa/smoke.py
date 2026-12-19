@@ -83,7 +83,9 @@ class Profile:
             f += ["build/ow/dos/NDOSTEST.EXE", "build/ow/dos/DOSDIFF.EXE", "build/ow/dos/CONTEST.EXE"]
         if self.bits:
             f += ["build/apps/CALC.EXE", "sdk/gui/fonts/SMOOTH.DAT", "sdk/gui/fonts/FONTS.DAT",
-                  "sdk/gui/fonts/ICONS.DAT"]
+                  "sdk/gui/fonts/ICONS.DAT", "build/apps/PDFFONTS.DAT"]   # (S7: the Calculator's scaled Mono
+                                                # display faces; without it the bitmap font, 3 px shorter than the
+                                                # host's goldens: Desktop, 12-19)
         if self.sound:
             f += ["build/dj/AUDTEST.EXE", "build/apps/RECORDER.EXE"]
         args = []
