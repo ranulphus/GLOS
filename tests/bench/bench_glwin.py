@@ -44,7 +44,8 @@ PCS = {
     "athlon64": dict(host="bench-h.local", alias="bench-h", known="~/bench-h/known-hosts", dir="D:\\BENCH\\GLWIN",
                      out="D:\\BENCH\\GLWIN\\OUT", ref="ring", desks="800x600x16,800x600x32",
                      quake="D:\\BENCH\\QUAKE", rm="DELTREE /Y", radeon=True,
-                     benign=["GLOS-WARN agent-start cfg=unsettled"]),   # (its SSD's GLOS.CFG read by the BIOS: slow)
+                     benign=["GLOS-WARN agent-start cfg=unsettled",     # (its SSD's GLOS.CFG read by the BIOS: slow)
+                             "GLOS-WARN vif-stuck"]),   # (its R500 VBIOS's own mode sets, glos display on: since 12-01)
     "t42pro": dict(host="192.168.1.59", alias="t42pro", known="~/bench-t42pro/known-t42pro",
                    dir="C:\\GLOS\\DGL\\GLWIN", out="C:\\GLOS\\DGL\\GLWIN\\OUT", ref="ring-pci",
                    desks="800x600x16,800x600x32", quake="C:\\GLOS\\DGL\\GAMES\\QUAKE", rm="DELTREE /Y", radeon=True),
@@ -196,7 +197,8 @@ def main():
             checks[k("windowed-ran")] = run_all(at + "windowed", env)
             disp = agent.ssh("glos display")[1]
             m = re.search(r"gpu owner=\S+ turns=(\d+)", disp)
-            checks[k("turns")] = bool(m) and int(m.group(1)) > len(tests)
+            if not pc["radeon"]:                # (a Radeon's glos display has no gpu line: its claims are checked below)
+                checks[k("turns")] = bool(m) and int(m.group(1)) > len(tests)
             notes.append("%sdisplay: %s" % (at, " ".join(disp.split())[:200]))
             new = lines[mark:]
             checks[k("apps")] = sum(1 for l in new if "GLOS-APP start id=" in l) >= len(tests)
