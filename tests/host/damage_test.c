@@ -7,7 +7,8 @@
  * nothing). A grid with a frozen column and a bar across, its lower rows alone drawn again: the frozen column's edge
  * down all of them (it stopped at the height of the rows drawn, from the top). A window shown: its focus's look with
  * the keyboard and a terminal's cursor drawn (the window is drawn before it has the keyboard), and gone again as it
- * loses it. */
+ * loses it. An editor's bar across alone drawn again: the range of the widest line shown (the rows in the piece drawn
+ * measured it, none). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -151,6 +152,28 @@ static void activation(void)
     done(win);
 }
 
+/* An editor's bar across alone drawn again: its range from the widest line shown, none of them in the piece drawn. */
+static void editor_bar(void)
+{
+    struct gui_window *win = gui_window("editor", 300, 200, 0);
+    struct gui_widget *e = gui_editor(win->root);
+    char text[600], *p = text;
+    struct gfx_rect low;
+    int i;
+    gui_grow(e, 1);
+    for (i = 0; i < 120; i++)
+        *p++ = (char)('a' + i % 26);
+    for (i = 0; i < 30; i++)
+        p += sprintf(p, "\nline %d", i);
+    gui_editor_set(e, text, (size_t)(p - text));
+    gui_show(win, 1);
+    settled(win, "an editor with a wide first line shown");
+    low.x = e->r.x, low.y = e->r.y + e->r.h - GUI_SB, low.w = e->r.w - GUI_SB, low.h = GUI_SB;
+    gui_damage_rect(win, &low);                 /* (a piece of damage that holds its bar across alone) */
+    settled(win, "the editor's bar across alone drawn again");
+    done(win);
+}
+
 int main(void)
 {
     char *argv[] = { "C:\\GLOS\\DAMAGE.EXE", NULL };
@@ -163,6 +186,7 @@ int main(void)
     combo_button();
     grid_edge();
     activation();
+    editor_bar();
     printf("damage_test: %s\n", fails ? "FAILED" : "each change's damage drawn alone is the window drawn whole");
     return fails != 0;
 }

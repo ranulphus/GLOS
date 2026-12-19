@@ -1381,10 +1381,22 @@ static void editor_draw(struct gui_widget *w, struct gfx_surface *s)
     }
     e_bars(e);
     gui_field_edge(w, s, &frame, on, 0);        /* (its frame, or a style's border round it: S2) */
-    gfx_rect_cut(&in, &clip);
-    gfx_clip(s, &in);
     total = e_total_rows(e);
     e->widest = 0;
+    for (r = e->top; r < e->top + shown + 1 && r < total; r++) {  /* (2026-12-19) the widest of the rows shown, all of
+                                                   them, whatever of them is drawn now: the rows in the piece alone
+                                                   made the bar's range follow what was damaged last */
+        size_t a, b;
+        int rw;
+        if (w->r.y + 2 + (r - e->top) * e->font->height >= in.y + in.h)
+            break;
+        e_row(e, r, &a, &b);
+        rw = e_x(e, a, b) + 8;
+        if (rw > e->widest)
+            e->widest = rw;
+    }
+    gfx_rect_cut(&in, &clip);
+    gfx_clip(s, &in);
     for (r = e->top; r < e->top + shown + 1 && r < total; r++) {
         size_t a, b, p;
         int x, y = w->r.y + 2 + (r - e->top) * e->font->height, l;
@@ -1393,11 +1405,6 @@ static void editor_draw(struct gui_widget *w, struct gfx_surface *s)
         if (y >= in.y + in.h)
             break;
         x = w->r.x + 4 - e->left;
-        {
-            int rw = e_x(e, a, b) + 8;
-            if (rw > e->widest)
-                e->widest = rw;
-        }
         if (focus || sa != sb) {                /* the chosen part's background */
             size_t ca = sa > a ? sa : a, cb = sb < b ? sb : b;
             int end_too = sb > b && sa <= b;    /* (the line's end chosen too: a little more) */
