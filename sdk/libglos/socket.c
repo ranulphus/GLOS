@@ -49,7 +49,12 @@ struct sk {
                                            at the first; GLOS_NET_DATAGRAM_IN_MAX bytes) */
     int stashed, stash_n;               /* ... one is there; its length */
     unsigned stash_addr, stash_port;    /* ... and whence */
+    unsigned char *held;                /* (a stream socket, 2026-12-18) bytes taken for MSG_PEEK, not yet read: the next
+                                           recv's first (malloc'd at the first peek; PEEK_MAX bytes) */
+    int held_n;
 };
+
+#define PEEK_MAX 16384                  /* (NFS II's EA reader peeks 2, then a message of at most 1028) */
 
 int h_errno;
 
@@ -119,6 +124,7 @@ static int dg_send(struct sk *k, const void *buf, size_t n, int dontwait, const 
 }
 
 static int dg_from(int r, unsigned length, int flags, unsigned addr, unsigned port, struct sockaddr_in *from);
+static int dg_take(struct sk *k, unsigned ms);
 
 /* The next datagram (a connected socket: the next from its peer; others are dropped, as BSD does). One FIONREAD
    took into the stash first. */
@@ -128,11 +134,13 @@ static int dg_recv(struct sk *k, void *buf, size_t n, int flags, struct sockaddr
     int r;
     if (dg_open(k, 0) != 0)
         return -1;
+    if ((flags & MSG_PEEK) && dg_take(k, k->nonblock || (flags & MSG_DONTWAIT) ? 0 : k->rcv_ms) < 0)
+        return -1;                              /* (2026-12-18: a peek's datagram, kept in the stash) */
     if (k->stashed) {
         r = k->stash_n < (int)n ? k->stash_n : (int)n;
         memcpy(buf, k->stash, (size_t)r);
         addr = k->stash_addr, port = k->stash_port, length = (unsigned)k->stash_n;
-        k->stashed = 0;
+        k->stashed = (flags & MSG_PEEK) != 0;   /* (a peek leaves it there) */
     } else do {
         r = glos_net_recvfrom(k->id, buf, (unsigned)n, k->nonblock || (flags & MSG_DONTWAIT) ? 0 : k->rcv_ms,
                               &addr, &port, &length);
@@ -146,21 +154,28 @@ static int dg_recv(struct sk *k, void *buf, size_t n, int flags, struct sockaddr
    reads that many; Winsock's all-pending is never less than the next, but one read takes one datagram). Taken into
    the socket's stash to be measured: the next recv, recvfrom or select has it first. 0 if none waits (or no memory
    for the stash). */
-static int dg_peek(struct sk *k)
+/* The next datagram into the stash (ms: how long to wait for one): its length, or -1 (errno: EAGAIN, none came). */
+static int dg_take(struct sk *k, unsigned ms)
 {
     unsigned addr = 0, port = 0, length = 0;
     int r;
     if (k->stashed)
         return k->stash_n;
-    if (!k->id || (!k->stash && !(k->stash = malloc(GLOS_NET_DATAGRAM_IN_MAX))))
-        return 0;
+    if (!k->stash && !(k->stash = malloc(GLOS_NET_DATAGRAM_IN_MAX)))
+        return fail(ENOMEM);
     do {
-        r = glos_net_recvfrom(k->id, k->stash, GLOS_NET_DATAGRAM_IN_MAX, 0, &addr, &port, &length);
+        r = glos_net_recvfrom(k->id, k->stash, GLOS_NET_DATAGRAM_IN_MAX, ms, &addr, &port, &length);
         if (r < 0)
-            return 0;
+            return fail(-r == GLOS_E_NET_TIMEOUT ? EAGAIN : err_of(-r));
     } while (k->connected && (addr != (unsigned)k->peer.sin_addr.s_addr || port != ntohs(k->peer.sin_port)));
     k->stashed = 1, k->stash_n = r, k->stash_addr = addr, k->stash_port = port;
     return r;
+}
+
+static int dg_peek(struct sk *k)
+{
+    int r = k->id ? dg_take(k, 0) : 0;
+    return r < 0 ? 0 : r;
 }
 
 static int dg_from(int r, unsigned length, int flags, unsigned addr, unsigned port, struct sockaddr_in *from)
@@ -182,6 +197,13 @@ static int sk_recv(struct sk *k, void *buf, size_t n, int dontwait)
         return dg_recv(k, buf, n, dontwait ? MSG_DONTWAIT : 0, 0);
     if (!k->id)
         return fail(ENOTCONN);
+    if (k->held_n) {                            /* (bytes a peek took: first, as the stream's next) */
+        r = k->held_n < (int)n ? k->held_n : (int)n;
+        memcpy(buf, k->held, (size_t)r);
+        memmove(k->held, k->held + r, (size_t)(k->held_n - r));
+        k->held_n -= r;
+        return r;
+    }
     if (k->rd_shut)
         return 0;
     r = glos_net_receive(k->id, buf, (unsigned)n, k->nonblock || dontwait ? 0 : k->rcv_ms, &st);
@@ -189,6 +211,37 @@ static int sk_recv(struct sk *k, void *buf, size_t n, int dontwait)
         return fail(err_of(-r));
     if (r == 0 && n && st != GLOS_NETS_CLOSED)
         return fail(st == GLOS_NETS_CONNECTING ? ENOTCONN : EAGAIN);   /* (nothing in the time given) */
+    return r;
+}
+
+/* (2026-12-18, DOS-Ports: NFS II's TCP play) recv's MSG_PEEK on a stream socket: up to n of the bytes that have come
+   (at most PEEK_MAX), not taken: held for the next recv, which has them first. Topped up from the stream without
+   waiting; with none held, a blocking socket waits for some (rcv_ms), a non-blocking one says EAGAIN; the peer's
+   close with none held is 0. FIONREAD and select count the held bytes. */
+static int sk_peek(struct sk *k, void *buf, size_t n, int dontwait)
+{
+    unsigned st = 0;
+    int r;
+    if (!k->id)
+        return fail(ENOTCONN);
+    if (n > PEEK_MAX)
+        n = PEEK_MAX;
+    if (!n)
+        return 0;
+    if (!k->held && !(k->held = malloc(PEEK_MAX)))
+        return fail(ENOMEM);
+    if ((size_t)k->held_n < n && !k->rd_shut) {
+        int wait = !k->held_n && !(k->nonblock || dontwait);
+        r = glos_net_receive(k->id, k->held + k->held_n, (unsigned)(n - (size_t)k->held_n), wait ? k->rcv_ms : 0, &st);
+        if (r > 0)
+            k->held_n += r;
+        else if (!k->held_n && r < 0)
+            return fail(err_of(-r));
+        else if (!k->held_n)
+            return st == GLOS_NETS_CLOSED ? 0 : fail(st == GLOS_NETS_CONNECTING ? ENOTCONN : EAGAIN);
+    }
+    r = k->held_n < (int)n ? k->held_n : (int)n;
+    memcpy(buf, k->held, (size_t)r);
     return r;
 }
 
@@ -223,8 +276,8 @@ static int ready(struct sk *k)
     if (glos_get(k->id, GLOS_PROP_NET_WAITING, &avail) != 0 || glos_get(k->id, GLOS_PROP_NET_STATE, &st) != 0
         || glos_get(k->id, GLOS_PROP_NET_ROOM, &room) != 0)
         return __FSEXT_ready_read | __FSEXT_ready_write | __FSEXT_ready_error;
-    if (avail || st == GLOS_NETS_CLOSED || st == GLOS_NETS_FAILED || k->rd_shut)
-        r |= __FSEXT_ready_read;
+    if (avail || k->held_n || st == GLOS_NETS_CLOSED || st == GLOS_NETS_FAILED || k->rd_shut)
+        r |= __FSEXT_ready_read;                /* (held: a peek's bytes, 2026-12-18) */
     if (st != GLOS_NETS_CONNECTING && (room || st == GLOS_NETS_FAILED))
         r |= __FSEXT_ready_write;
     if (st == GLOS_NETS_FAILED)
@@ -258,6 +311,7 @@ static int handler(__FSEXT_Fnumber fn, int *rv, va_list ap)
         if (k->id)
             glos_net_close(k->id, 0);
         free(k->stash);
+        free(k->held);
         free(k);
         __FSEXT_set_data(fd, 0);
         __FSEXT_set_function(fd, 0);
@@ -422,10 +476,12 @@ ssize_t recv(int fd, void *buf, size_t n, int flags)
     struct sk *k = sk_of(fd);
     if (!k)
         return fail(ENOTSOCK);
-    if (flags & ~(MSG_DONTWAIT | MSG_NOSIGNAL | (k->dgram ? MSG_TRUNC : 0)))
-        return fail(EOPNOTSUPP);                /* (MSG_PEEK, MSG_WAITALL: not here) */
+    if (flags & ~(MSG_DONTWAIT | MSG_NOSIGNAL | MSG_PEEK | (k->dgram ? MSG_TRUNC : 0)))
+        return fail(EOPNOTSUPP);                /* (MSG_WAITALL: not here) */
     if (k->dgram)
         return dg_recv(k, buf, n, flags, 0);
+    if (flags & MSG_PEEK)
+        return sk_peek(k, buf, n, (flags & MSG_DONTWAIT) != 0);
     return sk_recv(k, buf, n, (flags & MSG_DONTWAIT) != 0);
 }
 
@@ -502,10 +558,12 @@ ssize_t recvfrom(int fd, void *buf, size_t n, int flags, struct sockaddr *addr, 
     int r;
     if (!k)
         return fail(ENOTSOCK);
-    if (flags & ~(MSG_DONTWAIT | MSG_NOSIGNAL | (k->dgram ? MSG_TRUNC : 0)))
+    if (flags & ~(MSG_DONTWAIT | MSG_NOSIGNAL | MSG_PEEK | (k->dgram ? MSG_TRUNC : 0)))
         return fail(EOPNOTSUPP);
     if (!k->dgram) {
-        if ((r = sk_recv(k, buf, n, (flags & MSG_DONTWAIT) != 0)) >= 0 && addr && len) {
+        r = flags & MSG_PEEK ? sk_peek(k, buf, n, (flags & MSG_DONTWAIT) != 0)
+                             : sk_recv(k, buf, n, (flags & MSG_DONTWAIT) != 0);
+        if (r >= 0 && addr && len) {
             memcpy(addr, &k->peer, *len < sizeof k->peer ? *len : sizeof k->peer);
             *len = sizeof k->peer;
         }
@@ -597,7 +655,7 @@ static int sk_ioctl(struct sk *k, int cmd, int *arg)
     }
     if (k->id && !k->listening && glos_get(k->id, GLOS_PROP_NET_WAITING, &w) != 0)
         w = 0;
-    *arg = k->listening ? 0 : w;
+    *arg = k->listening ? 0 : w + k->held_n;    /* (held: a peek's, 2026-12-18) */
     return 0;
 }
 

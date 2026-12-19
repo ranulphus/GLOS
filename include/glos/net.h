@@ -120,6 +120,8 @@ struct sockaddr_storage {
 
 #define MSG_TRUNC       0x20            /* recvfrom, a datagram socket: the datagram's own length is returned, more
                                            than the room when it was cut short (as Linux has it) */
+#define MSG_PEEK        0x02            /* (2026-12-18) what has come, not taken: the next recv has it again (a
+                                           stream socket's: up to 16 KB held; a datagram socket's: the next one) */
 #define MSG_DONTWAIT    0x40
 #define MSG_NOSIGNAL    0x4000          /* (GLOS raises no SIGPIPE: taken) */
 
