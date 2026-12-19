@@ -23337,6 +23337,12 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
         checks["ver"] = agent.ssh("glos ver")[0] == 0
         if before and checks["listen"]:
             before(agent, checks, notes)
+        # (gate11, 2026-12-19) The desktop's notifications held back while the scripts run ([desktop] quiet, the
+        # Control Panel's "Quiet: hold notifications back"): they are GLOS's, no script's, and the network's
+        # "Connected" came up over controls-menus' window on the bf6 whose link came late. A script that wants to
+        # see one says `config desktop quiet off` (its put_back holds them again); as it was after the scripts.
+        quiet_was = GuiDriver(agent, out, bits, False, appdir).settings().get(("desktop", "quiet"))
+        checks["quiet"] = agent.ssh("glos config set desktop quiet on")[0] == 0
         for kv in filter(None, os.environ.get("GUI_CFG", "").split(";")):  # (N6g.6b: e.g. GUI_CFG="dos apps_in_machines
             checks["cfg"] = checks.get("cfg", True) and agent.ssh("glos config set " + kv)[0] == 0   # on": the
                                                 # scripts' programs in machines)
@@ -23428,6 +23434,7 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
             checks["clip-set"] = "GUI text twoonethree\tand\\four" in ob.split("\n")
             if not checks["clip-set"]:
                 notes.append("clip: %r" % ob[-300:])
+        agent.ssh("glos config set desktop quiet " + quiet_was if quiet_was else "glos config unset desktop quiet")
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
