@@ -13,6 +13,7 @@
 #define PMI_SEP   2                     /* a line between items (no text, never current) */
 #define PMI_CHECK 4                     /* ticked (the window in front, in a group's menu) */
 #define PMI_TEXT  8                     /* a line of words, never chosen, drawn as ordinary text (a status list) */
+#define PMI_MARK  16                    /* (2.40) a dot at its right end: a group's window whose document isn't saved */
 
 struct pm_item {
     char text[PM_TEXT];

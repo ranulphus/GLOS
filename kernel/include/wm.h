@@ -84,7 +84,8 @@ struct wm_window {
     u8 progress;                        /* 1 to 101: a bar along its task-bar button, 0 to 100 in a hundred; 0: none */
     u8 has_icon;
     u8 modified;                        /* (2.40) its app's document has changes not saved (WIN MODIFIED): "May we
-                                           end?" waits for its app (kernel/app/endsess.c); its button may show it */
+                                           end?" waits for its app (kernel/app/endsess.c); its task-bar button
+                                           shows a dot (wm_unsaved_mark) */
     u32 icon[16 * 16];                  /* its picture, 16 by 16: 0xAARRGGBB, drawn where AA is 80h or more */
     u32 *icon_big;                      /* ... and 32 by 32 (4096 bytes from wm_host.alloc), or 0: none */
     struct wm_cursor cursor_img;        /* its own pointer (cursor == WC_CUSTOM) */
@@ -266,6 +267,9 @@ void wm_bar_out(struct wm *m, int out); /* a hidden bar shown (the pointer at it
 s32 wm_bar_edge(const struct wm *m, int *below);       /* where things open from the bar: its top (below 0: they
                                            open above it) or, at the top of the screen, its bottom (below 1) */
 void wm_bar_group(struct wm *m, int how);       /* WG_ */
+#define WM_UNSAVED_W 7                  /* (2.40) the dot of a document not saved: its side */
+void wm_unsaved_mark(struct gfx_surface *s, s32 x, s32 y, u32 ink);    /* ... drawn, its corner at x, y (a task-bar
+                                           button's right end; a group's menu's item: deskpop.c) */
 /* The tray: icons at the task bar's right, left of the note and the clock, in the order they came. */
 u32 wm_tray_add(struct wm *m, const u32 *icon);         /* its id, or 0: the tray is full */
 void wm_tray_icon(struct wm *m, u32 id, const u32 *icon);

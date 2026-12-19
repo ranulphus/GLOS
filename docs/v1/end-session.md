@@ -51,7 +51,10 @@ says who refused instead of ending.
      doesn't lose its work. It then has the 5 minutes, and End anyway, like any ASKING app.
    - **An ASKING app with no YES or NO after its 5 minutes** counts as NO: nothing ends, so unsaved work isn't
      lost by default; End anyway is the way past it.
-   - The desk may also mark a modified window's task bar button (a dot).
+   - The desk marks a modified window's task bar button: a dot at its right end, in the bar's text colour (the
+     focus's on the button in front), redrawn when the property changes; a group's button while any of its
+     windows is marked, and that window's line in the group's menu (kernel/wm/wm.c, deskpop.c; wm_test's
+     `unsaved`).
 6. **Focus.** While an asking is on, an asked app may bring its window and its Save dialog to the front and take
    the keyboard, even if the user is in another window or the desk's "Waiting for..." has it. Raising is allowed
    only to asked apps, and only until its answer or the asking's end.

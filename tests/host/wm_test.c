@@ -935,6 +935,164 @@ static void groups(void)
     wm_bar(&m, 0);
 }
 
+#define BAR_ROWS 20                     /* the task bar's height (wm.c's BAR_H) */
+
+/* (2.40) Where a window's button is on the bar (a group's: its first window's): its first and last pixels across. */
+static void button_span(const struct wm *m, const struct wm_window *w, s32 *left, s32 *right)
+{
+    u32 count;
+    s32 x, at;
+    *left = *right = -1;
+    for (x = 0; x < m->w; x++)
+        if (wm_bar_entry_at(m, x, m->bar->frame.y + 10, &count, &at) == w) {
+            if (*left < 0)
+                *left = x;
+            *right = x;
+        }
+}
+
+/* (2.40) The button of a window whose document isn't saved (WIN MODIFIED): a dot at its right end, in each theme at
+   each depth, whatever the button's state: in front (in the focus's text colour), behind, minimised, flashing (in
+   the bar's: a minimised button's title has a dimmer colour, a flashing one's the mark's), and standing out from
+   the button beside it. Nothing else on the screen changes, the bar is damaged where it does, and all of it is as
+   it was once saved again. A group's button has the dot if any of its windows has it. And a picture to look at
+   (not compared): build/host/wm-bar-unsaved.png, the four themes' bars at 32 bits, every button marked but the
+   last. */
+static void unsaved(void)
+{
+    static const struct gfx_fmt *const fmts[3] = { &gfx_fmt8, &gfx_fmt565, &gfx_fmt888 };
+    static const char *const titles[5] = { "Notepad - letter.txt", "Paint - sketch.png", "Sound Recorder",
+                                           "MIDI Studio - song.mid", "Calculator" };
+    u32 row = 1 + 640 * 3;
+    u8 *rgb = calloc(row, 4 * BAR_ROWS);
+    unsigned t, f, k;
+    for (t = 0; t < themes_n; t++)
+        for (f = 0; f < 3; f++) {
+            struct wm m;
+            struct theme_look c;
+            struct gfx_surface scr, before, fresh;
+            struct wm_window *w[5];
+            s32 bar_y, left, right, x, y;
+            wm_init(&m, &host, 640, 480, fmts[f]);
+            theme_look(&themes[t], &c);
+            wm_theme(&m, &c);
+            wm_bar(&m, 1);
+            wm_bar_group(&m, WG_NEVER);
+            for (k = 0; k < 5; k++) {
+                w[k] = wm_create(&m, 20 + 30 * (s32)k, 20 + 20 * (s32)k, 160, 100, titles[k], WF_FRAME, 0);
+                wm_show(&m, w[k], 1);
+            }
+            wm_set_focus(&m, w[1]);             /* Paint in front, the recorder minimised, MIDI Studio flashing */
+            wm_state(&m, w[2], WS_MIN);
+            w[3]->flash = 1;
+            wm_bar_again(&m);
+            screen_new(&scr, fmts[f], 640, 480);
+            screen_new(&before, fmts[f], 640, 480);
+            screen_new(&fresh, fmts[f], 640, 480);
+            wm_compose(&m, &scr);
+            memcpy(before.pix, scr.pix, scr.pitch * 480u);
+            bar_y = m.bar->frame.y;
+            for (k = 0; k < 4; k++) {
+                u32 dot, ink = k == 1 ? m.look.bar_on_text : m.look.bar_text, outside = 0;
+                w[k]->modified = 1;
+                wm_bar_again(&m);               /* (as the desk does when WIN MODIFIED changes: deskapp.c) */
+                wm_compose(&m, &scr);
+                button_span(&m, w[k], &left, &right);
+                CHECK(left >= 0 && right - left + 3 >= 40);
+                for (y = 0; y < 480; y++)
+                    for (x = 0; x < 640; x++)
+                        if (gfx_get(&scr, x, y) != gfx_get(&before, x, y) && (y < bar_y || x < left || x > right))
+                            outside++;
+                CHECK(outside == 0);
+                dot = gfx_get(&scr, right - 8, bar_y + 10);     /* (its middle: 7 across, 5 in from the edge) */
+                if (dot != gfx_px(fmts[f], ink) || gfx_get(&scr, right - 4, bar_y + 10) == dot) {
+                    printf("FAIL wm unsaved %s %u bits: button %u's dot %06x (beside it %06x)\n", themes[t].name,
+                           fmts[f]->bpp, k, gfx_rgb(fmts[f], dot), gfx_rgb(fmts[f], gfx_get(&scr, right - 4, bar_y + 10)));
+                    fails++;
+                }
+                wm_damage_all(&m);
+                wm_compose(&m, &fresh);
+                CHECK(screens_same(&scr, &fresh));
+                w[k]->modified = 0;
+                wm_bar_again(&m);
+                wm_compose(&m, &scr);
+                CHECK(screens_same(&scr, &before));
+            }
+            if (fmts[f]->bpp == 32) {           /* the picture: this theme's bar, the first four marked */
+                for (k = 0; k < 4; k++)
+                    w[k]->modified = 1;
+                wm_bar_again(&m);
+                wm_compose(&m, &scr);
+                for (y = 0; y < BAR_ROWS; y++) {
+                    u8 *p = rgb + ((u32)t * BAR_ROWS + (u32)y) * row;
+                    p[0] = 0;
+                    for (x = 0; x < 640; x++) {
+                        u32 cc = gfx_rgb(fmts[f], gfx_get(&scr, x, bar_y + y));
+                        p[1 + x * 3] = (u8)(cc >> 16), p[2 + x * 3] = (u8)(cc >> 8), p[3 + x * 3] = (u8)cc;
+                    }
+                }
+            }
+            for (k = 0; k < 5; k++)
+                wm_destroy(&m, w[k]);
+            wm_bar(&m, 0);
+            free(scr.pix), free(before.pix), free(fresh.pix);
+        }
+    {
+        u8 *out = malloc(PNG_ROWS_MAX(PNG_BLOCK) + PNG_HEAD_MAX);
+        struct png png;
+        FILE *fp = fopen("build/host/wm-bar-unsaved.png", "wb");
+        s32 y, h = 4 * BAR_ROWS;
+        if (fp) {
+            u32 n = png_begin(&png, 640, (u32)h, 24, 0, 0, out);
+            fwrite(out, 1, n, fp);
+            for (y = 0; y < h; y += (s32)(PNG_BLOCK / row)) {
+                s32 rows = h - y < (s32)(PNG_BLOCK / row) ? h - y : (s32)(PNG_BLOCK / row);
+                n = png_rows(&png, rgb + (u32)y * row, (u32)rows, out);
+                fwrite(out, 1, n, fp);
+            }
+            fclose(fp);
+        }
+        free(out), free(rgb);
+    }
+    {                                           /* a group's button (always grouped): the dot while either is marked */
+        struct wm m;
+        struct gfx_surface scr;
+        struct wm_window *a, *b, *o;
+        int app;
+        s32 left, right, bar_y;
+        u32 text;
+        wm_init(&m, &host, 640, 480, &gfx_fmt565);
+        wm_bar(&m, 1);
+        wm_bar_group(&m, WG_ALWAYS);
+        a = wm_create(&m, 10, 10, 120, 80, "A.TXT - Notepad", WF_FRAME, 0);
+        b = wm_create(&m, 40, 40, 120, 80, "B.TXT - Notepad", WF_FRAME, 0);
+        o = wm_create(&m, 70, 70, 120, 80, "Files", WF_FRAME, 0);
+        a->owner = b->owner = &app;
+        wm_show(&m, a, 1), wm_show(&m, b, 1), wm_show(&m, o, 1);
+        wm_set_focus(&m, o);
+        screen_new(&scr, &gfx_fmt565, 640, 480);
+        wm_compose(&m, &scr);
+        button_span(&m, a, &left, &right);
+        bar_y = m.bar->frame.y, text = gfx_px(&gfx_fmt565, m.look.bar_text);
+        CHECK(left >= 0 && gfx_get(&scr, right - 8, bar_y + 10) != text);      /* ("Notepad (2)" ends short of it) */
+        b->modified = 1;
+        wm_bar_again(&m);
+        wm_compose(&m, &scr);
+        CHECK(gfx_get(&scr, right - 8, bar_y + 10) == text);
+        a->modified = 1, b->modified = 0;
+        wm_bar_again(&m);
+        wm_compose(&m, &scr);
+        CHECK(gfx_get(&scr, right - 8, bar_y + 10) == text);
+        a->modified = 0;
+        wm_bar_again(&m);
+        wm_compose(&m, &scr);
+        CHECK(gfx_get(&scr, right - 8, bar_y + 10) != text);
+        wm_destroy(&m, a), wm_destroy(&m, b), wm_destroy(&m, o);
+        wm_bar(&m, 0);
+        free(scr.pix);
+    }
+}
+
 /* (2.18) A size in steps: down to the last whole step, up to the least, down to the most. */
 static void steps(void)
 {
@@ -975,6 +1133,7 @@ int main(void)
     tool_frames();
     groups();
     embeds();
+    unsaved();
     cursor_masks(&gfx_fmt8, "8");
     cursor_masks(&gfx_fmt565, "16");
     cursor_masks(&gfx_fmt888, "32");

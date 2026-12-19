@@ -51,6 +51,13 @@ static const u8 ico_win[9][2] = {
 static const u8 ico_link[7][2] = {
     { 0x01, 0x00 }, { 0xFF, 0x80 }, { 0x01, 0x00 }, { 0x00, 0x00 }, { 0x10, 0x00 }, { 0x3F, 0xE0 }, { 0x10, 0x00 },
 };
+/* (2.40) A document not saved (WIN MODIFIED): a round dot, WM_UNSAVED_W pixels across. */
+static const u8 ico_dot[WM_UNSAVED_W] = { 0x38, 0x7C, 0xFE, 0xFE, 0xFE, 0x7C, 0x38 };
+
+void wm_unsaved_mark(struct gfx_surface *s, s32 x, s32 y, u32 ink)
+{
+    gfx_mono(s, x, y, ico_dot, WM_UNSAVED_W, WM_UNSAVED_W, 1, ink, GFX_NONE);
+}
 #define PTR_W     12
 #define PTR_H     19
 
@@ -542,15 +549,17 @@ static void bar_paint(struct wm *m)
     gfx_text(s, 6 + WM_MENU_ICON_W + 5, ty, l->bold, WM_MENU_TEXT, -1, l->bar_text);
     for (k = 0; (w = bar_entry(m, k, &bw, &count)); k++) {
         struct wm_window *v;
-        int front = w == m->focus, flash = w->flash;
+        int front = w == m->focus, flash = w->flash, unsaved = w->modified;
         char label[WM_TITLE_MAX + 8];
         const char *title = w->title;
         u32 ink;
-        if (count > 1) {                        /* a group: in front if any of its windows is; flashing if any does */
+        if (count > 1) {                        /* a group: in front if any of its windows is; flashing if any does;
+                                                   not saved if any isn't */
             for (v = m->bottom; v; v = v->above)
                 if (on_bar(v) && v->owner == w->owner) {
                     front |= v == m->focus;
                     flash |= v->flash;
+                    unsaved |= v->modified;
                 }
             group_label(m, w, count, label, sizeof label);
             title = label;
@@ -574,6 +583,13 @@ static void bar_paint(struct wm *m)
         if (w->progress)                        /* how far its work is: along the button's bottom */
             gfx_fill(s, x + 1, s->h - 4, (bw - 4) * (s32)(w->progress - 1) / 100, 2, front ? l->bar_on_text : l->mark);
         clip.x += 4, clip.w -= 8;
+        if (unsaved && bw >= 40) {              /* (2.40) a document not saved: a dot at the button's right end, in the
+                                                   bar's text colour whatever the button's state (a minimised one's
+                                                   most of all), the title short of it */
+            wm_unsaved_mark(s, x + bw - 7 - WM_UNSAVED_W, (BAR_H - WM_UNSAVED_W) / 2 + 1,
+                            front ? l->bar_on_text : l->bar_text);
+            clip.w -= WM_UNSAVED_W + 6;
+        }
         gfx_clip(s, &clip);
         if (w->has_icon) {
             frame_icon(s, x + 3, (BAR_H - 16) / 2 + 1, w->icon);

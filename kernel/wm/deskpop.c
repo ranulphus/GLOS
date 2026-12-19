@@ -92,6 +92,8 @@ static void draw(struct wm *m)
         }
         if (it->flags & PMI_CHECK)
             gfx_text(s, pop.pm.pad + 6, y + 3, &gfx_font_bold, "\xE2\x80\xA2", -1, ink);       /* (a bullet) */
+        if (it->flags & PMI_MARK)               /* (in the right end's room pm_layout leaves: 16 pixels) */
+            wm_unsaved_mark(s, pop.pm.w - pop.pm.pad - 5 - WM_UNSAVED_W, y + (pop.pm.item_h - WM_UNSAVED_W) / 2, ink);
         text_amp(s, pop.pm.pad + 20, y + 3, it->text, ink);
     }
     wm_damage(m, w, 0);
@@ -132,7 +134,8 @@ void deskpop_open(struct wm *m, int kind, u32 target, s32 x, s32 y, int above)
     } else {                                    /* DP_GROUP: target's owner's windows on the bar, in their order */
         for (v = m->bottom; v; v = v->above)
             if (v->owner == t->owner && wm_on_bar(v))
-                pm_add(&pop.pm, v->title[0] ? v->title : "(no title)", v == m->focus ? PMI_CHECK : 0, v->id);
+                pm_add(&pop.pm, v->title[0] ? v->title : "(no title)",
+                       (v == m->focus ? PMI_CHECK : 0) | (v->modified ? PMI_MARK : 0), v->id);
     }
     pm_layout(&pop.pm, width, gfx_font_ui.height, 120);
     pm_first(&pop.pm);
