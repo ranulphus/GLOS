@@ -429,6 +429,12 @@ static struct pstate_win *record(struct wm *m, u32 win, u32 app)
 #define REFUSE_LATE 8u                          /* at the end: users, the engine gone, pstate */
 static u32 refused_app, refused_seen, refused_n[4];
 static volatile u32 begins;                     /* (W2) BEGINs asked, said with a kernel take (present_begins) */
+/* (W2, athlon64 12-19: why=desk for whole runs, at 32 bits from the window's start and at 16 after a session) The
+   window whose last BEGIN found the manager busy, and its app: the END outside after it names its front without
+   kicking the desk thread. Its fill from the front kept the manager busy past the next BEGIN, which was refused
+   again, and its END kicked another fill, for good. The desk thread's next turn draws the newest front anyway; the
+   next BEGIN, the manager free, is the app's own copy. */
+static u32 desk_refused_win, desk_refused_app;
 
 u32 present_begins(void) { return begins; }
 
@@ -482,9 +488,18 @@ int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_
         return refuse(id, REFUSE_BUSY);         /* (a present open, GLOS on the screen: no waiting with the engine the
                                                    app's; its END names the frame's block) */
     }
-    if (!(m = desk_trylock()))                  /* (12-19: desk_trylock_desk's 20 ms wait slowed GLQuake's window to
-                                                   15 ms a BEGIN on athlon64: not used until the refusals say why) */
+    if (!(m = desk_trylock())) {                /* (12-19: desk_trylock_desk's 20 ms wait slowed GLQuake's window to
+                                                   15 ms a BEGIN on athlon64) */
+        f = irq_save();
+        desk_refused_win = win, desk_refused_app = id;
+        if (card(1) == &radeon_present_card)    /* (as a busy refusal: drained before BEGIN, a waiting kernel thread
+                                                   takes its engine here; runs 1-2's begins=0 were desk refusals) */
+            gpu_app_begin_turn(a);
+        irq_restore(f);
         return refuse(id, REFUSE_DESK);
+    }
+    if (desk_refused_app == id && desk_refused_win == win)
+        desk_refused_win = desk_refused_app = 0;
     w = wm_find(m, win);
     if (!w || w->owner != (void *)a) {
         desk_unlock_quiet();
@@ -589,6 +604,8 @@ static int end_outside(struct app *a, u32 win, const struct glos_present_end *q,
         || (ww && !front_fits(c, id, q->front_offset, q->front_pitch, ww, wh, bpp)))
         return GLOS_E_ARGUMENT;
     front_note(win, id, q->front_offset, q->front_pitch, bpp, PF_SET);
+    if (desk_refused_app == id && desk_refused_win == win)
+        return 0;                               /* (its BEGIN found the manager busy: no fill kicked, above) */
     desk_kick();
     return 0;
 }
