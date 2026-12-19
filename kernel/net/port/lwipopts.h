@@ -70,6 +70,12 @@ void clock_get_us(unsigned int *sec, unsigned int *us);
 #define LWIP_NETIF_LOOPBACK         1
 #define LWIP_HAVE_LOOPIF            1
 #define LWIP_LOOPBACK_MAX_PBUFS     32
+/* (2026-12-18, DOS-Ports: NFS II's UDP join, bench E answering athlon64) Packets to an address not yet in the ARP cache
+   wait while ARP asks, up to ARP_QUEUE_LEN each. With ARP_QUEUEING 0 only the last was kept (etharp_query frees the
+   one queued), so a burst to a fresh peer lost all but its last packet: NFS II's answer to :1030 then :1029 left only
+   the :1029 copy, and the join never came. MEMP_NUM_ARP_QUEUE (30) bounds them all; their copies are lwIP's heap's. */
+#define ARP_QUEUEING                1
+#define ARP_QUEUE_LEN               8
 #define MEM_SIZE                    (128 * 1024)
 /* The heap's memory: the DMA window's (kmalloc's if it is full), taken by net.c before lwip_init, not 128 KB of the
    kernel's image, whose one page
