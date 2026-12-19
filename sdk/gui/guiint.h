@@ -365,6 +365,7 @@ void gui_win_realize(struct gui_window *w, int x, int y, int anywhere);
 int gui_shortcut_parse(const char *s, unsigned *key, unsigned *mods);
 int gui_visible_in(struct gui_widget *w);               /* it and its parents not hidden */
 void gui_focus_next(struct gui_window *win, int back);
+void gui_work_area(int *x, int *y, int *w, int *h);    /* the screen less the task bar (glos_screen's work area) */
 
 /* ---- draw.c */
 void gui_fill(struct gfx_surface *s, const struct gfx_rect *r, unsigned rgb);

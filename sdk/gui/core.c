@@ -131,6 +131,21 @@ void gui_screen_size(int *w, int *h)
     *w = s.w, *h = s.h;
 }
 
+/* (gate11) The screen less the task bar, at its foot or its top (glos_screen's work area), for what the toolkit puts
+   on the screen itself: a dialog, a combo box's dropped list. The screen less 20 at its foot where GLOS gives none. */
+void gui_work_area(int *x, int *y, int *w, int *h)
+{
+    struct glos_screen s;
+    memset(&s, 0, sizeof s);
+    s.size = sizeof s;
+    if (glos_screen(&s) != 0)
+        s.w = 640, s.h = 480;
+    if (s.work_w > 0 && s.work_h > 0)
+        *x = s.work_x, *y = s.work_y, *w = s.work_w, *h = s.work_h;
+    else
+        *x = 0, *y = 0, *w = s.w, *h = s.h - 20;
+}
+
 /* ---- the tree */
 
 struct gui_widget *gui_new(struct gui_widget *parent, const struct gui_class *cls, size_t size)
@@ -1173,11 +1188,16 @@ void gui_win_realize(struct gui_window *w, int x, int y, int anywhere)
     gui_end_made(w);                            /* (2.39: its modified mark, set before GLOS's window was there) */
 }
 
-/* Where a dialog goes: the middle of its owner, on the screen. */
+/* Where a dialog goes (its frame's corner): the middle of its owner, its frame (the theme's border and title bar round
+   it) within the screen less the task bar. (gate11) The sizes were GLOS's before themes, and the top a fixed 19: About
+   boxes as tall as the screen leaves room for (gui_about2's, 432 pixels at 640 by 480) had their foot under the task
+   bar. */
 static void place_dialog(struct gui_window *w, int *x, int *y)
 {
-    int sw, sh, ox, oy;
+    int sw, sh, wx, wy, ww, wh, ox, oy;
+    int fw = w->w + 2 * gui_theme.border, fh = w->h + 3 * gui_theme.border + gui_theme.title;
     gui_screen_size(&sw, &sh);
+    gui_work_area(&wx, &wy, &ww, &wh);
     if (w->owner && gui_origin(w->owner, &ox, &oy) == 0) {
         *x = ox + (w->owner->w - w->w) / 2;
         *y = oy + (w->owner->h - w->h) / 2;
@@ -1185,14 +1205,14 @@ static void place_dialog(struct gui_window *w, int *x, int *y)
         *x = (sw - w->w) / 2;
         *y = (sh - w->h) / 3;
     }
-    if (*x + w->w + 2 > sw)
-        *x = sw - w->w - 2;
-    if (*y + w->h + 22 > sh - 20)
-        *y = sh - 20 - w->h - 22;
-    if (*x < 1)
-        *x = 1;
-    if (*y < 19)
-        *y = 19;
+    if (*x + fw > wx + ww)
+        *x = wx + ww - fw;
+    if (*y + fh > wy + wh)
+        *y = wy + wh - fh;
+    if (*x < wx)
+        *x = wx;
+    if (*y < wy)
+        *y = wy;
 }
 
 static struct gui_widget *first_focus(struct gui_widget *w)
