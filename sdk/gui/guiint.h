@@ -418,11 +418,12 @@ extern int (*gui_help_hook)(struct gui_window *w, int id);
 void gui_active_changed(struct gui_window *win);
 extern void (*gui_active_damage_hook)(struct gui_window *win);
 /* (perf11) The focused widget's look as its window gains or loses the keyboard (core.c's GLOS_EV_FOCUS, an MDI child
-   made active or not): damaged (gui_damage_focus), or what of it shows the focus, when its class says where that is
-   (gui_focus_damage_hook, view.c's once a picture view is made: 1 if it damaged its widget's, a picture view's
-   ring, so the picture isn't drawn again for a dotted line). */
+   made active or not), or as it gains or loses the focus (gui_focus, 2026-12-19): damaged (gui_damage_focus), or what
+   of it shows the focus, when its class says where that is (a hook given to gui_focus_damage_add: view.c's once a
+   picture view is made, its ring, so the picture isn't drawn again for a dotted line; rich.c's once a rich text view
+   is made, its link's ring. 1 if it damaged its widget's). */
 void gui_damage_focus(struct gui_widget *w);
-extern int (*gui_focus_damage_hook)(struct gui_widget *w);
+void gui_focus_damage_add(int (*hook)(struct gui_widget *w));
 void gui_menu_tail(struct gui_menu *m, int n);  /* (menu.c) m's last n items stay last: those added go before them */
 void gui_menubar_set_about(struct gui_menubar *b, const struct gui_about2 *a);  /* (menu.c) its Help menu's About */
 const struct gui_about2 *gui_menubar_about(struct gui_menubar *b);

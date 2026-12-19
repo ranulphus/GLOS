@@ -856,7 +856,7 @@ static int rv_event(struct gui_widget *w, struct gui_ev *e)
         return 1;
     case GUI_EV_FOCUS:
     case GUI_EV_BLUR:
-        gui_damage(w);
+        gui_damage_focus(w);                    /* (its link's ring: 2026-12-19) */
         return 1;
     case GUI_EV_KEY:
         break;
@@ -934,9 +934,39 @@ static void rv_destroy(struct gui_widget *w)
 
 static const struct gui_class rv_class = { "richview", GUI_C_FOCUS, rv_draw, rv_event, rv_measure, NULL, rv_destroy };
 
+/* (2026-12-19, gui_damage_focus) A rich text view's look by the focus: the ring round the link Tab reached (rv_draw's
+   one use of the focus), as its lines are laid out now; none: nothing. Damaged whole, the Help viewer's and the Web
+   Reader's page was drawn again, every line of it, at each menu or dialog opened and closed and as Tab came into it
+   or left it. */
+static int rv_focus_damage(struct gui_widget *w)
+{
+    struct rview *v = RV(w);
+    struct rline *ln = NULL;
+    int i, k;
+    if (w->cls != &rv_class)                    /* (another class: none of v read) */
+        return 0;
+    k = v->link;
+    if (!w->win || !v->doc || k < 0 || k >= v->np || v->p[k].kind != P_TEXT)
+        return 1;
+    for (i = 0; i < v->nl && !ln; i++)
+        if (k >= v->l[i].first && k < v->l[i].first + v->l[i].n)
+            ln = &v->l[i];
+    if (ln) {
+        struct rblock *b = &v->doc->b[v->p[k].block];
+        const struct gfx_font *f = font_of(b->kind, b->run[v->p[k].run].style);
+        struct gfx_rect fr = { w->r.x + v->p[k].x - 1, w->r.y - v->sb.pos + ln->y + ln->h - f->height - 1, v->p[k].w + 2,
+                               f->height };
+        struct gfx_rect in = { w->r.x + 1, w->r.y + 1, w->r.w - GUI_SB - 1, w->r.h - 2 };
+        if (gfx_rect_cut(&fr, &in))
+            gui_damage_rect(w->win, &fr);
+    }
+    return 1;
+}
+
 struct gui_widget *gui_richview(struct gui_widget *parent)
 {
     struct rview *v = (struct rview *)gui_new(parent, &rv_class, sizeof *v);
+    gui_focus_damage_add(rv_focus_damage);
     v->link = -1;
     v->act_block = v->act_run = -1;
     return &v->w;

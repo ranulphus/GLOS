@@ -317,7 +317,7 @@ static int cv_event(struct gui_widget *w, struct gui_ev *e)
         return 1;
     case GUI_EV_FOCUS:
     case GUI_EV_BLUR:
-        gui_damage(w);
+        gui_damage_focus(w);                    /* (a picture view's ring alone; an app's canvas whole: 2026-12-19) */
         return v->event ? v->event(w, e, 0, 0) || 1 : 1;
     default:
         break;
@@ -601,7 +601,7 @@ static int image_focus_damage(struct gui_widget *w)
 struct gui_widget *gui_image_view(struct gui_widget *parent)
 {
     struct gui_widget *w = gui_canvas_view(parent, 1, 1, image_draw, NULL);
-    gui_focus_damage_hook = image_focus_damage;
+    gui_focus_damage_add(image_focus_damage);
     CV(w)->zoom = 0;
     CV(w)->flags = GUI_CV_CENTRE | GUI_CV_RING;
     CV(w)->cursor = GLOS_CURSOR_MOVE;

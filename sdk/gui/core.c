@@ -345,12 +345,25 @@ void gui_damage(struct gui_widget *w)
         gui_damage_rect(w->win, w->ext && w->ext->edged ? &w->ext->outer : &w->r);  /* (its border, padding too) */
 }
 
-int (*gui_focus_damage_hook)(struct gui_widget *w);
+static int (*focus_hooks[4])(struct gui_widget *w);   /* (view.c's, rich.c's: 2026-12-19, more than one) */
+
+void gui_focus_damage_add(int (*hook)(struct gui_widget *w))
+{
+    unsigned i;
+    for (i = 0; i < sizeof focus_hooks / sizeof focus_hooks[0]; i++)
+        if (focus_hooks[i] == hook || !focus_hooks[i]) {
+            focus_hooks[i] = hook;
+            return;
+        }
+}
 
 void gui_damage_focus(struct gui_widget *w)
 {
-    if (!gui_focus_damage_hook || !gui_focus_damage_hook(w))
-        gui_damage(w);
+    unsigned i;
+    for (i = 0; i < sizeof focus_hooks / sizeof focus_hooks[0] && focus_hooks[i]; i++)
+        if (focus_hooks[i](w))
+            return;
+    gui_damage(w);
 }
 
 void gui_damage_rect(struct gui_window *win, const struct gfx_rect *r)
@@ -1702,12 +1715,13 @@ void gui_focus(struct gui_widget *w)
     if (old) {
         e.type = GUI_EV_BLUR;
         gui_event_to(old, &e);
-        gui_damage(old);
+        gui_damage_focus(old);                  /* (its look by the focus: 2026-12-19, its ring alone where its class
+                                                   says so, gui_focus_damage_add) */
     }
     gui_check_left(old, w);                     /* (V3: what it left checked; the status bar as w's mark has it) */
     e.type = GUI_EV_FOCUS;
     gui_event_to(w, &e);
-    gui_damage(w);
+    gui_damage_focus(w);
     gui_scroll_reveal(w);                       /* (inside a scrolling area: into view) */
     if (gui_tracing)
         trace_focus(w);

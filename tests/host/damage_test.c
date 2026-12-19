@@ -13,7 +13,8 @@
  * text of the same size, a status line's, its own place alone (with a terminal beside it too); a label grown, the
  * button after it; a button hidden and shown, the one after it; a line added to a scrolling area and taken away, its
  * bar; a page's title, its tabs' strip (of the same size, and grown); a widget given the focus lower in a scrolling
- * area, the area scrolled and its bar. */
+ * area, the area scrolled and its bar. A rich text view's focus: the ring round its link alone as its window loses and
+ * gains the keyboard and as the focus leaves it and comes back. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -284,6 +285,48 @@ static void relayout(void)
     done(win);
 }
 
+/* A rich text view's look by the focus: the ring round the link Tab reached, and nothing else of it. */
+static void rich_focus(void)
+{
+    struct gui_window *win = gui_window("rich", 360, 240, 0);
+    struct gui_widget *v = gui_richview(win->root), *other = gui_button(win->root, "Other", NULL, 0);
+    struct gui_rdoc *d = gui_rdoc_new();
+    unsigned long n;
+    int i;
+    gui_grow(v, 1);
+    for (i = 0; i < 12; i++) {
+        gui_rdoc_block(d, GUI_RB_PARA, 0);
+        gui_rdoc_text(d, "A paragraph of the document, with ", -1, 0, NULL);
+        gui_rdoc_text(d, "a link", -1, 0, i == 3 ? "there" : NULL);
+        gui_rdoc_text(d, " in it.", -1, 0, NULL);
+    }
+    gui_richview_set(v, d);
+    gui_show(win, 1);
+    gui_focus(v);
+    key_to(v, GUI_K_TAB, 0);                    /* (to the link: its ring) */
+    settled(win, "a rich text view's link reached by Tab");
+    damage_drawn();
+    win->active = 0;
+    gui_active_changed(win);
+    settled(win, "its window without the keyboard");
+    n = damage_drawn();
+    CHECK(n && n < area(v) / 20, "its window without the keyboard: %lu pixels drawn, the view %lu", n, area(v));
+    win->active = 1;
+    gui_active_changed(win);
+    settled(win, "its window with the keyboard again");
+    n = damage_drawn();
+    CHECK(n && n < area(v) / 20, "its window with the keyboard again: %lu pixels drawn, the view %lu", n, area(v));
+    gui_focus(other);
+    settled(win, "the focus gone to a button");
+    n = damage_drawn();
+    CHECK(n && n < area(v) / 20 + area(other), "the focus gone to a button: %lu pixels drawn", n);
+    gui_focus(v);
+    settled(win, "the focus back in the view");
+    n = damage_drawn();
+    CHECK(n && n < area(v) / 20 + area(other), "the focus back in the view: %lu pixels drawn", n);
+    done(win);
+}
+
 int main(void)
 {
     char *argv[] = { "C:\\GLOS\\DAMAGE.EXE", NULL };
@@ -299,6 +342,7 @@ int main(void)
     editor_bar();
     inside_damage();
     relayout();
+    rich_focus();
     printf("damage_test: %s\n", fails ? "FAILED" : "each change's damage drawn alone is the window drawn whole");
     return fails != 0;
 }
