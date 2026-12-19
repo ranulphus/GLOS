@@ -1479,8 +1479,10 @@ static int radeon_settle(int surfaces)
         card_dead = 1;                          /* (for good: until the PC is started again) */
         /* (said: athlon64's RV530 after a kill mid-race, 2026-12-18 22:58, was found dead here with no line, and
            DOS-GL's next program met its engine busy at RBBM_STATUS 94000140 with nothing in the log to say why) */
-        kprintf("GLOS-WARN radeon-dead by=settle rbbm=%08x: still busy after RetroGPU's settle, no mode set from now "
-                "until the PC restarts\n", regs[0x0E40 / 4]);
+        const u32 *r5 = rg_settle_r500_status;  /* (an R500's reset, RetroGPU 0d21f4c: RBBM before, after the units'
+                                                   soft reset, after the CP's, at its wait's end; 0 if none ran) */
+        kprintf("GLOS-WARN radeon-dead by=settle rbbm=%08x r500=%08x,%08x,%08x,%08x: still busy after RetroGPU's "
+                "settle, no mode set from now until the PC restarts\n", regs[0x0E40 / 4], r5[0], r5[1], r5[2], r5[3]);
     }
     return how;
 }
