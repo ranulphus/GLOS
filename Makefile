@@ -1104,6 +1104,11 @@ build/kernel/ndos/dos21.c.o: KCFLAGS += -Os
 # The shared libraries' loader (docs/v1/shared-toolkit-plan.md 9: a page of the image at most): once a program's
 # start, its time DOS's reads.
 build/kernel/dpmi/shlib.c.o: KCFLAGS += -Os
+# The desktop's updates (deskupd.c) and its words for updates, crash reports and drives (updwords.c, crashwords.c,
+# drvwords.c: pure, the host's tests' too): a look a minute, a notice's or a restart's few lines, never a hot path;
+# built for size (2026-12-19, the update's restart as the Start menu's: 4.4 KB less, the image kept at 734 pages).
+build/kernel/wm/updwords.c.o build/kernel/wm/deskupd.c.o build/kernel/wm/crashwords.c.o \
+build/kernel/wm/drvwords.c.o: KCFLAGS += -Os
 build/kernel/%.o: kernel/% $(wildcard kernel/include/*.h include/glos/*.h)
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KCC     $<"

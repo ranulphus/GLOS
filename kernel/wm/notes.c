@@ -15,16 +15,17 @@ static void gone(struct notes *s)       /* the first leaves the queue */
     s->shown = 0;
 }
 
+static u32 life_of(u32 secs) { return (secs ? secs < 2 ? 2 : secs > 60 ? 60 : secs : NOTE_LIFE) * TICKS; }
+
 u32 notes_add(struct notes *s, const struct note *n, u32 owner)
 {
     struct note *q;
-    u32 secs = n->life;
     if (s->n == NOTES_MAX)
         return 0;
     q = &s->q[s->n++];
     *q = *n;
     q->owner = owner;
-    q->life = (secs ? secs < 2 ? 2 : secs > 60 ? 60 : secs : NOTE_LIFE) * TICKS;
+    q->life = life_of(n->life);
     if (q->nactions > 2)
         q->nactions = 2;
     if (!++s->next_id)
@@ -51,6 +52,30 @@ int notes_remove(struct notes *s, u32 owner, u32 id)
         s->q[--s->n].id = 0;
     }
     return changed;
+}
+
+static void put(char *to, const char *from, u32 room)
+{
+    u32 k;
+    for (k = 0; k + 1 < room && from[k]; k++)
+        to[k] = from[k];
+    to[k] = 0;
+}
+
+int notes_put(struct notes *s, u32 owner, u32 id, const char *title, const char *text, u32 secs, u32 now)
+{
+    u32 i;
+    for (i = 0; i < s->n && !(s->q[i].id == id && s->q[i].owner == owner); i++) ;
+    if (!id || i == s->n)
+        return -1;
+    put(s->q[i].title, title, NOTE_TITLE);
+    put(s->q[i].text, text, NOTE_TEXT);
+    if (i == 0 && s->shown) {
+        s->until = now + life_of(secs);
+        return 1;
+    }
+    s->q[i].life = life_of(secs);
+    return 0;
 }
 
 /* (2026-12-18, the shared toolkit's S5) An app has ended: its notes with no actions outlive it (nobody's: owner 0,

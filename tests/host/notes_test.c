@@ -114,6 +114,24 @@ int main(void)
     CHECK(notes_remove(&s, 0, 0) == 0 && notes_remove(&s, 21, 0) == 0 && s.n == 0);
     (void)b;
 
+    /* (Desktop 12-19) One said anew (the update's restart asking, deskshell_note_put): waiting, its words and life
+       replaced; shown, its time from now and 1 (drawn again); another owner's, or gone, -1 */
+    n = mk("Restart", "asking", 0);
+    a = notes_add(&s, &n, 0);
+    n = mk("Other", "", 0);
+    b = notes_add(&s, &n, 0);
+    CHECK(notes_put(&s, 0, b, "Other", "said anew", 60, now) == 0 && !strcmp(s.q[1].text, "said anew")
+          && s.q[1].life == 60 * S);
+    CHECK(notes_turn(&s, now, 1, 0, &news) == 1 && notes_shown(&s)->id == a);
+    CHECK(notes_put(&s, 0, a, "Restart", "waiting for Notepad...", 60, now + 3 * S) == 1
+          && !strcmp(notes_shown(&s)->text, "waiting for Notepad...") && notes_due(&s) == now + 63 * S);
+    CHECK(notes_put(&s, 5, a, "x", "y", 0, now) == -1 && notes_put(&s, 0, 0, "x", "y", 0, now) == -1);
+    CHECK(notes_click(&s, NP_CLOSE, &news) == 1 && notes_put(&s, 0, a, "x", "y", 0, now) == -1);
+    memset(n.text, 'x', sizeof n.text);                 /* (cut to its room) */
+    n.text[sizeof n.text - 1] = 0;
+    CHECK(notes_put(&s, 0, b, "Other", n.text, 0, now) == 0 && strlen(s.q[0].text) == NOTE_TEXT - 1);
+    CHECK(notes_remove(&s, 0, 0) == 0 && s.n == 0);
+
     /* Layout: a title alone; with text on one line; text wrapped at spaces; too long (cut); a word too long for a
        line; lines of its own; an icon; actions from the right. */
     n = mk("Title", "", 0);

@@ -170,30 +170,66 @@ void updw_news_notice(const char *ver, const char *notes, char *title, u32 troom
     copy(text, room, notes);
 }
 
-void updw_program_line(const char *title, char *out, u32 room)
+void updw_dos_head(u32 n, char *out, u32 room)
 {
-    u32 n = (u32)strlen(title);
-    if (!room)
-        return;
-    if (n < room) {
-        copy(out, room, title);
-        return;
-    }
-    if (room < 4) {
-        out[0] = 0;
-        return;
-    }
-    memcpy(out, title, room - 4);
-    memcpy(out + room - 4, "...", 4);
+    ksnprintf(out, room, n == 1 ? "This DOS program will be ended:" : "These DOS programs will be ended:");
 }
 
 void updw_more_line(u32 more, char *out, u32 room) { ksnprintf(out, room, "and %u more", more); }
+
+void updw_dos_ask(const char *ver, char *out, u32 room) { ksnprintf(out, room, "Restart to install GLOS %s anyway?", ver); }
+
+/* p to e (or its NUL), cut to room */
+static void span(char *out, u32 room, const char *p, const char *e)
+{
+    u32 n = 0;
+    for (; room && p + n != e && p[n] && n + 1 < room; n++)
+        out[n] = p[n];
+    if (room)
+        out[n] = 0;
+}
+
+void updw_prog_name(const char *name, char *out, u32 room)
+{
+    u32 n;
+    for (n = 0; name[n] && name[n] != '.' && n + 1 < room; n++)
+        out[n] = (char)(n ? (name[n] >= 'A' && name[n] <= 'Z' ? name[n] + 32 : name[n])
+                          : (name[n] >= 'a' && name[n] <= 'z' ? name[n] - 32 : name[n]));
+    if (room)
+        out[n] = 0;
+}
+
+/* "refused by NOTEPAD.EXE, PAINT.EXE, ...": "Notepad and Paint", the first three named, the rest "and N more" */
+static void refusers(const char *p, char *out, u32 room)
+{
+    char one[16], w[16];
+    const char *q;
+    u32 count = 1, k = 0, at = 0;
+    for (q = p; *q && *q != '\r' && *q != '\n'; q++)
+        count += *q == ',';
+    out[0] = 0;
+    while (*p && *p != '\r' && *p != '\n' && k < 3 && at < room) {
+        for (q = p; *q && *q != ',' && *q != '\r' && *q != '\n'; q++) ;
+        span(one, sizeof one, p, q);
+        updw_prog_name(one, w, sizeof w);
+        at += (u32)ksnprintf(out + at, room - at, "%s%s", !k ? "" : k + 1 == count ? " and " : ", ", w);
+        k++;
+        for (p = q; *p == ',' || *p == ' '; p++) ;
+    }
+    if (count > k && at < room)
+        ksnprintf(out + at, room - at, " and %u more", count - k);
+}
 
 void updw_refused(const char *words, char *out, u32 room)
 {
     char w[100];
     u32 n = 0;
-    const char *p = words ? words : "";
+    const char *p = words ? words : "", *by = strstr(p, ": refused by ");
+    if (by) {                                   /* (the apps' answer: who said no, or was still asking) */
+        refusers(by + 13, w, sizeof w);
+        ksnprintf(out, room, "%s cancelled the restart. The update is still ready.", w);
+        return;
+    }
     while (*p == ' ' || *p == '\r' || *p == '\n')
         p++;
     if (!strncmp(p, "glos reboot: ", 13))
@@ -209,6 +245,108 @@ void updw_refused(const char *words, char *out, u32 room)
         ksnprintf(out, room, "GLOS can't restart now: %s.", w);
     else
         ksnprintf(out, room, "GLOS can't restart now.");
+}
+
+int updw_line(const char *l, char *name, u32 room, u32 *n)
+{
+    static const char *const said[4] = { " said yes", " said no", " ended", " didn't answer: taken as yes" };
+    const char *p = strstr(l, ": "), *e;
+    u32 k;
+    if (room)
+        name[0] = 0;
+    *n = 0;
+    if (strncmp(l, "glos ", 5) || !p)
+        return UPDW_L_NONE;
+    p += 2;
+    if (!strncmp(p, "running: ", 9)) {          /* "C:\WP\WP.EXE /X (job 3)", "WAITSEC.COM in machine 1": its file */
+        for (e = p += 9; *e && *e != ' '; e++)
+            if (*e == '\\' || *e == ':')
+                p = e + 1;
+        span(name, room, p, e);
+        return name[0] ? UPDW_L_RUNNING : UPDW_L_NONE;
+    }
+    if (!strncmp(p, "asking ", 7)) {
+        for (p += 7; *p >= '0' && *p <= '9'; p++)
+            *n = *n * 10 + (u32)(*p - '0');
+        return !strncmp(p, " program", 8) ? UPDW_L_ASKING : UPDW_L_NONE;
+    }
+    if (!strncmp(p, "waiting for ", 12) && (e = strstr(p + 12, " (")) != 0) {
+        span(name, room, p + 12, e);
+        return UPDW_L_WAITING;
+    }
+    if (!(e = strchr(p, ' ')))
+        return UPDW_L_NONE;
+    for (k = 0; k < 4 && strcmp(e, said[k]); k++) ;
+    if (k == 4)
+        return UPDW_L_NONE;
+    span(name, room, p, e);
+    return UPDW_L_YES + (int)k;
+}
+
+/* A line taken: 1 if the notice's words change */
+static int ask_line(struct updw_ask *a, const char *l)
+{
+    char name[16];
+    u32 n, i;
+    int k = updw_line(l, name, sizeof name, &n);
+    if (k == UPDW_L_RUNNING) {
+        if (a->ndos < UPDW_DOS)
+            memcpy(a->dos[a->ndos], name, sizeof name);
+        a->ndos++;
+        return 0;
+    }
+    if (k == UPDW_L_ASKING) {
+        a->asked = n;
+        return 1;
+    }
+    if (k < UPDW_L_WAITING)
+        return 0;
+    for (i = 0; i < a->nwait && strcmp(a->wait[i], name); i++) ;
+    if (k == UPDW_L_WAITING) {                  /* (one more asking its user: the first stays named) */
+        if (i < a->nwait || a->nwait == UPDW_WAIT)
+            return 0;
+        memcpy(a->wait[a->nwait++], name, sizeof name);
+        return a->nwait == 1;
+    }
+    if (i == a->nwait)
+        return 0;                               /* (it said at once: nothing said changes) */
+    memmove(a->wait[i], a->wait[i + 1], (a->nwait - i - 1) * sizeof a->wait[0]);
+    a->nwait--;
+    return i == 0;
+}
+
+int updw_ask_feed(struct updw_ask *a, const char *b, u32 n, int last)
+{
+    u32 i;
+    int tell = 0;
+    for (i = 0; i < n; i++)
+        if (b[i] == '\n') {
+            a->part[a->npart] = 0;
+            tell |= ask_line(a, a->part);
+            a->npart = 0;
+        } else if (b[i] != '\r' && a->npart + 1 < sizeof a->part) {
+            a->part[a->npart++] = b[i];
+        }
+    if (last && a->npart) {
+        a->part[a->npart] = 0;
+        tell |= ask_line(a, a->part);
+        a->npart = 0;
+    }
+    return tell;
+}
+
+int updw_check_asks(int code, const struct updw_ask *a) { return code == 1 && a->ndos; }
+
+void updw_ask_notice(const char *ver, const struct updw_ask *a, char *text, u32 room)
+{
+    char w[16];
+    if (a->nwait) {
+        updw_prog_name(a->wait[0], w, sizeof w);
+        ksnprintf(text, room, "Restarting to install GLOS %s: waiting for %s...", ver, w);
+    } else {
+        ksnprintf(text, room, "Restarting to install GLOS %s: asking %u program%s...", ver, a->asked,
+                  a->asked == 1 ? "" : "s");
+    }
 }
 
 int updw_look_due(u32 now, u32 first_turn, u32 last, int heard, u32 first, u32 every)

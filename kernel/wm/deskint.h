@@ -56,6 +56,8 @@ u32 deskshell_note(const char *title, const char *text);        /* one of GLOS's
 u32 deskshell_note_act(const char *title, const char *text, const char *action, void (*act)(struct wm *m, u32 arg),
                        u32 arg, u32 life);      /* ... with one button (action), whose press calls act(m, arg) on the
                                                    desktop's thread; life in seconds (0: the usual): its id, or 0 */
+u32 deskshell_note_put(u32 id, const char *title, const char *text, u32 life);     /* (Desktop 12-19) one said anew
+                                                   (0 or gone: a new one), drawn again if shown: its id, or 0 */
 
 /* desktray.c: GLOS's own tray icons (phase D, D2): the volume, the network, the pads, a remote session. */
 void desktray_turn(struct wm *m, int screen, int again);        /* each turn (again: another theme: drawn again) */

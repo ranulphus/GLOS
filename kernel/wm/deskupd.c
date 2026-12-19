@@ -8,9 +8,14 @@
  *   - a notice when one is staged, "GLOS V is ready", its button Restart (deskshell_note_act: a notice's one button);
  *   - after a restart, "GLOS was updated to V" (once its kernel is kept) or "The update to V didn't start, so GLOS
  *     went back to W" (FAILED.TXT's why; W its back:, else this kernel's build);
- *   - Restart: if programs are open (windows of apps), a pop-up names them and asks; then glos reboot, as the Start
- *     menu's Restart the PC runs it (a shell's line: kernel/shell/shsess.c, sshd.c's checks: refused while a DOS job
- *     runs or waits, the apps asked to end first), its refusal a notice.
+ *   - Restart: as the Start menu's Restart the PC (FILES' apps/shared/endflow.c; Desktop 12-19), lines of GLOS's shell
+ *     (kernel/shell/shsess.c; sshd.c's): glos reboot --update --check first; DOS programs it would end, a pop-up names
+ *     them and asks ("These DOS programs will be ended: WP.EXE. Restart to install GLOS V anyway?"), Restart anyway
+ *     runs glos reboot --update --end-dos; none, glos reboot --update. GLOS asks its apps then (API 2.40: their
+ *     questions say "restart to install an update"), a notice kept up to date from the lines while it does
+ *     ("Restarting to install GLOS V: waiting for Notepad..."); the session kept to its end (freed sooner, the
+ *     asking would be dropped). A refusal, the notice's words ("Notepad cancelled the restart. The update is still
+ *     ready.").
  * Each notice once: UPDATE\TOLD.TXT keeps the versions told (updwords.c decides). A line each in the log: "GLOS-DESK
  * update ready|installed|failed|restart V".
  *
@@ -37,7 +42,6 @@
 #define LOOK_FIRST (3 * 1024u)          /* the first look, so long after the desktop's first turn (ticks) */
 #define LOOK_EVERY (60 * 1024u)         /* then once a minute */
 #define TEXT 1024u                      /* a file's first bytes read (a manifest's header) */
-#define SHOWN 3                         /* programs named by the restart's question */
 
 /* A look's results: its thread's until `done`, then the desktop's until the next look. */
 static struct {
@@ -54,7 +58,7 @@ static char pending[UPDW_VER], notes[UPDW_NOTES];
 static u8 off;                          /* GLOS's folder isn't the file system's own: never looked at */
 static u32 first_turn, last_look;
 
-enum { GO_RESTART = 1, GO_SURE, GO_NEWS, GO_LATER };
+enum { GO_RESTART = 1, GO_ANYWAY, GO_NEWS, GO_LATER };
 
 static void home_of(char *out, u32 room)
 {
@@ -123,11 +127,14 @@ static void look_thread(void *arg)
     thread_exit();
 }
 
-/* ---- the restart: glos reboot, a shell's line (as the Start menu's Restart the PC runs it) */
+/* ---- the restart: glos reboot --update, lines of a shell (as the Start menu's Restart the PC runs them) */
 
-static struct shsess *rb;
-static char rb_words[160];
-static u32 rb_n;
+enum { RB_CHECK = 1, RB_ASK };
+static struct shsess *rb;               /* the line under way: kept to its end (its free drops an asking) */
+static u8 rb_kind;                      /* RB_ */
+static char rb_err[128];                /* its errors: a refusal's words */
+static u32 rb_nerr, rb_note;            /* ...; the notice while GLOS asks (deskshell_note_put's) */
+static struct updw_ask ra;              /* its lines followed: the DOS programs, the apps asked */
 
 static void rb_kick(void *arg)
 {
@@ -135,98 +142,99 @@ static void rb_kick(void *arg)
     desk_kick();
 }
 
-static void restart_go(void)
+static void rb_run(const char *line, u8 kind)
 {
-    kprintf("GLOS-DESK update restart %s\n", pending);
-    if (rb)
-        return;                                 /* (under way) */
-    rb_n = 0;
-    rb_words[0] = 0;
-    if (!(rb = shsess_exec("glos reboot", rb_kick, 0)))
+    memset(&ra, 0, sizeof ra);
+    rb_kind = kind;
+    rb_nerr = 0;
+    if (!(rb = shsess_exec(line, rb_kick, 0)))
         deskshell_note("Restart", "GLOS couldn't begin its restart: there is no memory for it now.");
 }
 
-static void restart_turn(void)
+static void restart_go(void)
 {
-    u8 b[64];
-    u32 n, i;
-    int s, code;
-    if (!rb)
-        return;
-    for (s = 1; s >= 0; s--)                    /* (its errors first: glos reboot's refusal) */
-        while ((n = shsess_read(rb, s, b, sizeof b)) != 0)
-            for (i = 0; i < n; i++)
-                if (rb_n + 1 < sizeof rb_words)
-                    rb_words[rb_n++] = (char)b[i];
-    rb_words[rb_n] = 0;
-    if (!shsess_ended(rb, &code))
-        return;
-    shsess_free(rb);
-    rb = 0;
-    if (code) {                                 /* (0: the apps are asked to end, then the PC restarts) */
-        char text[128];
-        kprintf("GLOS-DESK update restart refused code=%d\n", code);
-        updw_refused(rb_words, text, sizeof text);
-        deskshell_note("Restart", text);
-    }
+    if (rb)
+        return;                                 /* (under way) */
+    kprintf("GLOS-DESK update restart %s\n", pending);
+    rb_note = 0;
+    rb_run("glos reboot --update --check", RB_CHECK);
 }
 
 static void chosen(struct wm *m, u32 data);
 
-/* Restart, chosen: asked first if programs are open (their windows: an app's own on the task bar), at the icon. */
-static void restart_ask(struct wm *m)
+/* --check named DOS programs: asked about, at the icon */
+static void dos_ask(struct wm *m)
 {
-    struct popmenu *pm = 0;
-    struct wm_window *w, *v;
+    struct popmenu *pm = deskpop_begin(m);
     struct gfx_rect r;
     char t[PM_TEXT];
-    u32 n = 0;
+    u32 i;
     int below;
     s32 edge = wm_bar_edge(m, &below);
-    for (w = m->bottom; w; w = w->above) {
-        if (!w->owner || w->parent || (w->flags & (WF_NOBAR | WF_POPUP | WF_DESKTOP | WF_EMBED))
-            || !(w->flags & (WF_SHOWN | WF_MIN)))
-            continue;
-        for (v = m->bottom; v != w && !(v->owner == w->owner && !v->parent
-                                        && !(v->flags & (WF_NOBAR | WF_POPUP | WF_DESKTOP | WF_EMBED))
-                                        && (v->flags & (WF_SHOWN | WF_MIN))); v = v->above) ;
-        if (v != w)
-            continue;                           /* (a program once, whatever its windows) */
-        if (!n) {
-            pm = deskpop_begin(m);
-            ksnprintf(t, sizeof t, "Restart to install GLOS %s?", pending);
-            pm_add(pm, t, PMI_TEXT, 0);
-            pm_add(pm, "These programs will be closed:", PMI_TEXT, 0);
-        }
-        if (++n <= SHOWN) {
-            updw_program_line(w->title[0] ? w->title : "A program", t, sizeof t);
-            pm_add(pm, t, PMI_TEXT, 0);
-        }
-    }
-    if (!n) {
-        restart_go();
-        return;
-    }
-    if (n > SHOWN) {
-        updw_more_line(n - SHOWN, t, sizeof t);
+    updw_dos_head(ra.ndos, t, sizeof t);
+    pm_add(pm, t, PMI_TEXT, 0);
+    for (i = 0; i < ra.ndos && i < UPDW_DOS; i++)
+        pm_add(pm, ra.dos[i], PMI_TEXT, 0);
+    if (ra.ndos > UPDW_DOS) {
+        updw_more_line(ra.ndos - UPDW_DOS, t, sizeof t);
         pm_add(pm, t, PMI_TEXT, 0);
     }
+    updw_dos_ask(pending, t, sizeof t);
+    pm_add(pm, t, PMI_TEXT, 0);
     pm_add(pm, "", PMI_SEP, 0);
-    pm_add(pm, "&Restart now", 0, GO_SURE);
+    pm_add(pm, "&Restart anyway", 0, GO_ANYWAY);
     pm_add(pm, "&Cancel", 0, GO_LATER);
-    kprintf("GLOS-DESK update restart asked programs=%u\n", n);
+    kprintf("GLOS-DESK update restart dos=%u\n", ra.ndos);
     deskpop_show(m, desktray_update_at(m, &r) ? r.x : m->w, edge, !below, chosen);
+}
+
+static void restart_turn(struct wm *m)
+{
+    char b[64], text[128];
+    u32 n, i;
+    int code = 0, end, tell = 0;
+    if (!rb)
+        return;
+    end = shsess_ended(rb, &code);              /* (first: then all it wrote is there to read) */
+    while ((n = shsess_read(rb, 1, (u8 *)b, sizeof b)) != 0)
+        for (i = 0; i < n; i++)
+            if (rb_nerr + 1 < sizeof rb_err)
+                rb_err[rb_nerr++] = b[i];
+    rb_err[rb_nerr] = 0;
+    while ((n = shsess_read(rb, 0, (u8 *)b, sizeof b)) != 0)
+        tell |= updw_ask_feed(&ra, b, n, 0);
+    tell |= updw_ask_feed(&ra, "", 0, end);
+    if (tell && rb_kind == RB_ASK) {            /* (GLOS asks its apps: the notice as the lines have it) */
+        updw_ask_notice(pending, &ra, text, sizeof text);
+        rb_note = deskshell_note_put(rb_note, "Restart", text, 60);
+    }
+    if (!end)
+        return;
+    shsess_free(rb);
+    rb = 0;
+    if (rb_kind == RB_CHECK) {
+        if (updw_check_asks(code, &ra))
+            dos_ask(m);
+        else
+            rb_run("glos reboot --update", RB_ASK);
+    } else if (code) {                          /* (0: GLOS may end, and the PC restarts) */
+        kprintf("GLOS-DESK update restart refused code=%d\n", code);
+        updw_refused(rb_err, text, sizeof text);
+        rb_note = deskshell_note_put(rb_note, "Restart", text, 0);
+    }
 }
 
 static void chosen(struct wm *m, u32 data)
 {
     char title[48], text[128];
+    (void)m;
     if (!pending[0])
         return;                                 /* (gone since: installed by another way, or put aside) */
     if (data == GO_RESTART) {
-        restart_ask(m);
-    } else if (data == GO_SURE) {
         restart_go();
+    } else if (data == GO_ANYWAY && !rb) {      /* (the DOS programs ended, the apps still asked) */
+        kprintf("GLOS-DESK update restart anyway\n");
+        rb_run("glos reboot --update --end-dos", RB_ASK);
     } else if (data == GO_NEWS && notes[0]) {
         updw_news_notice(pending, notes, title, sizeof title, text, sizeof text);
         deskshell_note_act(title, text, 0, 0, 0, 20);
@@ -302,10 +310,9 @@ static void news(void)                          /* a look's end: the icon's vers
 void deskupd_turn(struct wm *m)
 {
     u32 now = timer_ticks();
-    (void)m;
     if (!first_turn)
         first_turn = now | 1;
-    restart_turn();
+    restart_turn(m);
     if (done) {
         done = 0;
         busy = 0;
