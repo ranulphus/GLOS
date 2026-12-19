@@ -14,7 +14,9 @@ M8), athlon64 (the X1650 Pro) or t42pro (the Mobility 9600): its address, folder
 GLOS_BENCH_REF) names the full-screen reference in REFS, the PC's own by default. On a 32-bit desktop both runs ask
 32 bits (CT_BPP=32: a window takes the desktop's depth). On a Radeon (W2, RetroGPU's docs/glwin-w2.md) each window
 must also be windowed GL's claim, the engine owned and drawn by the command processor's ring: GLOS-GPU gpuwin,
-DGL-GLWIN engine=owned and DGL-RADEON's window ring line, never DOS-GL's software window. --speed (W2's exit 3):
+GLOS-DISPLAY 2d desktop=cpu (the engine lent to it) and DGL-RADEON's window ring line, never DOS-GL's software
+window. GLOS_BENCH_AS: the programs' first letter on the PC (T; another where GLOS.CFG has [program Txx.EXE]
+profiles, direct = 1 sending them to direct sessions, never windows: the frames keep their T names). --speed (W2's exit 3):
 GLQuake's timedemo demo1 (GLWIN_KIT's QDOSDGL.EXE, with ID1 in the PC's Quake folder) full-screen with the reference's
 environment, then in a 640x480 window on each desktop, alternating, GLOS_BENCH_RUNS (2) of each: the window's best
 at least GLOS_BENCH_SPEED (0.8) of full screen's."""
@@ -95,6 +97,7 @@ def main():
     out = os.path.join(ROOT, "out", "%s-glwin" % name)
     src = os.path.join(DOSGL, "build", "exe", "conform")
     tests = sorted(f for f in os.listdir(src) if re.match(r"T\d\d\.EXE$", f))
+    on_pc = (lambda t: os.environ["GLOS_BENCH_AS"][:1].upper() + t[1:]) if os.environ.get("GLOS_BENCH_AS") else (lambda t: t)
     if want:
         tests = [t for t in tests if t[:-4] in want]
     checks, notes = {"tests": bool(tests)}, []
@@ -122,7 +125,7 @@ def main():
         bad = []
         pre = "".join("SET %s&&" % e for e in env)
         for t in tests:
-            rc, o, e = agent.ssh(pre + "%s\\%s --noexit" % (P, t), timeout=900)
+            rc, o, e = agent.ssh(pre + "%s\\%s --noexit" % (P, on_pc(t)), timeout=900)
             if rc != 0:
                 bad.append("%s:%d" % (t[:-4], rc))
         if bad:
@@ -161,7 +164,7 @@ def main():
         agent.ssh("md " + P)
         agent.ssh("md " + O)
         agent.ssh("del %s\\*.PPM" % O)
-        checks["files-in"] = all(put(os.path.join(src, t), "%s/%s" % (sftp_path(P), t)) for t in tests)
+        checks["files-in"] = all(put(os.path.join(src, t), "%s/%s" % (sftp_path(P), on_pc(t))) for t in tests)
         if hang:
             checks["files-in"] &= put(os.path.join(DOSGL, "build", "exe", "TEXCUBE.EXE"), sftp_path(P) + "/TEXCUBE.EXE")
         for desk in desks:
@@ -178,7 +181,7 @@ def main():
             os.makedirs(dout, exist_ok=True)
             with open(full_bat, "w", newline="\r\n") as f:
                 f.write("@ECHO OFF\n" + "".join("SET %s\n" % e for e in REFS[ref] + env)
-                        + "".join("%s\\%s --noexit\n" % (P, t) for t in tests))
+                        + "".join("%s\\%s --noexit\n" % (P, on_pc(t)) for t in tests))
             checks["files-in"] &= put(full_bat, sftp_path(P) + "/FULL.BAT")
             agent.ssh("glos display off")
             time.sleep(3)
@@ -199,7 +202,8 @@ def main():
             checks[k("apps")] = sum(1 for l in new if "GLOS-APP start id=" in l) >= len(tests)
             if pc["radeon"]:                    # (W2: each window the claim's, owned, drawn by its ring)
                 claims = sum(1 for l in new if re.search(r"GLOS-GPU gpuwin app=\d+\s*$", l))
-                owned = sum(1 for l in new if "DGL-GLWIN " in l and " engine=owned " in l)
+                owned = sum(1 for l in new if "GLOS-DISPLAY 2d desktop=cpu app=" in l)   # (DGL-GLWIN's own line is
+                                                # DOS-GL's info level, compiled out of the normal library)
                 ring = sum(1 for l in new if "DGL-RADEON" in l and "(a GLOS window)" in l)
                 soft = [l for l in new if "DGL-WARN GLWIN no present path" in l]
                 checks[k("claims")] = claims >= len(tests)
@@ -233,7 +237,7 @@ def main():
                     display_on(desk)
                     mark = len(lines)
                     wins.append(timedemo("SET DGL_VSYNC=0&&%s&&CD %s&&%s\\QDOSDGL.EXE %s" % (Q[:2], Q[2:], P, args_)))
-                    if pc["radeon"] and not any("DGL-GLWIN " in l and " engine=owned " in l for l in lines[mark:]):
+                    if pc["radeon"] and not any("GLOS-DISPLAY 2d desktop=cpu app=" in l for l in lines[mark:]):
                         notes.append("speed %s: a window without the claim's owned engine" % desk)
                         wins[-1] = None
                 f_best, w_best = max([x for x in fulls if x] or [0]), max([x for x in wins if x] or [0])
@@ -274,7 +278,7 @@ def main():
             else:
                 checks["hang-ended"] = hrc == 255 and "GLOS-GPU watchdog" in t and "reason=gpu-watchdog" in t
             notes.append("hang: rc=%s" % hrc)
-            again = agent.ssh(pre + "%s\\%s --noexit" % (P, tests[0]), timeout=900)[0] == 0
+            again = agent.ssh(pre + "%s\\%s --noexit" % (P, on_pc(tests[0])), timeout=900)[0] == 0
             after = frames(os.path.join(out, "after"))
             checks["after-hang"] = again and bool(after) and all(
                 open(os.path.join(out, "after", f), "rb").read() == open(os.path.join(dout, "full", f), "rb").read()
