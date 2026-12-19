@@ -3,8 +3,9 @@
  * each check makes a change, draws what it damaged and finds no place drawn otherwise than whole. The checks find a
  * change made behind the toolkit's back (a label's text replaced without gui_set_text). A code view given a line wider
  * than itself: its bar across with that line's range at once (it was measured as the lines were drawn, after the bar
- * was). A window shown: its focus's look with the keyboard and a terminal's cursor drawn (the window is drawn before
- * it has the keyboard), and gone again as it loses it. */
+ * was). A combo box's list closed by Enter with nothing on it chosen: its drop button up again (combo_close damaged
+ * nothing). A window shown: its focus's look with the keyboard and a terminal's cursor drawn (the window is drawn
+ * before it has the keyboard), and gone again as it loses it. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,14 @@ static void settled(struct gui_window *win, const char *what)
 {
     int n = damage_settled(win);
     CHECK(n == 0, "%s: %d place(s) drawn otherwise than the window drawn whole", what, n);
+}
+
+static void key_to(struct gui_widget *w, unsigned key, unsigned mods)
+{
+    struct gui_ev e;
+    memset(&e, 0, sizeof e);
+    e.type = GUI_EV_KEY, e.key = key, e.mods = mods;
+    gui_event_to(w, &e);
 }
 
 static void done(struct gui_window *win)
@@ -66,6 +75,24 @@ static void code_bar(void)
     done(win);
 }
 
+/* A combo box's drop button, pressed while its list is down, up as the list closes. */
+static void combo_button(void)
+{
+    struct gui_window *win = gui_window("combo", 300, 160, 0);
+    struct gui_widget *c = gui_combo(win->root, 20);
+    gui_combo_add(c, "One");
+    gui_combo_add(c, "Two");
+    gui_combo_add(c, "Three");
+    gui_show(win, 1);
+    gui_focus(c);
+    settled(win, "a combo box shown");
+    key_to(c, GUI_K_F4, 0);
+    settled(win, "its list dropped");
+    key_to(c, GUI_K_ENTER, 0);
+    settled(win, "its list closed by Enter, nothing on it chosen");
+    done(win);
+}
+
 /* A window shown, then without the keyboard and with it again: its focus's look, a terminal's cursor. */
 static void activation(void)
 {
@@ -96,6 +123,7 @@ int main(void)
     damage_checks_on();
     checker();
     code_bar();
+    combo_button();
     activation();
     printf("damage_test: %s\n", fails ? "FAILED" : "each change's damage drawn alone is the window drawn whole");
     return fails != 0;

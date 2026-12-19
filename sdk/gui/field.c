@@ -592,9 +592,14 @@ static void combo_close(struct combo *c)
 {
     if (c->pop) {
         struct gui_window *p = c->pop;
+        struct gfx_rect b = { c->f.w.r.x + c->f.w.r.w - COMBO_BTN - 1, c->f.w.r.y + 1, COMBO_BTN, c->f.w.r.h - 2 };
         c->pop = NULL;
         c->view->user = NULL;
         gui_close_later(p);
+        if (c->f.w.win)                         /* (2026-12-19) its drop button, drawn pressed while the list was
+                                                   down (combo_draw): Enter with nothing on the list chosen, Esc's
+                                                   close by a key the field took, left it pressed */
+            gui_damage_rect(c->f.w.win, &b);
     }
     c->hot = -1;
 }
