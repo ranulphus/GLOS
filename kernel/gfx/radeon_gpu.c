@@ -167,13 +167,15 @@ static const struct gpu_card_info *g_info(void) { return r.up ? &r.gi : 0; }
 
 static int g_desktop(void) { return r.desk; }
 
+static u32 drains;                              /* (the last take's drains that found it still busy, said with a settle) */
+
 /* (DOS-GL 12-19) A dead or reset settle's state said: RBBM_STATUS now and an R500's reset steps
    (rg_settle_r500_status: before, after the units' reset, after the CP's, at its wait's end). */
 static void say_settle(const char *when, int s, int reset)
 {
     const u32 *r5 = rg_settle_r500_status;
-    kprintf("GLOS-WARN rgpu-settle when=%s result=%s watchdog=%u rbbm=%08x r500=%08x,%08x,%08x,%08x\n", when,
-            s == RG_SETTLE_RESET ? "reset" : "dead", reset, r.c.regs[0x0E40 / 4], r5[0], r5[1], r5[2], r5[3]);
+    kprintf("GLOS-WARN rgpu-settle when=%s result=%s watchdog=%u rbbm=%08x r500=%08x,%08x,%08x,%08x drains=%u\n", when,
+            s == RG_SETTLE_RESET ? "reset" : "dead", reset, r.c.regs[0x0E40 / 4], r5[0], r5[1], r5[2], r5[3], drains);
 }
 
 /* (DOS-GL 12-19, as a switch-away's: display_card_drain) The engine taken from a claimant: what it queued drained
@@ -182,7 +184,8 @@ static int take_from_claimant(void)
 {
     int i;
     for (i = 0; i < 10 && rg_engine_drain(0x1002, r.c.device, r.c.regs) == RG_SETTLE_DEAD; i++)
-        ;                                       /* (drained: the settle below finds it idle and only stops its CP) */
+        ;
+    drains = i;                                       /* (drained: the settle below finds it idle and only stops its CP) */
     return rg_engine_settle(0x1002, r.c.device, r.c.regs, r.c.bus_master);
 }
 

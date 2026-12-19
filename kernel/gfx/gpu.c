@@ -63,6 +63,7 @@ static struct {
     struct waitq q;
     u32 waiting;
     volatile u32 kwaiting;                      /* (2026-12-19) kernel threads among them: BEGIN refused meanwhile */
+    u32 took_at;                                /* (W2) how a Radeon claimant's last turn ended: TOOK_END, TOOK_LATE */
     u32 limit;                                  /* the watchdog's, in ticks; 0: none */
     u32 turns, faults, watchdogs, hangs;
     u32 since;                                  /* (2.38) the tick the holder's turn began */
@@ -114,6 +115,17 @@ static void revoke(struct app *a)
     thread_wake(&g.q);
 }
 
+#define TOOK_END 1                              /* (in its PRESENT_END: gpu_app_end_turn) */
+#define TOOK_LATE 2                             /* (the second's fallback: anywhere in its frame) */
+
+/* (W2, athlon64 12-19: step 7 stuck again on fe9bf561) A free engine isn't an app's while a kernel thread waits for it,
+   on a Radeon: its END ended its turn for that thread, but the app's RG_GPU_ENTER right after END found the engine
+   free before the woken thread ran and took it back, every frame, until the second's fallback took it mid-frame. */
+static int app_may_have(const struct app *me)
+{
+    return !me || !g.kwaiting || gpu_card() != &radeon_gpu_card;
+}
+
 static int safe(const struct app *a)
 {
     return ((a->gpu.safe || a->gpu.share->quiet) && !a->gpu.granting && !present_holds(a)) || a->kill;
@@ -138,8 +150,10 @@ static int ready_for_take(const struct app *a, int force, u32 waited)
    (DOS-GL's RG_GPU_ENTER after END) waits for the lock and finds lost moved. */
 void gpu_app_end_turn(struct app *a)
 {
-    if (g.app == a && g.waiting)
+    if (g.app == a && g.waiting) {
         revoke(a);
+        g.took_at = TOOK_END;
+    }
 }
 
 static void watchdog(struct app *a, u32 waited)
@@ -160,9 +174,11 @@ static void wait_turn(int force, struct app *me)
     u32 limit = g.limit && gpu_card() == &radeon_gpu_card ? g.limit + 1024 : g.limit;   /* (W2: a Radeon claimant's
                                                    turn waits a second for its END first: the watchdog's after that) */
     for (;;) {
-        if (!g.kt && !g.app)
+        if (!g.kt && !g.app && app_may_have(me))
             return;
         if (g.app && g.app != me && ready_for_take(g.app, force, timer_ticks() - start)) {
+            if (gpu_card() == &radeon_gpu_card)
+                g.took_at = TOOK_LATE;
             revoke(g.app);
             return;
         }
@@ -223,6 +239,10 @@ static void take(int force)
     g.since = timer_ticks();
     g.depth = 1;
     irq_restore(f);
+    if (g.took_at && g.prev && g.prev != KERNEL) {   /* (W2: which way a Radeon claimant's turn ended, said) */
+        kprintf("GLOS-RGPU take app=%u at=%s\n", ((struct app *)g.prev)->id, g.took_at == TOOK_END ? "end" : "late");
+    }
+    g.took_at = 0;
     if (g.prev != KERNEL || g.reset) {
         handover(1);
         g.prev = KERNEL;
@@ -312,7 +332,7 @@ int gpu_app_lock(struct app *a)
         while (!C->info() && !a->kill)          /* no desktop on the card now: until there is (gpu_give wakes) */
             thread_wait(waitq_named(&g.q, "gpu"), 0);
         wait_turn(0, a);
-        if ((!g.kt && !g.app && C->info()) || a->kill)
+        if ((!g.kt && !g.app && C->info() && app_may_have(a)) || a->kill)
             break;
     }
     if (a->kill) {
@@ -320,6 +340,7 @@ int gpu_app_lock(struct app *a)
         return -1;
     }
     g.app = a;
+    g.took_at = 0;
     g.since = timer_ticks();
     a->gpu.granting = 1;                        /* (in a GLOS call, but not to be ended until it has begun) */
     irq_restore(f);
