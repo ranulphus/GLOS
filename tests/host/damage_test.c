@@ -1,9 +1,10 @@
 /* damage_test.c - what a change damages, drawn alone, is what the window drawn whole shows (make host-test;
  * 2026-12-19). Each present here also draws its window whole and compares (damagecheck.h, core.c's gui_damage_check);
  * each check makes a change, draws what it damaged and finds no place drawn otherwise than whole. The checks find a
- * change made behind the toolkit's back (a label's text replaced without gui_set_text). A window shown: its focus's
- * look with the keyboard and a terminal's cursor drawn (the window is drawn before it has the keyboard), and gone
- * again as it loses it. */
+ * change made behind the toolkit's back (a label's text replaced without gui_set_text). A code view given a line wider
+ * than itself: its bar across with that line's range at once (it was measured as the lines were drawn, after the bar
+ * was). A window shown: its focus's look with the keyboard and a terminal's cursor drawn (the window is drawn before
+ * it has the keyboard), and gone again as it loses it. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +47,25 @@ static void checker(void)
     done(win);
 }
 
+/* A code view's bar across: its range from the widest line shown, before the bar is drawn. */
+static void code_bar(void)
+{
+    struct gui_window *win = gui_window("code", 300, 160, 0);
+    struct gui_widget *w = gui_code(win->root);
+    char *text = malloc(400), *p = text;
+    int i;
+    gui_grow(w, 1);
+    gui_show(win, 1);
+    settled(win, "a code view shown");
+    p += sprintf(p, "short\n");
+    for (i = 0; i < 120; i++)
+        *p++ = (char)('a' + i % 26);
+    p += sprintf(p, "\nshort again\n");
+    gui_code_set(w, text, (size_t)(p - text));
+    settled(win, "a code view given a line wider than itself");
+    done(win);
+}
+
 /* A window shown, then without the keyboard and with it again: its focus's look, a terminal's cursor. */
 static void activation(void)
 {
@@ -75,6 +95,7 @@ int main(void)
         return printf("damage_test: no gui_init\n"), 1;
     damage_checks_on();
     checker();
+    code_bar();
     activation();
     printf("damage_test: %s\n", fails ? "FAILED" : "each change's damage drawn alone is the window drawn whole");
     return fails != 0;
