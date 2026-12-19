@@ -4,7 +4,8 @@
 # is set (marked, its reason on the status bar: parity plan V4; a message box before); a new program; Cancel, which
 # sets nothing. (Every setting changed by keys: the control suite.)
 # (The Display page's card, mode and monitor, the Network page's lines of how the network is now, the Devices page's tree and
-# lines and the Date and Time page's clock are the machine's: masked.)
+# lines and the Date and Time page's clock are the machine's: masked. The Devices page's buttons too: Leave to DOS on a
+# GLOS whose DEVICE_LIST has 2.40's details, Turn off before.)
 # (The parity plan's S7: a menu bar for the toolkit's Help menu, the pages under it; About Control Panel, its
 # build line masked.)
 run CONTROL.EXE
@@ -21,7 +22,7 @@ shot cp-sound "Control Panel"
 key ctrl+tab
 shot cp-network "Control Panel" 146 262 440 82
 key ctrl+tab
-shot cp-devices "Control Panel" 146 66 440 248
+shot cp-devices "Control Panel" 146 66 440 274
 key ctrl+tab
 shot cp-time "Control Panel" 146 188 440 46
 key ctrl+tab

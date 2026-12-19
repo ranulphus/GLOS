@@ -43,6 +43,7 @@
  * ends (status 0). Its lines on stdout: "SHOT name WxH", "SCRIPT-ERROR ...". */
 #include <ctype.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2350,6 +2351,8 @@ static unsigned shim_link = GLOS_LINK_UNKNOWN;  /* (2.38, statk2 bf4a1fc5) the c
                                                    (unknown at first: the made-up i8255x's driver reads no PHY) */
 static unsigned shim_nostat;                    /* (stat kinds stage two) the kinds `nostat KIND` took away: a bit
                                                    each, as a GLOS before them (GLOS_E_ARGUMENT) */
+static int shim_oldrec;                         /* (2.40) `oldrec device_list`: DEVICE_LIST's records as a GLOS before
+                                                   2.40 gives them, without their details */
 
 /* A count that grows by per[k % 7] in the script's k'th second (and in proportion within the second it is in):
    the same each run. */
@@ -2761,6 +2764,97 @@ static unsigned shim_gpu_held_total(void)
     return shim_gpu_total + (shim_gpu_holder ? shim_run(shim_gpu_held) - shim_gpu_run_at : 0);
 }
 
+/* (2.40) Whether [devices] off names a device now (GLOS.CFG as the shim has it, a script's `config devices off ...`
+   or the Control Panel's Apply), as kernel/drv/devlist.c's listed() looks: its words, or "all". */
+static int shim_dev_listed(const char *id)
+{
+    char v[200], w[24];
+    const char *p = v;
+    if (config_get("devices", "off", v, sizeof v) < 0)
+        return 0;
+    while (*p) {
+        size_t k = 0;
+        while (*p == ' ' || *p == ',' || *p == '\t')
+            p++;
+        for (; *p && *p != ' ' && *p != ',' && *p != '\t'; p++)
+            if (k + 1 < sizeof w)
+                w[k++] = *p;
+        w[k] = 0;
+        if (k && (!strcasecmp(w, id) || !strcasecmp(w, "all")))
+            return 1;
+    }
+    return 0;
+}
+
+/* (2.40) DEVICE_LIST's made-up records with their details, as glos devices' lines above say them: each one's ranges
+   and DMA channels, the devices GLOS's drivers have ([devices] off can leave them to DOS), the Sound Blaster refused
+   with no IRQ, the NE2000 turned off by the setting (which names it, so it stays off), the USB devices on their
+   controllers, GLOS's own game port fed by the Xbox 360 pad (usb0:1.3, joystick pad 1); [devices] off's names from
+   GLOS.CFG as it is now. `oldrec device_list`: as a GLOS before 2.40, each record 92 bytes, without them. */
+static int shim_device_list(const struct glos_sys_device *dv, unsigned have, void *out, unsigned room,
+                            unsigned *length, unsigned *count)
+{
+    static const struct { const char *id, *why, *source; unsigned flags, io[4][2], mem[4][2], dma; } more[] = {
+        { "00:00.0", "", "", 0, { { 0 } }, { { 0xF0000000u, 0xF3FFFFFFu } }, 0 },
+        { "00:02.1", "", "", 0, { { 0xFFF0, 0xFFFF } }, { { 0 } }, 0 },
+        { "00:02.2", "", "", GLOS_DEVF_CAN_OFF, { { 0xFF00, 0xFF1F } }, { { 0 } }, 0 },
+        { "00:03.0", "", "", GLOS_DEVF_CAN_OFF, { { 0x7C60, 0x7C7F } },
+          { { 0xEFFFF000u, 0xEFFFFFFFu }, { 0xF7600000u, 0xF76FFFFFu } }, 0 },
+        { "00:04.0", "", "", 0, { { 0xE800, 0xE8FF } }, { { 0 } }, 0 },
+        { "00:05.0", "", "", GLOS_DEVF_CAN_OFF, { { 0 } }, { { 0xEFFFE000u, 0xEFFFEFFFu } }, 0 },
+        { "00:0b.0", "", "", 0, { { 0xE400, 0xE4FF } }, { { 0xF7900000u, 0xF79000FFu } }, 0 },
+        { "01:00.0", "", "", 0, { { 0 } },
+          { { 0xF4000000u, 0xF5FFFFFFu }, { 0xF77FC000u, 0xF77FFFFFu }, { 0xF7800000u, 0xF7FFFFFFu } }, 0 },
+        { "crystal", "", "", GLOS_DEVF_CAN_OFF, { { 0x534, 0x537 }, { 0x388, 0x38B }, { 0x220, 0x22F } }, { { 0 } },
+          1u << 0 | 1u << 1 },
+        { "sb16", "no-irq", "", GLOS_DEVF_CAN_OFF, { { 0x240, 0x24F } }, { { 0 } }, 1u << 1 | 1u << 5 },
+        { "ne2000", "setting", "", GLOS_DEVF_CAN_OFF | GLOS_DEVF_LISTED, { { 0x300, 0x31F } }, { { 0 } }, 0 },
+        { "com1", "", "", 0, { { 0x3F8, 0x3FF } }, { { 0 } }, 0 },
+        { "com2", "", "", 0, { { 0x2F8, 0x2FF } }, { { 0 } }, 0 },
+        { "game", "", "usb0:1.3", 0, { { 0x201, 0x201 } }, { { 0 } }, 0 },
+        { "kbd", "", "", 0, { { 0x60, 0x60 }, { 0x64, 0x64 } }, { { 0 } }, 0 },
+        { "fdc", "", "", 0, { { 0x3F0, 0x3F7 } }, { { 0 } }, 1u << 2 },
+        { "pic", "", "", 0, { { 0x20, 0x21 }, { 0xA0, 0xA1 } }, { { 0 } }, 0 },
+        { "pit", "", "", 0, { { 0x40, 0x43 } }, { { 0 } }, 0 },
+        { "rtc", "", "", 0, { { 0x70, 0x71 } }, { { 0 } }, 0 },
+        { "acpi", "", "", 0, { { 0x4000, 0x403F } }, { { 0 } }, 0 },
+        { "lpt1", "", "", 0, { { 0x378, 0x37A } }, { { 0 } }, 0 },
+        { "lpt2", "", "", 0, { { 0x278, 0x27A } }, { { 0 } }, 0 } };
+    static struct glos_sys_device r[48];
+    unsigned i, j, old = (unsigned)offsetof(struct glos_sys_device, why), give;
+    if (have > sizeof r / sizeof r[0])
+        have = sizeof r / sizeof r[0];
+    for (i = 0; i < have; i++) {
+        r[i] = dv[i];
+        for (j = 0; j < sizeof more / sizeof more[0] && strcmp(more[j].id, r[i].id); j++)
+            ;
+        if (j < sizeof more / sizeof more[0]) {
+            snprintf(r[i].why, sizeof r[i].why, "%s", more[j].why);
+            snprintf(r[i].source, sizeof r[i].source, "%s", more[j].source);
+            r[i].flags = more[j].flags;
+            memcpy(r[i].io_ranges, more[j].io, sizeof r[i].io_ranges);
+            memcpy(r[i].mem_ranges, more[j].mem, sizeof r[i].mem_ranges);
+            r[i].dma = more[j].dma;
+        }
+        if (!strncmp(r[i].id, "usb0:", 5) || !strncmp(r[i].id, "usb1:", 5))    /* (on their controllers) */
+            snprintf(r[i].parent, sizeof r[i].parent, "%s", r[i].id[3] == '0' ? "00:02.2" : "00:05.0");
+        if (shim_dev_listed(r[i].id))
+            r[i].flags |= GLOS_DEVF_LISTED;
+    }
+    if (!shim_oldrec)
+        return shim_records(r, sizeof r[0], have, out, room, length, count);
+    give = room / old < have ? room / old : have;      /* (a GLOS before 2.40: its records' own size, 92 bytes) */
+    for (i = 0; i < give; i++) {
+        r[i].size = old;
+        memcpy((char *)out + i * old, &r[i], old);
+    }
+    if (length)
+        *length = have * old;
+    if (count)
+        *count = give;
+    return give < have ? GLOS_E_ROOM : 0;
+}
+
 int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, unsigned *count)
 {
     unsigned s = H.clock / 1000;
@@ -2796,8 +2890,10 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
     }
     if (kind == GLOS_STAT_DEVICES) {            /* (made up: a PC like bench-g400, its USB devices as above; and
                                                    three USB disks, the drives' (2.35: E:, F: and slot 2); USB_LIST's
-                                                   receiver on the hub, an NEC card's OHCI and its three (2.36); and a
-                                                   second network card, DOS's (2026-12-18: the Control Panel's cards)) */
+                                                   receiver on the hub, an NEC card's OHCI and its three (2.36); a
+                                                   second network card, DOS's (2026-12-18: the Control Panel's cards);
+                                                   and (2.40, as DEVICE_LIST has them) the Sound Blaster refused, with no
+                                                   IRQ, and GLOS's game port fed by the Xbox 360 pad) */
         static const char devs[] =
             "00:00.0 kind=bridge state=dos vendor=8086 device=7190 class=060000 rev=03 mem=f0000000-f3ffffff\n"
             "00:01.0 kind=bridge state=dos vendor=8086 device=7191 class=060400 rev=03\n"
@@ -2823,6 +2919,7 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             "crystal kind=sound state=on driver=crystal can=1 io=0534-0537,0388-038b,0220-022f irq=5 dma=1,0\n"
             "  audio on rate=22050 period=256 periods=4000 irqs=4000 card=crystal errors=0\n"
             "  midi fm=opl3@388 mpu=330\n"
+            "sb16 kind=sound state=refused driver=sb16 why=no-irq can=1 io=0240-024f dma=1,5\n"
             "usb0:1 kind=usbdev state=on driver=hub parent=00:02.2 vendor=0409 device=0058 class=090000 speed=full\n"
             "  0 reports, 0 errors\n"
             "usb0:1.1 kind=usbdev state=on driver=hid-keyboard parent=00:02.2 vendor=046d device=c31c class=030101 speed=low\n"
@@ -2850,6 +2947,7 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             "com1 kind=port state=dos name=COM1 io=03f8-03ff irq=4\n"
             "com2 kind=port state=dos name=COM2 io=02f8-02ff irq=3\n"
             "lpt1 kind=port state=dos name=LPT1 io=0378-037a\n"
+            "game kind=port state=on driver=vjoy name=Game_port_(GLOS's) io=0201 source=usb0:1.3\n"
             "kbd kind=input state=on driver=8042 name=Keyboard_controller io=0060,0064 irq=1\n"
             "  GLOS reads the keyboard; DOS's programs are given what it types\n"
             "ps2mouse kind=input state=on driver=8042 name=PS/2_mouse irq=12\n"
@@ -2980,7 +3078,7 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             D(GLOS_DEV_NET, "00:0b.0", "", "", DOS, 10, 0xE400, 0x0058, OK),
             D(GLOS_DEV_DISPLAY, "01:00.0", "", "mga", GLOS, 9, 0, 0x0100, OK),
             D(GLOS_DEV_SOUND, "crystal", "", "crystal", GLOS, 5, 0x534, 0xFFFF, OK),
-            D(GLOS_DEV_SOUND, "sb16", "", "sb16", DOS, 7, 0x240, 0xFFFF, FAILED),
+            D(GLOS_DEV_SOUND, "sb16", "", "sb16", DOS, 0xFF, 0x240, 0xFFFF, FAILED),     /* (2.40: no IRQ) */
             D(GLOS_DEV_NET, "ne2000", "", "", DOS, 15, 0x300, 0xFFFF, OFF),
             D(GLOS_DEV_USB, "usb0:1", "", "hub", GLOS, 0xFF, 0, 0xFFFF, OK),
             D(GLOS_DEV_USB, "usb0:1.1", "", "hid-keyboard", GLOS, 0xFF, 0, 0xFFFF, OK),
@@ -2996,7 +3094,8 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             D(GLOS_DEV_USB, "usb1:3", "", "serial-pl2303", GLOS, 0xFF, 0, 0xFFFF, OK),
             D(GLOS_DEV_SERIAL, "com1", "COM1", "", DOS, 4, 0x3F8, 0xFFFF, OK),
             D(GLOS_DEV_SERIAL, "com2", "COM2", "", DOS, 3, 0x2F8, 0xFFFF, OK),
-            D(GLOS_DEV_GAMEPORT, "game", "Game port", "", DOS, 0xFF, 0x201, 0xFFFF, OK),
+            D(GLOS_DEV_GAMEPORT, "game", "Game port (GLOS's)", "vjoy", GLOS, 0xFF, 0x201, 0xFFFF, OK),   /* (2.40:
+                                                   GLOS's own while it answers 201h, fed by a pad: shim_device_list) */
             D(GLOS_DEV_INPUT, "kbd", "Keyboard controller", "8042", GLOS, 1, 0x60, 0xFFFF, OK),
             D(GLOS_DEV_INPUT, "ps2mouse", "PS/2 mouse", "8042", GLOS, 12, 0, 0xFFFF, OK),
             D(GLOS_DEV_STORAGE, "fdc", "Floppy controller", "", DOS, 6, 0x3F0, 0xFFFF, OK),
@@ -3010,7 +3109,7 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             D(GLOS_DEV_PARALLEL, "lpt2", "LPT2", "", DOS, 0xFF, 0x278, 0xFFFF, OK) };
 #undef D
         unsigned have = sizeof dv / sizeof dv[0] - 2 + (unsigned)shim_printers;
-        return shim_records(dv, sizeof dv[0], have, out, room, length, count);
+        return shim_device_list(dv, have, out, room, length, count);
     }
     if (kind < 32 && shim_nostat & 1u << kind)
         return GLOS_E_ARGUMENT;                 /* (`nostat`: as a GLOS before the kind) */
@@ -4149,6 +4248,11 @@ static int step(void)
                          : !strcmp(b, "stream_list") ? 1u << GLOS_STAT_STREAM_LIST
                          : !strcmp(b, "gpu") ? 1u << GLOS_STAT_GPU : (fail("nostat: usb_list, thread_list, "
                                                                            "stream_list or gpu"), 0u);
+        } else if (!strcmp(cmd, "oldrec")) {    /* oldrec device_list: DEVICE_LIST's records from here on as a GLOS
+                                                   before 2.40 gives them (92 bytes: no why, flags, ranges, source) */
+            if (!word(&p, b, sizeof b) || strcmp(b, "device_list"))
+                fail("oldrec device_list");
+            shim_oldrec = 1;
         } else if (!strcmp(cmd, "hung")) {      /* hung ID: the made-up app with that id not answering (PROGRAMS'
                                                    answering 0, 2.33) from here on; hung 0: every one answers */
             if (!word(&p, b, sizeof b))

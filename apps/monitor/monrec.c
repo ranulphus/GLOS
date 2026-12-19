@@ -9,7 +9,7 @@
 
 #include "monitor.h"
 
-static unsigned raw[3072];              /* (12 KB: the most DEVICE_LIST gives, 128 records of GLOS's 96 bytes) */
+static unsigned raw[7168];              /* (28 KB: the most DEVICE_LIST gives, 128 records of 2.40's 220 bytes) */
 
 int mon_records(unsigned kind, void *out, unsigned size, int room)
 {

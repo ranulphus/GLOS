@@ -11,6 +11,14 @@
 # (The parity plan's S7: the presses 20 pixels lower than before, under the Help menu's bar. 2026-12-18: a second
 # network card, the Davicom DOS keeps (the Control Panel's cards: control-cards.txt), a row more under Network: the
 # sound chip pressed a row lower, USB's heading where its controller was, a Down more to the pad.)
+# (API 2.40, ROSS's tmleft: DEVICE_LIST's details. The shim's Sound Blaster refused with no IRQ, a row more under
+# Sound, where USB's heading was; GLOS's game port under Ports, reached from the tree's end; USB's heading from the
+# tree's top. Leave to DOS and Give back to GLOS for what Turn off and Turn on did: the network card's question in
+# their words; the sound chip left to DOS, "Apply leaves it to DOS from GLOS's next start"; Apply writes [devices]
+# off, and the tree marks the chip "off from the next start" (GLOS's record: GLOS.CFG names it now); given back, not
+# applied. Its resources as ranges, its memory on a line of its own (the network card); the Sound Blaster's refusal
+# in a sentence; the game port fed by the Xbox 360 pad. Then a GLOS before 2.40 (`oldrec device_list`): the sound
+# chip with Turn off, as before.)
 run CONTROL.EXE devices
 wait "Control Panel"
 pause 2500
@@ -19,18 +27,30 @@ click "Control Panel" 260 143
 pause 2500
 shot cp-devices-net "Control Panel"
 key alt+o
-wait "Turn Off a Device"
-shot cp-devices-ask "Turn Off a Device"
+wait "Leave a Device to DOS"
+shot cp-devices-ask "Leave a Device to DOS"
 key alt+n
-gone "Turn Off a Device"
+gone "Leave a Device to DOS"
 click "Control Panel" 260 191
 pause 2500
 key alt+o
 pause 1000
 shot cp-devices-off "Control Panel"
+key alt+p
+pause 2500
+shot cp-devices-listed "Control Panel"
 key alt+o
 pause 1000
+shot cp-devices-back "Control Panel"
 click "Control Panel" 260 207
+pause 1500
+shot cp-devices-refused "Control Panel"
+key end
+key up up up up up up up up up up up up up up up
+pause 1500
+shot cp-devices-game "Control Panel"
+key home
+key down down down down down down down down
 key down down down down down down
 pause 1500
 shot cp-devices-usb "Control Panel"
@@ -45,14 +65,22 @@ pause 1500
 key alt+s
 pause 500
 shot cp-devices-settings "Control Panel"
+key ctrl+tab ctrl+tab ctrl+tab ctrl+tab
+oldrec device_list
+click "Control Panel" 260 191
+key home
+key down down down down down down
+pause 2500
+shot cp-devices-before "Control Panel"
 key esc
 gone "Control Panel"
 expect CONTROL devices names=10 of 10
 expect CONTROL devices usb-names=11 of 11
-expect CONTROL devices=35
+expect CONTROL devices=37
 expect CONTROL usb devices=12
 expect CONTROL devices kept 00:03.0
 expect CONTROL devices off=crystal
+expect CONTROL set [devices] off = crystal
 expect CONTROL devices settings joystick
 expect CONTROL devices off=
 expect CONTROL end

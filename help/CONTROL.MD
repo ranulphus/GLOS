@@ -49,13 +49,15 @@ programs (its Sound Blaster), bridges and the PC's system devices. Choose one to
   and programs use it as the BIOS set it up), or **Kept quiet** (nothing drives it, and GLOS keeps its
   interrupts off so that it can share a line with a device GLOS drives);
 - its interrupt, DMA channels, I/O ports and memory, its ID numbers, and what its driver says of it (a
-  network card's address, a sound card's state).
+  network card's address, a sound card's state); for the game port, what feeds it: a USB pad, `glos joy` over
+  SSH, or the card's own port.
 
-**Turn off** leaves a device that one of GLOS's drivers can have to DOS: a DOS packet driver can then have the
-network card, or a DOS game its own driver for the sound card. **Turn on** gives it back to GLOS. Either
+**Leave to DOS** leaves a device that one of GLOS's drivers can have to DOS: a DOS packet driver can then have
+the network card, or a DOS game its own driver for the sound card. **Give back to GLOS** gives it back. Either
 writes the setting at the top of the page, **Left to DOS**; press OK or Apply, and it takes effect when GLOS
-next starts. Before you turn off the network card GLOS uses, or a USB controller, you are asked: without the
-card nobody can reach the PC over the network, so turn it on again at the PC itself.
+next starts (until then the list marks the device **off from the next start**). Before you leave the network
+card GLOS uses, or a USB controller, to DOS, you are asked: without the card nobody can reach the PC over the
+network, so give it back at the PC itself. (An older GLOS calls them **Turn off** and **Turn on**.)
 
 The same list is the command `DEVICES` at GLOS's prompt.
 

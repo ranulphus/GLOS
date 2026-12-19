@@ -19,6 +19,12 @@
  * chosen, where it is, what serves it, its counts, drive or COM port, its numbers and class. On a GLOS without
  * USB_LIST the USB devices are DEVICE_LIST's, by the words for their drivers, as before.
  *
+ * (API 2.40) DEVICE_LIST's records say more: why a device isn't working, or is off (its driver's word, in a sentence:
+ * apps/shared/devname.c's devname_why), whether [devices] off names it now (it is off from GLOS's next start: marked
+ * so in the tree) or can, the device it is on, all its port and memory ranges and DMA channels, and what feeds the game
+ * port. The one chosen is said in five lines then (two more under the tree); on an older GLOS, whose records haven't
+ * these, in three, as before.
+ *
  * "MONITOR devices ..." and "MONITOR has kind ..." lines on stdout (the suite's). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,8 +55,10 @@ static char label[DEV_MAX][96];         /* each device's name as shown */
 static int lpt_of[DEV_MAX];             /* a parallel port's printer (its place in lpt), or -1 */
 static struct pci_name names[NAMES];    /* PCIIDS.DAT's names, looked up for the PCI functions seen */
 static int nnames;
-static struct gui_widget *tree, *info[3];
-static char sig[DEV_MAX * 64 + PCI_MAX * 24 + 3 * 40 + DRV_MAX * 64 + USBT_MAX * 160];
+#define INFO 5                          /* (the lines under the tree: the last two only with 2.40's records) */
+static struct gui_widget *tree, *info[INFO];
+static int has40 = -1;                  /* (2.40) DEVICE_LIST's records have its details (-1: not read yet) */
+static char sig[DEV_MAX * 128 + PCI_MAX * 24 + 3 * 40 + DRV_MAX * 64 + USBT_MAX * 160];
 static unsigned polled;
 static unsigned said;                   /* the kinds it has said it saw (stdout, for the suite): a bit each */
 
@@ -321,7 +329,8 @@ static void dev_text(int i, char *t, size_t room)
         snprintf(r, sizeof r, GUI_T(", IRQ %u"), d->irq);
     else if (d->io)
         snprintf(r, sizeof r, ", %Xh", d->io);
-    snprintf(t, room, "%s: %s%s", label[i], w, r);
+    snprintf(t, room, "%s: %s%s%s", label[i], w, r, (d->flags & GLOS_DEVF_LISTED) && d->state != GLOS_DEVS_OFF
+             ? GUI_T(", off from the next start") : "");       /* (2.40: [devices] off names it now) */
 }
 
 /* (2.36) DEVICE_LIST's record with that id (USB_LIST's ids are its), or -1. */
@@ -462,7 +471,7 @@ static void build(size_t chosen, const char *chosen_id)
 /* ---- what the chosen one is */
 
 /* A printer's lines: its registers, its state, who holds it. */
-static void port_info(const struct glos_sys_printer *l, char t[3][200])
+static void port_info(const struct glos_sys_printer *l, char t[INFO][200])
 {
     char words[64];
     gui_printer_state(l->port, words, sizeof words);
@@ -472,18 +481,33 @@ static void port_info(const struct glos_sys_printer *l, char t[3][200])
              : l->printing ? GUI_T("A program is printing on it.") : GUI_T("Nobody is printing on it."));
 }
 
-/* A device's lines: where it is and what; who serves it, in words; its interrupt, ports and numbers. */
-static void device_info(int i, char t[3][200])
+/* A device's lines: where it is and what; who serves it, in words; its interrupt, ports and numbers. With 2.40's
+   records: what it is on; why it isn't working or is off, in a sentence of its own; every range and DMA channel; its
+   numbers, or what feeds the game port; what [devices] off does with it. */
+static void device_info(int i, char t[INFO][200])
 {
     const struct glos_sys_device *d = &dev[i];
     const struct glos_sys_pci *p = d->pci != 0xFFFF ? pci_at(d->pci) : NULL;
     const char *kind = GUI_T(kinds[kind_of(d->kind)].title);
+    char why[120];
     size_t m;
+    int j;
     if (d->pci != 0xFFFF)
         snprintf(t[0], sizeof t[0], GUI_T("PCI %02x:%02x.%u, %s: %s"), d->pci >> 8 & 255, d->pci >> 3 & 31, d->pci & 7,
                  kind, label[i]);
     else
         snprintf(t[0], sizeof t[0], "%s, %s: %s", d->id, kind, label[i]);
+    m = strlen(t[0]);
+    if (has40 > 0 && d->parent[0] && m < sizeof t[0]) {        /* (2.40: on a controller, a hub) */
+        j = dev_with(d->parent);
+        if (j >= 0)
+            snprintf(t[0] + m, sizeof t[0] - m, GUI_T(", on %s (%s)"), label[j], d->parent);
+        else
+            snprintf(t[0] + m, sizeof t[0] - m, GUI_T(", on %s"), d->parent);
+    }
+    why[0] = 0;
+    if (has40 > 0 && d->why[0])
+        devname_why(d->why, why, sizeof why);
     if (d->state == GLOS_DEVS_OK && d->keeper == GLOS_KEEPER_GLOS && d->driver[0] && strcmp(d->driver, "glos"))
         snprintf(t[1], sizeof t[1], GUI_T("Working: GLOS's %s driver (%s) has it."), devname_driver(d->driver), d->driver);
     else if (d->state == GLOS_DEVS_OK && d->keeper == GLOS_KEEPER_GLOS)
@@ -494,16 +518,49 @@ static void device_info(int i, char t[3][200])
         snprintf(t[1], sizeof t[1], "%s", d->keeper == GLOS_KEEPER_QUIET
                  ? GUI_T("No driver: nobody drives it, and GLOS keeps its interrupts off.")
                  : GUI_T("No driver: nothing serves it."));
+    else if (d->state == GLOS_DEVS_FAILED && why[0] && d->driver[0])   /* (2.40: why, in its own sentence below) */
+        snprintf(t[1], sizeof t[1], GUI_T("Not working: GLOS's %s driver refused it."), devname_driver(d->driver));
+    else if (d->state == GLOS_DEVS_FAILED && why[0])
+        snprintf(t[1], sizeof t[1], "%s", GUI_T("Not working: its driver refused it."));
     else if (d->state == GLOS_DEVS_FAILED && d->driver[0])
         snprintf(t[1], sizeof t[1], GUI_T("Not working: GLOS's %s driver refused it, or it stopped answering (GLOS's log "
                  "says why)."), devname_driver(d->driver));
     else if (d->state == GLOS_DEVS_FAILED)
         snprintf(t[1], sizeof t[1], "%s", GUI_T("Not working: its driver refused it, or it stopped answering (GLOS's log "
                  "says why)."));
-    else if (d->state == GLOS_DEVS_OFF)
+    else if (d->state == GLOS_DEVS_OFF && (!why[0] || !strcmp(d->why, "setting"))) {
+        why[0] = 0;                             /* (the setting's word: this sentence says it) */
         snprintf(t[1], sizeof t[1], "%s", GUI_T("Turned off by a setting ([devices] off): GLOS leaves it to DOS."));
+    } else if (d->state == GLOS_DEVS_OFF)
+        snprintf(t[1], sizeof t[1], "%s", GUI_T("Turned off: GLOS leaves it to DOS."));
     else
         snprintf(t[1], sizeof t[1], GUI_T("In a state this Monitor doesn't know (%u)."), d->state);
+    m = strlen(t[1]);
+    if (why[0] && m < sizeof t[1])
+        snprintf(t[1] + m, sizeof t[1] - m, " %s", why);
+    if (has40 > 0) {                            /* (2.40: every range; the numbers on a line of their own) */
+        const char *w = NULL;
+        devname_resources(d, t[2], sizeof t[2], NULL, 0);
+        if (p)
+            snprintf(t[3], sizeof t[3], GUI_T("Vendor %04x, device %04x; class %02x, subclass %02x, interface %02x"),
+                     p->vendor, p->device, p->class_code, p->subclass, p->progif);
+        else if (d->kind == GLOS_DEV_GAMEPORT && (d->source[0] || !strcmp(d->driver, "vjoy"))) {
+            int k = usb.known && d->source[0] ? usbt_find(&usb, d->source) : -1;
+            char src[160];
+            devname_source(d->source, k >= 0 ? usb.label[k] : NULL, src, sizeof src);
+            snprintf(t[3], sizeof t[3], GUI_T("Fed by: %s"), src);
+        }
+        if ((d->flags & GLOS_DEVF_LISTED) && d->state == GLOS_DEVS_OFF)
+            w = GUI_T("[devices] off names it: it stays DOS's from GLOS's next start too.");
+        else if (d->flags & GLOS_DEVF_LISTED)
+            w = GUI_T("Off from GLOS's next start: [devices] off names it.");
+        else if ((d->flags & GLOS_DEVF_CAN_OFF) && d->state == GLOS_DEVS_OFF && !d->why[0])
+            w = GUI_T("GLOS has it again from its next start: [devices] off no longer names it.");
+        else if (d->flags & GLOS_DEVF_CAN_OFF)
+            w = GUI_T("The Control Panel's Devices page can leave it to DOS ([devices] off).");
+        snprintf(t[4], sizeof t[4], "%s", w ? w : "");
+        return;
+    }
     if (d->irq != 0xFF)
         m = (size_t)snprintf(t[2], sizeof t[2], GUI_T("IRQ %u"), d->irq);
     else
@@ -517,7 +574,7 @@ static void device_info(int i, char t[3][200])
 
 /* (2.36) USB_LIST's device k in words: its name and where it is; what serves it, its counts, its drive or COM port;
    its numbers and class. A controller: as any device, its kind and ports said too. */
-static void usb_info(int k, char t[3][200])
+static void usb_info(int k, char t[INFO][200])
 {
     const struct glos_sys_usb *u = &usb.r[k];
     char a[160], b[100];
@@ -550,9 +607,9 @@ static void usb_info(int k, char t[3][200])
 static void show_info(void)
 {
     size_t key = (size_t)gui_node_user(gui_tree_get(tree));
-    char t[3][200];
+    char t[INFO][200];
     int i, k;
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < INFO; i++)
         t[i][0] = 0;
     if (key >= KEY_DEV && key < KEY_DEV + (size_t)ndev) {
         i = (int)(key - KEY_DEV);
@@ -608,7 +665,7 @@ static void show_info(void)
         snprintf(t[0], sizeof t[0], "%s", ndev || nlpt ? GUI_T("Choose a device to see what it is and who keeps it.")
                                                      : GUI_T("GLOS lists no devices."));
     }
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < INFO; i++)
         if (strcmp(gui_get_text(info[i]), t[i]))
             gui_set_text(info[i], t[i]);
 }
@@ -637,7 +694,7 @@ void devices_poll(int now)
     char s[sizeof sig], id[16] = "";
     unsigned at = glos_ticks();
     size_t n = 0, key;
-    int i;
+    int i, k;
     if (!now && polled && at - polled < 2000)
         return;
     polled = at ? at : 1;
@@ -647,14 +704,24 @@ void devices_poll(int now)
     else if (key >= KEY_USB && key < KEY_USB + (size_t)usb.n)
         snprintf(id, sizeof id, "%s", usb.r[key - KEY_USB].id), key = 0;
     ndev = mon_records(GLOS_STAT_DEVICE_LIST, dev, sizeof dev[0], DEV_MAX);
+    for (i = 0, k = 0; i < ndev && !k; i++)     /* (2.40: its details there; the two lines more under the tree) */
+        k = MON_HAS(struct glos_sys_device, &dev[i], source);
+    if (ndev && k != has40) {
+        has40 = k;
+        for (i = 3; i < INFO; i++)
+            gui_visible(info[i], k);
+    }
     npci = mon_records(GLOS_STAT_PCI, pci, sizeof pci[0], PCI_MAX);
     nlpt = mon_records(GLOS_STAT_PRINTERS, lpt, sizeof lpt[0], 3);
     s[0] = 0;
-    for (i = 0; i < ndev && n + 64 < sizeof s; i++) {
+    for (i = 0; i < ndev && n + 128 < sizeof s; i++) {
         struct glos_sys_device *d = &dev[i];
         d->id[sizeof d->id - 1] = d->name[sizeof d->name - 1] = d->driver[sizeof d->driver - 1] = 0;
+        d->why[sizeof d->why - 1] = d->parent[sizeof d->parent - 1] = d->source[sizeof d->source - 1] = 0;
         n += (size_t)snprintf(s + n, sizeof s - n, "%s:%u:%u:%u:%x:%x:%x:%s:%s;", d->id, d->kind, d->state, d->keeper,
                               d->irq, d->io, d->pci, d->driver, d->name);
+        n += (size_t)snprintf(s + n, sizeof s - n, "%s:%x:%s:%s;", d->why, d->flags, d->parent, d->source);
+                                                /* (2.40's: [devices] off's mark in the tree follows the flags) */
     }
     for (i = 0; i < npci && n + 24 < sizeof s; i++)
         n += (size_t)snprintf(s + n, sizeof s - n, "%02x%02x%x%04x%04x%02x%02x%02x;", pci[i].bus, pci[i].dev,
@@ -701,7 +768,9 @@ void devices_page(struct gui_widget *page)
     int i;
     tree = gui_tree(page);
     gui_on(tree, chosen, 0);
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < INFO; i++)
         info[i] = gui_label(page, "");
+    for (i = 3; i < INFO; i++)                  /* (shown once DEVICE_LIST's records have 2.40's details) */
+        gui_visible(info[i], 0);
     sig[0] = 1, sig[1] = 0;                     /* (nothing seen: the first look makes the tree) */
 }
