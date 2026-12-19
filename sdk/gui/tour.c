@@ -65,52 +65,11 @@ static void step_at(int i, struct gui_tour_step2 *o)
     }
 }
 
-/* The bytes the character at p takes, as gfx's UTF-8 reader takes them (kernel/gfx/font.c's utf8: a byte that
-   begins no whole sequence is a character of its own; p ends with a 0, which no sequence holds). */
-static int char_bytes(const unsigned char *p)
-{
-    unsigned c = p[0], need = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0, k;
-    if (c < 0xC2 || c > 0xF4)
-        return 1;
-    for (k = 1; k <= need; k++)
-        if ((p[k] & 0xC0) != 0x80)
-            return 1;
-    return (int)need + 1;
-}
-
-/* The text in lines no wider than width (drawn when s is given); the height it takes. (perf11, 2026-12-19) Each
-   line's width as it grows is the whole characters' so far plus what the bytes of the one under way measure (a
-   sequence cut short is measured as gfx_text_width would measure the line cut there): the same breaks as measuring
-   the line from its start at each byte, which cost the square of its length (the tour's text at two alphabets'
-   width: some 1,300 characters measured a line, again at each layout and drawing). */
+/* The text in lines no wider than width (drawn when s is given); the height it takes: draw.c's gui_wrap_text (perf11's
+   wrap, a line's length to measure it, shared with the wizard's text since). */
 static int wrap(struct gfx_surface *s, int x, int y, int width, const char *text, unsigned rgb)
 {
-    const char *p = text;
-    int h = 0;
-    while (p && *p) {
-        int n = 0, cut = -1, at = 0, whole = 0, len = char_bytes((const unsigned char *)p);
-        while (p[n] && p[n] != '\n') {
-            if (p[n] == ' ')
-                cut = n;
-            if (whole + gfx_text_width(gui_font, p + at, n + 1 - at) > width && cut > 0)
-                break;
-            n++;
-            if (n == at + len) {                /* (the character done: its width kept, the next begun) */
-                whole += gfx_text_width(gui_font, p + at, len);
-                at = n;
-                len = p[n] ? char_bytes((const unsigned char *)p + n) : 1;
-            }
-        }
-        if (p[n] && p[n] != '\n' && cut > 0)
-            n = cut;
-        if (s)
-            gfx_text(s, x, y + h, gui_font, p, n, rgb);
-        h += gui_font->height + 2;
-        p += n;
-        while (*p == ' ' || *p == '\n')
-            p++;
-    }
-    return h;
+    return gui_wrap_text(s, x, y, width, text, rgb);
 }
 
 /* ---- the bubble's own drawing: its frame, the tab, the text and the picture (the heading and the buttons are

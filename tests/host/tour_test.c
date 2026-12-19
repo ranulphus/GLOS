@@ -1,9 +1,10 @@
-/* tour_test.c - the tour's text wrapping (make host-test; perf11, 2026-12-19). wrap() measures each line as it grows
- * by the whole characters so far plus the bytes of the one under way; before, it measured the line from its start at
- * each byte, which cost the square of the line's length. Both must break the same: 4,000 random texts (letters,
- * spaces, line ends, UTF-8 sequences of two to four bytes, sequences cut short, stray continuation bytes, bytes that
- * begin no sequence, long words with no space) at random widths, each wrapped by the old way kept here and by
- * tour.c's: the same height, and drawn, the same pixels. */
+/* tour_test.c - the tour's text wrapping (make host-test; perf11, 2026-12-19), and since the wizard's (draw.c's
+ * gui_wrap_text, which tour.c's wrap() calls). It measures each line as it grows by the whole characters so far plus
+ * the bytes of the one under way; before, it measured the line from its start at each byte, which cost the square of
+ * the line's length. Both must break the same: 4,000 random texts (letters, spaces, line ends, UTF-8 sequences of two
+ * to four bytes, sequences cut short, stray continuation bytes, bytes that begin no sequence, long words with no
+ * space) at random widths, each wrapped by the old way kept here and by tour.c's: the same height, and drawn, the
+ * same pixels. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,9 +87,10 @@ int main(void)
         wrap(&b, 2, 2, width, text, 0xFFFFFF);
         CHECK(!memcmp(a_px, b_px, sizeof a_px), "text %d at %d: drawn differently", i, width);
     }
-    CHECK(char_bytes((const unsigned char *)"\xE2\x80\x94") == 3 && char_bytes((const unsigned char *)"\xE2\x80") == 1
-          && char_bytes((const unsigned char *)"\xC0\xAF") == 1 && char_bytes((const unsigned char *)"a") == 1,
-          "char_bytes");
+    CHECK(gui_utf8_bytes((const unsigned char *)"\xE2\x80\x94") == 3
+          && gui_utf8_bytes((const unsigned char *)"\xE2\x80") == 1
+          && gui_utf8_bytes((const unsigned char *)"\xC0\xAF") == 1 && gui_utf8_bytes((const unsigned char *)"a") == 1,
+          "gui_utf8_bytes");
     printf("tour_test: %d texts wrapped as before%s\n", i, fails ? ": FAILED" : "");
     return fails != 0;
 }

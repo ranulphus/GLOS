@@ -241,7 +241,7 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	  -DGLOSSHIM_NO_MAIN \
 	  -o build/host/reveal_test tests/host/reveal_test.c tests/host/glosshim.c $(GUI_SRCS) \
 	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/reveal_test
-	@# (perf11: the tour's text wrapped in a line's length, as it wrapped before)
+	@# (perf11: the tour's text wrapped in a line's length, as it wrapped before; the wizard's too, draw.c's gui_wrap_text)
 	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
 	  -DGLOSSHIM_NO_MAIN \
 	  -o build/host/tour_test tests/host/tour_test.c tests/host/glosshim.c $(filter-out sdk/gui/tour.c,$(GUI_SRCS)) \

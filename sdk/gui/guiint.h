@@ -374,6 +374,10 @@ void gui_text_latin1(struct gfx_surface *s, int x, int y, const struct gfx_font 
                      unsigned rgb);     /* bytes as Latin-1 code points (a file's text) */
 int gui_latin1_w(const struct gfx_font *f, const char *bytes, int n);
 void gui_draw_arrow(struct gfx_surface *s, int cx, int cy, int dir, unsigned rgb);    /* 0 up 1 down 2 left 3 right */
+/* text in lines no wider than width at its spaces, in gui_font, drawn from x, y on if s is given: the height it takes
+   (the tour's text, the wizard's pages) */
+int gui_wrap_text(struct gfx_surface *s, int x, int y, int width, const char *text, unsigned rgb);
+int gui_utf8_bytes(const unsigned char *p);     /* the bytes p's character takes, as gfx reads UTF-8 (its wrap's) */
 void gui_draw_check(struct gfx_surface *s, int x, int y, int on, int enabled);
 void gui_draw_radio(struct gfx_surface *s, int x, int y, int on, int enabled);
 void gui_strip_amp(char *out, const char *in, int room);       /* "&File" -> "File" */
