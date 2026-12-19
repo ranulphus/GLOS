@@ -428,6 +428,9 @@ static struct pstate_win *record(struct wm *m, u32 win, u32 app)
 #define REFUSE_DESK 4u                          /* the manager someone's */
 #define REFUSE_LATE 8u                          /* at the end: users, the engine gone, pstate */
 static u32 refused_app, refused_seen, refused_n[4];
+static volatile u32 begins;                     /* (W2) BEGINs asked, said with a kernel take (present_begins) */
+
+u32 present_begins(void) { return begins; }
 
 static int refuse(u32 id, u32 why)
 {
@@ -456,6 +459,7 @@ int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_
     u64 h = PSTATE_HASH0;
     int r;
 
+    begins++;
     if (gpuwin_app != id || !present_gpuwin(a, 0))
         return GLOS_E_NO_GPU;                   /* (the card for windowed GL the app's, DRAW_GPU's gpuwin 1; and the
                                                    screen of its windows' fronts' format) */
@@ -466,11 +470,20 @@ int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_
                                                    the engine gets it at the app's next safe point, which an open present
                                                    never is: athlon64's glos shot behind TEXCUBE) */
     irq_restore(f);
-    if (k)
+    if (k) {
+        /* (W2, athlon64 12-19: DOS-GL drains before every BEGIN and calls no END after a refused one, so a kernel
+           thread waiting for a Radeon claimant's engine saw no END until its second ran out (ends=0, at=late), and
+           then met TEXCUBE's busy ring: its turn ends here instead, its engine idle) */
+        if (card(1) == &radeon_present_card) {
+            f = irq_save();
+            gpu_app_begin_turn(a);
+            irq_restore(f);
+        }
         return refuse(id, REFUSE_BUSY);         /* (a present open, GLOS on the screen: no waiting with the engine the
                                                    app's; its END names the frame's block) */
-    /* (the manager: on a Radeon, waited for a little while the desk thread has it, which needs no engine there) */
-    if (!(m = card(1) == &radeon_present_card ? desk_trylock_desk(20) : desk_trylock()))
+    }
+    if (!(m = desk_trylock()))                  /* (12-19: desk_trylock_desk's 20 ms wait slowed GLQuake's window to
+                                                   15 ms a BEGIN on athlon64: not used until the refusals say why) */
         return refuse(id, REFUSE_DESK);
     w = wm_find(m, win);
     if (!w || w->owner != (void *)a) {

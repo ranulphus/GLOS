@@ -34,7 +34,8 @@ struct present_card {
 extern const struct present_card mga_present_card;
 extern struct present_card radeon_present_card;        /* (W2 G5: kernel/gfx/radeon_gpu.c; regs_bytes set at its up) */
 u32 present_engine_lent(void);
-void present_front_drop(u32 app);               /* (W2) its fronts' contents undefined: not drawn till its next END */                  /* the claimant the engine is lent to, 0: none (desk.c's ext_own) */
+void present_front_drop(u32 app);
+u32 present_begins(void);                       /* (W2) BEGINs asked so far */               /* (W2) its fronts' contents undefined: not drawn till its next END */                  /* the claimant the engine is lent to, 0: none (desk.c's ext_own) */
 
 /* ---- the gate: GLOS's own use of the screen's pixels while an app's present may be open */
 void screen_wait(void);                         /* until no present is open (its limit ends one); never call with
