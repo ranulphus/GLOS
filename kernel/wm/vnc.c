@@ -436,7 +436,7 @@ static void make_update_in(struct viewer *v)
     v->whole = v->copy = 0;
     irq_restore(f);
     look.dac6 = fb->fmt.bpp == 8 && display_dac_bits() == 6;
-    look.on = mga_cursor_state(&look.x, &look.y, &look.and_mask, &look.xor_mask);
+    look.on = display_cursor_state(&look.x, &look.y, &look.and_mask, &look.xor_mask);
     if (look.on != v->cur_on || (look.on && (look.x != v->cur_x || look.y != v->cur_y))) {
         struct gfx_rect r;                      /* (the cursor moved: where it was and where it is) */
         if (v->cur_on) {

@@ -57,6 +57,7 @@ int display_edid_set(const u8 *bytes, u32 len, u32 *changed);           /* glos 
 void display_sync(void);                        /* a drawing engine's work on the screen finished: before reading it */
 void display_cursor_image(const u8 *and_mask, const u8 *xor_mask);      /* the pointer, for a hardware cursor */
 int display_cursor(int on, s32 x, s32 y);       /* the pointer by the card's cursor: 1, or 0 if it must be drawn */
+int display_cursor_state(s32 *x, s32 *y, const u8 **and_mask, const u8 **xor_mask);   /* (2026-12-20) as shown */
 int display_scanout(const struct gfx_surface *s);       /* the display on these pixels in the card's memory instead of
                                                            the screen's own (NULL: the screen's again); 1 if so */
 u32 display_scanout_phys(void);                 /* the first pixel shown while it is so (physical); else 0 */
