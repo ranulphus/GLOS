@@ -356,6 +356,76 @@ takes documents while it runs says so by `gui_on_open` (API 2.31): SHELL's OPEN 
 (Files' Open of the kind, Images' Edit in Paint) then hands the file to the running copy rather than starting
 another, told after any dialog of the app's has gone.
 
+### 1.15 The shared toolkit: building an app on GUI.SHL
+
+GLOS's toolkit is a shared library (docs/v1/shared-toolkit-plan.md; API 2.32's MODULES, supervisor.md §12.8):
+`GUI.SHL` in GLOS's folder, loaded once and mapped into every app linked with its stub. Its code is the same pages in
+every app; its data (the theme, the fonts, the focus, the tasks, the caches) is each app's own, at the same
+addresses. An app built so is a few hundred KB smaller on the disk and in memory, and draws with the toolkit of the
+GLOS it runs on: a theme's or a fix's new drawing reaches it without a rebuild. GLOS's own apps are built so, but
+REPORTS (the crash dialog must work when the library doesn't) and HVCRAFT (the owner's choice).
+
+**Linking.** In place of `build/sdk/libgui.a`, the stub `build/sdk/libguis.a`, with libglos's C library lock
+(`@build/sdk/gloswrap.opt`; the stub's table of the C library's functions the library calls names the app's own
+`malloc` and the rest, so its calls into the C library take the same lock as the app's), and the link's map checked
+by `tools/wrapcheck.py`, as SHLTEST is built:
+
+```
+i586-pc-msdosdjgpp-gcc -O2 -Iinclude -o APP.EXE app.c build/sdk/libguis.a build/sdk/libglos.a \
+  @build/sdk/gloswrap.opt -Wl,-Map,APP.map -Wl,--cref
+python3 tools/wrapcheck.py sdk/libglos/wrap.list APP.map
+python3 tools/glosmark.py APP.EXE
+```
+
+No libgui.a anywhere on the line (a toolkit function the library doesn't export would be linked from it, a second
+copy with data of its own); the Makefile's `SHARED_APPS` link GLOS's apps so (`build/apps/NAME.link` says which way
+each was linked). The SDK ships both libraries.
+
+**The rules an app keeps:**
+
+- **`gui_init` first.** The stub's constructor maps the library before `main`; `gui_init` (the stub's own function)
+  says whether that worked. A toolkit function called before it, from a constructor of the app's own, or on a way
+  through `main` that skips it (a command with no window: Disk Tools' scheduled backup) is a jump into a window that
+  may have nothing in it. Such a way calls nothing of the toolkit.
+- **`gui_init` may say -1** where the static toolkit's said 0: no GLOS, a GLOS older than shared libraries or than
+  the app's toolkit, GUI.SHL missing or damaged, no memory. The stub has said why already, on the program's output
+  and as a notice ("NOTES needs GLOS's toolkit 1.5 or later; this GLOS has 1.3. Update GLOS."): the app ends, as
+  without GLOS.
+- **No `_CRT0_FLAG_UNIX_SBRK`:** its `sbrk` may move the program's first block, and with it the base the library is
+  mapped against; the stub refuses such a program.
+- **The version:** an app needs the minor of GUI.SHL its SDK had (`build/sdk/shlib/guishl.h`'s `GUI_SHL_MINOR`, kept
+  in the program as the stub's `__gui_need_minor`). It runs on that GLOS and every later one, older apps on newer
+  libraries; on an older GLOS it is refused with the line above. `tools/pkg/pkg.py make` reads the minor from the
+  program and writes it into the package (`needs = GUI-1.N`), and PKG refuses to install the package on a GLOS whose
+  GUI.SHL is older, with that line.
+- **The toolkit's structures** (include/glos/gui.h; the plan's 5.4, checked against `sdk/gui/abi.txt` by
+  `tools/mkshlib.py --check`):
+  - `struct gui_widget`, `gui_window`, `gui_ev` and what they embed are the toolkit's: read and write their fields
+    by name, never their size (no copies, no arrays of them, no `sizeof`), and make them only through the toolkit
+    (`gui_new` for a widget class of the app's own, its structure beginning with a `struct gui_widget`);
+  - those the toolkit has the app fill in a callback (`gui_vrow`, `gui_tnode`, `gui_tile`) are cleared by the toolkit
+    first: set what is needed and leave the rest;
+  - those the app allocates and the toolkit reads (`gui_model`, `gui_tmodel`, `gui_tiles_model`, `gui_file_opts`,
+    `gui_dirent`, `gui_found`, `gui_find`, `gui_tour_step`, `gui_term_cb`, `gui_print`, `gui_fontspec`, `gui_about`,
+    `gui_class`) are frozen as they are: a later toolkit that wants more has a new structure and a new function;
+  - `gui_node`, `gui_dir`, `gui_menu`, `gui_task` and `gui_cmd` are opaque;
+  - nothing of `sdk/gui`'s own headers (`guiint.h` and the like).
+- **A toolkit function's address** in the app is its slot in the library's jump table, not the function: hand it on
+  and call it (`gui_fopen` to the app's own code), but don't compare it with a pointer the toolkit gives back.
+- **The exported variables** (`gui_theme`, `gui_font`, `gui_bold`, `gui_mono`, `gfx_fmt888` and the other formats,
+  the fonts) are at fixed places in the library's window: use them as before.
+- **Threads:** the toolkit's tasks run the library's code on the app's own worker threads, its calls into the C
+  library through the app's lock, as the static toolkit's did.
+
+**Debugging.** The library's link, `build/sdk/GUI.COF`, has its symbols: a crash in it is the app's, its report has
+the library's line, and `tools/symcrash.py REPORT --exe APP.EXE` names the library's addresses from GUI.COF beside
+the app's (supervisor.md §19.1); a DJGPP gdb takes `add-symbol-file build/sdk/GUI.COF` (§19.2). An app linked with
+libgui.a instead is the same program with its own copy: the way to tell a fault of the library's from the app's.
+
+**The static library stays** (`build/sdk/libgui.a`): for a program that must run on any GLOS, one before MODULES or
+one whose GUI.SHL can't be mapped (the setup media's; GUITEST, which the gui suite runs both ways, GUITESTS being the
+shared one), and on the host, where `tests/host`'s builds compile the toolkit into each app as before.
+
 ## 2. How the toolkit and the apps are tested
 
 The toolkit and every app build for the host too: the app's `main` renamed `app_main`, linked with

@@ -271,6 +271,10 @@ program looks for it.
   device reads and writes itself (a network card's rings) is mapped for good in a region of its own (§10).
 - **With A20 virtually off,** the HMA page-table entries (100000h–10FFFFh) are remapped onto 0–FFFFh, so the
   1 MB wrap is emulated without touching the real A20 gate (§10).
+- **A shared library's window** (API 2.32, §12.8): in a context that maps one (the toolkit's GUI.SHL), 4 MB of its
+  user region at its CS base plus `GLOS_MOD_AT` (7F40_0000h, a segment offset: linear 7F80_0000–7FBF_FFFF with a
+  DJGPP program's base of 40_0000h): the first 2 MB the library's code, the same frames read-only in every context
+  mapping that copy, the next 2 MB its data, the context's own. A `BK_HOST` block keeps 0501h and 0800h out of it.
 
 ## 5. Physical memory
 
@@ -1456,6 +1460,54 @@ exception depth, the real-mode stack. They aren't made per thread. So:
 3. **Interrupt handlers, callbacks and the GPU are the first thread's only.**
 4. **A background class for workers, in v1.**
 
+### 12.8 Shared libraries (API 2.32 and 2.42; `kernel/dpmi/shlib.c`)
+
+GLOS's toolkit is one copy in memory, mapped into every app that uses it (docs/v1/shared-toolkit-plan.md, the
+owner's "shared library, mapped once", 2026-12-14). The format is GLOS's own (`include/glos/shlib.h`: a 64-byte
+header, then the code and the initialised data), a fixed-address link made at build time (`tools/mkshlib.py`):
+`build/sdk/GUI.SHL`, in GLOS's folder, and `GUI.COF`, its unstripped link, which stays on the build host.
+
+- **MAP** (MODULES 12h, 0; `struct glos_mod_map`) is asked by an app's stub before its `main` (the toolkit's
+  constructor, `sdk/gui/stub.c`), with the minor its SDK had. Any 32-bit program at its own level may ask, an app
+  or not yet one, in the system VM or a machine: it is answered before `api2_call()`'s app checks.
+  - **Refused** (GLOS_E_REFUSED, `GLOS-SHLIB refuse psp= why= need= have=`): a 16-bit client, a child inside its
+    parent's context (level 2), CS and DS of different bases, a CS or DS limit short of the window's end (the stub
+    opens them first), the window not free, a second MAP, and a call inside DOS (the system VM's InDOS set: an INT
+    21h hook's MAP, never a program's start). GLOS_E_VERSION: another major or an older minor (`have_*` say which).
+  - **The file:** GLOS's folder's NAME.SHL, its header and size checked, then its payload read into frames of the
+    copy's own and its CRC checked. On a drive of GLOS's own file system (always, natively, for a fixed disk) the
+    kernel reads it (`via=fsv`), for a machine's program as for any; elsewhere (a floppy, a CD, the BIOS's disk)
+    through the caller's own DOS (`via=dos`: `rm_call()`, queued to the VM thread from an app's thread, a machine's
+    own DOS). No lock is held across the reads: two loads that meet both finish, and the second takes the first's
+    copy. Between its 4 KB pieces the load lets interrupts, threads and the apps' waiting DOS calls in.
+  - **(2.42) The previous library:** NAME.SHL missing or damaged, MAP maps NAME.PRV, which an update keeps, if that
+    one is whole and of the version asked (`GLOS-SHLIB fallback name= file=NAME.PRV ver= stamp= why=`; MAP's `flags`
+    has GLOS_MODF_PREVIOUS). Both bad: NAME.SHL's error, GLOS_E_NOT_FOUND for no file or GLOS_E_DAMAGED.
+  - **Copies** are kept by name and stamp (the stamp: the payload's, so the same bytes are the same copy), each
+    with its users; a context's end drops its own (`ctx_destroy` → `shlib_drop`). A copy with no users is kept
+    `glos shlib linger N` seconds (30 by default; 0 frees it at once) and freed when its time is up at the next MAP
+    or unmap, when a newer stamp of it is loaded, or when memory is short. A library replaced on the disk is a
+    second copy for the programs started after it; the others keep theirs till they end.
+- **The mapping** (`mem.c`'s `lin_shared()`): at the caller's CS base plus `GLOS_MOD_AT` (§4), in its own page
+  table for the window, the code's pages the copy's frames, `MM_U | MM_MAPPED` (present, user, read-only, and not
+  the context's to free), the data's the context's own: the initialised data's pages committed and copied from the
+  copy, the rest `MM_LAZY` (zero when first touched), counted in its frames and under its profile's cap as any of
+  its memory. One `BK_HOST` block covers the window: no handle reaches it, and `lin_free_all()` frees the data's
+  frames and leaves the code's.
+- **Nothing writes the shared code for a program.** `user_wr()` (every API structure written back, 0300h's
+  registers) refuses a range that touches the context's library code (`ldt.c`); CR0.WP is set (§21), so any
+  other kernel write there faults and meets `lin_ro_write()`, which fails it under a fixup (the call fails as for
+  a bad buffer) and otherwise gives the context a private copy of the page to write. A program's own write faults
+  as any write to a read-only page.
+- **INFO** (MODULES 12h, 1; `struct glos_mod_info`): what MAP would map now, from the file's header
+  (GLOS_MODF_FILE), else the copy in memory loaded last (GLOS_MODF_LOADED alone): version, stamp, parts' sizes,
+  slots, imports, users, copies. Any program; PKG asks it before an install (docs/gui.md §1.15).
+- **What says it:** `GLOS-SHLIB load name= ver= stamp= pages= ms= via= turns=`, `map psp= base= copy=`, `refuse`,
+  `fallback`, `idle name= ver= linger=` and `free name= ver=`; `glos stat`'s `"shlib"` (each copy: name, version,
+  stamp, pages, users) and each app's `"lib"` (its version, its code's pages still shared and its own: its data's
+  pages backed so far and any of the code's it was given a copy of), in KB. A crash with EIP or a return address in
+  the window has a line `lib name= ver= stamp= at=` (§19.1).
+
 ## 13. INT 31h function table
 
 Statuses:
@@ -2202,6 +2254,11 @@ and GLOS's:
     symbols are the build's: `--exe` the build's own program (`build/apps`, `build/glos`: never stripped; a
     stripped one is refused), or `--sym build/apps/sym/PROG.SYM`, nm's list shipstrip.py leaves for each program
     it ships.
+  - **A crash in the shared toolkit** (§12.8) is the app's: its thread, its context, its stack, its program named.
+    When EIP or one of the stack words is in the library's window the report has a line `lib name=GUI ver=1.N
+    stamp=S at=7f400000`, and `symcrash.py --lib build/sdk/GUI.COF` names those addresses from the library's link
+    (`GUI:_gui_checked+0x3`) beside the program's own; without `--lib` it finds `build/sdk/GUI.COF` (or the test
+    library's, `build/sdk/next`) by the stamp of the GUI.SHL beside it, and warns when no build has the report's.
 
 ### 19.2 The program debugger (M5)
 
@@ -2242,6 +2299,14 @@ gdb -ex 'set architecture i386' -ex 'target remote | ssh -W localhost:2345 pc'
   - a gdb built for Linux reads no DJGPP executable: it works by address (`nm` from DJGPP's binutils gives
     them), and its writes to registers the program hasn't (`orig_eax`) are let pass. A gdb built for
     `i586-pc-msdosdjgpp` has the symbols.
+- **The shared toolkit** (§12.8) is at the same addresses in every program, its link's own: a DJGPP gdb takes
+  its symbols with `add-symbol-file build/sdk/GUI.COF` and no offset (the program's addresses are offsets in its
+  segments, and so are the library's); a Linux gdb works by address, `nm` of GUI.COF. The window's code is
+  read-only and shared by every program mapping that copy: gdb's INT3 is a memory write (`M`), which the kernel
+  makes with its fixup, so a breakpoint there is refused (`E14`, gdb's "Cannot insert breakpoint") rather than
+  written into every app's toolkit. (GLOS's side, being built: such a write makes the page the debugged program's
+  own copy first, `GLOS-GDB private page lin= psp=`, freed with its memory; the shlib suite's shlib-gdb checks it, and
+  says SKIP on a kernel without it.) Reads show the shared code.
 
 ## 20. 86Box deviations [86Box]
 
@@ -2294,3 +2359,8 @@ gdb -ex 'set architecture i386' -ex 'target remote | ssh -W localhost:2345 pc'
     `nest_enter()`, nothing is called that uses more than a few bytes of stack. Hooks on the call (the capture,
     the watches, `glos shot`'s) run before, on a frame of the function's own (M9: the watches' buffers overwrote
     it).
+20. CR0.WP is set: the kernel writes no page a client can't. A write into a client's memory goes through a
+    fixup-protected copy (`user_wr()`, `ucopy()`), which fails on a read-only page as on a bad buffer, and refuses
+    the shared library's code (§12.8); a direct write that meets a read-only page is settled by `lin_ro_write()`
+    (the client's own page made writable again; a page not its own, `MM_MAPPED`, copied for it first). A shared
+    library's frames are never written for one client.

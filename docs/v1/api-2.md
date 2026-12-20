@@ -599,6 +599,18 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   (a program opened itself: in its own), as ShellExecute does by default, so that its Open dialog starts beside the
   file (the Desktop session's M6: Files' JOB RUN gave it that, its OPEN didn't); a handed-over open is where it is
   already. APITEST's open-folder.
+- **2.32 (2026-12-14): MODULES' MAP and INFO, shared libraries** (docs/v1/shared-toolkit-plan.md, the owner's "shared
+  library, mapped once", 2026-12-14; supervisor.md §12.8). MAP (12h, 0; `struct glos_mod_map`: the name, the version
+  needed, out the version had, `at` and `data_at`) puts GLOS's folder's NAME.SHL in the caller's own memory at its CS
+  base plus GLOS_MOD_AT (7F400000h), the code read-only and the same frames in every program that maps the same copy,
+  the data 2 MB on, its own; the copy is GLOS's while any program maps it. Any 32-bit program at its own level, an
+  app or not yet one (asked before INIT, by the toolkit's stub), in the system VM or a machine. INFO (12h, 1;
+  `struct glos_mod_info`) says what MAP would map now (the file's header, else the copy loaded last) with its users
+  and copies, for any program. Errors: REFUSED (16-bit, a child, CS and DS unlike, limits short of the window, the
+  window taken, a second MAP, inside DOS), VERSION (another major, an older minor), NOT_FOUND, MEMORY. VERSION's
+  function bits say MAP and INFO (`GLOS_HAS(&v, GLOS_MOD_MAP)`). The library's code is no buffer for a GLOS call
+  (ARGUMENT, never written). Kernel: kernel/dpmi/shlib.c, mem.c's lin_shared; libglos: the toolkit's stub,
+  sdk/gui/stub.c. Tests: the shlib suite (SHLTEST, APITEST's mod-* cases).
 - **2.33 (2026-12-15): SYS STAT's structure kinds for the Task Manager** (stage one; Desktop's app). Records one
   after another, each GLOS's own size and beginning with it: a caller steps by `size` and reads the fields it
   knows; as many whole records as fit, GLOS_E_ROOM with `length` all of them when they don't (as PCI's).
@@ -851,9 +863,29 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
 
 ### 12h MODULES
 
+Shared libraries (2.32; docs/v1/shared-toolkit-plan.md, supervisor.md §12.8). The owner's choice of 2026-12-14
+("shared library, mapped once") replaced 2.0's "GLOS doesn't share modules' code between apps in v1": GLOS's toolkit
+is one library, `GUI.SHL` in GLOS's folder, mapped into every app linked with its stub (`build/sdk/libguis.a`).
+
 | Call | What it does |
 |---|---|
-| (none in 2.0) | DXE3 modules are loaded by the program itself (DJGPP's `dlopen`): plug-ins for the IDE, codecs for the Audio Player. GLOS needs no call for that. Each app loads its own; GLOS doesn't share modules' code between apps in v1 (the owner's choice). The area's number is kept for that later |
+| MAP (0) | `struct glos_mod_map`: the named library (1 to 8 letters, digits or _: "GUI" for GUI.SHL) of the version asked (the same major, that minor or later) into the caller's memory at its CS base plus `GLOS_MOD_AT` (7F400000h): its code read-only, the same frames in every program mapping the same copy, its data 2 MB on, the caller's own (the initialised part copied in, the rest zero and backed when first touched). Out: the version had, `at`, `data_at`, and (2.42) `flags`. Any 32-bit program at its own level, an app or not yet one, in the system VM or a machine; once a program |
+| INFO (1) | `struct glos_mod_info`: what MAP would map now, from the file's header (GLOS_MODF_FILE), else the copy in memory loaded last (GLOS_MODF_LOADED alone): its version, stamp, parts' sizes, slots and imports, the programs mapping it and the copies in memory. Any program (PKG asks it before installing a package that needs the library) |
+
+- **Errors:** REFUSED (a 16-bit program, a child inside its parent's memory, CS and DS of different bases, a CS or
+  DS limit short of the window's end, the window not free, a library mapped already, DOS busy: a call from inside
+  DOS); VERSION (another major or an older minor: `have_*` say which); NOT_FOUND (no such file; before 2.42 a
+  damaged one too); (2.42) DAMAGED, 23 (a file that is there but not one GLOS can use: its header, size, name or
+  CRC; INFO's too, with no copy in memory); MEMORY.
+- **(2.42) The previous library:** an update keeps the library it replaces as NAME.PRV. NAME.SHL missing or damaged,
+  MAP maps NAME.PRV if it is whole and of the version asked, and `flags` has GLOS_MODF_PREVIOUS (4); both bad, MAP
+  answers NAME.SHL's error. A version refused, DOS busy or no memory: no second try. A caller whose structure ends
+  before `flags` isn't told which file it got.
+- **The library's code is no buffer:** a GLOS call given one there fails (ARGUMENT) and writes nothing.
+- **GLOS's log** says each load (`GLOS-SHLIB load ... via=fsv|dos`), map, refusal, fallback and free; `glos stat`
+  each copy and each app's part of it.
+- **DXE3 modules** a program loads for itself (DJGPP's `dlopen`: plug-ins, codecs) are unchanged: each program's
+  own, no call of GLOS's.
 
 ## Events
 

@@ -273,7 +273,10 @@ struct gui_window {
                                            the user says Save as GLOS ends (NULL: no Save offered) */
 };
 
-int gui_init(int argc, char **argv);    /* the app (glos_init): 0, or -1 without GLOS */
+int gui_init(int argc, char **argv);    /* the app (glos_init): 0, or -1 without GLOS (an app on the shared toolkit,
+                                           libguis.a: also when GLOS's GUI.SHL couldn't be mapped, the stub's line said
+                                           and posted; called before anything else of the toolkit: docs/gui.md
+                                           §1.15) */
 struct gui_window *gui_window(const char *title, int w, int h, unsigned flags);       /* hidden */
 struct gui_window *gui_window_at(const char *title, int x, int y, int w, int h, unsigned flags);
 void gui_show(struct gui_window *w, int on);
@@ -1193,7 +1196,8 @@ void gui_bind_refresh(struct gui_binder *b);    /* (new function) every value re
 void gui_bind_enable(struct gui_binder *b, struct gui_widget *w);       /* (new function) w (an Apply button)
                                            enabled only while gui_bind_dirty (NULL: none) */
 /* (B2; new function) w bound to a GLOS.CFG setting ("program NAME.EXT" for a program's profile), made to fit it from
-   the schema compiled into the app (sdk/config's cfg_find): a choice's or a combo box's items (when it has none of its
+   the toolkit's copy of the schema (sdk/config's cfg_find: GUI.SHL's own for an app on the shared toolkit, so the
+   running GLOS's; the app's for one linked with libgui.a): a choice's or a combo box's items (when it has none of its
    own), a spin box's or a slider's range, a field's length; a check box for a setting of two words (on|off, 0|1: its
    other words kept while the box isn't changed). Read by glos_setting_get, checked by cfg_check (as SET checks it: its
    reason the mark), written by glos_setting_set (a refusal of GLOS's, its why, the mark too). Its tooltip, if it has

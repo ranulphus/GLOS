@@ -27,7 +27,11 @@ It is built in phase C, after API 2.0 (phase B). The apps move to it in phases E
 - **Text:** UTF-8; DOS's code pages through `gui_dos_text` and `gui_text_dos`; smoothed text as an option (M10 step G, `docs/gui.md` §1.10).
 - **The host shim and its scripts** (`docs/gui.md` §2): every widget and app built for the host and driven by
   scripts, with goldens at 8, 16 and 32 bits, and the same scripts played in Loop A.
-- **A static library linked into each app** (until the MODULES question says otherwise).
+- **A library shared by every app** (docs/v1/shared-toolkit-plan.md, the owner's of 2026-12-14, which answered the
+  MODULES question): `GUI.SHL` in GLOS's folder, loaded once and mapped into each app linked with its stub
+  (`build/sdk/libguis.a`; MODULES' MAP, API 2.32), its code shared and its data each app's own; GLOS's apps but
+  REPORTS and HVCRAFT are linked so. The static library (`build/sdk/libgui.a`) stays, for a program that must run on
+  any GLOS, the setup media's and GUITEST (docs/gui.md §1.15).
 
 ## What changes in the shape
 

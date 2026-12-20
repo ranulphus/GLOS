@@ -4,6 +4,33 @@ What each milestone added. Everything here is built and tested in 86Box (Loop A,
 (real PCs and Matrox cards) re-verifies before a release (PRD §19). Each milestone's plan, status and evidence is
 in its `docs/milestones-*.md`.
 
+## The shared toolkit (2026-12-20, API 2.32 and 2.42)
+
+- **One toolkit for every app:** GLOS's apps no longer each carry their own copy of the toolkit. It is a library,
+  `GUI.SHL` in GLOS's folder, loaded once when the first app starts and shared by all of them: its code is in memory
+  once, each app keeps only its own data (the owner's "shared library, mapped once"; docs/v1/shared-toolkit-plan.md).
+  Twenty-two of the apps are built so, the desktop's own Files among them; REPORTS (the crash dialog, which must work
+  whatever the library does) and the Cushion game stay as they were.
+- **Smaller:** the twenty-two apps take 6.9 MB less on the disk (6.2 MB with GUI.SHL), and each app started while
+  the desktop is up holds about 190 to 610 KB less memory than before; the desktop with Files alone holds about 350 KB
+  more (the library), which the second app started pays back.
+- **A fix or a theme reaches every app:** apps draw with the GLOS they run on; a new GLOS's toolkit is every app's
+  without a new build of it.
+- **Updates keep the library before them** (API 2.42): an update leaves the GUI.SHL it replaces as `GUI.PRV`, and an
+  app starts on that one if the new one is missing or damaged (GLOS's log: `GLOS-SHLIB fallback`; the desktop says so
+  once a start). With both bad, an app says it needs GLOS's toolkit and that GLOS should be reinstalled.
+- **Older GLOS:** an app built for a newer toolkit says so and ends ("NOTES needs GLOS's toolkit 1.5 or later; this
+  GLOS has 1.3. Update GLOS."); PKG refuses to install such a package, with the same line. A package's index line
+  says the toolkit it needs (`tools/pkg/pkg.py` writes it from the package's programs; an older PKG passes it by).
+- **For programs:** MODULES (area 12h): MAP, which the toolkit's start-up code asks, and INFO, which says the library
+  GLOS has ([v1/api-2.md](v1/api-2.md)). The SDK has `libguis.a` beside `libgui.a`; how to build an app on GUI.SHL
+  and the rules it keeps: [gui.md §1.15](gui.md#115-the-shared-toolkit-building-an-app-on-guishl).
+- **Crash reports** of a fault inside the toolkit name it (`lib name=GUI ver= stamp=`), and `tools/symcrash.py` names
+  the toolkit's functions from `build/sdk/GUI.COF` beside the app's own
+  ([supervisor.md §19.1](supervisor.md#191-the-kernel-hangs-and-crashes)).
+- **The log and `glos stat`:** `GLOS-SHLIB load|map|refuse|fallback|idle|free`; `glos stat` lists the library's
+  copies and each app's share of it; `glos shlib linger N` keeps a copy N seconds after its last user (30).
+
 ## Hosted mode's end (2026-12-12)
 
 - **GLOS starts only natively:** its own boot code starts `GLOSLDR.SYS`, which shows the start-up menu and starts
