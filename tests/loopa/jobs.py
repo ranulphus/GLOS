@@ -24328,6 +24328,9 @@ def shlib_old_case(profile, vcard, card, bits):
 
     return gui_case(profile, vcard, card, bits, scripts=scripts, tag_prefix="shlib-old", before=before, after=after,
                     files=["build/apps/CALC.EXE=/TEST/CALC.EXE", "build/dj/SHLTEST.EXE=/TEST/SHLTEST.EXE",
+                           "build/apps/PDFFONTS.DAT=/TEST/PDFFONTS.DAT",    # (12-20: the toolkit's text measured
+                                                # by it; without it CALC's windows were 3 px short of the goldens, as
+                                                # smoke's calculator was)
                            "build/dj/SHLNEXT.EXE=/TEST/SHLNEXT.EXE", SHLIB_NEXT + "=/TEST/GUINEXT.SHL",
                            "tests/gui/drives/C/GLOS/GLOS.CFG=/TEST/GLOS.CFG"])
 
