@@ -1857,17 +1857,8 @@ $(eval $(call ssh_exe,SSH,0))
 $(eval $(call ssh_exe,SFTP,1))
 $(eval $(call ssh_exe,SSHKEY,2))
 # PKG (apps/pkg; M10 step E): packages from signed sources. Its zips through stb_image's inflater, signatures with
-# TinySSH's Ed25519 (in libsshc), downloads with sdk/http.
-build/apps/PKG.EXE: $(wildcard apps/pkg/*.c apps/pkg/*.h) apps/shared/sigcheck.c apps/shared/sigcheck.h $(NET_LIBS) \
-    build/sdk/libsshc.a build/sdk/libgui.a tools/glosmark.py
-	@mkdir -p build/apps
-	$(Q)echo "  DJCC    apps/pkg"
-	$(Q)$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/bearssl/inc -Ithird_party/stb \
-	  -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Iapps/shared -o $@ $(wildcard apps/pkg/*.c) \
-	  apps/shared/sigcheck.c \
-	  build/sdk/libhttp.a build/sdk/libtls.a build/sdk/libbearssl.a build/sdk/libsshc.a build/sdk/libgui.a \
-	  build/sdk/libglos.a -lm
-	$(Q)python3 tools/glosmark.py $@
+# TinySSH's Ed25519 (in libsshc), downloads with sdk/http. Not one of APPS (no host build; include paths and libraries
+# of its own): its rules are pkg_exe's, below SHARED_APPS, which it is in (S8, the fourth batch).
 # UPDATE (docs/v1/update-plan.md 2-3, UP1): GLOS's releases from updates.nulph.dev, checked with PKG's keys.
 build/apps/UPDATE.EXE: apps/update/update.c apps/shared/sigcheck.c apps/shared/sigcheck.h $(NET_LIBS) \
     build/sdk/libsshc.a tools/glosmark.py
@@ -2165,10 +2156,10 @@ APP_AFTER_games := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/G
 # S8): build/sdk/libguis.a, the stub, in place of libgui.a (the toolkit is GLOS's GUI.SHL, mapped at the app's start),
 # with libglos's lock round the C library (@build/sdk/gloswrap.opt: the stub's import table names the app's malloc,
 # so it is the lock's) and the link's map checked (wrapcheck.py); libglos.a after them, as for every app.
-SHARED_APPS := calc notepad mixer monitor recorder help ski bench paint studio player images games pdf chat web term disks control
+SHARED_APPS := calc notepad mixer monitor recorder help ski bench paint studio player images games pdf chat web term disks control pkg
 # (S4) Each app's way of linking in a stamp, build/apps/NAME.link ("shared" or "static"), rewritten only when it changes:
-# an app moved into SHARED_APPS (or out) is linked again, though its EXE is newer than libguis.a.
-$(shell mkdir -p build/apps; $(foreach a,$(APPS),h=$(if $(filter $(a),$(SHARED_APPS)),shared,static); \
+# an app moved into SHARED_APPS (or out) is linked again, though its EXE is newer than libguis.a. (PKG's too: S8.)
+$(shell mkdir -p build/apps; $(foreach a,$(APPS) pkg,h=$(if $(filter $(a),$(SHARED_APPS)),shared,static); \
   echo $$h | cmp -s - build/apps/$(a).link || echo $$h > build/apps/$(a).link;))
 # (S4) The SHARED_APPS linked static as well, on the side: build/apps/static/NAME.EXE, as the app was linked before it
 # joined (libgui.a, its own link options: the lock only where the app has it of its own; a map of its own beside it).
@@ -2193,7 +2184,8 @@ APP_LINK_$(1) += @build/sdk/gloswrap.opt -Wl,-Map,build/apps/$(2).map -Wl,--cref
 APP_AFTER_$(1) := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/$(2).map
 endif
 endef
-$(foreach a,$(SHARED_APPS),$(eval $(call shared_app,$(a),$(shell echo $(a) | tr a-z A-Z))))
+# (the SHARED_APPS that are APPS: PKG's rules are its own, pkg_exe's below)
+$(foreach a,$(filter $(APPS),$(SHARED_APPS)),$(eval $(call shared_app,$(a),$(shell echo $(a) | tr a-z A-Z))))
 define app_exe
 build/apps/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) $$(or $$(APP_GUI_$(2)),build/sdk/libgui.a) build/sdk/libglos.a tools/glosmark.py \
                      $$(if $$(APP_GUI_$(2)),$$(APP_SLIBS_$(2)),$$(APP_LIBS_$(2))) $$(APP_DEPS_$(2)) build/apps/$(2).link
@@ -2215,7 +2207,32 @@ build/apps/static/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) build/sdk/l
 	$$(Q)$$(or $$(APP_AFTER_STATIC_$(2)),true)
 	$$(Q)python3 tools/glosmark.py $$(APP_MARK_$(2)) $$@
 endef
-$(foreach a,$(SHARED_APPS),$(eval $(call static_app,$(shell echo $(a) | tr a-z A-Z),$(a))))
+$(foreach a,$(filter $(APPS),$(SHARED_APPS)),$(eval $(call static_app,$(shell echo $(a) | tr a-z A-Z),$(a))))
+# PKG (its words above): its own link, as it always was, with the toolkit's library in libgui.a's place on the line.
+# In SHARED_APPS (S8, the fourth batch): the stub, the lock (it had none: no thread) and the map's check, as
+# shared_app gives the APPS; and its static link on the side (make shared-statics), byte for byte the PKG.EXE before.
+# $(1) the EXE, $(2) the toolkit's library, $(3) what the link adds, $(4) a line after it (or none), $(5) a word said.
+PKG_DEPS := $(wildcard apps/pkg/*.c apps/pkg/*.h) apps/shared/sigcheck.c apps/shared/sigcheck.h $(NET_LIBS) \
+            build/sdk/libsshc.a tools/glosmark.py
+PKG_SHARED_LINK := @build/sdk/gloswrap.opt -Wl,-Map,build/apps/PKG.map -Wl,--cref
+define pkg_exe
+$(1): $$(PKG_DEPS) $(2) $(if $(3),build/sdk/gloswrap.opt tools/wrapcheck.py) $(if $(findstring static/,$(1)),,build/apps/pkg.link)
+	@mkdir -p $$(dir $$@)
+	$$(Q)echo "  DJCC    apps/pkg$(5)"
+	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/bearssl/inc -Ithird_party/stb \
+	  -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Iapps/shared -o $$@ $$(wildcard apps/pkg/*.c) \
+	  apps/shared/sigcheck.c \
+	  build/sdk/libhttp.a build/sdk/libtls.a build/sdk/libbearssl.a build/sdk/libsshc.a $(2) \
+	  build/sdk/libglos.a -lm $(3)
+	$$(Q)$(or $(4),true)
+	$$(Q)python3 tools/glosmark.py $$@
+endef
+ifneq ($(filter pkg,$(SHARED_APPS)),)
+$(eval $(call pkg_exe,build/apps/PKG.EXE,build/sdk/libguis.a,$$(PKG_SHARED_LINK),python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/PKG.map, (shared)))
+$(eval $(call pkg_exe,build/apps/static/PKG.EXE,build/sdk/libgui.a,,, (static, on the side)))
+else
+$(eval $(call pkg_exe,build/apps/PKG.EXE,build/sdk/libgui.a,,,))
+endif
 .PHONY: shared-statics
 shared-statics: $(SHARED_STATICS)
 loopa-shlib: $(SHARED_STATICS) $(SHARED_EXES) build/apps/HELP.DAT build/apps/PCIIDS.DAT build/apps/USBIDS.DAT \
