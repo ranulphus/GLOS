@@ -235,6 +235,13 @@ const struct gfx_dev rgdesk_dev = { r_fill, r_copy, r_mono, r_sync };
 static const struct gfx_mod *mod;
 static struct { void *f; u32 phys, pitch, bpp, width, height; u8 valid; } last;    /* (W2 G6) the screen asked for */
 
+/* (2026-12-20, athlon64's X1650 hung whole at a windowed GLQuake's kill on the lend step's test kernel) The module
+   kept attached through a claim: synced at its start (rgdesk_lent_sync), its 2D refused since, so nothing of its own
+   is queued. Its engine was the claimant's meanwhile, settled (or found stuck) by the claim's release: detach_now
+   doesn't sync it then (a_sync's radeon_sync writes the 2D cache flush, and a write behind a stuck FIFO can hang the
+   bus), and the attach again refuses a busy engine as ever. */
+static u32 kept;
+
 static void detach_now(void)
 {
     u32 f = irq_save(), t0 = timer_ticks();
@@ -247,8 +254,9 @@ static void detach_now(void)
     irq_restore(f);
     if (in_op)
         kprintf("GLOS-WARN rgdesk-detach ops=%u still under way after 1 s\n", in_op);
-    if (dev && dev->sync)
+    if (dev && dev->sync && !kept)              /* (kept through a claim: the claim's settle's, not a sync's) */
         dev->sync();
+    kept = 0;
     if (dev && cur_shown && dev->cursor_show)
         dev->cursor_show(0);
     cur_shown = cur_loaded = 0;                 /* (the next attach loads its image again) */
@@ -419,8 +427,10 @@ void rgdesk_lent_sync(void)
        cursor still the pointer: the attaches' cursor hooks write registers and a CPU-written image, never the engine
        or its ring (DOS-GL, the Radeon's, the Permedia 2's, the SiS's), and the image sits in the module's own place,
        outside any block lent. rgdesk_unlend attaches again (the claimant's state over the engine's set-up). */
-    if (lent && dev && dev->sync)
+    if (lent && dev && dev->sync && !kept)
         dev->sync();
+    if (lent && dev)
+        kept = 1;                               /* (synced once: nothing of the module's queued from here on) */
     if (lent && lent_said != lent) {
         lent_said = lent;
         kprintf("GLOS-DISPLAY 2d desktop=cpu app=%u (lent to its windowed GL; the cursor kept)\n", lent);
