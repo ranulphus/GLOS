@@ -45,10 +45,11 @@ rgpu=${RETROGPU:-$HOME/RetroGPU}
 # of 2): there ndos, listed late, ran alone for the last 16 minutes.
 HOST_SUITES="host-test gui-goldens"
 LOOPA_SUITES="loopa-nboot loopa-audio loopa-desk loopa-ssh loopa-native-3 loopa-native-1 loopa-floppy
-    loopa-native-2 loopa-ndos loopa-gui-1 loopa-gui-2 loopa-sess loopa-games loopa-api loopa-glwin loopa-display
+    loopa-native-2 loopa-shlib loopa-ndos loopa-gui-1 loopa-gui-2 loopa-sess loopa-games loopa-api loopa-glwin loopa-display
     loopa-cdrom loopa-gpu loopa-sshc loopa-win loopa-dpmi loopa-cache loopa-apps loopa-vnc loopa-pkg loopa-sdlwin
     loopa-m5exit loopa-control loopa-console loopa-qemu-usb loopa-qemu-sse loopa-time loopa-thr loopa-netapp
     loopa-joy loopa-input loopa-config loopa-gdbprog loopa-https"
+# (loopa-shlib joined 2026-12-20 with the shared toolkit's S8: twenty apps on GUI.SHL, each batch's cases in it.)
 # (Hosted mode's end, step 6, 2026-12-10: loopa-hosted, which guarded the DOS rescue path, and loopa-m1, whose cases
 # were all hosted, left the gate; step 7b removed them.)
 HERE_SUITES="loopa-pkg loopa-https loopa-vnc loopa-sshc loopa-qemu-usb loopa-qemu-sse"
