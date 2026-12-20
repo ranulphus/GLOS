@@ -156,6 +156,53 @@ int kfile_read_at(const char *path, u32 off, void *out, u32 room, u32 *size)
     return got < 0 ? -1 : (int)got;
 }
 
+/* (2.42, update.c's NAME.PRV) A file copied whole on native volumes, 16 KB at a time, TO made or emptied: 0, or -1
+   (FROM missing: KFILE_NONE). The DOS server's drives: -1, not asked. */
+int kfile_copy(const char *from, const char *to)
+{
+    struct fsv_vol *vf, *vt;
+    struct fsv_file a, b;
+    const char *rf, *rt;
+    long got = 0, put = 0;
+    u8 *buf;
+    int e, c;
+
+    if (!(vf = volume(from, &rf)) || !(vt = volume(to, &rt)))
+        return -1;
+    PATIENT(e = fsv_open(vf, rf, FSV_READ, FSV_COMPAT, &a));
+    if (e != 0) {
+        last_error = e;
+        return e == FAT_ENOENT ? KFILE_NONE : -1;
+    }
+    if (!(buf = kmalloc(16384))) {
+        PATIENT(fsv_close(&a));
+        return -1;
+    }
+    PATIENT(e = fsv_create(vt, rt, 0, 1, FSV_WRITE, FSV_COMPAT, &b));
+    if (e == 0) {
+        for (;;) {                              /* (to the end, got 0; or a read or a write that failed) */
+            PATIENT(got = fsv_read(&a, buf, 16384));
+            if (got <= 0)
+                break;
+            PATIENT(put = fsv_write(&b, buf, (unsigned long)got));
+            if (put != got)
+                break;
+        }
+        PATIENT(c = fsv_close(&b));
+        if (got < 0)
+            e = (int)got;
+        else if (got > 0)                       /* (a short write: the disk full) */
+            e = put < 0 ? (int)put : -1;
+        else if (c != 0)
+            e = c;
+    }
+    PATIENT(fsv_close(&a));
+    kfree(buf);
+    if (e != 0)
+        last_error = e;
+    return e == 0 ? 0 : -1;
+}
+
 int kfile_write(const char *path, const void *data, u32 n)
 {
     struct fsv_vol *v;

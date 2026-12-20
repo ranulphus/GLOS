@@ -15,6 +15,8 @@
  *                      "slate", FACE CCCCCCh, the read-write exports the file's bytes), not V; it writes its own
  *                      value (W, 0BADF00Dh) and waits for SHLSTOP.TXT too
  *   SHLTEST stop       SHLSTOP.TXT made in GLOS's folder: the waiting ones end
+ *   SHLTEST prv        (2.42, shlib-prv) mapped though GUI.SHL is damaged or gone (GUI.PRV's library): gui_init
+ *                      through it, nothing compared with GUI.SHL's file: `SHLTEST prv ok ver=1.N flags=F` (INFO's)
  *   SHLTEST wcode      a write into the library's code (its jump table) faults, and the program's own SIGSEGV
  *                      handler catches it: `SHLTEST wcode caught`, the code unchanged
  *   SHLTEST guard      the library's code as a GLOS call's buffer (SYS STAT's, VERSION's structure) and a DPMI
@@ -472,6 +474,12 @@ int main(int argc, char **argv)
         return nested_mode(argv[0]);
     if (argc > 1 && !strcmp(argv[1], "next"))
         return next_mode();
-    printf("SHLTEST: map | own V | own2 | stop | wcode | guard | nested | refused | next | refuse\n");
+    if (argc > 1 && !strcmp(argv[1], "prv")) {  /* (2.42, shlib-prv: GUI.PRV mapped, GUI.SHL damaged or missing: map's
+                                                   checks against the file aren't its; the toolkit at work is) */
+        int ok = gui_init(argc, argv) == 0;
+        printf("SHLTEST prv %s ver=%u.%u flags=%x\n", ok ? "ok" : "FAIL", in.major, in.minor, in.flags);
+        return !ok;
+    }
+    printf("SHLTEST: map | own V | own2 | stop | wcode | guard | nested | refused | next | refuse | prv\n");
     return 2;
 }

@@ -727,6 +727,20 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   following one kind isn't woken for every line). libglos: `glos_sys_log_with()`. Tests: APITEST's sys-device-list
   (the new fields; the keyboard's two port ranges) and sys-log-kinds (the kinds; the busiest GLOS kind's lines alone;
   "other" has none of GLOS's).
+- **2.42 (2026-12-20): MODULES' MAP falls back to NAME.PRV; GLOS_E_DAMAGED** (the owner's choice: an update keeps
+  the library it replaced as GUI.PRV, and an app still starts if the new GUI.SHL is missing or damaged). MAP tries
+  NAME.SHL and, when it is missing (GLOS_E_NOT_FOUND) or damaged, NAME.PRV in the same folder: if that one is whole
+  and of the version asked, it is mapped and `struct glos_mod_map`'s new last field, `flags`, has GLOS_MODF_PREVIOUS
+  (4); GLOS's log says `GLOS-SHLIB fallback name=GUI file=GUI.PRV ver= stamp= why=` (NAME.SHL's reason: no-file,
+  size, crc, ...). NAME.PRV there but no use either: `GLOS-SHLIB fallback ... refused why=`, and MAP answers NAME.SHL's
+  error. A version refused (another major, an older minor), DOS busy or no memory: no second try. The new
+  **GLOS_E_DAMAGED** (23) is MAP's answer (and INFO's, with no copy in memory) for a file that is there but not one
+  GLOS can use (its header, size, name, or its payload's CRC at the load); before 2.42 that was GLOS_E_NOT_FOUND,
+  which now means no file only. A caller whose size ends before `flags` isn't told which file was mapped. The load
+  also reads the file through the kernel's own file system on GLOS's volume, with interrupts, threads and the apps'
+  waiting DOS calls let in between its 4 KB pieces (Desktop's gate13: a first load held the system VM 178 ms); the
+  load line ends with `via=fsv|dos turns=N`. Kernel: kernel/dpmi/shlib.c (try_file). Tests: the shlib suite's
+  shlib-prv (bf6, the 486).
 - **W2 (2026-12-19), windowed DOS-GL on the Radeons (R300-R500):** DRAW_GPU on a Radeon desktop answers only with the
   gpuwin claim (`gpuwin` 1 asked and granted: the desktop's 2D module is lent for the whole claim, the desktop drawn by
   the CPU), `vram` the card's memory as its family measures it, the reserved ranges (its PCIe GART table, its cursor)

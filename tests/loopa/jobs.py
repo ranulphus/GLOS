@@ -20030,8 +20030,10 @@ HTTPS_INTERNET = [("github", "https://raw.githubusercontent.com/curl/curl/curl-8
 
 def upinstall_case(profile, card):
     """UP2 (docs/v1/update-plan.md 3; kernel/core/update.c): what UPDATE staged installed at the next start.
-    1. A release of files (UPDTEST.TXT new, CHANGED.TXT changed): after a restart they are in place, the old
-       CHANGED.TXT in UPDATE\\PREVIOUS, PENDING.TXT gone (GLOS-UPDATE installed version=9.9-files files=2).
+    1. A release of files (UPDTEST.TXT new, CHANGED.TXT changed; 2.42: LIBTEST.SHL, a stand-in shared library,
+       changed): after a restart they are in place, the old CHANGED.TXT in UPDATE\\PREVIOUS, PENDING.TXT gone
+       (GLOS-UPDATE installed version=9.9-files files=3); the library it replaced kept as LIBTEST.PRV too (GLOS-UPDATE
+       kept file=LIBTEST.PRV), MAP's fallback.
     2. A release with a kernel of its own (the build's image, four zero bytes more, its sum and its pack's stamp made
        again: tools/kernelsum.py, tools/mkpack.py) and a file: installed, the PC restarted into GLOSK.NEW (BOOTNEXT),
        that kernel on trial, and up two minutes kept: GLOSK.BIN is it, the one before GLOSK.PRV.
@@ -20051,6 +20053,7 @@ def upinstall_case(profile, card):
     run("tools/pkg/pkg.py", "keygen", os.path.join(d, "KEY"), "upinstall-test")
     for n, text in (("UPDTEST.TXT", "a file new to the PC\r\n"), ("CHANGED1.TXT", "the PC's own copy, first\r\n"),
                     ("CHANGED2.TXT", "the release's copy, second\r\n"), ("KFILE.TXT", "with the kernel\r\n"),
+                    ("LIBOLD.SHL", "the library the PC had\r\n"), ("LIBNEW.SHL", "the release's library\r\n"),
                     ("BACKFILE.TXT", "with the kernel that died\r\n")):
         open(os.path.join(d, n), "w", newline="").write(text)
 
@@ -20065,7 +20068,8 @@ def upinstall_case(profile, card):
     kernel_of(4, os.path.join(d, "NEWK.BIN"))
     kernel_of(8, os.path.join(d, "NEWK2.BIN"))
     key = os.path.join(d, "KEY")
-    for v, files in (("9.9-files", [("UPDTEST.TXT", "UPDTEST.TXT"), ("CHANGED2.TXT", "CHANGED.TXT")]),
+    for v, files in (("9.9-files", [("UPDTEST.TXT", "UPDTEST.TXT"), ("CHANGED2.TXT", "CHANGED.TXT"),
+                                    ("LIBNEW.SHL", "LIBTEST.SHL")]),
                      ("9.9-kernel", [("NEWK.BIN", "GLOSK.BIN"), ("KFILE.TXT", "KFILE.TXT")]),
                      ("9.9-died", [("NEWK2.BIN", "GLOSK.BIN"), ("BACKFILE.TXT", "BACKFILE.TXT")])):
         run("tools/update/release.py", "make", srv, v, key, "--only",
@@ -20083,6 +20087,7 @@ def upinstall_case(profile, card):
     url = "http://10.0.2.2:%d/" % httpd.server_address[1]
     agent = Agent(name, profile, card, ["--file", "build/apps/UPDATE.EXE=/TEST/UPDATE.EXE",
                   "--file", os.path.join(d, "CHANGED1.TXT") + "=/TEST/CHANGED.TXT",
+                  "--file", os.path.join(d, "LIBOLD.SHL") + "=/TEST/LIBTEST.SHL",
                   "--file", os.path.join(d, "KEY.PUB") + "=/TEST/KEYS/PKG/UPDTEST.PUB",
                   "--cmd", "SERSAY HX-START upinstall", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
                   timeout=2400)
@@ -20111,11 +20116,14 @@ def upinstall_case(profile, card):
         if checks["listen"]:
             # 1. files
             rc, o = up("DOWNLOAD /CHANNEL files")
-            checks["files-staged"] = rc == 0 and "UPDATE downloaded version=9.9-files files=2" in o
-            ok = restart("GLOS-UPDATE installed version=9.9-files files=2")
+            checks["files-staged"] = rc == 0 and "UPDATE downloaded version=9.9-files files=3" in o
+            ok = restart("GLOS-UPDATE installed version=9.9-files files=3")
             checks["files-installed"] = ok and "the release's copy, second" in typed("CHANGED.TXT") \
                 and "a file new to the PC" in typed("UPDTEST.TXT") \
                 and "the PC's own copy, first" in typed("UPDATE\\PREVIOUS\\CHANGED.TXT")
+            checks["files-prv"] = ok and "the release's library" in typed("LIBTEST.SHL") \
+                and "the library the PC had" in typed("LIBTEST.PRV") \
+                and "GLOS-UPDATE kept file=LIBTEST.PRV (the LIBTEST.SHL it replaced)" in agent.log()
             rc, o = up("STATUS")
             checks["files-done"] = "PENDING.TXT" not in o
             # 2. a kernel kept
@@ -23827,11 +23835,12 @@ def shl_stat(agent):
 
 def shlib_suite(kind, *case):
     """The shlib suite's cases in one matrix: S2's (shlib_case), S4's (shlib_two_case), S5's (shlib_old_case,
-    shlib_refuse_case, shlib_update_case) and S8's batches (shlib_apps_case: SHLIB_SETS's)."""
+    shlib_refuse_case, shlib_update_case), S8's batches (shlib_apps_case: SHLIB_SETS's) and 2.42's
+    shlib_prv_case."""
     if kind in SHLIB_SETS:
         return shlib_apps_case(kind, *case)
     return {"s2": shlib_case, "old": shlib_old_case, "refuse": shlib_refuse_case,
-            "update": shlib_update_case}[kind](*case)
+            "update": shlib_update_case, "prv": shlib_prv_case}[kind](*case)
 
 
 # The shared toolkit's S4 (shlib-two): a desktop as the native suite's (bf6's G200 at 16 bits, the 486's VBE at 8),
@@ -24427,6 +24436,84 @@ def shlib_refuse_case(profile, vcard, card, bits):
         print("    %s %s" % (name, n))
     return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)), \
         not bad
+
+
+def shlib_prv_case(profile, vcard, card, bits):
+    """(2.42) shlib-prv: MAP falls back to GUI.PRV (the library an update kept) when GUI.SHL is missing or damaged, and
+    says a damaged file apart from a missing one. One boot, the desktop on, nothing mapped before; SHLTEST typed over
+    SSH (each in a machine of its own) after each change of GLOS's folder (C:\\TEST in Loop A):
+    - GUI.PRV the build's GUI.SHL, GUI.SHL it with one byte of its payload changed (its header whole: the CRC finds
+      it): SHLTEST prv maps (its own checks of the mapped code against GUI.SHL's file aren't for this: the toolkit's
+      theme read through the library instead); GLOS's log: `GLOS-SHLIB fallback name=GUI file=GUI.PRV ver= stamp= why=crc`, GUI.PRV's
+      copy loaded (its stamp) and mapped, no refusal;
+    - GUI.SHL deleted: SHLTEST prv maps again (the kept copy), `... why=no-file`;
+    - GUI.SHL and GUI.PRV both cut short (their sizes: refused before any copy in memory is looked for): SHLTEST's
+      gui_init -1; `GLOS-SHLIB fallback name=GUI file=GUI.PRV refused why=size` and `GLOS-SHLIB refuse psp= why=size
+      need=GUI-1.n have=none` (MAP's GLOS_E_DAMAGED: the stub says it in its own words)."""
+    tag = "%s-%s-%d" % (profile, vcard, bits)
+    name = "shlib-prv-" + tag
+    hdr = shl_header()
+    out = os.path.join(ROOT, "out", name)
+    os.makedirs(out, exist_ok=True)
+    good = open(os.path.join(ROOT, "build/sdk/GUI.SHL"), "rb").read()
+    bad = bytearray(good)
+    bad[len(good) // 2] ^= 0x5A                 # (in the payload: the header, 64 bytes, whole)
+    open(os.path.join(out, "GUICRC.SHL"), "wb").write(bytes(bad))
+    open(os.path.join(out, "GUISHORT.SHL"), "wb").write(good[:len(good) // 2])
+    rel = os.path.relpath(out, ROOT)
+    agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/dj/SHLTEST.EXE=/TEST/SHLTEST.EXE",
+                                        "--file", rel + "/GUICRC.SHL=/TEST/GUICRC.SHL",
+                                        "--file", rel + "/GUISHORT.SHL=/TEST/GUISHORT.SHL",
+                                        "--cmd", "SERSAY HX-START shlib-prv", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, notes, said = {"listen": agent.listening()}, [], []
+    want_map = "SHLTEST prv ok ver=%s flags=" % hdr["ver"]
+    try:
+        if checks["listen"]:
+            shlib_desktop(agent, bits, checks)
+            checks["none-before"] = shl_stat(agent)[1] == []
+            checks["setup-crc"] = agent.ssh("COPY /Y C:\\TEST\\GUI.SHL C:\\TEST\\GUI.PRV", timeout=300)[0] == 0 \
+                and agent.ssh("COPY /Y C:\\TEST\\GUICRC.SHL C:\\TEST\\GUI.SHL", timeout=300)[0] == 0
+            mark = len(agent.log())
+            shlib_typed(agent, "C:\\TEST\\SHLTEST.EXE prv", want_map, "crc-map", checks, notes, said)
+            t = agent.log()[mark:]
+            checks["crc-fallback"] = re.search(r"GLOS-SHLIB fallback name=GUI file=GUI\.PRV ver=%s stamp=%s why=crc\b" % (
+                re.escape(hdr["ver"]), hdr["stamp"]), t) is not None
+            checks["crc-loaded"] = re.search(r"GLOS-SHLIB load name=GUI ver=%s stamp=%s " % (
+                re.escape(hdr["ver"]), hdr["stamp"]), t) is not None
+            checks["crc-mapped"] = re.search(r"GLOS-SHLIB map psp=\w+ base=\w+ copy=%s" % hdr["stamp"], t) is not None
+            checks["crc-no-refuse"] = "GLOS-SHLIB refuse" not in t
+            checks["setup-gone"] = agent.ssh("DEL C:\\TEST\\GUI.SHL", timeout=300)[0] == 0
+            mark = len(agent.log())
+            shlib_typed(agent, "C:\\TEST\\SHLTEST.EXE prv", want_map, "gone-map", checks, notes, said)
+            t2 = agent.log()[mark:]
+            checks["gone-fallback"] = re.search(r"GLOS-SHLIB fallback name=GUI file=GUI\.PRV ver=%s stamp=%s why=no-file\b"
+                                                % (re.escape(hdr["ver"]), hdr["stamp"]), t2) is not None
+            checks["gone-no-refuse"] = "GLOS-SHLIB refuse" not in t2
+            checks["setup-short"] = agent.ssh("COPY /Y C:\\TEST\\GUISHORT.SHL C:\\TEST\\GUI.SHL", timeout=300)[0] == 0 \
+                and agent.ssh("COPY /Y C:\\TEST\\GUISHORT.SHL C:\\TEST\\GUI.PRV", timeout=300)[0] == 0
+            mark = len(agent.log())
+            shlib_typed(agent, "C:\\TEST\\SHLTEST.EXE refused", "SHLTEST refused gui_init=-1", "short-refused", checks,
+                        notes, said)
+            t3 = agent.log()[mark:]
+            checks["short-prv-said"] = "GLOS-SHLIB fallback name=GUI file=GUI.PRV refused why=size" in t3
+            checks["short-refuse"] = re.search(r"GLOS-SHLIB refuse psp=\w+ why=size need=GUI-%s have=none" % re.escape(
+                hdr["ver"]), t3) is not None
+            checks["short-nothing-mapped"] = "GLOS-SHLIB map " not in t3
+            if not all(v for k, v in checks.items() if k.startswith(("crc", "gone", "short"))):
+                notes.append("GLOS's log: %r" % [l for l in (t + t2 + t3 if checks["listen"] else "").split("\n")
+                                                if "GLOS-SHLIB" in l or "GLOS-CRASH" in l][:12])
+        checks["exit"] = agent.ssh("glos exit", timeout=300)[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "kernel-ro-write" not in text
+    checks["done"] = hx_done(text)
+    bad_ = [k for k, v in checks.items() if not v]
+    for n in notes + said:
+        print("    %s %s" % (name, n))
+    return "  %-22s %s%s" % (name, "PASS" if not bad_ else "FAIL", "" if not bad_ else " failed: " + " ".join(bad_)), \
+        not bad_
 
 
 SHLIB_UPDATE_SCRIPTS = {                        # (GuiDriver's words, as SHLIB_TWO_SCRIPTS)
@@ -25058,19 +25145,20 @@ def main():
         # S8: shlib-batch1a and -batch1b, the migration's first batch three apps at a time, shlib-batch2a and
         # -batch2b, its second, shlib-batch3a and -batch3b, its third, and shlib-batch4a and -batch4b, its fourth,
         # shared and static; bf6 and the 486, but batch3b (the PDF Viewer's floor is a Pentium: SHLIB_PENTIUM) the bf6
-        # alone. SHLIB_ONLY=KIND[,KIND]: s2, two, old, refuse, update, batch1a, batch1b, batch2a, batch2b, batch3a,
+        # alone; 2.42's shlib-prv, GUI.PRV when GUI.SHL is missing or damaged. SHLIB_ONLY=KIND[,KIND]: s2, two, old,
+        # refuse, update, prv, batch1a, batch1b, batch2a, batch2b, batch3a,
         # batch3b, batch4a, batch4b; s4 for two, s5 for S5's three, batch1, batch2, batch3 and batch4 for each batch's
         # two, s8 for all S8's)
         batches = tuple(k for k in SHLIB_SETS if k != "two")
         alias = {"s4": ("two",), "s5": SHLIB_S5, "s8": batches, "batch1": ("batch1a", "batch1b"),
                  "batch2": ("batch2a", "batch2b"), "batch3": ("batch3a", "batch3b"), "batch4": ("batch4a", "batch4b")}
         only = {k for w in os.environ.get("SHLIB_ONLY", "").split(",") if w for k in alias.get(w, (w,))}
-        if only - {"s2"} - set(SHLIB_SETS) - set(SHLIB_S5):
-            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, %s; s4, s5, batch1, batch2, batch3, batch4, s8)" % (
+        if only - {"s2", "prv"} - set(SHLIB_SETS) - set(SHLIB_S5):
+            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, prv, %s; s4, s5, batch1, batch2, batch3, batch4, s8)" % (
                 ",".join(sorted(only)), ", ".join(batches)))
             return 2
         cases = [("s2",) + c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]] \
-            + [(k,) + c for k in ("two",) + SHLIB_S5 + batches for c in SHLIB_TWO_CASES
+            + [(k,) + c for k in ("two",) + SHLIB_S5 + ("prv",) + batches for c in SHLIB_TWO_CASES
                if not (k in SHLIB_PENTIUM and c[0].startswith("486"))]
         cases = [c for c in cases if not only or c[0] in only]
         cases = [c for c in cases if not a.profile or c[1] in a.profile]

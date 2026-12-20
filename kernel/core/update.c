@@ -463,6 +463,27 @@ static void run_journal(void)
         }
         moved++;
     }
+    /* (2.42, the owner's choice of 12-20) A shared library replaced (NAME.SHL in GLOS's folder): the one it replaced
+       kept as NAME.PRV too, MAP's fallback when NAME.SHL is missing or damaged (kernel/dpmi/shlib.c). A copy, not
+       the move: PREVIOUS's is the roll-back's; the next install empties PREVIOUS, NAME.PRV stays until the next one
+       that replaces NAME.SHL. Done again after a power cut here (the journal still there). */
+    for (i = 0; i < nitems; i++) {
+        u32 n = (u32)strlen(items[i].path);
+        char prev[160], keep[160], base[13];
+        if (is_kernel(&items[i]) || n < 5 || n > 12 || strchr(items[i].path, '\\')
+            || strcmp(items[i].path + n - 4, ".SHL"))
+            continue;
+        memcpy(base, items[i].path, n - 4);     /* (NAME: ksnprintf has no %.*s) */
+        base[n - 4] = 0;
+        ksnprintf(prev, sizeof prev, "%s\\UPDATE\\PREVIOUS\\%s", home, items[i].path);
+        ksnprintf(keep, sizeof keep, "%s\\%s.PRV", home, base);
+        if (!there(prev))
+            continue;                           /* (a library new with the release: none before it) */
+        if (kfile_copy(prev, keep) == 0)
+            kprintf("GLOS-UPDATE kept file=%s.PRV (the %s it replaced)\n", base, items[i].path);
+        else
+            kprintf("GLOS-UPDATE kept file=%s.PRV failed error=%d\n", base, kfile_error());
+    }
     at(path, sizeof path, "UPDATE\\INSTALLED.TXT");
     {
         char head[64];

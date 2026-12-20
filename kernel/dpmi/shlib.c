@@ -253,10 +253,11 @@ static void file_close(struct rd *f)
     f->seg = 0;
 }
 
-/* NAME.SHL in GLOS's folder opened, its header read into h and checked (its CRC aside): 0, or a GLOS_E_ code with
-   why. file_close() after it either way. */
-static int file_open(struct rd *f, struct trapframe *tf, const char *name, struct glos_shl_header *h,
-                     const char **why)
+/* NAME.EXT (SHL, or PRV: 2.42's fallback) in GLOS's folder opened, its header read into h and checked (its CRC
+   aside): 0, or a GLOS_E_ code with why (2.42: GLOS_E_NOT_FOUND for no file, GLOS_E_DAMAGED for one that is there
+   but not one GLOS can use). file_close() after it either way. */
+static int file_open(struct rd *f, struct trapframe *tf, const char *name, const char *ext,
+                     struct glos_shl_header *h, const char **why)
 {
     struct rmregs r;
     char home[80], path[96];
@@ -275,7 +276,7 @@ static int file_open(struct rd *f, struct trapframe *tf, const char *name, struc
     }
     vm_glos_home(home, sizeof home);            /* (GLOS's own folder, whatever its drive) */
     i = strlen(home);
-    ksnprintf(path, sizeof path, "%s%s%s.SHL", home, i && home[i - 1] == '\\' ? "" : "\\", name);
+    ksnprintf(path, sizeof path, "%s%s%s.%s", home, i && home[i - 1] == '\\' ? "" : "\\", name, ext);
     {
         const char *rest;
         struct fsv_vol *v = kfile_volume(path, &rest);
@@ -293,7 +294,7 @@ static int file_open(struct rd *f, struct trapframe *tf, const char *name, struc
             f->size = (u32)fsv_size(&f->nf);
             *why = "size";
             if (!(p = file_read(f, GLOS_SHL_HEADER)))
-                return GLOS_E_NOT_FOUND;
+                return GLOS_E_DAMAGED;
             goto check;
         }
     }
@@ -310,17 +311,17 @@ static int file_open(struct rd *f, struct trapframe *tf, const char *name, struc
     f->fh = (s32)(r.eax & 0xFFFF);
     *why = "size";
     if (dos(f, &r, 0x4202, (u32)f->fh, 0, 0) != 0)
-        return GLOS_E_NOT_FOUND;
+        return GLOS_E_DAMAGED;
     f->size = (r.edx & 0xFFFF) << 16 | (r.eax & 0xFFFF);
     if (dos(f, &r, 0x4200, (u32)f->fh, 0, 0) != 0 || !(p = file_read(f, GLOS_SHL_HEADER)))
-        return GLOS_E_NOT_FOUND;
+        return GLOS_E_DAMAGED;
 check:
     memcpy(h, p, sizeof *h);
     if ((*why = glos_shl_check(h, f->size)) != 0)
-        return GLOS_E_NOT_FOUND;
+        return GLOS_E_DAMAGED;
     if (strncmp(h->name, name, GLOS_SHL_NAME_LEN)) {
         *why = "name";
-        return GLOS_E_NOT_FOUND;
+        return GLOS_E_DAMAGED;
     }
     return 0;
 }
@@ -394,16 +395,74 @@ static int refuse(struct trapframe *tf, u32 e, const char *why, const char *need
     return a2_fail(tf, e);
 }
 
+/* A load's numbers, for its line */
+struct load_said {
+    u32 ms, turns;
+    const char *via;
+};
+
+/* (2.42) One file's try for MAP, NAME.SHL's or NAME.PRV's: opened, its version the one asked, its copy in memory
+   found (*sp: this context one of its users) or loaded (*minep: the context's, not yet published). 0, or a GLOS_E_
+   code with why (GLOS_E_VERSION: h says which it is; GLOS_E_DAMAGED: a load that failed, its read or its CRC). */
+static int try_file(struct trapframe *tf, const char *name, const char *ext, const struct glos_mod_map *q,
+                    struct glos_shl_header *h, struct shlib **sp, struct shlib **minep, const char **why,
+                    struct load_said *ld)
+{
+    struct rd f;
+    struct shlib *s;
+    u32 fl, t;
+    int e;
+
+    *sp = *minep = 0;
+    if ((e = file_open(&f, tf, name, ext, h, why)) == 0 && (h->major != q->major || h->minor < q->minor))
+        e = GLOS_E_VERSION, *why = "version";
+    if (e) {
+        file_close(&f);
+        return e;
+    }
+    expire(0, 0, 0);                            /* (kept copies whose time is up) */
+    fl = irq_save();
+    if ((s = find(name, h->stamp)) != 0) {      /* in memory: this context one of its users from now */
+        s->users++;
+        s->idle_since = 0;                      /* (a kept one in use again) */
+        dctx->shlib = s;
+    }
+    irq_restore(fl);
+    if (s) {
+        file_close(&f);
+        *sp = s;
+        return 0;
+    }
+    if (!(s = copy_new(h, name))) {
+        file_close(&f);
+        *why = "memory";
+        return GLOS_E_MEMORY;
+    }
+    dctx->shlib = s;                            /* (the context's until published: its end frees it) */
+    t = timer_ticks();
+    *why = load(&f, s);
+    t = timer_ticks() - t;
+    ld->ms = (t * 125) >> 7, ld->turns = f.turns, ld->via = f.native ? "fsv" : "dos";
+    file_close(&f);
+    if (*why) {
+        dctx->shlib = 0;
+        copy_free(s);
+        return GLOS_E_DAMAGED;                  /* (2.42; GLOS_E_NOT_FOUND before) */
+    }
+    *minep = s;
+    return 0;
+}
+
 static int map_call(struct trapframe *tf)
 {
     struct glos_mod_map q;
     struct glos_shl_header h;
-    struct rd f;
+    struct load_said ld = { 0, 0, "dos" };
     struct shlib *s = 0, *mine = 0;
     char name[GLOS_SHL_NAME_LEN + 1], need[24], have[24];
-    const char *why = 0, *via = "dos";
+    const char *why = 0;
     u32 size, base, lin, end = GLOS_MOD_AT + GLOS_MOD_SIZE - 1;
-    u32 lo, hi, a = 0, b, t = 0, fl, ret[2];
+    u32 lo, hi, a = 0, b, fl, ret[2];
     u16 cs;
     int e;
 
@@ -437,44 +496,29 @@ static int map_call(struct trapframe *tf)
         return refuse(tf, GLOS_E_REFUSED, why, need, have);
     }
     ksnprintf(need, sizeof need, "%s-%u.%u", name, q.major, q.minor);
-    q.have_major = q.have_minor = q.at = q.data_at = 0;
-    if ((e = file_open(&f, tf, name, &h, &why)) == 0 && (h.major != q.major || h.minor < q.minor)) {
-        e = GLOS_E_VERSION, why = "version";
+    q.have_major = q.have_minor = q.at = q.data_at = q.flags = 0;
+    if ((e = try_file(tf, name, "SHL", &q, &h, &s, &mine, &why, &ld)) == GLOS_E_VERSION)
         q.have_major = h.major, q.have_minor = h.minor;
-        a2_wr(tf, &q, sizeof q, size);
+    if (e == GLOS_E_NOT_FOUND || e == GLOS_E_DAMAGED) {        /* (2.42: NAME.PRV, the one an update kept) */
+        struct glos_shl_header h2;
+        const char *why2 = 0;
+        int e2 = try_file(tf, name, "PRV", &q, &h2, &s, &mine, &why2, &ld);
+        if (e2 == 0) {
+            kprintf("GLOS-SHLIB fallback name=%s file=%s.PRV ver=%u.%u stamp=%08x why=%s (%s.SHL's)\n", name, name,
+                    h2.major, h2.minor, h2.stamp, why, name);
+            h = h2;
+            q.flags |= GLOS_MODF_PREVIOUS;
+            e = 0;
+        } else if (e2 != GLOS_E_NOT_FOUND)     /* (there, but no use either: said, NAME.SHL's error answered) */
+            kprintf("GLOS-SHLIB fallback name=%s file=%s.PRV refused why=%s\n", name, name, why2);
     }
     if (e) {
-        file_close(&f);
-        if (e == GLOS_E_VERSION)
-            ksnprintf(have, sizeof have, "%u.%u", h.major, h.minor);
-        else
+        if (e == GLOS_E_VERSION) {
+            a2_wr(tf, &q, sizeof q, size);
+            ksnprintf(have, sizeof have, "%u.%u", q.have_major, q.have_minor);
+        } else
             memcpy(have, "none", 5);
         return refuse(tf, e, why, need, have);
-    }
-    expire(0, 0, 0);                            /* (kept copies whose time is up) */
-    fl = irq_save();
-    if ((s = find(name, h.stamp)) != 0) {       /* in memory: this context one of its users from now */
-        s->users++;
-        s->idle_since = 0;                      /* (a kept one in use again) */
-        dctx->shlib = s;
-    }
-    irq_restore(fl);
-    if (!s) {
-        if (!(mine = copy_new(&h, name))) {
-            file_close(&f);
-            return refuse(tf, GLOS_E_MEMORY, "memory", need, "none");
-        }
-        dctx->shlib = mine;                     /* (the context's until published: its end frees it) */
-        t = timer_ticks();
-        why = load(&f, mine);
-        t = timer_ticks() - t;
-        via = f.native ? "fsv" : "dos";         /* (file_close forgets it) */
-    }
-    file_close(&f);
-    if (mine && why) {
-        dctx->shlib = 0;
-        copy_free(mine);
-        return refuse(tf, GLOS_E_NOT_FOUND, why, need, "none");
     }
     if (mine) {                                 /* (nothing waits from here) */
         fl = irq_save();
@@ -494,7 +538,7 @@ static int map_call(struct trapframe *tf)
             copy_free(mine);
         else {
             kprintf("GLOS-SHLIB load name=%s ver=%u.%u stamp=%08x pages=%u ms=%u via=%s turns=%u\n", name, h.major,
-                    h.minor, h.stamp, s->ncode + s->ninit, (t * 125) >> 7, via, f.turns);
+                    h.minor, h.stamp, s->ncode + s->ninit, ld.ms, ld.via, ld.turns);
             expire(0, name, h.stamp);           /* (a kept copy of an older stamp: never mapped again) */
         }
     }
@@ -525,7 +569,7 @@ static int info_call(struct trapframe *tf)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     memset(&q.flags, 0, sizeof q - __builtin_offsetof(struct glos_mod_info, flags));
     memset(&h, 0, sizeof h);
-    e = file_open(&f, tf, name, &h, &why);
+    e = file_open(&f, tf, name, "SHL", &h, &why);
     file_close(&f);
     fl = irq_save();
     for (s = copies; s; s = s->next)            /* (the file's copy; with no file, the one loaded last) */

@@ -56,7 +56,10 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 41           /* (2.41: DEVICE_LIST's details (why, flags, parent, ranges, DMA, the game port's
+#define GLOS_MINOR 42           /* (2.42: MODULES' MAP falls back to NAME.PRV, the copy an update kept, when NAME.SHL
+                                   is missing or damaged (glos_mod_map's flags, GLOS_MODF_PREVIOUS), and says a damaged
+                                   file apart from a missing one (GLOS_E_DAMAGED).
+                                   2.41: DEVICE_LIST's details (why, flags, parent, ranges, DMA, the game port's
                                    source), STAT LOG_KINDS, LOG's prefixes: the Task Manager's Devices and Log pages.
                                    2.40: "May we end?": CORE END, GLOS_EV_QUERY_END and GLOS_EV_END_CANCELLED, WIN's
                                    MODIFIED: GLOS asks its apps before it ends (docs/v1/end-session.md).
@@ -172,6 +175,8 @@
                                    and EDX as they came back */
 #define GLOS_E_NOT_FOUND   21   /* no such file, program or page; or nothing is set to open that kind of file */
 #define GLOS_E_BUSY        22   /* (2.35) in use: a drive with a file open (SYS STAT's OPEN_FILES says whose) */
+#define GLOS_E_DAMAGED     23   /* (2.42) the file is there but not whole or not one GLOS can use (its header, size,
+                                   name or check sum): MODULES' MAP (GLOS_E_NOT_FOUND only for no file) */
 /* (8-15 are the areas' own, numbered as 1.x numbered them: 8 no GPU, 9 no audio, 10 a setting refused,
     11-15 the network's) */
 
@@ -1961,7 +1966,10 @@ struct glos_secrets_grant {
  * program opens its limits first), the window not free, a library mapped already, DOS busy (InDOS set: a call
  * from inside DOS, as a crash report's file is refused then). GLOS_E_VERSION: the library
  * is another major or an older minor than asked (have_major, have_minor say which it is). GLOS_E_NOT_FOUND: no
- * such file, or one GLOS can't use (its header or its CRC wrong: GLOS's log says why). GLOS_E_MEMORY. */
+ * such file. (2.42) GLOS_E_DAMAGED: one GLOS can't use (its header, size, name or CRC wrong: GLOS's log says why;
+ * before 2.42, GLOS_E_NOT_FOUND). GLOS_E_MEMORY. (2.42) NAME.SHL missing or damaged, MAP maps NAME.PRV instead if
+ * it is there and whole and of the version asked (an update keeps the library it replaced there): flags has
+ * GLOS_MODF_PREVIOUS. Both bad: NAME.SHL's own error. A version refused, DOS busy or no memory: no second try. */
 #define GLOS_MOD_MAP  GLOS_FN(GLOS_AREA_MODULES, 0)     /* struct glos_mod_map: the library into the caller */
 #define GLOS_MOD_INFO GLOS_FN(GLOS_AREA_MODULES, 1)     /* struct glos_mod_info: the library GLOS has; any program */
 #define GLOS_MOD_AT   0x7F400000u                       /* (include/glos/shlib.h's, the same) */
@@ -1974,6 +1982,8 @@ struct glos_mod_map {
     unsigned have_minor;
     unsigned at;                /* -> its code's offset in the caller's segments: GLOS_MOD_AT */
     unsigned data_at;           /* -> its data's: GLOS_MOD_AT + 2 MB */
+    unsigned flags;             /* -> (2.42) GLOS_MODF_PREVIOUS: the library mapped is NAME.PRV's. A caller's size
+                                   without this field: not said */
 };
 
 /* INFO: what MAP would map now, from the file's header (GLOS_MODF_FILE); with no file, the copy in memory loaded
@@ -1993,6 +2003,8 @@ struct glos_mod_info {
 };
 #define GLOS_MODF_FILE   1      /* what is said is GLOS's folder's file's header */
 #define GLOS_MODF_LOADED 2      /* a copy with that stamp is in memory */
+#define GLOS_MODF_PREVIOUS 4    /* (2.42, MAP's) NAME.SHL missing or damaged, so NAME.PRV's library, the one before an
+                                   update (GLOS's log says why: GLOS-SHLIB fallback) */
 
 /* ================================================================== SETTINGS (0Ch): GLOS.CFG, the theme, the region
  *
