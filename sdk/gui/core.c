@@ -33,6 +33,7 @@ struct os_event {
     unsigned type, window, time;
     int x, y;
     unsigned buttons, key, ch, mods, down;      /* (key: a key's code, a mouse's button, a wheel's notches) */
+    unsigned repeat;                            /* (a key: the keyboard's repeat of one held) */
 };
 enum { OS_KEY = 1, OS_MOUSE, OS_WHEEL, OS_FOCUS, OS_RESIZE, OS_CLOSE, OS_LEAVE };
 
@@ -1974,7 +1975,7 @@ static void key(struct gui_window *w, const struct os_event *ev)
     struct gui_ev e;
     memset(&e, 0, sizeof e);
     e.type = GUI_EV_KEY;
-    e.key = ev->key, e.ch = ev->ch, e.mods = ev->mods, e.time = ev->time;
+    e.key = ev->key, e.ch = ev->ch, e.mods = ev->mods, e.time = ev->time, e.repeat = ev->repeat;
     {                                           /* a key typed while this window's menu was opening (Alt+T, then D
                                                    at once, on a slow PC: GLOS sent it here, the pop-up not yet
                                                    having the keyboard) is the menu's: the letter chose nothing and
@@ -2155,6 +2156,7 @@ static int os_from(const struct glos_ev *e, struct os_event *o)
     case GLOS_EV_KEY: {
         const struct glos_ev_key *k = (const struct glos_ev_key *)e;
         o->type = OS_KEY, o->key = k->key, o->ch = k->ch, o->mods = k->mods, o->down = k->down;
+        o->repeat = k->repeat;
         return 1;
     }
     case GLOS_EV_MOUSE: {

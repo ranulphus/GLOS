@@ -1958,6 +1958,9 @@ static int key(struct gui_window *w, struct gui_ev *e)
     rec_poll();                                 /* (the keys let go since the last look end their notes first, before
                                                    this key moves the time on: the same take on every PC) */
     if (demo && e->key == 0x43) {               /* F9: a second heard */
+        if (e->repeat)                          /* (once a press: the keyboard's repeat of a late up is no second
+                                                   more: the 486 under load, 2026-12-20) */
+            return 1;
         take();
         if (playing)
             demo_ms += 1000;
@@ -1971,12 +1974,17 @@ static int key(struct gui_window *w, struct gui_ev *e)
     if (recording && !(e->mods & ~GLOS_MOD_SHIFT) && pc_key(e->key) >= 0) {     /* (a key of the PC's piano: its
                                                    note, however short the press; the idle's look at the keys ends it;
                                                    with Shift an accent) */
-        rec_on((unsigned)pc_key(e->key), e->mods & GLOS_MOD_SHIFT ? 127 : 100, 1);
+        if (!e->repeat)                         /* (a key held is one note: the keyboard repeating it is not
+                                                   another; a late up on a loaded 486 recorded D twice at one
+                                                   tick, 2026-12-20) */
+            rec_on((unsigned)pc_key(e->key), e->mods & GLOS_MOD_SHIFT ? 127 : 100, 1);
         return 1;
     }
     if (stepping && !recording) {               /* step entry's keys */
         if (!(e->mods & ~GLOS_MOD_SHIFT) && pc_key(e->key) >= 0) {
             int n = pc_key(e->key);
+            if (e->repeat)                      /* (a key held: one step, not one per repeat) */
+                return 1;
             pc_now_ms = e->time;
             step_note((unsigned)n, e->mods & GLOS_MOD_SHIFT ? 127 : 100);   /* (Shift: an accent) */
             if (n >= PC_BASE && n < PC_BASE + 24) {

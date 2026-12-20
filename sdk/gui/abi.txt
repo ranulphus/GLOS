@@ -83,7 +83,7 @@ struct gui_window grow-at-end 1172
     modified              1164     4
     on_save               1168     4
 
-struct gui_ev grow-at-end 44
+struct gui_ev grow-at-end 48
     type                     0     4
     x                        4     4
     y                        8     4
@@ -95,6 +95,7 @@ struct gui_ev grow-at-end 44
     mods                    32     4
     time                    36     4
     wheel                   40     4
+    repeat                  44     4
 
 struct glos_pixels grow-at-end 36
     size                     0     4

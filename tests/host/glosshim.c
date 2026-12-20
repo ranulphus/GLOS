@@ -83,6 +83,7 @@ struct hev {
     unsigned type, window, time;
     int x, y;
     unsigned buttons, key, ch, mods, down;
+    unsigned repeat;                    /* (HEV_KEY) the keyboard's repeat of a key held (script: held) */
     char sec[32], skey[32];             /* (HEV_SETTING) the setting changed, lower case as GLOS gives it */
     char path[200], verb[16];           /* (HEV_OPEN, 2.31) the file handed to the app, and the verb */
     unsigned dwhat, dletter, dslot, dlost, dletters;    /* (HEV_DRIVE, 2.35) GLOS_EV_DRIVE's */
@@ -3572,7 +3573,14 @@ static char *word(char **p, char *buf, size_t room)
     return buf;
 }
 
+static void key_event_rep(unsigned key, int down, unsigned mods, unsigned repeat);
+
 static void key_event(unsigned key, int down, unsigned mods)
+{
+    key_event_rep(key, down, mods, 0);
+}
+
+static void key_event_rep(unsigned key, int down, unsigned mods, unsigned repeat)
 {
     struct hev e;
     if (getenv("GLOS_SHIM_DEBUG"))
@@ -3587,6 +3595,7 @@ static void key_event(unsigned key, int down, unsigned mods)
     e.key = key;
     e.mods = mods;
     e.down = (unsigned)down;
+    e.repeat = repeat;
     e.ch = down ? keymap_char_in(KEYMAP_US, key, (mods & GLOS_MOD_SHIFT) != 0, (mods & GLOS_MOD_CTRL) != 0,
                                  (mods & GLOS_MOD_ALT) != 0, 0, 0, 0) : 0;
     push(&e);
@@ -3998,6 +4007,20 @@ static int step(void)
         } else if (!strcmp(cmd, "key") || !strcmp(cmd, "quick")) {
             while (word(&p, a, sizeof a))
                 key_spec(a);
+            return 1;
+        } else if (!strcmp(cmd, "held")) {      /* held KEY N: a key down, the keyboard repeating it N times
+                                                   (repeat=1, as GLOS's key event has a key held: a late up on a
+                                                   loaded PC), then up (2026-12-20: Studio's notes) */
+            unsigned code, n = 1, i;
+            if (!word(&p, a, sizeof a) || !(code = shim_key_code(a)) || code >= 512)
+                fail("held: no key %s", a);
+            if (word(&p, b, sizeof b))
+                n = (unsigned)atoi(b);
+            chord_down[code >> 3] |= (unsigned char)(1 << (code & 7));
+            key_event_rep(code, 1, 0, 0);
+            for (i = 0; i < n; i++)
+                key_event_rep(code, 1, 0, 1);
+            key_event_rep(code, 0, 0, 0);
             return 1;
         } else if (!strcmp(cmd, "chord")) {     /* chord KEY KEY ...: down one after another, held, then all up */
             unsigned codes[16], n = 0, i;
@@ -4421,6 +4444,7 @@ static int give(const struct hev *e, void *buf, unsigned room)
     case HEV_KEY:
         u.ev.kind = GLOS_EV_KEY, n = sizeof u.key;
         u.key.key = e->key, u.key.ch = e->ch, u.key.mods = e->mods, u.key.down = e->down;
+        u.key.repeat = e->repeat;
         break;
     case HEV_MOUSE:
         u.ev.kind = GLOS_EV_MOUSE, n = sizeof u.mouse;

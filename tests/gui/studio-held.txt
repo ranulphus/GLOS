@@ -1,0 +1,26 @@
+#host-only
+# MIDI Studio and a key held (2026-12-20): the keyboard repeating a key whose up comes late (the 486 under load:
+# "recorded 3 notes keys=60,62,62 at=0,960,960") is one press: one note for a piano key, one second for the
+# -demo time's F9. As studio-countin, but every key held with repeats (the host's `held KEY N`): the same take.
+run STUDIO.EXE -demo
+wait "MIDI Studio"
+key alt+n
+key i
+said STUDIO count in 1
+key f7
+said STUDIO recording in=keys click=1 count=2000
+held f9 3
+said STUDIO take at 1000
+held f9 2
+said STUDIO take at 2000
+held z 4
+held f9 2
+said STUDIO take at 3000
+held x 4
+key f7
+said STUDIO recorded 2 notes keys=60,62 at=0,960 clicks=7
+key alt+f4
+wait "MIDI Studio"
+key alt+n
+gone "MIDI Studio"
+expect STUDIO end

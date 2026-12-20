@@ -96,6 +96,8 @@ struct gui_ev {
     unsigned key, ch, mods;             /* KEY: as GLOS's key event has them */
     unsigned time;                      /* milliseconds (glos_ticks) */
     int wheel;                          /* WHEEL: notches, positive away from the user (up) */
+    unsigned repeat;                    /* KEY: 1 if the keyboard repeated a key that is held (GLOS's key event's
+                                           repeat): a piano's key or a game's sees one press (2026-12-20) */
 };
 
 /* Keys (GLOS's key codes: set 1 make codes, 100h added for an E0 prefix). */
