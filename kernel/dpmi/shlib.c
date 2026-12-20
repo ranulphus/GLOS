@@ -17,13 +17,16 @@
 
 #include "glos/shlib.h"
 #include "../app/api2int.h"
+#include "../fs/fsv.h"
 #include "app.h"
 #include "arch.h"
 #include "dpmi.h"
 #include "io.h"
+#include "kfile.h"
 #include "kprintf.h"
 #include "mm.h"
 #include "png.h"
+#include "sched.h"
 #include "timer.h"
 #include "vm.h"
 
@@ -179,14 +182,29 @@ void shlib_drop(struct dpmi_ctx *c)
     copy_free(s);
 }
 
-/* ---- the file, through the caller's own DOS */
+/* ---- the file: on GLOS's own volume read by the kernel (fsv), else through the caller's own DOS */
 
+/* (2026-12-20, Desktop's gate13: MIXER's first MAP read GUI.SHL's 660 KB through the system VM's DOS, 165 calls of
+   4 KB and their V86 trips, 178 ms holding the system VM, every other app's DOS calls waiting in callq meanwhile:
+   AUDTEST's tone underran. On GLOS's own volume (always, natively) the kernel's file system reads it now, no DOS
+   and no V86, its disk waits napping with interrupts on (kfile.c's PATIENT). The CRC is checked as before. That
+   alone frees an app's MAP (its own thread) from the system VM; a MAP on the system VM's thread itself (a program
+   not yet an app) still had it all the load: load() gives the apps' waiting calls their turn between its pieces,
+   as rmcall.c's wait for a job's input does (app_vm_idle_turn: none that starts or ends a program). And the
+   interrupts and the other threads have their moments between pieces: load().) */
 struct rd {
     struct trapframe *tf;
     u16 seg;                                    /* the 4 KB DOS block the reads come through, 0 none */
     s32 fh;                                     /* the file's handle, -1 none */
     u32 size;
+    int native;                                 /* (12-20) read by fsv, nf open */
+    struct fsv_file nf;
+    u8 *buf;                                    /* its 4 KB */
+    u32 turns;                                  /* (12-20) the apps' turns load() gave */
 };
+
+#define PATIENT(stmt) do { u8 was_ = current->patient_io; current->patient_io = 1; stmt; \
+                           current->patient_io = was_; } while (0)
 
 /* One INT 21h with AX, BX, CX, DX, and DS and ES the block: 0, or -1 (r: what DOS gave back). */
 static int dos(struct rd *f, struct rmregs *r, u32 ax, u32 bx, u32 cx, u32 dx)
@@ -205,6 +223,11 @@ static const u8 *file_read(struct rd *f, u32 n)
 {
     struct rmregs r;
 
+    if (f->native) {
+        long got;
+        PATIENT(got = fsv_read(&f->nf, f->buf, n));
+        return got == (long)n ? f->buf : 0;
+    }
     if (dos(f, &r, 0x3F00, (u32)f->fh, n, 0) != 0 || (r.eax & 0xFFFF) != n)
         return 0;
     return dl_ptr(f->seg * 16u);
@@ -214,6 +237,14 @@ static void file_close(struct rd *f)
 {
     struct rmregs r;
 
+    if (f->native) {
+        PATIENT(fsv_close(&f->nf));
+        f->native = 0;
+    }
+    if (f->buf) {
+        kfree(f->buf);
+        f->buf = 0;
+    }
     if (f->fh >= 0)
         dos(f, &r, 0x3E00, (u32)f->fh, 0, 0);
     if (f->seg)
@@ -235,6 +266,9 @@ static int file_open(struct rd *f, struct trapframe *tf, const char *name, struc
     f->tf = tf;
     f->seg = 0;
     f->fh = -1;
+    f->native = 0;
+    f->buf = 0;
+    f->turns = 0;
     if (!dctx->machine && !app_cur() && vm.indos && vm_rd8(vm.indos)) {   /* (DOS busy: as crash.c) */
         *why = "indos";
         return GLOS_E_REFUSED;
@@ -242,6 +276,27 @@ static int file_open(struct rd *f, struct trapframe *tf, const char *name, struc
     vm_glos_home(home, sizeof home);            /* (GLOS's own folder, whatever its drive) */
     i = strlen(home);
     ksnprintf(path, sizeof path, "%s%s%s.SHL", home, i && home[i - 1] == '\\' ? "" : "\\", name);
+    {
+        const char *rest;
+        struct fsv_vol *v = kfile_volume(path, &rest);
+        int e;
+        if (v) {                                /* (12-20: on GLOS's own volume the kernel reads it, above) */
+            if (!(f->buf = kmalloc(4096))) {
+                *why = "memory";
+                return GLOS_E_MEMORY;
+            }
+            *why = "no-file";
+            PATIENT(e = fsv_open(v, rest, FSV_READ, FSV_COMPAT, &f->nf));
+            if (e != 0)
+                return GLOS_E_NOT_FOUND;
+            f->native = 1;
+            f->size = (u32)fsv_size(&f->nf);
+            *why = "size";
+            if (!(p = file_read(f, GLOS_SHL_HEADER)))
+                return GLOS_E_NOT_FOUND;
+            goto check;
+        }
+    }
     if (dos(f, &r, 0x4800, 0x100, 0, 0) != 0) {
         *why = "dos-memory";
         return GLOS_E_MEMORY;
@@ -259,6 +314,7 @@ static int file_open(struct rd *f, struct trapframe *tf, const char *name, struc
     f->size = (r.edx & 0xFFFF) << 16 | (r.eax & 0xFFFF);
     if (dos(f, &r, 0x4200, (u32)f->fh, 0, 0) != 0 || !(p = file_read(f, GLOS_SHL_HEADER)))
         return GLOS_E_NOT_FOUND;
+check:
     memcpy(h, p, sizeof *h);
     if ((*why = glos_shl_check(h, f->size)) != 0)
         return GLOS_E_NOT_FOUND;
@@ -272,12 +328,30 @@ static int file_open(struct rd *f, struct trapframe *tf, const char *name, struc
 /* The payload into s's frames (the code's, then the initialised data's), its CRC checked: 0, or why not. */
 static const char *load(struct rd *f, struct shlib *s)
 {
-    u32 total = s->h.code + s->h.data, off, k, crc = 0, at, i, j;
+    u32 total = s->h.code + s->h.data, off, k, crc = 0, at, i, j, last = timer_ticks(), e;
     const u8 *p;
     u8 *q;
 
     for (off = 0; off < total; off += k) {
         k = total - off < 4096 ? total - off : 4096;
+        if (off) {                              /* (12-20: an API call's trap path has interrupts off; read from the
+                                                   disk cache, the fsv path never naps: loads said ms=0 in Loop A,
+                                                   no clock tick in all 660 KB. Interrupts in between pieces, as
+                                                   api2clip.c's breathe; the other threads a turn every 4 ticks) */
+            preempt_disable();
+            e = irq_save();
+            sti();
+            irq_restore(e);
+            preempt_enable();
+            if (timer_ticks() - last >= 4) {
+                thread_yield();
+                last = timer_ticks();
+            }
+        }
+        if (current == vm.thread && app_vm_pending() && !(vm.indos && vm_rd8(vm.indos))) {
+            app_vm_idle_turn(0);                /* (12-20: the apps' calls, between pieces: above) */
+            f->turns++;
+        }
         if (!(p = file_read(f, k)))
             return "read";
         crc = png_crc32(crc, p, k);
@@ -327,7 +401,7 @@ static int map_call(struct trapframe *tf)
     struct rd f;
     struct shlib *s = 0, *mine = 0;
     char name[GLOS_SHL_NAME_LEN + 1], need[24], have[24];
-    const char *why = 0;
+    const char *why = 0, *via = "dos";
     u32 size, base, lin, end = GLOS_MOD_AT + GLOS_MOD_SIZE - 1;
     u32 lo, hi, a = 0, b, t = 0, fl, ret[2];
     u16 cs;
@@ -394,6 +468,7 @@ static int map_call(struct trapframe *tf)
         t = timer_ticks();
         why = load(&f, mine);
         t = timer_ticks() - t;
+        via = f.native ? "fsv" : "dos";         /* (file_close forgets it) */
     }
     file_close(&f);
     if (mine && why) {
@@ -418,8 +493,8 @@ static int map_call(struct trapframe *tf)
         if (s != mine)
             copy_free(mine);
         else {
-            kprintf("GLOS-SHLIB load name=%s ver=%u.%u stamp=%08x pages=%u ms=%u\n", name, h.major, h.minor, h.stamp,
-                    s->ncode + s->ninit, (t * 125) >> 7);
+            kprintf("GLOS-SHLIB load name=%s ver=%u.%u stamp=%08x pages=%u ms=%u via=%s turns=%u\n", name, h.major,
+                    h.minor, h.stamp, s->ncode + s->ninit, (t * 125) >> 7, via, f.turns);
             expire(0, name, h.stamp);           /* (a kept copy of an older stamp: never mapped again) */
         }
     }
