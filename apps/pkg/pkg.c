@@ -18,7 +18,16 @@
  * package put where, and its profile's keys), KEYS\PKG\, CERTS.DAT. A
  * GLOS package goes where its GLOSPKG.INI says (\APPS\NAME by default); a
  * FreeDOS one under DOSDIR (\FREEDOS), its sources left out: both on the
- * drive DOS started from, or on GLOS's own when that one is a floppy. */
+ * drive DOS started from, or on GLOS's own when that one is a floppy.
+ *
+ * (The shared toolkit's S9, docs/v1/shared-toolkit-plan.md) A GLOS package
+ * whose programs are built with GLOS's shared toolkit says the GUI.SHL they
+ * need, "needs = GUI-1.N" in its GLOSPKG.INI and the last field of its index
+ * line (tools/pkg/pkg.py make and index write both). PKG asks MODULES' INFO
+ * which library this GLOS has, and refuses an install or upgrade on an older
+ * one with the line the program itself would say (sdk/gui/stub.c's): from
+ * the index before anything is fetched, and from the package's own
+ * GLOSPKG.INI once read (a file on this PC; an index made before it). */
 #include <ctype.h>
 #include <stdarg.h>
 #include <dirent.h>
@@ -78,6 +87,7 @@ struct src {
 
 struct avail {
     char name[16], version[32], file[64], summary[100], sha[65];
+    char needs[64];                     /* (a GLOS package's: the shared libraries its programs need, "GUI-1.0") */
     unsigned long size, crc;
     const struct src *src;
 };
@@ -211,9 +221,9 @@ static void add_glos(struct src *s, char *text)
     if (!line || strncmp(line, "GLOS-PKG-INDEX 1", 16))
         return;
     while ((line = strtok(NULL, "\n")) != NULL && nav < MAX_PKGS) {
-        char *f[6];
+        char *f[7];                     /* (NAME VERSION SIZE SHA256 FILE SUMMARY, and NEEDS when it has one) */
         int i;
-        for (i = 0; i < 6; i++) {
+        for (i = 0; i < 7; i++) {
             f[i] = line;
             line = strchr(line, '\t');
             if (!line && i < 5)
@@ -232,6 +242,8 @@ static void add_glos(struct src *s, char *text)
         snprintf(av[nav].file, sizeof av[nav].file, "%s", f[4]);
         snprintf(av[nav].summary, sizeof av[nav].summary, "%s", f[5]);
         av[nav].summary[strcspn(av[nav].summary, "\r")] = 0;
+        snprintf(av[nav].needs, sizeof av[nav].needs, "%s", f[6]);
+        av[nav].needs[strcspn(av[nav].needs, "\r")] = 0;
         av[nav].src = s;
         nav++;
     }
@@ -569,6 +581,8 @@ static const struct avail *local_pkg(const char *path, unsigned char **zip, size
             snprintf(local_av.version, sizeof local_av.version, "%s", v);
         else if (!strcasecmp(k, "summary"))
             snprintf(local_av.summary, sizeof local_av.summary, "%s", v);
+        else if (!strcasecmp(k, "needs"))
+            snprintf(local_av.needs, sizeof local_av.needs, "%s", v);
     }
     free(ini);
     for (i = 0; local_av.name[i]; i++) {
@@ -634,6 +648,83 @@ static int skipped(const struct prep *p, const struct zip_entry *e)    /* not on
     return e->dir || !strcmp(e->name, "GLOSPKG.INI") || (p->a->src->freedos && !strncmp(e->name, "SOURCE\\", 7));
 }
 
+/* ---- the shared libraries a package needs (the shared toolkit's S9) */
+
+/* needs ("GUI-1.0", words apart, as GLOSPKG.INI's needs and the index's last field have it) against the libraries this
+   GLOS has (MODULES' INFO, any program's): 0 if it has each, at the same major and that minor or later; 1 refused, said
+   with the line the program would say itself (sdk/gui/stub.c's, under the package's name, the toolkit's words for
+   GUI). A word PKG can't read is passed over (a later pkg.py's). Without GLOS (PKG from plain DOS, installing for a
+   GLOS to come) nothing is asked: that GLOS's own MAP says it when the program starts. */
+static int needs_refused(const char *pkg, const char *needs)
+{
+    char word[24], what[40], line[300];
+    const char *p = needs;
+    unsigned major, minor;
+    int n, r;
+
+    while (glos_running() && sscanf(p, " %23[^ ,]%n", word, &n) == 1) {
+        struct glos_mod_info in;
+        char *dash = strrchr(word, '-');
+        p += n;
+        while (*p == ',' || *p == ' ')
+            p++;
+        if (!dash || dash == word || dash - word > 8 || sscanf(dash + 1, "%u.%u", &major, &minor) != 2)
+            continue;
+        *dash = 0;
+        memset(&in, 0, sizeof in);
+        in.size = sizeof in;
+        snprintf(in.name, sizeof in.name, "%s", word);
+        if (!strcasecmp(word, "GUI"))
+            snprintf(what, sizeof what, "GLOS's toolkit");
+        else
+            snprintf(what, sizeof what, "GLOS's library %s", word);
+        r = glos_call(GLOS_MOD_INFO, &in);
+        if (r == 0 && in.major == major && in.minor >= minor)
+            continue;
+        if (r == GLOS_E_FUNCTION)               /* (a GLOS before shared libraries, API 2.32) */
+            snprintf(line, sizeof line, "%s needs %s %u.%u or later; this GLOS has none. Update GLOS.", pkg, what,
+                     major, minor);
+        else if (r != 0)                        /* (GLOS_E_NOT_FOUND, GLOS_E_DAMAGED: NAME.SHL missing or damaged) */
+            snprintf(line, sizeof line, "%s needs %s, %s.SHL in GLOS's folder, and it is missing or damaged. "
+                     "Reinstall GLOS.", pkg, what, word);
+        else
+            snprintf(line, sizeof line, "%s needs %s %u.%u or later; this GLOS has %u.%u. Update GLOS.", pkg, what,
+                     major, minor, in.major, in.minor);
+        pkg_say("PKG: %s\n", line);
+        return 1;
+    }
+    return 0;
+}
+
+/* GLOSPKG.INI's [package] needs into out ("" when it has none). */
+static void ini_needs(const char *ini, char *out, size_t room)
+{
+    char section[64] = "", line[300];
+    const char *p = ini, *e;
+    out[0] = 0;
+    while (*p) {
+        size_t n = strcspn(p, "\n");
+        char *k, *v, *eq, *end;
+        snprintf(line, sizeof line, "%.*s", (int)(n < sizeof line ? n : sizeof line - 1), p);
+        p += n + (p[n] == '\n');
+        line[strcspn(line, "\r")] = 0;
+        for (k = line; *k == ' ' || *k == '\t'; k++) ;
+        if (*k == '[') {
+            e = strchr(k + 1, ']');
+            snprintf(section, sizeof section, "%.*s", (int)(e ? e - k - 1 : (long)strlen(k + 1)), k + 1);
+            continue;
+        }
+        if (strcasecmp(section, "package") || !(eq = strchr(k, '=')))
+            continue;
+        *eq = 0;
+        for (end = eq; end > k && (end[-1] == ' ' || end[-1] == '\t'); end--) ;
+        *end = 0;
+        for (v = eq + 1; *v == ' ' || *v == '\t'; v++) ;
+        if (!strcasecmp(k, "needs"))
+            snprintf(out, room, "%s", v);
+    }
+}
+
 /* name's package (a file's, or the best a source has) fetched, opened and checked: 0; 1 refused (said); 2 the window's
    Cancel (not said: p->a is the package). An upgrade's (the installed one still there) isn't refused for that. */
 static int prepare(const char *name, int upgrade, struct prep *p)
@@ -652,6 +743,10 @@ static int prepare(const char *name, int upgrade, struct prep *p)
     if (!upgrade && installed(p->a->name, ver, sizeof ver)) {
         pkg_say("PKG: %s %s is installed already%s\n", p->a->name, ver,
                local ? " (PKG REMOVE it first)" : vcmp(p->a->version, ver) > 0 ? " (PKG UPGRADE for the newer one)" : "");
+        prep_free(p);
+        return 1;
+    }
+    if (needs_refused(p->a->name, p->a->needs)) {      /* (the index's, or a file's GLOSPKG.INI's: nothing fetched) */
         prep_free(p);
         return 1;
     }
@@ -681,6 +776,14 @@ static int prepare(const char *name, int upgrade, struct prep *p)
         }
         p->ini = realloc(p->ini, e->usize + 1);
         p->ini[e->usize] = 0;
+        {                                       /* (its own GLOSPKG.INI's needs: an index made before them hasn't) */
+            char needs[sizeof p->a->needs];
+            ini_needs(p->ini, needs, sizeof needs);
+            if (strcmp(needs, p->a->needs) && needs_refused(p->a->name, needs)) {
+                prep_free(p);
+                return 1;
+            }
+        }
         snprintf(p->dir, sizeof p->dir, "%sAPPS\\%s", install_root(), p->a->name);
         apply_manifest(p->ini, p->dir, sizeof p->dir, 0, 1, why, sizeof why);
     }

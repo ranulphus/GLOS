@@ -470,11 +470,14 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	@# places where they were, its new export's slot past them, its new import's fallback), its stub; and the stub
 	@# itself on the host (tests/host/shlib_stub_test.c, sdk/gui/stub.c compiled in, GLOS's MAP a stand-in with the
 	@# kernel's version rule), built twice: with the tree's guishl.h (1.n) and the test library's (1.(n+1)).
-	@$(MAKE) -s shlib shlib-next
+	@$(MAKE) -s shlib shlib-next build/dj/SHLTEST.EXE build/dj/SHLNEXT.EXE
 	@python3 tools/mkshlib.py --check && python3 tests/host/shlib/shlib_test.py build/host/shlib
 	@# (S6) tools/symcrash.py naming a crash report's addresses in the library from GUI.COF (--lib, or found in the
 	@# build by the report's lib line's stamp) beside the program's own, on made-up reports.
 	@python3 tests/host/symcrash_test.py build/sdk
+	@# (S9) tools/pkg/pkg.py: a package's GUI.SHL needs read from its programs' stubs (SHLTEST's 1.n, SHLNEXT's
+	@# 1.(n+1)) into its zip's GLOSPKG.INI (make) and its index line (index); PKG's side is pkg-toolkit.txt's.
+	@python3 tests/host/pkgtool_test.py
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/shlib_test tests/host/shlib_test.c \
 	  sdk/gui/shlib.c && build/host/shlib_test build/sdk/GUI.SHL
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -Itests/host/shlib -I$(SHLIB_DIR) -o build/host/shlib_stub_test \
@@ -703,8 +706,9 @@ $(foreach a,$(APPS),$(eval $(call app_host,$(a))))
 PKG_HOST_FLAGS := -fsanitize=address -fno-omit-frame-pointer -Ithird_party/stb -Ithird_party/bearssl/inc -Ikernel/ssh \
                   -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Iapps/shared
 build/host/pkg: $(wildcard apps/pkg/*.c apps/pkg/*.h) apps/shared/sigcheck.c apps/shared/sigcheck.h tests/host/pkgshim.c \
-                tests/host/pkgshim.h build/host/libsshc32.a build/host/libpdfbr32.a $(GUI_SRCS) sdk/gui/guiint.h \
-                sdk/gui/vlistint.h sdk/gui/menuint.h include/glos/gui.h include/glos/api.h include/glos/glos.h \
+                tests/host/pkgshim.h include/glos/shlib.h build/host/libsshc32.a build/host/libpdfbr32.a $(GUI_SRCS) \
+                sdk/gui/guiint.h sdk/gui/vlistint.h sdk/gui/menuint.h include/glos/gui.h include/glos/api.h \
+                include/glos/glos.h \
                 include/glos/http.h include/glos/tls.h tests/host/glosshim.c $(LIBGLOS_GFX) kernel/wm/theme.c \
                 kernel/include/theme.h $(GUI_WM_DEPS) kernel/include/keymap.h $(CFG_SRCS) $(CP_SRCS) include/glos/config.h \
                 include/glos/tz.h sdk/config/assoc.c

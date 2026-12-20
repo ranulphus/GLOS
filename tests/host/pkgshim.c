@@ -8,6 +8,10 @@
  *     stops it ("stopped", as sdk/http says); no file is HTTP 404. No TLS: https is never asked for, as
  *     tls_anchors_load finds no anchors (PKG says so first).
  *   - fopen, remove, mkdir, rmdir, stat and opendir of DOS's paths (pkgshim.h), as the toolkit's on the host.
+ *   - glos_call's MODULES INFO (the shared toolkit's S9: what a package needs against the GUI.SHL GLOS has): the
+ *     library's version from GLOS's folder's NAME.SHL, its header read as the kernel's INFO reads it (a script's
+ *     fixture, mkpkgtool.py, writes one saying the version it wants); no file, GLOS_E_NOT_FOUND; a header that isn't
+ *     one, GLOS_E_DAMAGED. Any other call: GLOS_E_FUNCTION, as a GLOS without it answers.
  * The program is built with AddressSanitizer: its default options here (the toolkit's windows aren't all freed at the
  * end, which is no fault). */
 #define PKGSHIM_NO_MACROS
@@ -20,6 +24,7 @@
 
 #include <glos/glos.h>
 #include <glos/http.h>
+#include <glos/shlib.h>
 #include <glos/tls.h>
 
 #define PIECE 1024
@@ -81,6 +86,30 @@ DIR *pkgshim_opendir(const char *path)
 {
     char b[600];
     return opendir(native(path, b, sizeof b));
+}
+
+int glos_call(unsigned fn, void *s)
+{
+    struct glos_mod_info *in = s;
+    struct glos_shl_header h;
+    char path[300], b[600];
+    size_t n;
+    FILE *f;
+    if (fn != GLOS_MOD_INFO || !in || in->size < sizeof *in)
+        return GLOS_E_FUNCTION;
+    snprintf(path, sizeof path, "%s\\%.8s.SHL", glos_home(), in->name);
+    if (!(f = fopen(native(path, b, sizeof b), "rb")))
+        return GLOS_E_NOT_FOUND;
+    n = fread(&h, 1, sizeof h, f);
+    fclose(f);
+    if (n != sizeof h || memcmp(h.magic, GLOS_SHL_MAGIC, GLOS_SHL_MAGIC_LEN)
+        || strncmp(h.name, in->name, GLOS_SHL_NAME_LEN))
+        return GLOS_E_DAMAGED;
+    in->flags = GLOS_MODF_FILE;
+    in->major = h.major, in->minor = h.minor, in->stamp = h.stamp;
+    in->code = h.code, in->data = h.data, in->bss = h.bss, in->exports = h.exports, in->imports = h.imports;
+    in->users = in->copies = 0;
+    return 0;
 }
 
 int tls_anchors_load(struct tls_anchors *a, const char *path)

@@ -1,0 +1,37 @@
+#host-only (PKG's network is the shim's, made up, and GLOS's GUI.SHL mkpkgtool.py's header saying 1.0: MODULES INFO is the shim's)
+#fixture pkgtool
+# PKG and the shared toolkit (docs/v1/shared-toolkit-plan.md S9): a package whose programs are built with GLOS's shared
+# toolkit says the GUI.SHL it needs (GLOSPKG.INI's needs, its index line's last field: tools/pkg/pkg.py), and PKG asks
+# MODULES INFO which this GLOS has, here 1.0. The window's list, mkpkgtool.py's signed source, each row installed in
+# turn: LIBAPP (a library this GLOS hasn't, FOO) refused; NEWAPP (needs 1.9) refused from the index before it is
+# fetched, in the line the program itself says, on the status line too; OLDAPP (needs 1.0) installed; OLDIDX, whose
+# index line doesn't say it (an index made before needs), refused once its own GLOSPKG.INI (1.7) is read. Nothing of
+# the refused ones written. (A package file on the PC, PKG INSTALL FILE, is the pkg suite's, Loop A's.)
+run PKG.EXE
+wait "Packages"
+said PKG listed 4
+key alt+i
+said PKG: LIBAPP needs GLOS's library FOO, FOO.SHL in GLOS's folder, and it is missing or damaged. Reinstall GLOS.
+click "Packages" 40 50
+key alt+i
+said PKG: NEWAPP needs GLOS's toolkit 1.9 or later; this GLOS has 1.0. Update GLOS.
+shot refused "Packages"
+click "Packages" 40 66
+key alt+i
+said PKG installed OLDAPP 1.0 in C:\APPS\OLDAPP: 1 files (signed)
+click "Packages" 40 82
+key alt+i
+said PKG: OLDIDX needs GLOS's toolkit 1.7 or later; this GLOS has 1.0. Update GLOS.
+key alt+f4
+gone "Packages"
+expect PKG: LIBAPP needs GLOS's library FOO, FOO.SHL in GLOS's folder, and it is missing or damaged. Reinstall GLOS.
+expect PKG: NEWAPP needs GLOS's toolkit 1.9 or later; this GLOS has 1.0. Update GLOS.
+expect PKG installed OLDAPP 1.0 in C:\APPS\OLDAPP: 1 files (signed)
+expect PKG: OLDIDX needs GLOS's toolkit 1.7 or later; this GLOS has 1.0. Update GLOS.
+expect PKG end
+file C:\APPS\OLDAPP\OLDAPP.TXT oldapp 1.0\r\n
+nofile C:\APPS\NEWAPP
+nofile C:\APPS\LIBAPP
+nofile C:\APPS\OLDIDX
+nofile C:\GLOS\PKG\NEWAPP.LST
+nofile C:\GLOS\PKG\OLDIDX.LST

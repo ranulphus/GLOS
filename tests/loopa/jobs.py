@@ -22572,8 +22572,10 @@ PKG_CFG = ("; GLOS.CFG for the pkg suite: a package's profile goes in and comes 
 
 
 def pkg_repos(out):
-    """Four repositories made with tools/pkg and the suite's test key: NOTES 1.0; NOTES 1.0 and 1.1; 1.0 with its
-    zip changed after signing; 1.0 with its index changed after signing."""
+    """Five repositories made with tools/pkg and the suite's test key: NOTES 1.0; NOTES 1.0 and 1.1; 1.0 with its
+    zip changed after signing; 1.0 with its index changed after signing; (the shared toolkit's S9) NEXTAPP, whose
+    program is SHLNEXT, built with the test library's stub (GUI.SHL 1.(n+1), past the GLOS's own): pkg.py make writes
+    its needs."""
     import shutil
     tool = [sys.executable, os.path.join(ROOT, "tools", "pkg", "pkg.py")]
     key = os.path.join(out, "TEST")
@@ -22596,8 +22598,17 @@ def pkg_repos(out):
         return zf
     z10 = make("1.0", b"version one\r\n")
     z11 = make("1.1", b"version one point one\r\n", "NEW.TXT", "Notes 1.1")
+    src = os.path.join(out, "src-next")
+    shutil.rmtree(src, ignore_errors=True)
+    os.makedirs(src)
+    open(os.path.join(src, "GLOSPKG.INI"), "w").write("[package]\nname = NEXTAPP\nversion = 1.0\n"
+                                                      "summary = Built with a newer toolkit\n")
+    shutil.copy(os.path.join(ROOT, "build", "dj", "SHLNEXT.EXE"), os.path.join(src, "NEXTAPP.EXE"))
+    znext = os.path.join(out, "NEXTAPP.ZIP")
+    subprocess.run(tool + ["make", src, znext], check=True, stdout=subprocess.DEVNULL)
     repos = {}
-    for name, zips in (("one", [z10]), ("two", [z10, z11]), ("tampered", [z10]), ("badsig", [z10])):
+    for name, zips in (("one", [z10]), ("two", [z10, z11]), ("tampered", [z10]), ("badsig", [z10]),
+                       ("toolkit", [znext])):
         d = os.path.join(out, "repo-" + name)
         shutil.rmtree(d, ignore_errors=True)
         os.makedirs(d)
@@ -22751,6 +22762,21 @@ def pkg_case(profile, vcard, card):
         srv.root = repos["badsig"]
         rc, o = pkg("INSTALL NOTES")
         checks["bad-signature"] = rc == 1 and "isn't signed by a key" in o and "no source has NOTES" in o
+        # (the shared toolkit's S9) A package whose program needs a newer GUI.SHL than this GLOS's (SHLNEXT: 1.(n+1)):
+        # refused from the index (its needs, the line's last field) before it is fetched, and as a file on this PC
+        # from its own GLOSPKG.INI, each in the line the program itself would say; nothing written.
+        srv.root = repos["toolkit"]
+        line = "PKG: NEXTAPP needs GLOS's toolkit %s or later; this GLOS has %s. Update GLOS." % (
+            shl_header(os.path.join(ROOT, SHLIB_NEXT))["ver"], shl_header()["ver"])
+        rc, o = pkg("INSTALL NEXTAPP")
+        checks["toolkit-refused"] = rc == 1 and line in o.split("\n") and not exists("C:\\APPS\\NUL")
+        checks["toolkit-put"] = put(os.path.join(out, "NEXTAPP.ZIP"), "C:\\TEST\\NEXTAPP.ZIP")
+        rc, o = pkg("INSTALL C:\\TEST\\NEXTAPP.ZIP")
+        checks["toolkit-local-refused"] = rc == 1 and line in o.split("\n") and not exists("C:\\APPS\\NUL") \
+            and not exists("C:\\TEST\\PKG\\NEXTAPP.LST")
+        agent.ssh("DEL C:\\TEST\\NEXTAPP.ZIP")
+        if not (checks["toolkit-refused"] and checks["toolkit-local-refused"]):
+            notes.append("toolkit: want %r: %r" % (line, o[-300:]))
         if internet:
             rc, o = pkg("LIST", timeout=900)
             checks["freedos-list"] = re.search(r"^PKG CHOICE .*\(FreeDOS\)$", o, re.M) is not None
