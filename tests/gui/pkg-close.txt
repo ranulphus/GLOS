@@ -1,0 +1,14 @@
+#host-only (PKG's network is the shim's, made up: tests/host/pkgshim.c serves mkpkgsrc.py's FreeDOS source slowly)
+#fixture pkgsrc
+# PKG's window closed while its work runs (2026-12-20). Its work is a toolkit task's, on a worker's thread
+# (apps/pkg/win.c); before, it ran on the window's thread and turned the window's loop (gui_step) inside itself to show
+# the status line, and a close taken there freed the window and its widgets, which the work and the window's code then
+# used (here AddressSanitizer's heap use after free; a crash, or worse, on GLOS). Alt+F4 at once, as the sources' first
+# reading begins: the work cancelled, the list as it was (none), and the window gone once the work has ended. (The
+# other pkg-*.txt close it, and cancel, while a download is under way.)
+run PKG.EXE
+wait "Packages"
+key alt+f4
+gone "Packages"
+expect PKG cancelled: the list as it was
+expect PKG end

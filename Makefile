@@ -692,6 +692,25 @@ build/host/libsshc32.a: $(SSHC_SRCS) sdk/sshc/random.c $(TINYSSH_SRCS) $(MLKEM_S
 	  done
 	$(Q)ar rcs $@ build/host/sshc32/*.o
 $(foreach a,$(APPS),$(eval $(call app_host,$(a))))
+# PKG on the host (not one of APPS: its window's #host-only GUI scripts, tests/gui/pkg-*.txt), as app_host builds the
+# APPS, with its network made up (tests/host/pkgshim.c: http://HOST/PATH served from GLOS_HOST_DRIVES's net/HOST/PATH,
+# slowly by the shim's clock, so that a script's keys land while the work runs; no TLS, so no https source is
+# reached) and its own files' DOS paths taken to GLOS_HOST_DRIVES (tests/host/pkgshim.h, forced into pkg.c and
+# sigcheck.c). Built with AddressSanitizer: a freed widget used, or the like, ends the run.
+PKG_HOST_FLAGS := -fsanitize=address -fno-omit-frame-pointer -Ithird_party/stb -Ithird_party/bearssl/inc -Ikernel/ssh \
+                  -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Iapps/shared
+build/host/pkg: $(wildcard apps/pkg/*.c apps/pkg/*.h) apps/shared/sigcheck.c apps/shared/sigcheck.h tests/host/pkgshim.c \
+                tests/host/pkgshim.h build/host/libsshc32.a build/host/libpdfbr32.a $(GUI_SRCS) sdk/gui/guiint.h \
+                sdk/gui/vlistint.h sdk/gui/menuint.h include/glos/gui.h include/glos/api.h include/glos/glos.h \
+                include/glos/http.h include/glos/tls.h tests/host/glosshim.c $(LIBGLOS_GFX) kernel/wm/theme.c \
+                kernel/include/theme.h $(GUI_WM_DEPS) kernel/include/keymap.h $(CFG_SRCS) $(CP_SRCS) include/glos/config.h \
+                include/glos/tz.h sdk/config/assoc.c
+	@mkdir -p build/host
+	$(Q)$(GUI_HOST) $(PKG_HOST_FLAGS) -include tests/host/pkgshim.h -Dmain=app_main -c -o build/host/pkg-app.o apps/pkg/pkg.c
+	$(Q)$(GUI_HOST) $(PKG_HOST_FLAGS) -include tests/host/pkgshim.h -c -o build/host/pkg-sigcheck.o apps/shared/sigcheck.c
+	$(Q)$(GUI_HOST) $(PKG_HOST_FLAGS) -o $@ build/host/pkg-app.o build/host/pkg-sigcheck.o apps/pkg/win.c apps/pkg/zip.c \
+	  tests/host/pkgshim.c tests/host/glosshim.c $(GUI_SRCS) $(LIBGLOS_GFX) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) \
+	  sdk/config/assoc.c build/host/libsshc32.a build/host/libpdfbr32.a -lm
 # (The Control Panel's picture of the desktop is made by FILES' wallpaper code: apps/control/look.c.)
 build/host/control build/apps/CONTROL.EXE: apps/files/wallmake.h
 # (U7's removable drives, apps/shared/drives.c: its header's users)
@@ -705,7 +724,7 @@ GUI_SCRIPTS := $(wildcard tests/gui/*.txt)
 # or takes some away, mknofaces.py's C:\GLOS\PDFFONTS.DAT.)
 gui-goldens:
 	$(Q)$(DEV) $(MAKE) -s gui-goldens-run
-gui-goldens-run: build/host/guitest $(addprefix build/host/,$(APPS)) build/apps/PDFFONTS.DAT build/apps/HELP.DAT \
+gui-goldens-run: build/host/guitest $(addprefix build/host/,$(APPS)) build/host/pkg build/apps/PDFFONTS.DAT build/apps/HELP.DAT \
                  build/apps/PCIIDS.DAT build/apps/USBIDS.DAT
 	@rm -rf build/host/gui build/host/gui-drives && mkdir -p build/host/gui
 	@set -e; for t in $(GUI_SCRIPTS); do n=$$(basename $$t .txt); \
@@ -1859,8 +1878,9 @@ $(eval $(call ssh_exe,SSH,0))
 $(eval $(call ssh_exe,SFTP,1))
 $(eval $(call ssh_exe,SSHKEY,2))
 # PKG (apps/pkg; M10 step E): packages from signed sources. Its zips through stb_image's inflater, signatures with
-# TinySSH's Ed25519 (in libsshc), downloads with sdk/http. Not one of APPS (no host build; include paths and libraries
-# of its own): its rules are pkg_exe's, below SHARED_APPS, which it is in (S8, the fourth batch).
+# TinySSH's Ed25519 (in libsshc), downloads with sdk/http. Not one of APPS (include paths and libraries of its own):
+# its rules are pkg_exe's, below SHARED_APPS, which it is in (S8, the fourth batch); its host build, build/host/pkg's
+# (its window's scripts), below app_host's.
 # UPDATE (docs/v1/update-plan.md 2-3, UP1): GLOS's releases from updates.nulph.dev, checked with PKG's keys.
 build/apps/UPDATE.EXE: apps/update/update.c apps/shared/sigcheck.c apps/shared/sigcheck.h $(NET_LIBS) \
     build/sdk/libsshc.a tools/glosmark.py

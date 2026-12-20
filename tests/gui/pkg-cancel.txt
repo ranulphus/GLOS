@@ -1,0 +1,30 @@
+#host-only (PKG's network is the shim's, made up: tests/host/pkgshim.c serves mkpkgsrc.py's FreeDOS source slowly)
+#fixture pkgsrc
+# PKG's work and its Cancel (2026-12-20: the work a toolkit task's, on a worker's thread, apps/pkg/win.c). The list
+# read from mkpkgsrc.py's FreeDOS source (SLOWPKG chosen, TINY 0.9 installed). Install: while SLOWPKG downloads, its
+# bar and Cancel show; Esc cancels it: the download let go of, nothing written. Install again, to its end: its files
+# and list there (its SOURCE folder left out), the row's version installed. Remove: all of it gone again.
+run PKG.EXE
+wait "Packages"
+said PKG listed 2
+shot listed "Packages"
+key alt+i
+pause 100
+pause 1200
+shot downloading "Packages"
+key esc
+said PKG cancelled: SLOWPKG not installed
+nofile C:\GLOS\PKG\SLOWPKG.LST
+nofile C:\FREEDOS
+key alt+i
+said PKG installed SLOWPKG 1.1 in C:\FREEDOS: 2 files (FreeDOS's, unsigned: trusted through HTTPS)
+file C:\FREEDOS\DOC\SLOWPKG.TXT SLOWPKG: a package served slowly\r\n
+nofile C:\FREEDOS\SOURCE
+shot installed "Packages"
+key alt+r
+said PKG removed SLOWPKG: 2 files, 0 settings
+nofile C:\FREEDOS
+nofile C:\GLOS\PKG\SLOWPKG.LST
+key alt+f4
+gone "Packages"
+expect PKG end

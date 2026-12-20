@@ -1,0 +1,17 @@
+#host-only (PKG's network is the shim's, made up: tests/host/pkgshim.c serves mkpkgsrc.py's FreeDOS source slowly)
+#fixture pkgsrc
+# PKG's window closed as its Refresh button's work begins (2026-12-20; pkg-close.txt's words). Before, the button's
+# work (act) set the status line and turned the window's loop inside itself; the close taken there freed the widgets
+# it went on to use (AddressSanitizer: the status line's, then the list's in fill). The list read first (two turns of
+# the made-up network: the connection, then the index; no `said`, which the old window had no line for), Refresh
+# clicked, Alt+F4 at once: the work cancelled, the list as it was, the window gone once the work has ended.
+run PKG.EXE
+wait "Packages"
+pause 1000
+pause 1000
+click "Packages" 535 264
+key alt+f4
+gone "Packages"
+expect PKG listed 2
+expect PKG cancelled: the list as it was
+expect PKG end

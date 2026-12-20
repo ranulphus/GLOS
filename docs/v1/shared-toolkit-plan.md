@@ -1717,3 +1717,14 @@ Updates page (the desktop's update notice starts `CONTROL.EXE update`), so the w
 (its `pkg_status` turns the loop, `gui_step(0)`, inside the button's work), frees its widgets under that work, which
 then uses them (`fill` after the window is gone: a crash, found by the host's player, which hands the next keys to that
 inner turn). It is PKG's own, static or shared, and not changed here.
+(Fixed since, on its own branch, pkg-close, 2026-12-20: PKG's window does its work, the sources read, a download, an
+install, a removal, the upgrades, on a toolkit task's worker thread, one at a time, its messages posted to the window's
+thread with `gui_task_post`, a bar and Cancel in the window while it runs; a button pressed meanwhile is done after
+it; closing the window during the work cancels it, and the window goes once the work has ended. A download is let go
+of, an install stopped between two files takes away what it wrote (by its list, as PKG REMOVE does), an upgrade reads
+and checks the new version before it removes the old one, so a cancel before then keeps the old; a removal goes to its
+end. Every PKG link has the lock and the map's check now, the static one too. PKG has a host build, build/host/pkg,
+its network a made-up one, slow by the shim's clock (tests/host/pkgshim.c), built with AddressSanitizer, and five
+#host-only scripts, tests/gui/pkg-*.txt, that close the window and cancel while the work runs. The commands run at once
+as before and say what they said; PKG UPGRADE, as the window's, now removes the old version only once the new one is
+read and checked, so a download that fails leaves the old one installed.)

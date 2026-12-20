@@ -32,6 +32,7 @@
  *   gone "TITLE"               (Loop A: until it is gone)
  *   expect TEXT                (Loop A: a line the app wrote, checked when it has ended)
  *   file PATH TEXT             the file's bytes are TEXT (C escapes: \r \n \t \\ \xNN)
+ *   nofile PATH                (host-only) nothing by that name there, file or folder
  *   queryend WHY, endcancel    (2.40, host-only) GLOS asks whether it may end (restart, poweroff, exit, update),
  *                              or calls that off: "SHIM END ask=N answer=A" for each CORE END (shim_end_cmd)
  *   nowindow "TITLE"           (host-only) no window so titled is shown now (a question closed)
@@ -3910,6 +3911,90 @@ static void echo_on(void)
         echoed += k;
 }
 
+/* file PATH TEXT: the file's bytes are TEXT (C escapes). */
+static void file_check(char *p)
+{
+    char a[256], want[2048], got[2048], *q;
+    const char *root = getenv("GLOS_HOST_DRIVES");
+    int n = 0, k;
+    FILE *f;
+    if (!word(&p, a, sizeof a) || !root)
+        fail("file: no path");
+    while (*p == ' ')
+        p++;
+    for (q = p; *q && *q != '\n' && n < (int)sizeof want; q++) {
+        char c = *q;
+        if (c == '\\' && q[1]) {
+            q++;
+            c = *q == 'r' ? '\r' : *q == 'n' ? '\n' : *q == 't' ? '\t' : *q;
+            if (*q == 'x' && q[1] && q[2]) {
+                char hx[3] = { q[1], q[2], 0 };
+                c = (char)strtol(hx, NULL, 16);
+                q += 2;
+            }
+        }
+        want[n++] = c;
+    }
+    if (!strncmp(a, "%GLOS%", 6)) {              /* (GLOS's own folder: glos_home()'s, C:\GLOS here; Loop A's
+                                                   native suite has it in C:\TEST) */
+        char rest[sizeof a];
+        snprintf(rest, sizeof rest, "%s", a + 6);
+        snprintf(a, sizeof a, "%s%s", glos_home(), rest);
+    }
+    snprintf(got, sizeof got, "%s/%c%s", root, a[0], a + 2);
+    for (q = got + strlen(root); *q; q++)
+        if (*q == '\\')
+            *q = '/';
+    if (!(f = fopen(got, "rb")))
+        fail("file %s: not there", a);
+    k = (int)fread(got, 1, sizeof got, f);
+    fclose(f);
+    if (k != n || memcmp(got, want, (size_t)n))
+        fail("file %s: %d bytes, not the %d wanted", a, k, n);
+    printf("FILE %s ok\n", a);
+}
+
+/* nofile PATH (2026-12-20, host-only): nothing by that name there, file or folder (what a cancelled install didn't
+   leave). */
+static void nofile_check(char *p)
+{
+    char a[256], got[1024], *q;
+    const char *root = getenv("GLOS_HOST_DRIVES");
+    struct stat st;
+    if (!word(&p, a, sizeof a) || !root || !a[0] || a[1] != ':')
+        fail("nofile: no path");
+    snprintf(got, sizeof got, "%s/%c%s", root, a[0], a + 2);
+    for (q = got + strlen(root); *q; q++)
+        if (*q == '\\')
+            *q = '/';
+    if (stat(got, &st) == 0)
+        fail("nofile %s: there", a);
+    printf("NOFILE %s ok\n", a);
+}
+
+/* (2026-12-20) What the script has left when the app has ended (its window closed with its work: PKG's, gone once the
+   work it cancelled has ended): its checks, file and nofile, made then, as Loop A makes them after the window has
+   gone, up to a second program's run (Loop A's alone: here the script plays its first program); the rest (the expect
+   lines, a gone) is nobody's here. */
+#ifndef GLOSSHIM_NO_MAIN
+static void checks_after_end(void)
+{
+    char line[1024], cmd[32], *p;
+    while (fgets(line, sizeof line, H.script)) {
+        H.line++;
+        p = line;
+        if (!word(&p, cmd, sizeof cmd) || cmd[0] == '#')
+            continue;
+        if (!strcmp(cmd, "run"))
+            break;
+        if (!strcmp(cmd, "file"))
+            file_check(p);
+        else if (!strcmp(cmd, "nofile"))
+            nofile_check(p);
+    }
+}
+#endif
+
 /* The script's next commands, up to one that makes events or lets time pass: 1, or 0 at its end. */
 static int step(void)
 {
@@ -4339,44 +4424,9 @@ static int step(void)
                 fail("hung: which app?");
             shim_hung = (unsigned)atoi(b);
         } else if (!strcmp(cmd, "file")) {
-            char want[2048], got[2048], *q;
-            const char *root = getenv("GLOS_HOST_DRIVES");
-            int n = 0, k;
-            FILE *f;
-            if (!word(&p, a, sizeof a) || !root)
-                fail("file: no path");
-            while (*p == ' ')
-                p++;
-            for (q = p; *q && *q != '\n' && n < (int)sizeof want; q++) {
-                char c = *q;
-                if (c == '\\' && q[1]) {
-                    q++;
-                    c = *q == 'r' ? '\r' : *q == 'n' ? '\n' : *q == 't' ? '\t' : *q;
-                    if (*q == 'x' && q[1] && q[2]) {
-                        char hx[3] = { q[1], q[2], 0 };
-                        c = (char)strtol(hx, NULL, 16);
-                        q += 2;
-                    }
-                }
-                want[n++] = c;
-            }
-            if (!strncmp(a, "%GLOS%", 6)) {      /* (GLOS's own folder: glos_home()'s, C:\GLOS here; Loop A's
-                                                   native suite has it in C:\TEST) */
-                char rest[sizeof a];
-                snprintf(rest, sizeof rest, "%s", a + 6);
-                snprintf(a, sizeof a, "%s%s", glos_home(), rest);
-            }
-            snprintf(got, sizeof got, "%s/%c%s", root, a[0], a + 2);
-            for (q = got + strlen(root); *q; q++)
-                if (*q == '\\')
-                    *q = '/';
-            if (!(f = fopen(got, "rb")))
-                fail("file %s: not there", a);
-            k = (int)fread(got, 1, sizeof got, f);
-            fclose(f);
-            if (k != n || memcmp(got, want, (size_t)n))
-                fail("file %s: %d bytes, not the %d wanted", a, k, n);
-            printf("FILE %s ok\n", a);
+            file_check(p);
+        } else if (!strcmp(cmd, "nofile")) {    /* (2026-12-20, host-only) */
+            nofile_check(p);
         } else if (!strcmp(cmd, "shot")) {
             struct hwin *w;
             char title[64];
@@ -4942,6 +4992,11 @@ int main(int argc, char **argv)
                     break;
             }
     }
-    return app_main(n, args);
+    {
+        int rc = app_main(n, args);
+        checks_after_end();
+        fflush(stdout);
+        return rc;
+    }
 }
 #endif

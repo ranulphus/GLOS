@@ -1,0 +1,17 @@
+#host-only (PKG's network is the shim's, made up: tests/host/pkgshim.c serves mkpkgsrc.py's FreeDOS source slowly)
+#fixture pkgsrc
+# PKG's window closed while an Install downloads (2026-12-20; pkg-close.txt's words): SLOWPKG, the first row (chosen
+# once the list is read), early in its two seconds. The download let go of and nothing written (no list, no
+# C:\FREEDOS); the window goes once the work has ended.
+run PKG.EXE
+wait "Packages"
+said PKG listed 2
+key alt+i
+pause 100
+pause 1000
+key alt+f4
+gone "Packages"
+nofile C:\GLOS\PKG\SLOWPKG.LST
+nofile C:\FREEDOS
+expect PKG cancelled: SLOWPKG not installed
+expect PKG end
