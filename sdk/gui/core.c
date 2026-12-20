@@ -1184,9 +1184,66 @@ static int damage_checking(void)
 }
 #endif
 
+/* ---- (2026-12-20) What a present gives GLOS: the damage's pieces, merged into a few rectangles. GLOS_DRAW_PRESENT
+   takes one rectangle a call, and each call is a kernel call that wakes the desktop's composer for a turn of its own
+   (on a 486 that turn, and the call, cost about what composing a few thousand pixels does); the damage's bounds, one
+   call, composed everything between two small changes far apart (a clock's second and a caret: the window between).
+   So two rectangles are merged while their bounds cost no more than 1.3 times what they cost apart, plus
+   PRESENT_CALL pixels for the call saved; while more than PRESENT_MAX are left, the pair whose bounds add the fewest
+   pixels is merged. More than PRESENT_PIECES pieces (a window drawn whole in many, a rough region): their bounds, as
+   before (the search is a pair at a time). */
+#define PRESENT_MAX 4
+#define PRESENT_PIECES GUI_PAINT_RECTS
+#define PRESENT_CALL 4096L
+
+static long rect_area(const struct gfx_rect *r) { return (long)r->w * r->h; }
+
+static void rect_join(struct gfx_rect *a, const struct gfx_rect *b)    /* a becomes a's and b's bounds */
+{
+    int x1 = a->x + a->w > b->x + b->w ? a->x + a->w : b->x + b->w, y1 = a->y + a->h > b->y + b->h ? a->y + a->h : b->y + b->h;
+    a->x = a->x < b->x ? a->x : b->x, a->y = a->y < b->y ? a->y : b->y;
+    a->w = x1 - a->x, a->h = y1 - a->y;
+}
+
+/* g's rectangles to present, into out (room for PRESENT_PIECES): how many. */
+static unsigned present_rects(const struct gfx_region *g, struct gfx_rect *out)
+{
+    unsigned n = g->n, i, j;
+    if (n > PRESENT_PIECES) {
+        gfx_region_bounds(g, out);
+        return out->w > 0 && out->h > 0;
+    }
+    for (i = 0; i < n; i++)
+        out[i] = g->r[i];
+    while (n > 1) {
+        long best_over = 0, best_add = 0;
+        unsigned oi = 0, oj = 1, ai = 0, aj = 1;
+        for (i = 0; i < n; i++)
+            for (j = i + 1; j < n; j++) {
+                struct gfx_rect b = out[i];
+                long apart = rect_area(&out[i]) + rect_area(&out[j]), add, over;
+                rect_join(&b, &out[j]);
+                add = rect_area(&b) - apart;            /* (the pixels merging adds) */
+                over = add * 10 - apart * 3;            /* (... past 1.3 times apart: tenths) */
+                if (j == 1 || over < best_over)
+                    best_over = over, oi = i, oj = j;
+                if (j == 1 || add < best_add)
+                    best_add = add, ai = i, aj = j;
+            }
+        if (n > PRESENT_MAX)
+            oi = ai, oj = aj;
+        else if (best_over > PRESENT_CALL * 10)
+            break;
+        rect_join(&out[oi], &out[oj]);
+        out[oj] = out[--n];
+    }
+    return n;
+}
+
 static void redraw(struct gui_window *win)
 {
-    unsigned i;
+    struct gfx_rect p[PRESENT_PIECES];
+    unsigned i, n;
     if (!win->id || !win->shown || win->closing)
         return;
     if (surfaces(win) != 0)
@@ -1202,19 +1259,18 @@ static void redraw(struct gui_window *win)
         const struct gfx_rect *r = &win->dirty.r[i];
         gfx_blit(&win->s, r->x, r->y, &win->back, r->x, r->y, r->w, r->h);
     }
-    {
-        struct gfx_rect b;
-        gfx_region_bounds(&win->dirty, &b);
-        if (b.w > 0 && b.h > 0)
-            glos_present(win->id, b.x, b.y, b.w, b.h);
-    }
+    n = present_rects(&win->dirty, p);
+    for (i = 0; i < n; i++)
+        glos_present(win->id, p[i].x, p[i].y, p[i].w, p[i].h);
     gfx_region_set(&win->dirty, NULL);
 }
 
 /* (parity plan M2, mdi.c's) An MDI child's present: its back buffer made at its client size in its parent's format
-   (all of it damaged then), and what is damaged drawn there; its area shows it. 1 and the bounds in b, or 0. */
+   (all of it damaged then), and what is damaged drawn there; its area shows it. How many rectangles say where, in b
+   (the damage merged as a window's present merges it: room for GUI_PAINT_RECTS), or 0. */
 int gui_win_paint(struct gui_window *win, const struct gfx_fmt *fmt, struct gfx_rect *b)
 {
+    unsigned n;
     if (win->w <= 0 || win->h <= 0 || !win->root)
         return 0;
     if (!win->back_mem || win->back.w != win->w || win->back.h != win->h || win->back.fmt.bpp != fmt->bpp) {
@@ -1233,9 +1289,9 @@ int gui_win_paint(struct gui_window *win, const struct gfx_fmt *fmt, struct gfx_
     if (damage_checking())
         gui_damage_check(win);
 #endif
-    gfx_region_bounds(&win->dirty, b);
+    n = present_rects(&win->dirty, b);
     gfx_region_set(&win->dirty, NULL);
-    return 1;
+    return (int)n;
 }
 
 /* ---- windows */

@@ -1048,17 +1048,20 @@ static void m_children(struct gui_window *p)
         menu_build(a);
     for (i = 0; i < a->n; i++) {
         struct gui_mdi *k = a->kids[i];
-        struct gfx_rect b, c;
+        struct gfx_rect b[GUI_PAINT_RECTS], c;
+        int n, j;
         if (!shows(a, k) || k->min)
             continue;
-        if (!gui_win_paint(k->win, &p->back.fmt, &b))
+        if (!(n = gui_win_paint(k->win, &p->back.fmt, b)))
             continue;
         if (!looked)
             look(&l), looked = 1;
         if (!client_at(a, k, &l, &c))
             continue;
-        b.x += c.x, b.y += c.y;
-        damage_at(a, &b);
+        for (j = 0; j < n; j++) {
+            b[j].x += c.x, b[j].y += c.y;
+            damage_at(a, &b[j]);
+        }
     }
 }
 

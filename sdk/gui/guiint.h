@@ -496,9 +496,11 @@ struct gui_mdi_ops {
     int (*bar_event)(struct gui_widget *bar, struct gui_ev *e);        /* (menu.c) a press or release on them: 1 */
 };
 extern const struct gui_mdi_ops *gui_mdi_ops;
-/* core.c's, for mdi.c: a child's damage drawn into its back buffer (its client size, in fmt): 1 and where in b, or 0;
+/* core.c's, for mdi.c: a child's damage drawn into its back buffer (its client size, in fmt): how many rectangles say
+   where, in b (room for GUI_PAINT_RECTS: its damage merged as a present merges a window's, 2026-12-20), or 0;
    a child's keys (gui_win_key: 1 taken; the parent's own, F1 and its menu bar's, left), its pointer (PRESS, RELEASE,
    MOVE in its coordinates: as GLOS would give its window), its wheel (1 taken), the pointer gone from it. */
+#define GUI_PAINT_RECTS 16
 int gui_win_paint(struct gui_window *win, const struct gfx_fmt *fmt, struct gfx_rect *b);
 int gui_win_key(struct gui_window *win, struct gui_ev *e);
 void gui_win_mouse(struct gui_window *win, const struct gui_ev *e);
