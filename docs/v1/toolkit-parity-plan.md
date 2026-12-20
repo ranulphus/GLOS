@@ -4318,7 +4318,8 @@ Path (director&y) (a program's profile: every letter of "Path" is taken there, P
   larger than the theme's text: 14, 18 or 22 pixels at the small, normal and large sizes (the bitmap sizes' 9, 11 and
   14 and a quarter more a step), as tall as that font (its height and 8: 29 pixels at the normal size, 26 before); a
   text that doesn't fit is a step smaller, or two (`display_fit`: "Cannot divide by zero" in the standard window, base
-  2's 39 characters in the programmer's). GLOS_EV_THEME (`gui_on_event`) sizes it again and fits the window
+  2's 39 characters in the programmer's; since 2026-12-20 the toolkit's `gui_label_fit`, which cuts what is too long
+  even then with "..." at its start). GLOS_EV_THEME (`gui_on_event`) sizes it again and fits the window
   (calc-text.txt: at the large text size 22 pixels, the window 8 taller; at the small 14). Without PDFFONTS.DAT
   (2026-12-19; it was the UI's bold at 26, the window 3 pixels shorter) each step is the bitmap Mono of the largest
   bitmap size no larger, centred in a display as tall as the scaled Mono's would be (`mono_height`: the face's hhea
@@ -4423,7 +4424,8 @@ wasn't taken: this step ran no Loop A.
 3. **A label that fits its text** (drawn a size smaller, or two, when it is wider than its place, its measured height
    the largest size's), which the Calculator's display does by hand: a later toolkit item, not built here. It would
    want the label's scaled face and the sizes to step through (a style's font in pixels, or `gui_font_scaled`'s),
-   and would replace calc.c's `display_fit` and `display_sizes`.
+   and would replace calc.c's `display_fit` and `display_sizes`. (Built 2026-12-20: `gui_label_fit`, c776a343; the
+   Calculator's display has it in place of `display_fit` since.)
 
 **The eleven, as built** (5045a947 committed unbuilt; built after, and three things put right):
 - **Put right:** web.c's About (its statics had landed inside an `#ifdef __DJGPP__`: the host's build failed);

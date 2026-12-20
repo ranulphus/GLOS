@@ -3,8 +3,10 @@
 # The Calculator without the scaled fonts (a GLOS installed without PDFFONTS.DAT: gui_font_scaled gives none): the
 # display in the bitmap Mono, centred in the height the scaled Mono would give it, so the window is laid out as with
 # the faces at each text size (calc-text.txt's 252x245, 252x253 and 252x239; the programmer mode's 404x353,
-# calc-prog.txt's). A step smaller when the text doesn't fit, as with them: a 64-bit word's 79 characters in base 2 in
-# the 11-pixel Mono (base 2's 39 for a 32-bit word fit the 14), the window as it was.
+# calc-prog.txt's). A step smaller when the text doesn't fit, as with them (the toolkit's gui_label_fit): base 2's 39
+# characters for a 32-bit word fit the 14-pixel Mono; a 64-bit word's 79 don't fit even the 11, so they are cut with
+# "..." at their start, the last digits kept (before 2026-12-20 its start spilled over the display's left edge), the
+# window as it was.
 run CALC.EXE -n
 wait "Calculator"
 shot normal "Calculator"

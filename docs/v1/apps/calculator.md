@@ -30,7 +30,8 @@ clipboard, by mouse or keyboard.
 - **Its look** (the toolkit parity plan's S7, styles): the keys in three styles they share (the digits on the field's
   colours, the operators + - * / = on the accent's, the rest the theme's); what is set held in, toggles (Inv; Deg, Rad
   and Grad; Signed; the base; the word's size); the display in Mono two steps larger than the theme's text, sunken, a
-  step or two smaller when its text doesn't fit; Help the toolkit's menu (Help Topics, Send a Report, About).
+  step or two smaller when its text doesn't fit (the toolkit's `gui_label_fit`), cut with "..." at its start when it
+  doesn't fit even then; Help the toolkit's menu (Help Topics, Send a Report, About).
 
 ## From API 2.0
 

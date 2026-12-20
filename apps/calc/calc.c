@@ -36,7 +36,8 @@
  * operators' (+ - * / =) on the accent's, the rest as the theme has them, each a style the keys share; what is set
  * (Inv, the angles' unit, Signed, the base, the word's size) held in, a toggle's look; the display in the Mono face
  * two steps larger than the theme's text, right-aligned, sunken, and a step or two smaller when a number or a word
- * is too long for it at that size (without PDFFONTS.DAT the bitmap Mono, in a display as tall: the window the same).
+ * is too long for it at that size (the toolkit's gui_label_fit; without PDFFONTS.DAT the bitmap Mono, in a display as
+ * tall: the window the same).
  * Help is the toolkit's menu (Help Topics, Send a Report, About Calculator).
  *
  * "CALC ..." lines on stdout give each result (the suite's). */
@@ -192,8 +193,6 @@ static unsigned long long pcur(void)
     return calc_word(v, pbits);
 }
 
-static void display_fit(void);
-
 static void prog_refresh(void)
 {
     static const char *const names[4] = { "HEX", "DEC", "OCT", "BIN" };
@@ -206,7 +205,6 @@ static void prog_refresh(void)
     else
         calc_word_show(pval, pbits, pbase, psigned, t, sizeof t);
     gui_set_text(display, t);
-    display_fit();
     for (i = 0; i < 4; i++) {                   /* (the word in each base; which is the display's, its key says) */
         calc_word_show(pcur(), pbits, bases[i], psigned, t, sizeof t);
         snprintf(line, sizeof line, "%s  %s", names[i], t);
@@ -232,7 +230,6 @@ static void refresh(void)
     else
         show_number(value, t, sizeof t);
     gui_set_text(display, t);
-    display_fit();
     gui_set_text(mem_label, has_mem ? GUI_T("M") : "");
     if (expr_label)
         gui_set_text(expr_label, sx);
@@ -979,19 +976,14 @@ static struct gui_widget *key_button(struct gui_widget *row, const char *t, int 
 
 /* The display's text sizes: two steps above the theme's text size, one, the theme's own (pixels to the em: the
    bitmap sizes' 9, 11 and 14, and a quarter more a step beyond them). The largest the text fits in is shown (a long
-   number or word, an error's words, as a pocket calculator's get smaller); the display is as tall as the largest.
-   Without PDFFONTS.DAT (a GLOS installed without the scaled fonts: gui_font_scaled gives none) each is the bitmap
-   Mono of the largest of those sizes no larger than it, and the display as tall as the scaled Mono would make it,
-   the text centred in it: the window laid out as with the scaled fonts, only the glyphs not theirs. */
+   number or word, an error's words, as a pocket calculator's get smaller): the toolkit's label that fits its text
+   (gui_label_fit, 2026-12-20: a font step smaller at a time to the theme's own size; too long even then, cut with
+   "..." at its start, its last digits kept); the display is as tall as the largest. Without PDFFONTS.DAT (a GLOS
+   installed without the scaled fonts: gui_font_scaled gives none) the largest is the bitmap Mono of the largest of
+   those sizes no larger than it, smaller ones the bitmap sizes down to the theme's, and the display as tall as the
+   scaled Mono would make it, the text centred in it: the window laid out as with the scaled fonts, only the glyphs
+   not theirs. */
 static const int display_px[5] = { 9, 11, 14, 18, 22 };
-static const struct gfx_font *display_fonts[3]; /* [0] two steps up ... [2] the theme's */
-static const struct gfx_font *display_font;     /* the one the display has now */
-
-static void display_font_set(const struct gfx_font *f)
-{
-    if (f != display_font)                      /* (a label's font set lays its window out again: only a change) */
-        gui_label_style(display, display_font = f, GFX_NONE, 1);
-}
 
 /* The Mono face at px pixels to the em: the scaled one, or without it the bitmap Mono no larger (FONTS.DAT's 9 and
    14 pixels, the 11 built in). */
@@ -1015,23 +1007,10 @@ static int mono_height(int px)
 
 static void display_sizes(void)
 {
-    int t = gui_theme.text < 0 ? 0 : gui_theme.text > 2 ? 2 : gui_theme.text, i;
-    for (i = 0; i < 3; i++)
-        display_fonts[i] = display_font_at(display_px[t + 2 - i]);
-    display_font = NULL;
-    display_font_set(display_fonts[0]);
+    int t = gui_theme.text < 0 ? 0 : gui_theme.text > 2 ? 2 : gui_theme.text;
+    gui_label_style(display, display_font_at(display_px[t + 2]), GFX_NONE, 1);
+    gui_label_fit(display, display_px[t]);
     gui_size(display, 0, mono_height(display_px[t + 2]) + 8);  /* (the sunken border's 4, and 2 above and below) */
-}
-
-static void display_fit(void)
-{
-    const char *t = gui_get_text(display);
-    int room = display->r.w - 12, i;            /* (a boxed label's text is 6 pixels in from either side) */
-    if (room <= 0)
-        return;
-    for (i = 0; i < 2 && gfx_text_width(display_fonts[i], t, -1) > room; i++)
-        ;
-    display_font_set(display_fonts[i]);
 }
 
 static void events(const struct glos_ev *ev)    /* the theme changed: the display's sizes from its text size */
