@@ -1270,9 +1270,11 @@ loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE dosl
 # and shlib-batch1b (HELP, SKI and BENCH), what Help and the Monitor read beside them; shlib-batch2a (PAINT, PLAYER and
 # IMAGES) and shlib-batch2b (STUDIO, GAMES and MONITOR), on the native suite's files (tests/gui/drives/C);
 # shlib-batch3a (CHAT, WEB and TERM) and shlib-batch3b (PDF, TERM and MONITOR: the bf6 alone, the PDF Viewer's floor a
-# Pentium), with no network, PDFFONTS.DAT beside the PDF Viewer.
-# SHLIB_ONLY=s2, two, old, refuse, update, batch1a, batch1b, batch2a, batch2b, batch3a, batch3b (s4: two; s5: the three;
-# batch1, batch2, batch3: each batch's two; s8: all S8's), with jobs.py shlib run directly: those alone.
+# Pentium), with no network, PDFFONTS.DAT beside the PDF Viewer; shlib-batch4a (DISKS, PKG and CONTROL) and
+# shlib-batch4b (CONTROL, DISKS and MONITOR), no setting and no disk changed, PKG with no source it can reach.
+# SHLIB_ONLY=s2, two, old, refuse, update, batch1a, batch1b, batch2a, batch2b, batch3a, batch3b, batch4a, batch4b (s4:
+# two; s5: the three; batch1, batch2, batch3, batch4: each batch's two; s8: all S8's), with jobs.py shlib run
+# directly: those alone.
 loopa-shlib: all build/dj/SHLTEST.EXE build/dj/SHLNEXT.EXE build/dj/APITEST.EXE build/apps/CALC.EXE build/apps/NOTEPAD.EXE \
              build/sdk/next/GUI.SHL gui-goldens check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py shlib -j $(JOBS)
@@ -2237,8 +2239,9 @@ endif
 shared-statics: $(SHARED_STATICS)
 loopa-shlib: $(SHARED_STATICS) $(SHARED_EXES) build/apps/HELP.DAT build/apps/PCIIDS.DAT build/apps/USBIDS.DAT \
              build/apps/PDFFONTS.DAT
-                                                # (shlib-two and S8's batches: their apps both ways, what Help,
-                                                # the Monitor and the PDF Viewer read beside them)
+                                                # (shlib-two and S8's batches: their apps both ways, PKG's too,
+                                                # what Help, the Monitor, the Control Panel and the PDF Viewer read
+                                                # beside them)
 # The savers (phase D, D6; apps/savers): GLOS apps that draw with RetroGPU's DOS-GL as it is built there (no copy
 # of it), each NAME.SCR in GLOS's folder (kernel/wm/saver.c). (DJGPP's linker makes a DOS program of a name that
 # ends .EXE only: built as one, then named.)

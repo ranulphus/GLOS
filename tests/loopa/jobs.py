@@ -23880,6 +23880,21 @@ SHLIB_TWO_SCRIPTS = {                           # (GuiDriver's words: tests/host
 # pages kept. Their network itself is the https suite's (WEB -dump, shared now; Chat's connection and IRC are IRCTEST's
 # there, with no window) and the sshc suite's (the Terminal's SSH and its Files pane's SFTP, the pane's work on a
 # worker's thread: the Terminal shared now).
+# The fourth batch: DISKS, PKG and CONTROL (shlib-batch4a), then CONTROL and DISKS with the Monitor again
+# (shlib-batch4b), none changing a setting or a disk: Disk Tools (the system VM's, as the Terminal: GLOS's sectors are
+# its) opens the native suite's C:\IMG\WORK.IMG (a 160 KB FAT12 volume: files-img.txt's) by its Open dialog, looks
+# into DOCS and back, and closes the image's window, the image read alone; Packages (its window) with no source it
+# can reach: no SOURCES.TXT, so GLOS's own and FreeDOS's https sources, and --certs naming a file that isn't there, so
+# each source is passed over at once for want of trust anchors (the same line in both phases: without it, CERTS.DAT
+# is looked for beside PKG.EXE, C:\TEST's or C:\TEST\STATIC's), no network touched, the list empty; then Refresh
+# (Alt+F) and the same again; the Control Panel at its Updates page (CONTROL update: no update waiting, UPDATE\ in
+# GLOS's folder has nothing), and once all three run its Desktop page, found by Ctrl+F, the native suite's
+# C:\FM\PICTURE.PNG typed in its wallpaper field (the page's picture of the desktop made with it: stb_image, then the
+# toolkit's gui_picture_fit) and taken out again (the picture of the theme's colour alone), never applied: Alt+F4
+# closes the Control Panel with nothing set (its binder writes only by Apply or OK). Their real work is the native
+# suite's (the Control Panel's many scripts, disks-run, disks-defrag), the sshc suite's (DISKS -backup, headless:
+# shared, it calls nothing of the toolkit before gui_init) and the pkg suite's (PKG's commands and its window against
+# a signed source on the host), shared there now.
 SHLIB_S8_APPS = {                               # program: (its start, its window's title at the end, its last lines)
     "MIXER": (['run MIXER.EXE -demo', 'wait "Mixer"', 'pause 1500', 'key f9', 'said MIXER streams 1 PLAYER'],
               "Mixer", ['expect MIXER end']),
@@ -23936,6 +23951,19 @@ SHLIB_S8_APPS = {                               # program: (its start, its windo
              'said PDF outline 3', 'said PDF page 1 of 2 423x547 at 69%', 'said PDF ahead page 2', 'pause 1500',
              'key ctrl+pgdn', 'said PDF cached 2', 'said PDF page 2 of 2 423x547 at 69%'],
             "PDF Viewer", ['expect PDF end']),
+    "DISKS": (['run DISKS.EXE', 'wait "Disk Tools"', 'pause 1500', 'key ctrl+o', 'wait "Open an Image"', 'key alt+n',
+               'type C:\\\\IMG\\\\WORK.IMG\\n', 'wait "WORK.IMG"',
+               'said DISKS opened WORK.IMG fat=12 label=WORK sectors=320', 'said DISKS folder \\ entries=3',
+               'key enter', 'said DISKS folder \\DOCS entries=1', 'key alt+u', 'said DISKS folder \\ entries=3',
+               'key alt+f4', 'gone "WORK.IMG"', 'wait "Disk Tools"'],
+              "Disk Tools", ['expect DISKS end']),
+    "PKG": (['run PKG.EXE --certs C:\\NOCERTS.DAT', 'wait "Packages"']
+            + ['said PKG: no trust anchors (C:\\NOCERTS.DAT)'] * 3 + ['pause 1500', 'key alt+f']
+            + ['said PKG: no trust anchors (C:\\NOCERTS.DAT)'] * 3,
+            "Packages", ['expect PKG end']),
+    "CONTROL": (['run CONTROL.EXE update', 'wait "Control Panel"', 'said CONTROL update none',
+                 'said CONTROL look picture=0 fill', 'said CONTROL start'],
+                "Control Panel", ['expect CONTROL end']),
 }
 
 
@@ -23967,6 +23995,9 @@ SHLIB_STRIP = ['pause 1500', 'key t', 'said IMAGES filmstrip on',         # (Ima
                'said IMAGES strip GRID.PNG 48x32', 'said IMAGES strip TINY.BMP 10x6',      # has them)
                'key pgdn', 'wait "TINY.BMP - Images"', 'key pgup', 'wait "GRID.PNG - Images"', 'key t',
                'said IMAGES filmstrip off']
+SHLIB_LOOK = ['pause 1500', 'key ctrl+f', 'type wallpaper\\n', 'key home shift+end',     # (control-find.txt's, the
+              'type C:\\\\FM\\\\PICTURE.PNG', 'said CONTROL look picture=1 fill C:\\FM\\PICTURE.PNG',  # field
+              'key home shift+end', 'key del', 'said CONTROL look picture=0 fill']      # emptied again; no Apply)
 SHLIB_TERM = ['pause 1500', 'key ctrl+shift+f', 'wait "Find"', 'type shared', 'key enter', 'key esc',  # (term-find.txt's,
               'gone "Find"', 'said TERM find shared found',                     # term-tabs.txt's, term-sftp.txt's
               'key ctrl+shift+t', 'wait "Shell 2 - Terminal"', 'type echo second tab\\n', 'pause 1500',   # first steps)
@@ -23995,6 +24026,12 @@ SHLIB_SETS = {
     "batch3b": ("shlib-batch3b", ["PDF", "TERM", "MONITOR"], shlib_s8_scripts(["PDF", "TERM", "MONITOR"], SHLIB_PAGES),
                 ["build/apps/PDFFONTS.DAT", "build/apps/PCIIDS.DAT", "build/apps/USBIDS.DAT"]
                 + shlib_tree("GLOS", ("GUIDE.PDF",))),
+    "batch4a": ("shlib-batch4a", ["DISKS", "PKG", "CONTROL"], shlib_s8_scripts(["DISKS", "PKG", "CONTROL"], SHLIB_LOOK),
+                ["build/apps/PCIIDS.DAT", "build/apps/USBIDS.DAT"]      # (the Control Panel's Devices page's names)
+                + shlib_tree("IMG", ("WORK.IMG",)) + shlib_tree("FM", ("PICTURE.PNG",))),
+    "batch4b": ("shlib-batch4b", ["CONTROL", "DISKS", "MONITOR"],
+                shlib_s8_scripts(["CONTROL", "DISKS", "MONITOR"], SHLIB_PAGES),
+                ["build/apps/PCIIDS.DAT", "build/apps/USBIDS.DAT"] + shlib_tree("IMG", ("WORK.IMG",))),
 }
 SHLIB_PENTIUM = {"batch3b"}                     # (S8's third batch) sets with a program whose floor is a Pentium (the
                                                 # PDF Viewer's, as the native suite's #pentium scripts): not the 486's
@@ -24009,11 +24046,12 @@ def shlib_apps_case(kind, profile, vcard, card, bits):
     """The shared toolkit's step S4 (docs/v1/shared-toolkit-plan.md 10, S4; 8.2), and S8's batches: the apps of
     SHLIB_SETS[kind] running at once (S4's shlib-two: CALC and NOTEPAD; S8's shlib-batch1a and -batch1b: the first
     batch's six, three at a time; shlib-batch2a and -batch2b: the second batch's five and the Monitor again;
-    shlib-batch3a and -batch3b: the third batch's four, the Terminal in both, and the Monitor again), started as a
-    person starts them (each in a machine of its own: [dos] apps_in_machines, the default; the Terminal, GLOSAPPS, in
-    the system VM, its map there and its start of its PSP: shlib_starts), twice in one GLOS: shared
-    (C:\\TEST: the Makefile's SHARED_APPS, the stub), then static (C:\\TEST\\STATIC: `make shared-statics`, the same
-    apps linked with libgui.a as before they joined). Each
+    shlib-batch3a and -batch3b: the third batch's four, the Terminal in both, and the Monitor again; shlib-batch4a and
+    -batch4b: the fourth batch's three, the Control Panel and Disk Tools in both, and the Monitor again), started as a
+    person starts them (each in a machine of its own: [dos] apps_in_machines, the default; the Terminal and Disk
+    Tools, GLOSAPPS, in the system VM, each its map there and its start of its PSP: shlib_starts), twice in one GLOS:
+    shared (C:\\TEST: the Makefile's SHARED_APPS, the stub), then static (C:\\TEST\\STATIC: `make shared-statics`, the
+    same apps linked with libgui.a as before they joined). Each
     time started, put to work (shlib-two: Notepad's Find and Replace, Open and Print dialogs, a sum in the calculator)
     and closed; glos stat after the start and after the work:
     - shared: one copy of GUI.SHL (the file's version, stamp and pages), its users the apps' count; each app's lib its
@@ -25015,16 +25053,17 @@ def main():
     if a.suite == "shlib":                      # (the shared toolkit's S2: SHLTEST, APITEST's MODULES; S4: shlib-two,
         # CALC and NOTEPAD at once, shared and static; S5: shlib-old, -refuse and -update, the test library 1.(n+1);
         # S8: shlib-batch1a and -batch1b, the migration's first batch three apps at a time, shlib-batch2a and
-        # -batch2b, its second, and shlib-batch3a and -batch3b, its third, shared and static; bf6 and the 486, but
-        # batch3b (the PDF Viewer's floor is a Pentium: SHLIB_PENTIUM) the bf6 alone. SHLIB_ONLY=KIND[,KIND]: s2, two,
-        # old, refuse, update, batch1a, batch1b, batch2a, batch2b, batch3a, batch3b; s4 for two, s5 for S5's three,
-        # batch1, batch2 and batch3 for each batch's two, s8 for all S8's)
+        # -batch2b, its second, shlib-batch3a and -batch3b, its third, and shlib-batch4a and -batch4b, its fourth,
+        # shared and static; bf6 and the 486, but batch3b (the PDF Viewer's floor is a Pentium: SHLIB_PENTIUM) the bf6
+        # alone. SHLIB_ONLY=KIND[,KIND]: s2, two, old, refuse, update, batch1a, batch1b, batch2a, batch2b, batch3a,
+        # batch3b, batch4a, batch4b; s4 for two, s5 for S5's three, batch1, batch2, batch3 and batch4 for each batch's
+        # two, s8 for all S8's)
         batches = tuple(k for k in SHLIB_SETS if k != "two")
         alias = {"s4": ("two",), "s5": SHLIB_S5, "s8": batches, "batch1": ("batch1a", "batch1b"),
-                 "batch2": ("batch2a", "batch2b"), "batch3": ("batch3a", "batch3b")}
+                 "batch2": ("batch2a", "batch2b"), "batch3": ("batch3a", "batch3b"), "batch4": ("batch4a", "batch4b")}
         only = {k for w in os.environ.get("SHLIB_ONLY", "").split(",") if w for k in alias.get(w, (w,))}
         if only - {"s2"} - set(SHLIB_SETS) - set(SHLIB_S5):
-            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, %s; s4, s5, batch1, batch2, batch3, s8)" % (
+            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, %s; s4, s5, batch1, batch2, batch3, batch4, s8)" % (
                 ",".join(sorted(only)), ", ".join(batches)))
             return 2
         cases = [("s2",) + c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]] \
