@@ -2037,7 +2037,11 @@ Desktop session's parts; the kernel's gdb private page is GLOS's. What was done,
    fewer shared and a page more its own than CALC's. Then the breakpoint deleted, gdb detached, both closed: the
    line still once, no `kernel-ro-write`. **On a kernel without the private page** (gdb: "Cannot insert breakpoint 2",
    no line) the case says `SKIP skipped: no gdb private page in this kernel`, not FAIL, and lets CALCDBG go. It is the
-   shlib suite's, not the gdb suite's (a desktop, shlib_typed, shl_stat): `SHLIB_ONLY=gdb`.
+   shlib suite's, not the gdb suite's (a desktop, shlib_typed, shl_stat): `SHLIB_ONLY=gdb`. (gate15, 2026-12-20: where
+   gdb stopped is read from its log once gdb has ended. Its stdout is a file, block-buffered, flushed as it resumes
+   the program but not before its `shell` hold, so while it held CALCDBG the stop at `gui_button` and the second
+   `info registers eip` were still in its buffer and at-button failed on a kernel that had stopped there; only the
+   skip's "Cannot insert breakpoint 2", an error on its unbuffered stderr, is read while it holds.)
 7. **Dry runs** (neither case run in Loop A here): both against a GLOS made up for them (an agent, its log, glos desk,
    glos stat, the apps' output, gdb's answers, the report's file over scp; symcrash.py the real one on a report made
    from GUI.COF's and SHLTEST's real addresses). shlib-crash PASS, and FAIL with the lib line left out

@@ -25427,15 +25427,17 @@ def shlib_gdb_case(profile, vcard, card, bits):
             gp = subprocess.Popen(["gdb", "-q", "-batch"] + [x for s in script for x in ("-ex", s)], stdout=gl,
                                   stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
             until(lambda: os.path.exists(stopped_flag) or gp.poll() is not None, 600)
+            # (gdb's output goes to a file, so its stdout is block-buffered: gdb flushes it when it resumes the
+            # program, not before a shell command, so while it holds there the stop at gui_button and the second
+            # "info registers eip" may still be in its buffer (gate15, 2026-12-20: eips was main's alone). Read here
+            # only for the skip, whose "Cannot insert breakpoint 2" is an error, on stderr, unbuffered; where it
+            # stopped is read from the whole log once gdb has ended, below.)
             glog = open(os.path.join(out, "gdb.log"), encoding="latin-1").read()
-            eips = [int(x, 16) for x in re.findall(r"^eip\s+0x([0-9a-f]+)", glog, re.M)]
-            checks["at-main"] = eips[:1] == [main_]
             priv = private.findall(since(mark))
             if not priv and re.search(r"Cannot insert breakpoint 2|Cannot access memory at address 0x0*%x" % button, glog):
                 skipped = "skipped: no gdb private page in this kernel (the INT3's write into GUI.SHL's code: E14)"
             else:
-                # (1) stopped at gui_button, SIGTRAP; the page made its own, once
-                checks["at-button"] = bool(re.search(r"Breakpoint 2, 0x0*%x in" % button, glog)) and eips[1:2] == [button]
+                # (1) the page made its own, once (and stopped at gui_button, SIGTRAP: from gdb's log at its end)
                 checks["private-once"] = len(priv) == 1 and int(priv[0][0], 16) % 4096 == 0
                 notes.append("private page: %r (gui_button %08x)" % (priv, button))
                 # (2) another app with buttons, the same copy's code, runs on: its window, its keys clicked
@@ -25463,8 +25465,13 @@ def shlib_gdb_case(profile, vcard, card, bits):
                 gp.kill()
                 checks["gdb-ended"] = False
             gl.close()
-            notes.append("gdb: eips=%r %r" % ([hex(x) for x in eips], [l for l in open(os.path.join(out, "gdb.log"),
-                         encoding="latin-1").read().split("\n") if l.startswith(("Breakpoint", "Cannot"))][:4]))
+            glog = open(os.path.join(out, "gdb.log"), encoding="latin-1").read()     # (all of it: gdb has ended)
+            eips = [int(x, 16) for x in re.findall(r"^eip\s+0x([0-9a-f]+)", glog, re.M)]
+            checks["at-main"] = eips[:1] == [main_]
+            if not skipped:
+                checks["at-button"] = bool(re.search(r"Breakpoint 2, 0x0*%x in" % button, glog)) and eips[1:2] == [button]
+            notes.append("gdb: eips=%r %r" % ([hex(x) for x in eips], [l for l in glog.split("\n")
+                                                                         if l.startswith(("Breakpoint", "Cannot"))][:4]))
             # Both closed (CALCDBG's window up now): the focused one by Alt+F4, until none.
             checks["calcdbg-window"] = g.until(lambda d: len(calcs(d)) == (1 if skipped else 2), 120) is not None
             for _ in range(2):
