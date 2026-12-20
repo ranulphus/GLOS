@@ -1140,6 +1140,10 @@ build/kernel/dpmi/shlib.c.o: KCFLAGS += -Os
 build/kernel/wm/updwords.c.o build/kernel/wm/deskupd.c.o build/kernel/wm/crashwords.c.o \
 build/kernel/wm/drvwords.c.o build/kernel/wm/desknoshell.c.o build/kernel/wm/shellwords.c.o \
 build/kernel/wm/deskcrash.c.o: KCFLAGS += -Os
+# (2026-12-20, the 1.2 MB setup floppy at 2,369 of its 2,371 clusters, G3) The agent shell's sessions and commands
+# (shsess.c), the disk tools' commands (diskcmd.c) and the settings (config.c): a person's typing, a command's few
+# lines, a setting changed; never a hot path. Built for size.
+build/kernel/shell/shsess.c.o build/kernel/disk/diskcmd.c.o build/kernel/core/config.c.o: KCFLAGS += -Os
 build/kernel/%.o: kernel/% $(wildcard kernel/include/*.h include/glos/*.h)
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KCC     $<"
