@@ -466,12 +466,15 @@ void status_add_report(struct gui_widget *group)
    Start menu's Restart the PC does (apps/shared/endflow.c, 2026-12-19): glos reboot --update --check, the DOS
    programs it would end asked about ("... Restart to install GLOS V anyway?"), then glos reboot --update (or
    --update --end-dos), whose asking the apps' questions word as an update's restart; "Restarting..." while GLOS asks,
-   End anyway, Cancel; a refusal said ("Notepad cancelled the restart."). */
+   End anyway, Cancel; a refusal said ("Notepad cancelled the restart."). Under them (2026-12-20) "Last checked: DATE
+   TIME" from CHECKED.TXT (UPDATE's, after every check of its own or of its service: apps/update/update.c's checked()),
+   the date as the region writes one, Never without it; read with the rest, so a check that ends while the page is
+   shown is said within three seconds. */
 
-static struct gui_widget *upd_tabs, *upd_line, *upd_why, *upd_restart;
+static struct gui_widget *upd_tabs, *upd_line, *upd_why, *upd_restart, *upd_checked;
 static int upd_page;
 static unsigned upd_last;
-static char upd_seen[340], upd_ver[32];
+static char upd_seen[340], upd_ver[32], upd_when[24];
 
 static int upd_read(const char *name, char *buf, size_t room)  /* UPDATE\name's first bytes: 1 if it is there */
 {
@@ -512,6 +515,32 @@ static int upd_field(const char *text, const char *kind, const char *name, char 
     return 0;
 }
 
+/* "Last checked": CHECKED.TXT's "checked: DATE RESULT" (DATE ISO 8601's local time, 2026-12-20T09:30:00), the date
+   as the region writes it and the time to the minute; Never when there is none (no check yet, or not one GLOS wrote).
+   Said ("CONTROL update checked DATE", or never) as it changes. */
+static void update_checked(void)
+{
+    char b[256], c[80], when[24] = "never", day[24], text[96];
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0;
+    if (upd_read("CHECKED.TXT", b, sizeof b) && upd_field(b, "GLOS-CHECKED 1", "checked", c, sizeof c)
+        && sscanf(c, "%d-%d-%dT%d:%d", &y, &mo, &d, &h, &mi) == 5 && gui_date_valid(y * 10000 + mo * 100 + d)
+        && h >= 0 && h < 24 && mi >= 0 && mi < 60)
+        snprintf(when, sizeof when, "%.*s", (int)strcspn(c, " "), c);
+    if (!strcmp(when, upd_when))
+        return;
+    snprintf(upd_when, sizeof upd_when, "%s", when);
+    if (strcmp(when, "never")) {
+        gui_date_text(y * 10000 + mo * 100 + d, day, sizeof day);
+        snprintf(c, sizeof c, "%s %02d:%02d", day, h, mi);
+    } else {
+        snprintf(c, sizeof c, "%s", GUI_T("Never"));
+    }
+    snprintf(text, sizeof text, GUI_T("Last checked: %s"), c);
+    gui_set_text(upd_checked, text);
+    printf("CONTROL update checked %s\n", when);
+    fflush(stdout);
+}
+
 static void update_poll(int now)
 {
     char b[512], v[32], why[80], back[48], text[200], said[120] = "", both[340];
@@ -521,6 +550,7 @@ static void update_poll(int now)
     if (!upd_line || (!now && (gui_tabs_get(upd_tabs) != upd_page || (upd_last && t - upd_last < 3000))))
         return;
     upd_last = t ? t : 1;
+    update_checked();
     if (upd_read("PENDING.TXT", b, sizeof b) && upd_field(b, "GLOS-PENDING 1", "version", v, sizeof v)) {
         snprintf(text, sizeof text, GUI_T("GLOS %s is ready: restart to install it."), v);
         state = "ready", ready = 1;
@@ -591,6 +621,7 @@ void status_add_update(struct gui_widget *tabs, int page_n, struct gui_widget *g
     gui_visible(upd_restart, 0);
     upd_why = gui_label(box, "");               /* (put back: FAILED.TXT's why, a line of its own) */
     gui_visible(upd_why, 0);
+    upd_checked = gui_label(box, "");           /* (Last checked: CHECKED.TXT's date) */
     update_poll(1);
 }
 

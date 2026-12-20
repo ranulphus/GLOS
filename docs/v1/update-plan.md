@@ -355,6 +355,13 @@ the next start installs it (kernel/core/update.c); the desktop says so, and rest
   service's own Restart now (unused now: it can go, or stay), not staging again a release whose kernel was put back
   (it is said once; the service would download it again the next day), and a word if SERVICE's notification's title
   changes (desk_update_heard knows it by "GLOS V is ready").
+- **"Last checked"** (2026-12-20, branch small1220): the Updates group's last line, "Last checked: DATE HH:MM" from
+  UPDATE\CHECKED.TXT (GLOS's updfix writes it after every check: `checked: 2026-12-20T09:30:00 RESULT`), the date as
+  the region writes one (`gui_date_text`, as the Date and Time page's clock), "Last checked: Never" without the file;
+  read with PENDING.TXT and the rest every three seconds while the page is shown, so a check that ends then is said
+  (`CONTROL update checked DATE`, or `never`). The shim's `update checked WHEN [RESULT]` and `update never` write and
+  take away the file; control-update-states.txt has Never, then a check's date while the page is open, then a later
+  one. Pictures changed: the Updates page's (the line under the state).
 
 ## 6. The server's program
 

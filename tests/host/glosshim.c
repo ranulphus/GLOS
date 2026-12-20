@@ -2029,11 +2029,13 @@ static void shim_end_cmd(int cancel, const char *why)
     H.clock += 50;
 }
 
-/* A script's `update staged V | none | failed V [W] | installed V` (host-only, before its run too): GLOS's UPDATE
-   folder in the drives as UPDATE (apps/update) and the start (kernel/core/update.c) leave it: PENDING.TXT for one
-   staged (and its release's MANIFEST.TXT, a line of notes in it); FAILED.TXT for one put back (its why, and back: W if
-   W is given), PENDING.TXT and INSTALLED.TXT gone; INSTALLED.TXT for one installed, PENDING.TXT gone; none: the
-   three gone. "SHIM update ..." on stdout. */
+/* A script's `update staged V | none | failed V [W] | installed V | checked WHEN [RESULT] | never` (host-only, before
+   its run too): GLOS's UPDATE folder in the drives as UPDATE (apps/update) and the start (kernel/core/update.c) leave
+   it: PENDING.TXT for one staged (and its release's MANIFEST.TXT, a line of notes in it); FAILED.TXT for one put back
+   (its why, and back: W if W is given), PENDING.TXT and INSTALLED.TXT gone; INSTALLED.TXT for one installed,
+   PENDING.TXT gone; none: the three gone. (2026-12-20) `update checked WHEN [RESULT ...]`: CHECKED.TXT as UPDATE leaves it after a check
+   ("checked: WHEN RESULT", WHEN 2026-12-20T09:30:00, RESULT up-to-date unless said; the Updates page's "Last
+   checked"); `update never`: CHECKED.TXT gone. "SHIM update ..." on stdout. */
 static void shim_update_file(const char *name, const char *text)
 {
     char dos[200], path[600];
@@ -2055,9 +2057,15 @@ static char *word(char **p, char *buf, size_t room);
 static void shim_update_cmd(char **p)
 {
     char what[16], v[40] = "", w[40] = "", text[400], name[80], dir[600];
-    if (!word(p, what, sizeof what) || (strcmp(what, "none") && !word(p, v, sizeof v)))
-        fail("update staged V | none | failed V [W] | installed V");
-    word(p, w, sizeof w);
+    if (!word(p, what, sizeof what) || (strcmp(what, "none") && strcmp(what, "never") && !word(p, v, sizeof v)))
+        fail("update staged V | none | failed V [W] | installed V | checked WHEN [RESULT] | never");
+    if (!strcmp(what, "checked")) {             /* (the result: the rest of the line) */
+        while (**p == ' ' || **p == '\t')
+            (*p)++;
+        snprintf(w, sizeof w, "%.*s", (int)strcspn(*p, "\r\n"), **p ? *p : "up-to-date");
+    } else {
+        word(p, w, sizeof w);
+    }
     fake_host_path("C:\\GLOS\\UPDATE", dir, sizeof dir);
     mkdir(dir, 0777);
     if (!strcmp(what, "staged")) {
@@ -2084,8 +2092,13 @@ static void shim_update_cmd(char **p)
         shim_update_file("PENDING.TXT", NULL);
         shim_update_file("FAILED.TXT", NULL);
         shim_update_file("INSTALLED.TXT", NULL);
+    } else if (!strcmp(what, "checked")) {
+        snprintf(text, sizeof text, "GLOS-CHECKED 1\r\nchecked: %s %s\r\n", v, w);
+        shim_update_file("CHECKED.TXT", text);
+    } else if (!strcmp(what, "never")) {
+        shim_update_file("CHECKED.TXT", NULL);
     } else {
-        fail("update staged V | none | failed V [W] | installed V");
+        fail("update staged V | none | failed V [W] | installed V | checked WHEN [RESULT] | never");
     }
     printf("SHIM update %s%s%s%s%s\n", what, v[0] ? " " : "", v, w[0] ? " " : "", w);
 }
@@ -4371,8 +4384,8 @@ static int step(void)
             if (!word(&p, b, sizeof b) || (strcmp(b, "ok") && strcmp(b, "fail") && strcmp(b, "old")))
                 fail("report: ok, fail or old");
             shim_report = !strcmp(b, "ok") ? 0 : !strcmp(b, "fail") ? 1 : 2;
-        } else if (!strcmp(cmd, "update")) {    /* update staged V|none|failed V [W]|installed V (host-only):
-                                                   GLOS's UPDATE folder from here on (shim_update_cmd) */
+        } else if (!strcmp(cmd, "update")) {    /* update staged V|none|failed V [W]|installed V|checked WHEN [R]|never
+                                                   (host-only): GLOS's UPDATE folder from here on (shim_update_cmd) */
             shim_update_cmd(&p);
         } else if (!strcmp(cmd, "queryend") || !strcmp(cmd, "endcancel")) {   /* (2.40, host-only) GLOS's asking
                                                    before it ends, or its calling off: shim_end_cmd */
