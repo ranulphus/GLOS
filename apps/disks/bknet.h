@@ -18,5 +18,10 @@ struct remote *bknet_open(const char *computer, const struct remote_ui *ui, void
 void bknet_store(struct bk_store *st, struct remote *r);
 /* The saved sessions' names that are SSH's, for a list: how many (room at most). */
 int bknet_sessions(char (*names)[24], int room);
+/* NAME in GLOS's folder, joined as gui_path_join joins them. Not the toolkit's: this file's code runs headless too,
+   DISKS -backup and -restore (a scheduled backup), before gui_init, which an app linked with the shared toolkit
+   (GUI.SHL) calls before any other of its functions (its stub maps the library; when it couldn't, a toolkit function
+   is a jump to nothing). */
+void bknet_home_file(char *out, unsigned room, const char *name);
 
 #endif

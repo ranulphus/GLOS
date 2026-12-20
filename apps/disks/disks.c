@@ -1031,7 +1031,7 @@ static void bk_work(struct job *j)
         }
     }
     bknet_store(&st, conn);
-    gui_path_join(temp, sizeof temp, glos_home(), "BACKUP.TMP");
+    bknet_home_file(temp, sizeof temp, "BACKUP.TMP");  /* (not the toolkit's: headless, before gui_init) */
     memset(&j->bk, 0, sizeof j->bk);
     j->bk.store = &st, j->bk.where = j->where, j->bk.temp = temp, j->bk.changes = j->changes;
     j->bk.progress = bk_tick, j->bk.ctx = j;

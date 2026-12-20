@@ -4,10 +4,16 @@
 #include <string.h>
 
 #include <glos/glos.h>
-#include <glos/gui.h>
 
 #include "../shared/sessions.h"
 #include "bknet.h"
+
+void bknet_home_file(char *out, unsigned room, const char *name)
+{
+    const char *home = glos_home();
+    size_t n = strlen(home);
+    snprintf(out, room, "%s%s%s", home, n && home[n - 1] == '\\' ? "" : "\\", name);
+}
 
 static void ssh_dir(char *out, unsigned room)   /* as SSH.EXE has it */
 {
@@ -15,7 +21,7 @@ static void ssh_dir(char *out, unsigned room)   /* as SSH.EXE has it */
     if (e && *e)
         snprintf(out, room, "%s", e);
     else
-        gui_path_join(out, (int)room, glos_home(), "SSH");
+        bknet_home_file(out, room, "SSH");
 }
 
 static struct session *sessions_read(int *n)    /* (malloc'd; the caller frees) */
