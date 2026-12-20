@@ -23867,6 +23867,19 @@ SHLIB_TWO_SCRIPTS = {                           # (GuiDriver's words: tests/host
 # by their maker as it is typed; Images shows the picture of its command line, and once all three run its filmstrip
 # (each thumbnail made by a toolkit task, on a worker's thread), the next picture and back, the strip hidden again.
 # The Player's and Studio's own threads (their feeders) come only without -demo, with a card: the audio suite's.
+# The third batch: CHAT, WEB and TERM (shlib-batch3a), then PDF and TERM with the Monitor again (shlib-batch3b, on the
+# bf6 alone: the PDF Viewer's floor is a Pentium, SHLIB_PENTIUM), with no network: Chat with the server made up inside
+# it (-demo), its channel joined and a line said and answered; the Web Reader on the native suite's pages (C:\WEB's
+# INDEX.HTM, its picture C:\PIX\SUNSET.BMP, then PAGE2.HTM by its first link: file: pages, read on the window's
+# thread); the Terminal (-theme: the theme's font, not the card's ROM fonts; -log: its screen on its output, "VT|") with
+# a command in its first tab, its shell a session of GLOS's own, the Terminal itself the system VM's (GLOSAPPS: it maps
+# the library there, beside the others' machines); once all three run, the toolkit's Find dialog over its screen, a
+# second tab (another shell) and closed, the Files pane shown (its computer asked for, refused by Esc) and hidden; the
+# PDF Viewer on the native suite's GUIDE.PDF (C:\GLOS; PDFFONTS.DAT's stand-in faces beside it), its next page drawn
+# ahead by a toolkit task on a worker's thread (the library's TrueType reader and faces there) and turned to from the
+# pages kept. Their network itself is the https suite's (WEB -dump, shared now; Chat's connection and IRC are IRCTEST's
+# there, with no window) and the sshc suite's (the Terminal's SSH and its Files pane's SFTP, the pane's work on a
+# worker's thread: the Terminal shared now).
 SHLIB_S8_APPS = {                               # program: (its start, its window's title at the end, its last lines)
     "MIXER": (['run MIXER.EXE -demo', 'wait "Mixer"', 'pause 1500', 'key f9', 'said MIXER streams 1 PLAYER'],
               "Mixer", ['expect MIXER end']),
@@ -23905,6 +23918,24 @@ SHLIB_S8_APPS = {                               # program: (its start, its windo
                'said GAMES scanned folders=1 games=5 added=5', 'pause 1500', 'key ctrl+f', 'type id soft',
                'said GAMES found 2 for "id soft"', 'key ctrl+a', 'key del', 'said GAMES found 5 for ""'],
               "Games", ['expect GAMES end']),
+    "CHAT": (['run CHAT.EXE -demo', 'wait "Chat"', 'pause 300', 'said CHAT on glos', 'said CHAT shown #glos lines=0',
+              'said CHAT line #glos <grace> Hello glos, welcome to #glos', 'pause 1500', 'type hello everyone\\n',
+              'said CHAT line #glos <glos> hello everyone', 'pause 300',
+              'said CHAT line #glos <ada> You said: hello everyone'],
+             "Chat", ['expect CHAT end']),
+    "WEB": (['run WEB.EXE C:\\WEB\\INDEX.HTM', 'wait "A Test Page - Web Reader"',
+             'said WEB loaded file:///C:/WEB/INDEX.HTM title=A Test Page blocks=17 links=2', 'said WEB pictures 1 of 1',
+             'pause 1500', 'key tab', 'key enter',
+             'said WEB loaded file:///C:/WEB/PAGE2.HTM title=The Second Page blocks=5 links=2',
+             'wait "The Second Page - Web Reader"'],
+            "The Second Page - Web Reader", ['expect WEB end']),
+    "TERM": (['run TERM.EXE -theme -log', 'wait "Terminal"', 'pause 1500', 'type echo shared toolkit\\n',
+              'said VT| shared toolkit'],
+             "Terminal", ['expect TERM| shared toolkit', 'expect TERM end']),
+    "PDF": (['run PDF.EXE C:\\GLOS\\GUIDE.PDF', 'wait "PDF Viewer"', 'said PDF opened GUIDE.PDF pages=2',
+             'said PDF outline 3', 'said PDF page 1 of 2 423x547 at 69%', 'said PDF ahead page 2', 'pause 1500',
+             'key ctrl+pgdn', 'said PDF cached 2', 'said PDF page 2 of 2 423x547 at 69%'],
+            "PDF Viewer", ['expect PDF end']),
 }
 
 
@@ -23936,6 +23967,13 @@ SHLIB_STRIP = ['pause 1500', 'key t', 'said IMAGES filmstrip on',         # (Ima
                'said IMAGES strip GRID.PNG 48x32', 'said IMAGES strip TINY.BMP 10x6',      # has them)
                'key pgdn', 'wait "TINY.BMP - Images"', 'key pgup', 'wait "GRID.PNG - Images"', 'key t',
                'said IMAGES filmstrip off']
+SHLIB_TERM = ['pause 1500', 'key ctrl+shift+f', 'wait "Find"', 'type shared', 'key enter', 'key esc',  # (term-find.txt's,
+              'gone "Find"', 'said TERM find shared found',                     # term-tabs.txt's, term-sftp.txt's
+              'key ctrl+shift+t', 'wait "Shell 2 - Terminal"', 'type echo second tab\\n', 'pause 1500',   # first steps)
+              'key ctrl+shift+w', 'wait "Terminal"',
+              'key ctrl+shift+e', 'said TERM pane tab=1 shown', 'wait "Files pane"', 'key esc', 'gone "Files pane"',
+              'key ctrl+shift+e', 'said TERM pane tab=1 hidden',
+              'expect TERM tab new tabs=2', 'expect TERM tab closed tabs=1']
 # kind: (its case's name, the programs (C:\TEST's shared, C:\TEST\STATIC's static: make shared-statics), their
 # scripts, the files beside each besides the toolkit's fonts and icons; a "SRC=DST" one at DST, once)
 SHLIB_SETS = {
@@ -23952,7 +23990,14 @@ SHLIB_SETS = {
                 shlib_s8_scripts(["STUDIO", "GAMES", "MONITOR"], SHLIB_PAGES),
                 ["build/apps/PCIIDS.DAT", "build/apps/USBIDS.DAT"] + shlib_tree("SND", ("WALTZ.MID",))
                 + shlib_tree("GAMES")),
+    "batch3a": ("shlib-batch3a", ["CHAT", "WEB", "TERM"], shlib_s8_scripts(["CHAT", "WEB", "TERM"], SHLIB_TERM),
+                shlib_tree("WEB", ("INDEX.HTM", "PAGE2.HTM")) + shlib_tree("PIX", ("SUNSET.BMP",))),
+    "batch3b": ("shlib-batch3b", ["PDF", "TERM", "MONITOR"], shlib_s8_scripts(["PDF", "TERM", "MONITOR"], SHLIB_PAGES),
+                ["build/apps/PDFFONTS.DAT", "build/apps/PCIIDS.DAT", "build/apps/USBIDS.DAT"]
+                + shlib_tree("GLOS", ("GUIDE.PDF",))),
 }
+SHLIB_PENTIUM = {"batch3b"}                     # (S8's third batch) sets with a program whose floor is a Pentium (the
+                                                # PDF Viewer's, as the native suite's #pentium scripts): not the 486's
 
 
 def shlib_two_case(profile, vcard, card, bits):
@@ -23963,8 +24008,10 @@ def shlib_two_case(profile, vcard, card, bits):
 def shlib_apps_case(kind, profile, vcard, card, bits):
     """The shared toolkit's step S4 (docs/v1/shared-toolkit-plan.md 10, S4; 8.2), and S8's batches: the apps of
     SHLIB_SETS[kind] running at once (S4's shlib-two: CALC and NOTEPAD; S8's shlib-batch1a and -batch1b: the first
-    batch's six, three at a time; shlib-batch2a and -batch2b: the second batch's five and the Monitor again), started as
-    a person starts them (each in a machine of its own: [dos] apps_in_machines, the default), twice in one GLOS: shared
+    batch's six, three at a time; shlib-batch2a and -batch2b: the second batch's five and the Monitor again;
+    shlib-batch3a and -batch3b: the third batch's four, the Terminal in both, and the Monitor again), started as a
+    person starts them (each in a machine of its own: [dos] apps_in_machines, the default; the Terminal, GLOSAPPS, in
+    the system VM, its map there and its start of its PSP: shlib_starts), twice in one GLOS: shared
     (C:\\TEST: the Makefile's SHARED_APPS, the stub), then static (C:\\TEST\\STATIC: `make shared-statics`, the same
     apps linked with libgui.a as before they joined). Each
     time started, put to work (shlib-two: Notepad's Find and Replace, Open and Print dialogs, a sum in the calculator)
@@ -24967,20 +25014,22 @@ def main():
         return 0 if all(r[1] for r in matrix(lambda b: fmsynth_case(b), [(b,) for b in cases], a.jobs)) else 1
     if a.suite == "shlib":                      # (the shared toolkit's S2: SHLTEST, APITEST's MODULES; S4: shlib-two,
         # CALC and NOTEPAD at once, shared and static; S5: shlib-old, -refuse and -update, the test library 1.(n+1);
-        # S8: shlib-batch1a and -batch1b, the migration's first batch three apps at a time, and shlib-batch2a and
-        # -batch2b, its second, shared and static; bf6 and the 486. SHLIB_ONLY=KIND[,KIND]: s2, two, old, refuse,
-        # update, batch1a, batch1b, batch2a, batch2b; s4 for two, s5 for S5's three, batch1 and batch2 for each
-        # batch's two, s8 for all S8's)
+        # S8: shlib-batch1a and -batch1b, the migration's first batch three apps at a time, shlib-batch2a and
+        # -batch2b, its second, and shlib-batch3a and -batch3b, its third, shared and static; bf6 and the 486, but
+        # batch3b (the PDF Viewer's floor is a Pentium: SHLIB_PENTIUM) the bf6 alone. SHLIB_ONLY=KIND[,KIND]: s2, two,
+        # old, refuse, update, batch1a, batch1b, batch2a, batch2b, batch3a, batch3b; s4 for two, s5 for S5's three,
+        # batch1, batch2 and batch3 for each batch's two, s8 for all S8's)
         batches = tuple(k for k in SHLIB_SETS if k != "two")
         alias = {"s4": ("two",), "s5": SHLIB_S5, "s8": batches, "batch1": ("batch1a", "batch1b"),
-                 "batch2": ("batch2a", "batch2b")}
+                 "batch2": ("batch2a", "batch2b"), "batch3": ("batch3a", "batch3b")}
         only = {k for w in os.environ.get("SHLIB_ONLY", "").split(",") if w for k in alias.get(w, (w,))}
         if only - {"s2"} - set(SHLIB_SETS) - set(SHLIB_S5):
-            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, %s; s4, s5, batch1, batch2, s8)" % (
+            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, %s; s4, s5, batch1, batch2, batch3, s8)" % (
                 ",".join(sorted(only)), ", ".join(batches)))
             return 2
         cases = [("s2",) + c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]] \
-            + [(k,) + c for k in ("two",) + SHLIB_S5 + batches for c in SHLIB_TWO_CASES]
+            + [(k,) + c for k in ("two",) + SHLIB_S5 + batches for c in SHLIB_TWO_CASES
+               if not (k in SHLIB_PENTIUM and c[0].startswith("486"))]
         cases = [c for c in cases if not only or c[0] in only]
         cases = [c for c in cases if not a.profile or c[1] in a.profile]
         return 0 if all(r[1] for r in matrix(shlib_suite, cases, a.jobs)) else 1
