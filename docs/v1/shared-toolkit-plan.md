@@ -1117,3 +1117,125 @@ own"), as it is meant to. `glos_time` is the same shape (a CORE call with a stru
 the toolkit's: `fb_glos_time.c`, the probe's call, SHLTEST's `next` check (the probe's TIME as the app's own call says
 it just after: utc a second or two apart at most, the same `how` and offset) and its line (`... import=own|fallback
 time=UTC`, which the shlib-old case waits for), and shlib_test.py's names follow it.
+
+## As built (S8, first batch, 2026-12-20)
+
+Step S8's first group on branch shared-s8a (from main 8afbf5d8): MIXER, MONITOR, RECORDER, HELP, SKI and BENCH join CALC
+and NOTEPAD on GUI.SHL, one commit each; then their Loop A coverage. What was done, and what the plan had wrong:
+
+1. **Nothing in the six apps changed,** as nothing in NOTEPAD did (S4). `SHARED_APPS := calc notepad mixer monitor
+   recorder help ski bench`; none had libglos's lock, so each link swaps libgui.a for the stub and takes
+   `@build/sdk/gloswrap.opt`, its map and wrapcheck (75 of 75 listed functions in each, all through the lock); their own
+   extra code (the Monitor's startup.c and devices' names, the Recorder's wave.c, Ski's mountains, Help's inflate.c)
+   links as before. What could have broken under the library, checked for each:
+   - a toolkit symbol that isn't exported, or one the app defines too: the links have no undefined or duplicate
+     symbol, and the six EXEs' symbols that GUI.COF also defines are the import stubs' names (the C library's and
+     libglos's) and `gui_init` (the stub's), the same list in all six;
+   - a toolkit function held as a value and compared with the library's own address (an app's `gui_fopen` is the
+     stub's slot, not the function): only the Recorder's `wave_files(gui_fopen, gui_unlink)` and Bench's `bench_fopen =
+     gui_fopen`, both only called through;
+   - a toolkit call before `gui_init` (a slot with nothing mapped behind it when MAP was refused): none (Bench reads
+     its arguments with the C library alone first); no `atexit` or constructor in them;
+   - the toolkit's choices made by what a static link pulled in (`gui_own_ops`, `gui_scaled_ops`, the grid's and MDI's
+     ops): set by the same calls in the library (the Monitor's `gui_owner_draw` sets the library's own pointer); the
+     one the library sets at its start, `gui_res_styles`, changes nothing here (none of the six reads a resource file);
+   - exported variables used directly: Ski's `gfx_fmt888`, `gui_font` and `gui_bold`, Bench's and the others' fonts,
+     at their fixed places.
+2. **Install lists:** nothing to do. `tools/floppy/install.py` (and with it the stick and the CD) has carried
+   `build/sdk/GUI.SHL` since S3 (its item 5), Loop A's disks since S2 (`GLOS_FILES_DOS`), and no setup floppy carries
+   any of the six. The plan's S8 line "`install.py`, the stick and the CD carry `GUI.SHL`" was S3's work.
+3. **Loop A** (tests/loopa/jobs.py; none run on this branch: owed to the gate):
+   - **The native suite** runs every app as built, so the six's scripts (mixer, monitor and its native ones, recorder,
+     help, help-f1, -page, -tip, -tour, ski and its six, bench-run, -results, -compare, -system) run them shared against
+     their goldens, unchanged: the native case's `shlib-refuse` (S4) holds for them. New, `shlib-apps`: every start of
+     a shared app (`build/apps/NAME.link` says "shared") mapped GUI.SHL before its INIT (`shlib_starts()`: in a machine,
+     a map between its machine's `GLOS-NDOS start` and its `GLOS-APP start`; in the system VM, one of its PSP before
+     its start); the case's line counts each shared app's starts, and a note names a start with no map (linked static,
+     or the stub didn't map). S4's count of maps alone would not have shown one app of eight running static.
+   - **`shlib-batch1a` and `shlib-batch1b`** (the shlib suite, on shlib-two's desktops: the bf6's G200 at 16 bits, the
+     486's VBE at 8): S4's `shlib_two_case` made `shlib_apps_case(kind, ...)` over `SHLIB_SETS` (shlib-two unchanged,
+     plus a `shared-each-mapped` check), each batch shared (C:\TEST) then static (C:\TEST\STATIC, `make shared-statics`,
+     which now builds all eight), `glos shlib linger 0`. 1a: MIXER (-demo, F9's stream said), RECORDER (-demo, its About
+     box, the toolkit's), MONITOR (its pages; "has MIXER.EXE", "has RECORDER.EXE"); 1b: HELP (its first page, then its
+     own by F1), SKI (ski.txt's demonstration held at its first step, the same figures on every PC), BENCH (on an empty
+     folder, its pages). Each started and put to work while it has the keyboard, then the next; closed by Alt+F4, the
+     last first, each once `glos desk` says it has the keyboard (clicked on its title bar if not within 20 s; the case
+     stops closing, with a note, rather than send keys to another window). Checked as shlib-two's: one copy, users=3,
+     each app's code pages the copy's and its own part within the data part's 11 pages; one load, three maps, one free,
+     no refuse; static, no copy and no GLOS-SHLIB line; GLOS's free memory counting the copy once. Printed: each app's
+     held_kb both ways, its own part, the three together with the copy. `SHLIB_ONLY=batch1` (both), `batch1a`,
+     `batch1b`, or `s8`; `make loopa-shlib` builds the eight apps both ways and HELP.DAT, PCIIDS.DAT and USBIDS.DAT.
+   - **Three at a time, not six:** GLOS's SSH server keeps 8 channels a connection (`SSH_MAX_CHANNELS`,
+     kernel/ssh/ssh.h) and the case's SSH runs over one (ControlMaster); each app started from SSH holds a channel till
+     it ends, so six apps and the case's own `glos stat`, `glos desk` and `glos key` would be at the limit.
+
+**Sizes (S8a).** GUI.SHL has grown again since S4: 673,536 bytes, code 670,832 (164 pages), data 2,640, bss 41,904
+(11 pages at most each app's); 631 slots, 110 imports; the copy in memory 165 pages, 660 KB (S4: 140, 560 KB);
+libguis.a 42,092 bytes. The six, from their links' maps (`i586-pc-msdosdjgpp-size`; static as `make shared-statics`
+links them, byte for byte the EXEs main builds):
+
+| | File static / shared | Stripped (installed) | Toolkit code / data+bss, static | Shared adds: stub, lock, C library |
+|---|---|---|---|---|
+| MIXER | 575,135 / 363,759 (-37%) | 411,648 / 194,048 (-53%) | 255,512 / 16,088 | 2,084; 7,076; 30,492 |
+| MONITOR | 798,800 / 453,557 (-43%) | 610,304 / 272,896 (-55%) | 375,512 / 26,224 | 2,084; 7,076; 30,492 |
+| RECORDER | 641,949 / 387,273 (-40%) | 466,432 / 211,968 (-55%) | 290,128 / 25,404 | 2,084; 7,076; 28,348 |
+| HELP | 664,730 / 380,045 (-43%) | 491,008 / 208,384 (-58%) | 319,616 / 23,740 | 2,084; 7,076; 29,724 |
+| SKI | 688,943 / 430,774 (-37%) | 510,464 / 254,464 (-50%) | 279,568 / 16,092 | 2,084; 7,076; 15,596 |
+| BENCH | 664,492 / 397,007 (-40%) | 489,472 / 224,768 (-54%) | 287,632 / 16,092 | 2,084; 7,076; 15,596 |
+| **The six** | **4,034,049 / 2,412,415 (-1,621,634, 40%)** | **2,979,328 / 1,366,528 (-1,612,800, 54%)** | | |
+
+(The toolkit's code is libgui.a's members and libglos's gfx and cp, 62,736 bytes of it in each.)
+
+**The lock's cost is not 6.6 KB.** 4.3 says the lock costs "6.6 KB (`gloswrap.o`, `glosthr.o`) in the 12 apps that
+haven't it yet". It also links every C library function it wraps: `gloswrap.o` is one object, its 75 wrappers each
+name their `__real_` function, so a program that links it links all 75 (`tmpfile`, `freopen`, `fdopen`, `sscanf`'s
+scanner, `strtold`, `fstat` ...) whether it calls them or not. MIXER linked static with the lock: 30,120 bytes more of
+the C library than static without it; shared: 752 bytes more than that (the import table's own: `strtoul`, `strspn`,
+`strcspn`); SKI 16,292 and 116. So every app that joins without the lock pays 24-39 KB (the lock, its C functions, the
+stub) on the disk and in memory, not 8.1's "about 1.5 KB": S3's "+10.7 KB: functions only the import table names" for
+CALC was the lock's too. Not changed here: one wrapper per object in libglos (or `-ffunction-sections` and
+`--gc-sections`) would link only the wrappers of what the app and the library call (wrapcheck's "75 of 75" becoming "N
+of 75"), 15-30 KB less in each such app. GLOS's to decide.
+
+**Memory, estimated from the maps** (S4's method, which its measurements bear out within 10 KB: an app saves what it
+links of the toolkit, less what the shared link adds, less its own part, 32-40 KB as S4 counted; the copy, 660 KB, is
+paid once). The batch cases print the measured figures.
+
+| | Toolkit held static | Saved shared (estimated) |
+|---|---|---|
+| MIXER | 265 KB | about 190 KB |
+| MONITOR | 392 KB | about 317 KB |
+| RECORDER | 308 KB | about 235 KB |
+| HELP | 335 KB | about 261 KB |
+| SKI | 288 KB | about 228 KB |
+| BENCH | 296 KB | about 236 KB |
+
+| Running at once | Estimated, shared against static |
+|---|---|
+| two (MONITOR and HELP, the largest) | about 80 KB more |
+| three: shlib-batch1a's (MIXER, RECORDER, MONITOR) | about 80 KB less |
+| three: shlib-batch1b's (HELP, SKI, BENCH) | about 65 KB less |
+| the six | about 800 KB less |
+| the eight shared apps (with CALC and NOTEPAD, as S4 measured them) | about 1,380 KB less |
+
+The break-even is three apps of these sizes now, not S4's two: the copy grew by 100 KB (the toolkit's growth since
+S4), and each app saves what it links of it less its own part and what the shared link adds, 190-320 KB. FILES (S8's
+last) pays the copy for every app the desktop starts.
+
+**Tests (S8a)**, 2026-12-20: `make -s all apps dos-tests` (-Werror; the six linked shared, wrapcheck 75 of 75 each) and
+`make shared-statics` (the six's static copies byte for byte main's EXEs); `python3 tools/mkshlib.py --check` PASS
+(630 functions, 13 variables, 110 imports, 59 structures); `make host-test-run` PASS (shlib_test 0 failures on the
+673,536-byte library, shlib_test.py's cases, shlib_stub_test 0 failures both ways); `make gui-goldens-run` (233
+scripts, the six's among them: mixer 15 pictures, recorder 24, monitor 30, help 18, ski 27, bench-run 6): the pictures
+unchanged, as they must be (the host's builds compile the toolkit into each app directly, and no source the host
+compiles changed). Loop A: not run here (owed to
+the gate): `SHLIB_ONLY=batch1 make loopa-shlib`, and the native suite (`shlib-apps` on every case; the six's scripts:
+`NATIVE_ONLY=mixer,monitor,monitor-startup,monitor-switch,monitor-windows,recorder,help,help-f1,help-page,help-tip,`
+`help-tour,ski,ski-attract,ski-figures,ski-full,ski-pad,ski-weather,ski-wind,bench-run,bench-results,bench-compare,`
+`bench-system`).
+
+**What the plan had wrong, in short:** the lock costs 24-39 KB in an app that joins without it, not 6.6 (its wrappers'
+C functions), so 8.1's "the stub, about 1.5 KB each" holds only for apps that had the lock (NOTEPAD); the copy is 660
+KB now and the break-even three apps; S8's install line was done in S3; and "its own Loop A cases and goldens" for each
+app needed a check that each app's starts mapped the library (the native suite's map count could not tell one app
+running static), and the apps run three at a time in one case, not more (GLOS's 8 SSH channels).
