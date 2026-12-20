@@ -1401,8 +1401,11 @@ keys" (`docs/v1/apps/midi-studio.md`), as recording: **F7** (Transport, Record).
 
 - **What is heard:** AUDIO's MIDI port in on the MPU-401 (`glos_midi_in`; its note messages through the
   toolkit's `gui_on_event`), and the PC's keys as two octaves of a piano (Z S X ... M from middle C, Q 2 W ...
-  U above), looked at on the idle (key let go: the note ends) and caught by their key events (however short
-  the press). Each note played is heard at once (the playing song's port, or the FM chip's own).
+  U above), by their key events alone: a note begins at its key's down (never a repeat) and ends at its up,
+  however short the press. (2026-12-20: the idle's look at the keys began notes too, and on a loaded 486 the state
+  ran ahead of the events: the same key recorded twice at one tick. The look now only ends a note whose up can't
+  come: the window without the keyboard, or the key seen up for two seconds.) Each note played is heard at once
+  (the playing song's port, or the FM chip's own).
 - **Where it goes:** the chosen track, at the time it was played (the song plays from its start meanwhile,
   if it has notes; else a clock of its own), its start on the nearest sixteenth, its length in sixteenths,
   one at least. The whole take is one step of the history ("Record").
