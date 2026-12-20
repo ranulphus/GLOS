@@ -472,6 +472,9 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	@# kernel's version rule), built twice: with the tree's guishl.h (1.n) and the test library's (1.(n+1)).
 	@$(MAKE) -s shlib shlib-next
 	@python3 tools/mkshlib.py --check && python3 tests/host/shlib/shlib_test.py build/host/shlib
+	@# (S6) tools/symcrash.py naming a crash report's addresses in the library from GUI.COF (--lib, or found in the
+	@# build by the report's lib line's stamp) beside the program's own, on made-up reports.
+	@python3 tests/host/symcrash_test.py build/sdk
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/shlib_test tests/host/shlib_test.c \
 	  sdk/gui/shlib.c && build/host/shlib_test build/sdk/GUI.SHL
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -Itests/host/shlib -I$(SHLIB_DIR) -o build/host/shlib_stub_test \
