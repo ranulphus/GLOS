@@ -331,9 +331,12 @@ void rgdesk_cursor_image(const u8 *and_mask, const u8 *xor_mask)
 
 int rgdesk_cursor(int on, s32 x, s32 y)
 {
-    int r = 0;
+    int r = 0, said = 0;
+    u32 f;
     if (!op_in())
         return 0;
+    f = irq_save();                             /* (the attaches' cursor hooks are called with interrupts off: DOS-GL,
+                                                   docs/s3.md "The cursor"; their registers' index and data pairs) */
     if (dev && dev->caps && dev->cursor_load && dev->cursor_show && dev->cursor_move && cur_have) {
         rg_caps c;
         memset(&c, 0, sizeof c);
@@ -343,7 +346,7 @@ int rgdesk_cursor(int on, s32 x, s32 y)
             if (!cur_loaded) {
                 if (dev->cursor_colours)
                     dev->cursor_colours(0x000000, 0xFFFFFF);
-                kprintf("GLOS-DISPLAY 2d cursor on %s at=%x\n", dev->name ? dev->name : "?", (c.vram_bytes - 1024) & ~1023u);
+                said = 1;
             }
             cur_loaded = 1;
             if (on && (!cur_shown || x != cur_x || y != cur_y))
@@ -354,6 +357,9 @@ int rgdesk_cursor(int on, s32 x, s32 y)
             r = 1;
         }
     }
+    irq_restore(f);
+    if (said && dev)
+        kprintf("GLOS-DISPLAY 2d cursor on %s\n", dev->name ? dev->name : "?");
     op_out();
     return r;
 }
