@@ -16,7 +16,8 @@
  * area, the area scrolled and its bar. A rich text view's focus: the ring round its link alone as its window loses and
  * gains the keyboard and as the focus leaves it and comes back. (2026-12-20) A widget on a hidden page told new text:
  * nothing drawn. A list filled again the same, nothing; one figure changed, its cell; a row chosen, its row; a grid's
- * cell, that cell; an icon's pixels changed in place, its cells. */
+ * cell, that cell; an icon's pixels changed in place, its cells. A code view's text set again the same, nothing; a line
+ * changed, its row; a key typed, its row. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -447,6 +448,44 @@ static void list_finer(void)
     done(win);
 }
 
+/* (2026-12-20) Finer damage in a code view: its text set again the same draws nothing, with a line changed that line's
+   row (the Task Manager's log, set again as it grows); a key typed in it, its row. */
+static void code_finer(void)
+{
+    struct gui_window *win = gui_window("codefine", 360, 240, 0);
+    struct gui_widget *b = gui_button(win->root, "Other", NULL, 0), *c = gui_code(win->root);
+    struct gui_ev e;
+    unsigned long n, row;
+    char *text = strdup("one\ntwo\nthree\nfour\nfive\n");
+    gui_grow(c, 1);
+    gui_code_set(c, text, strlen(text));
+    gui_show(win, 1);
+    gui_focus(b);
+    settled(win, "a code view shown");
+    damage_drawn();
+    row = (unsigned long)c->r.w * 20;           /* (a row's band at most: the view across, a line's height) */
+    text = strdup("one\ntwo\nthree\nfour\nfive\n");
+    gui_code_set(c, text, strlen(text));
+    settled(win, "a code view's text set again, the same");
+    n = damage_drawn();
+    CHECK(n == 0, "a code view's text set again, the same: %lu pixels drawn", n);
+    text = strdup("one\ntwo\nTHREE\nfour\nfive\n");
+    gui_code_set(c, text, strlen(text));
+    settled(win, "a code view's text set again, a line changed");
+    n = damage_drawn();
+    CHECK(n && n <= row, "a code view's line changed: %lu pixels drawn, a row %lu", n, row);
+    gui_focus(c);
+    settled(win, "the code view given the focus");
+    damage_drawn();
+    memset(&e, 0, sizeof e);
+    e.type = GUI_EV_KEY, e.ch = 'x';
+    gui_event_to(c, &e);
+    settled(win, "a key typed in the code view");
+    n = damage_drawn();
+    CHECK(n && n <= row, "a key typed in the code view: %lu pixels drawn, a row %lu", n, row);
+    done(win);
+}
+
 int main(void)
 {
     char *argv[] = { "C:\\GLOS\\DAMAGE.EXE", NULL };
@@ -465,6 +504,7 @@ int main(void)
     rich_focus();
     hidden_page();
     list_finer();
+    code_finer();
     printf("damage_test: %s\n", fails ? "FAILED" : "each change's damage drawn alone is the window drawn whole");
     return fails != 0;
 }

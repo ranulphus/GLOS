@@ -71,9 +71,17 @@ struct code {
     int *wfirst;                        /* wrapping: each line's first row (nlines + 1 of them; a folded line has its
                                            next's), valid while wvalid and the width is wcols */
     int wroom, wvalid, wcols;
+    /* (2026-12-20) Finer damage ("what its rows show", below): each row's look as last drawn on the screen (0: not
+       known), the whole's look they were drawn in, the bars' */
+    unsigned *seen;
+    int seen_rows;
+    unsigned seen_key, seen_vbar, seen_hbar;
 };
 
 #define CE(w) ((struct code *)(w))
+
+static void owe(struct code *c);
+static void seen_drawn(struct code *c, const struct gfx_rect *clip);
 
 static int is_word(int c) { return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0x80; }
 
@@ -483,7 +491,7 @@ static void show_caret(struct code *c)
         c->left = x - r.w / 4 > 0 ? x - r.w / 4 : 0;
     else if (x > c->left + r.w - 2 * c->cw)
         c->left = x - r.w + r.w / 4;
-    gui_damage(&c->w);
+    owe(c);                                     /* (the rows the caret left and came to; all if it scrolled) */
 }
 
 /* ---- colours (light or dark, as the field is) */
@@ -676,6 +684,8 @@ text:
         gui_sb_draw(s, &c->hsb, on);
         gfx_fill(s, c->vsb.r.x, c->hsb.r.y, GUI_SB, GUI_SB, GUI_FACE);
     }
+    if (c->seen)
+        seen_drawn(c, &clip);
 }
 
 /* ---- changes (each a step of the undo) */
@@ -696,7 +706,7 @@ static void changed(struct code *c, size_t at)
     c->wvalid = 0;
     c->modified = 1;
     c->goal = -1;
-    gui_damage(&c->w);
+    owe(c);                                     /* (the rows that show something else now) */
     gui_send(&c->w, GUI_ON_CHANGE);
 }
 
@@ -1426,6 +1436,7 @@ static void ce_destroy(struct gui_widget *w)
     for (i = 0; i < c->nwords; i++)
         free(c->words[i]);
     free(c->words), free(c->marks), free(c->state), free(c->folded), free(c->folds);
+    free(c->seen);
 }
 
 static const struct gui_class ce_class = { "code", GUI_C_FOCUS, ce_draw, ce_event, ce_measure, NULL, ce_destroy };
@@ -1463,7 +1474,7 @@ int gui_code_set(struct gui_widget *w, char *text, size_t n)
     c->nmarks = 0;
     if (c->undo)
         gui_undo_clear(c->undo);
-    gui_damage(w);
+    owe(c);                                     /* (the rows whose text changed: a log grown below what shows) */
     return 0;
 }
 
@@ -1849,4 +1860,223 @@ int gui_code_command(struct gui_widget *w, int cmd)    /* GUI_CMD_: 1 done */
         return 0;
     }
     return ce_key(c, &e);
+}
+
+/* ---- (2026-12-20) Finer damage: what its rows show
+ *
+ * A change to the text, the caret or the choice (an edit, gui_code_set, a caret's move) damaged the whole view: a
+ * key typed in Notepad drew all of its lines, and the Task Manager's log, set again as it grows, all of its lines
+ * though none of those shown had changed. Now such a change is owed a comparison (core.c's gui_owe), made before the
+ * window is next drawn: each row on the screen has a look, a hash of what draws it (its line's number and bytes, the
+ * part of it the row shows, the lexer's state at its start, its mark and fold box, the part of it chosen, the
+ * brackets matched in it, the caret on it), and the look each row had when it was last drawn into its window is kept
+ * (seen_drawn, after each drawing: a row drawn whole takes its look, one drawn in part is "not known"). The rows whose
+ * look differs are damaged, adjacent ones as one rectangle, and the bars whose range moved. What the whole is drawn in
+ * (its place, its font, the top row and the scrolling across, the margin's width, the focus ...: its key) changed
+ * since: all of it, as before; and so when no more can be owed. */
+
+#define SEEN_RECTS 8
+
+struct ce_now {                         /* what each row's look needs of the whole, found once */
+    size_t sa, sb, ba, bb;
+    int caret_line, caret_col, have_brace, focus;
+    struct gfx_rect r;
+};
+
+static void ce_now(struct code *c, struct ce_now *f)
+{
+    f->focus = gui_is_focus(&c->w);
+    sel_range(c, &f->sa, &f->sb);
+    where(c, c->caret, &f->caret_line, &f->caret_col);
+    f->ba = f->bb = 0;
+    f->have_brace = f->focus && f->sa == f->sb && brace(c, &f->ba, &f->bb);
+    f->r = text_r(c);
+}
+
+static unsigned seen_key_of(struct code *c, const struct ce_now *f)
+{
+    unsigned h = GUI_LOOK0;
+    h = gui_look(h, (unsigned)c->w.r.x), h = gui_look(h, (unsigned)c->w.r.y);
+    h = gui_look(h, (unsigned)c->w.r.w), h = gui_look(h, (unsigned)c->w.r.h);
+    h = gui_look(h, (unsigned)c->top), h = gui_look(h, (unsigned)c->left), h = gui_look(h, (unsigned)(size_t)c->font);
+    h = gui_look(h, (unsigned)c->cw), h = gui_look(h, (unsigned)c->ch), h = gui_look(h, (unsigned)c->tabw);
+    h = gui_look(h, c->style), h = gui_look(h, (unsigned)c->col_mode), h = gui_look(h, (unsigned)(size_t)c->lex);
+    h = gui_look(h, (unsigned)(size_t)c->lex_ctx), h = gui_look(h, !(c->w.flags & GUI_DISABLED));
+    h = gui_look(h, (unsigned)f->focus), h = gui_look(h, (unsigned)margin_w(c)), h = gui_look(h, (unsigned)rows_fit(c));
+    h = gui_look(h, (unsigned)f->r.x), h = gui_look(h, (unsigned)f->r.y);
+    h = gui_look(h, (unsigned)f->r.w), h = gui_look(h, (unsigned)f->r.h);
+    return h;
+}
+
+static unsigned bar_look(const struct gui_sb *b)
+{
+    unsigned h = gui_look(GUI_LOOK0, (unsigned)b->total);
+    h = gui_look(h, (unsigned)b->page), h = gui_look(h, (unsigned)b->pos);
+    h = gui_look(h, (unsigned)b->r.x), h = gui_look(h, (unsigned)b->r.y);
+    return gui_look(gui_look(h, (unsigned)b->r.w), (unsigned)b->r.h);
+}
+
+static unsigned clamp_at(size_t at, size_t ls, int n)   /* (a place, from the line's start, 0 to n + 1) */
+{
+    return at <= ls ? 0u : at - ls > (size_t)n + 1 ? (unsigned)n + 1 : (unsigned)(at - ls);
+}
+
+/* Row `row` on the screen (top + row): its look, and its band (the margin and the text, across) in band. */
+static unsigned row_look(struct code *c, int row, const struct ce_now *f, struct gfx_rect *band)
+{
+    char t[LINE_MAX];
+    struct gfx_rect area = { c->w.r.x + 1, f->r.y, f->r.x + f->r.w - c->w.r.x - 1, f->r.h };
+    struct cmark *m;
+    unsigned h = GUI_LOOK0;
+    int c0, c1, line, n, i;
+    size_t ls;
+    band->x = area.x, band->y = f->r.y + row * c->ch, band->w = area.w, band->h = c->ch;
+    gfx_rect_cut(band, &area);
+    if (c->top + row >= nrows(c))
+        return gui_look(h, 0xE);                /* (past the text: its ground) */
+    line = row_line(c, c->top + row, &c0, &c1);
+    ls = line_start(c, line);
+    n = line_text(c, line, t);
+    h = gui_look(h, (unsigned)line), h = gui_look(h, (unsigned)c0), h = gui_look(h, (unsigned)c1);
+    h = gui_look(h, line == f->caret_line);
+    m = mark_of(c, line);
+    h = gui_look(h, m ? m->flags : 0u);
+    h = gui_look(h, (unsigned)(foldable(c, line) * 2 + (line < c->froom && c->folded[line])));
+    h = gui_look(h, (unsigned)state_at(c, line));
+    for (i = 0; i < n; i++)
+        h = (h ^ (unsigned char)t[i]) * 16777619u;
+    h = gui_look(h, (unsigned)n);
+    if (c->col_mode) {
+        int lo = c->col_a < c->col_b ? c->col_a : c->col_b, hi = c->col_a < c->col_b ? c->col_b : c->col_a;
+        int in = line >= lo && line <= hi;
+        h = gui_look(h, in ? 1u + (unsigned)(c->cx_a < c->cx_b ? c->cx_a : c->cx_b) : 0u);
+        h = gui_look(h, in ? 1u + (unsigned)(c->cx_a < c->cx_b ? c->cx_b : c->cx_a) : 0u);
+        h = gui_look(h, line == c->col_b ? 1u + (unsigned)c->cx_b : 0u);
+    } else {
+        h = gui_look(h, clamp_at(f->sa, ls, n)), h = gui_look(h, clamp_at(f->sb, ls, n));
+        h = gui_look(h, line == f->caret_line ? 1u + (unsigned)f->caret_col : 0u);
+    }
+    if (f->have_brace) {
+        h = gui_look(h, f->ba >= ls && f->ba < ls + (size_t)n ? 1u + (unsigned)(f->ba - ls) : 0u);
+        h = gui_look(h, f->bb >= ls && f->bb < ls + (size_t)n ? 1u + (unsigned)(f->bb - ls) : 0u);
+    }
+    return h;
+}
+
+static int ce_inside(const struct gfx_rect *r, const struct gfx_rect *c)
+{
+    return r->x >= c->x && r->y >= c->y && r->x + r->w <= c->x + c->w && r->y + r->h <= c->y + c->h;
+}
+
+static int ce_meets(const struct gfx_rect *r, const struct gfx_rect *c)
+{
+    return r->x < c->x + c->w && c->x < r->x + r->w && r->y < c->y + c->h && c->y < r->y + r->h;
+}
+
+static int seen_size(struct code *c, int rows)
+{
+    if (c->seen && c->seen_rows == rows)
+        return 0;
+    free(c->seen);
+    c->seen = calloc((size_t)rows, sizeof *c->seen);
+    c->seen_rows = c->seen ? rows : 0;
+    c->seen_key = c->seen_vbar = c->seen_hbar = 0;
+    return c->seen ? 0 : -1;
+}
+
+/* (after a drawing into its window, place done) What each row drawn shows now. clip: what of the view was drawn. */
+static void seen_drawn(struct code *c, const struct gfx_rect *clip)
+{
+    struct ce_now f;
+    struct gfx_rect band;
+    unsigned key, look;
+    int rows, row;
+    if (gui_painting != c->w.win || !c->w.win)
+        return;
+    ce_now(c, &f);
+    key = seen_key_of(c, &f);
+    rows = rows_fit(c) + 1;
+    if (seen_size(c, rows) != 0)
+        return;
+    if (key != c->seen_key) {                   /* (drawn in another place, scrolled ...: nothing known) */
+        memset(c->seen, 0, (size_t)rows * sizeof *c->seen);
+        c->seen_vbar = c->seen_hbar = 0;
+        c->seen_key = key;
+    }
+    for (row = 0; row < rows; row++) {
+        int y = f.r.y + row * c->ch;
+        if (y >= clip->y + clip->h || y + c->ch <= clip->y)
+            continue;
+        look = row_look(c, row, &f, &band);
+        if (band.w > 0 && band.h > 0)
+            c->seen[row] = ce_inside(&band, clip) ? look : ce_meets(&band, clip) ? 0 : c->seen[row];
+    }
+    if (ce_inside(&c->vsb.r, clip))
+        c->seen_vbar = bar_look(&c->vsb);
+    else if (ce_meets(&c->vsb.r, clip))
+        c->seen_vbar = 0;
+    if (!(c->style & GUI_CODE_WRAP) && ce_inside(&c->hsb.r, clip))
+        c->seen_hbar = bar_look(&c->hsb);
+    else if (!(c->style & GUI_CODE_WRAP) && ce_meets(&c->hsb.r, clip))
+        c->seen_hbar = 0;
+}
+
+static int ce_add(struct gfx_rect *d, int *nd, const struct gfx_rect *r)  /* joined to one just above: 0, or -1 */
+{
+    int k;
+    for (k = 0; k < *nd; k++)
+        if (d[k].x == r->x && d[k].w == r->w && d[k].y + d[k].h == r->y) {
+            d[k].h += r->h;
+            return 0;
+        }
+    if (*nd == SEEN_RECTS)
+        return -1;
+    d[(*nd)++] = *r;
+    return 0;
+}
+
+/* The owed comparison (core.c's, before the window is drawn): what changed damaged. */
+static void settle(struct gui_widget *w)
+{
+    struct code *c = CE(w);
+    struct ce_now f;
+    struct gfx_rect band, d[SEEN_RECTS];
+    unsigned key;
+    int rows, row, nd = 0, full = 0;
+    if (!gui_visible_in(w))
+        return;                                 /* (not shown: what shows it again draws it whole) */
+    place(c);
+    if (shown_widest(c))                        /* (as its drawing places it) */
+        place(c);
+    ce_now(c, &f);
+    key = seen_key_of(c, &f);
+    rows = rows_fit(c) + 1;
+    if (!c->seen || key != c->seen_key || c->seen_rows != rows) {
+        seen_size(c, rows);                     /* (its drawing whole fills the table) */
+        gui_damage(w);
+        return;
+    }
+    for (row = 0; row < rows && !full; row++) {
+        unsigned look = row_look(c, row, &f, &band);
+        if (band.w > 0 && band.h > 0 && look != c->seen[row])
+            full = ce_add(d, &nd, &band) != 0;
+    }
+    if (!full && c->vsb.r.w > 0 && bar_look(&c->vsb) != c->seen_vbar)
+        full = ce_add(d, &nd, &c->vsb.r) != 0;
+    if (!full && !(c->style & GUI_CODE_WRAP) && c->hsb.r.w > 0 && bar_look(&c->hsb) != c->seen_hbar)
+        full = ce_add(d, &nd, &c->hsb.r) != 0;
+    if (full) {
+        gui_damage(w);
+        return;
+    }
+    for (row = 0; row < nd; row++)
+        gui_damage_rect(w->win, &d[row]);
+}
+
+/* The text, the caret or the choice changed: a comparison owed before the window is next drawn, or (no more can be
+   owed) all of it damaged now. */
+static void owe(struct code *c)
+{
+    if (!c->w.win || gui_owe(&c->w, settle) != 0)
+        gui_damage(&c->w);
 }
