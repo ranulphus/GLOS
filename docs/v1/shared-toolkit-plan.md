@@ -1378,3 +1378,160 @@ three apps; with the thirteen on GUI.SHL the installed apps are 3.76 MB smaller 
 thirteen running would hold about 2.8 MB less. Seen on the way: `PLAYER -time` under GLOS maps the library, which it
 never uses (the stub maps before `main`); with no copy kept that is a load (S3, S4: 12-100 ms on the bf6, 211-458 on
 the 486), outside its own timing.
+
+## As built (S8, third batch, 2026-12-20)
+
+Step S8's third group on branch shared-s8c (from shared-s8b): PDF, CHAT, WEB and TERM join the thirteen on GUI.SHL, one
+commit each; then their Loop A coverage. What was done, and what the plan had wrong:
+
+1. **Nothing in the four apps changed, nor in the toolkit** (no export, import or structure; `gfx_font_small` is used
+   by none of them: the PDF Viewer's static link had it from libgui.a's `wm_frame.o`, its MDI children's frames, the
+   library's own, as Paint's and Images'). `SHARED_APPS` gains `pdf chat web term`. All four had libglos's lock and
+   their maps checked already (each has threads), so their links only swap libgui.a for the stub: 75 of 75 through the
+   lock in each, `libguis.a(stub.o)` among the callers of 25 wrappers. Their own code links as before and none of it is
+   in GUI.SHL: the PDF Viewer's reader (pdf.c, pdfnav.c, pdfcrypt.c, pdfdraw.c, pdffont.c, psfont.c, picfile.c,
+   inflate.c, BearSSL's hashes and AES); Chat's irc.c and ircnet.c over libtls and BearSSL; the Web Reader's html.c,
+   url.c, gemtext.c, picfile.c, webget.c and smallweb.c over libhttp, libtls and BearSSL; the Terminal's sessions.c,
+   termsig.c, rpane.c, remote.c, the archives' code and libsshc (TinySSH's cryptography and ML-KEM: their tables are
+   the app's, as before). The first batches' checks, for each:
+   - undefined or duplicate symbols: none. Each EXE's symbols that GUI.COF also defines are the 107 import stubs'
+     names, `gui_init` and `__divdi3`, the second batch's list;
+   - toolkit functions held as values: Chat's `gui_check_server`, handed back to the toolkit as its server field's
+     check (`gui_set_check`: check.c only calls it through, the stub's slot jumping to the library's own); the
+     Terminal's `gui_fopen`, handed to sessions.c (`sessions_files`), only called through;
+   - toolkit calls before `gui_init`: none. `WEB -dump URL` (the https suite's) fetches and reads its page before it
+     and calls nothing of the toolkit (html.c, sdk/http, TLS; `glos_init` makes it an app for the network): under GLOS
+     the library is mapped by the stub's constructor and never used, as `PLAYER -time` (the second batch). No `atexit`,
+     no constructor, in the apps or their libraries (libsshc, libtls, libhttp and BearSSL name no toolkit symbol);
+   - the pointers the library sets at its start: `gui_res_styles` alone, and none of the four reads or writes a
+     resource file or a widget's properties. The ones set by calls are set in the library by the same calls: the PDF
+     Viewer's MDI area `gui_mdi_ops`, Chat's and the Terminal's settings dialogs' binders `gui_bind_ops` (B4),
+     `gui_scaled_ops` when a scaled font is first made (`gui_scaled_link`), `gui_libc_hook` by the first task
+     (task.c); no app sets or reads an ops pointer itself;
+   - exported variables used directly: `gui_font` (the Web Reader, the Terminal), at its fixed place;
+   - the toolkit's internals (guiint.h, vlistint.h, menuint.h, rtint.h): none.
+2. **Two copies of the toolkit's code: none, and now none possible.** The PDF Viewer's and the Terminal's own libraries
+   in the Makefile named libgui.a again after their shared code, for a static link (pdffont.c's `ttf_*`, rpane.c's
+   widgets and tasks: objects that come after the first libgui.a on the line). Shared, the stub's `abs.o` defines every
+   export, so nothing of libgui.a was linked (each EXE byte for byte the same without it); but a toolkit function the
+   library doesn't export, called from that code, would have been linked from it, a second copy with data of its own
+   beside the library's. A shared app's link now leaves libgui.a out of its libraries (`APP_SLIBS_name`), so that is
+   an undefined symbol; the static link on the side keeps it (byte for byte the EXEs before). The PDF Viewer's
+   TrueType reading and stand-in faces are the toolkit's (R1): `ttf_*` and `gui_font_face` (faces.c's twelve faces
+   read once from PDFFONTS.DAT, kept per program) are the library's alone, shared by its pages and the toolkit's
+   scaled fonts as libgui.a's one copy was, in the program's own toolkit data.
+3. **Threads.** The PDF Viewer's next page is drawn ahead by a toolkit task: on the worker's thread the library's
+   `ttf_*` (each simple glyph's points malloc'd: two threads may read outlines at once, R1) and `gui_font_face` (under
+   `gui_libc_hook`) run, and `gui_task_cancelled`. The Terminal's Files pane does its work (connect, list, fetch, send)
+   on a task's worker: remote.c and libsshc there (no thread of their own), and of the toolkit only
+   `gui_task_progress` and `gui_task_post` (the password asked on the window's thread). Chat's connection
+   (ircnet.c) and the Web Reader's fetches (webget.c, smallweb.c) are threads of their own that call no toolkit
+   function: the window's thread looks at what came in its idle tick. Every one reaches the C library through the
+   lock.
+4. **The Terminal is the system VM's** (GLOSAPPS, `glosmark --system`): the first shared app that always maps the
+   library in the system VM, as SHLTEST pinned there does (S2); every Terminal the shell starts for a DOS program the
+   desktop starts (`TERM -close`, N6g.5) maps it too. Its terminal is the toolkit's widget, used through exports alone
+   (`gui_terminal` and 21 `gui_term_*` functions; its callbacks a `struct gui_term_cb` of its own, frozen at 1.0, and
+   `gui_term_watch`'s two, the app's functions called by the library on the window's thread); its ROM fonts are made
+   by the library's `gui_font_rom`.
+5. **Loop A** (tests/loopa/jobs.py; none run on this branch: owed to the gate):
+   - **The native suite's `shlib-apps`** takes the shared apps from `build/apps/NAME.link`: the seventeen, with nothing
+     changed (checked against a log made for it: system-VM starts of TERM.EXE, each after a map of its own PSP, one
+     with none named; a static DOS program's machine passed over). The four's scripts (the PDF Viewer's seven, all
+     #pentium: the bf6's; chat, chat-again, chat-net, chat-settings; web and its 7; term, term-find, term-run,
+     term-sess, term-tabs, termkeys; the #host-only ones aside) run them shared against their goldens, and a DOS
+     program a native case starts from the desktop has a shared Terminal (`TERM -close`, TERM.EXE in GLOS's folder).
+   - **`shlib-batch3a` and `shlib-batch3b`** (SHLIB_SETS, `shlib_apps_case` as the first batches': shlib-two's
+     desktops, shared then static, the same checks and figures), with no network. 3a: Chat (`-demo`, the server made up
+     inside it: its channel joined, a line said and answered), the Web Reader (the native suite's C:\WEB\INDEX.HTM and
+     its picture C:\PIX\SUNSET.BMP, then PAGE2.HTM by its first link: file: pages, read on the window's thread), the
+     Terminal (`-theme -log`: a command in its first tab, whose shell is a session of GLOS's own; once all three run,
+     the toolkit's Find dialog over its screen, a second tab with another shell, closed, and the Files pane shown, its
+     computer asked for and refused by Esc, and hidden). 3b, on the bf6 alone (`SHLIB_PENTIUM`: the PDF Viewer's
+     floor is a Pentium, as the native suite's `#pentium` scripts): the PDF Viewer (the native suite's
+     C:\GLOS\GUIDE.PDF, PDFFONTS.DAT beside it: its next page drawn ahead on a task's worker, then turned to from the
+     pages kept), the Terminal again, the Monitor (its pages; "MONITOR has PDF.EXE" and "has TERM.EXE": the system
+     VM's app on its Programs page). In both, the Terminal's map is the system VM's beside the others' machines' maps,
+     one copy, users=3 (S7's kind-3 program that "maps the library there", by a real app: GLOS reads GLOSAPPS as
+     kind 3). Their network itself is the https suite's
+     (`WEB -dump`; Chat's connection and IRC are IRCTEST's there, with no window) and the sshc suite's (the Terminal's
+     SSH, and its Files pane's SFTP with its work on a worker's thread, for real against OpenSSH), the Terminal and
+     the Web Reader shared there now. `SHLIB_ONLY=batch3` (both), `batch3a`, `batch3b`, or `s8` (all six batches);
+     `make loopa-shlib` builds PDFFONTS.DAT too.
+   - **Dry runs:** `shlib_apps_case` against a GLOS made up for it (the first batches', its Terminal the system VM's:
+     a map of its PSP before its start) PASS for batch3a and batch3b, and for batch2a, batch2b, batch1a, batch1b and
+     two, and FAIL (shared-each-mapped, shared-load-map-free) with the Terminal's map left out in 3a and the PDF
+     Viewer's in 3b; SHLIB_ONLY's names (batch3, batch3a, batch3b: the bf6 alone, s8, a wrong one). Each app's part of
+     the batch scripts, played on its host build by tests/host/glosshim.c with the cases' files alone on its drive:
+     every `said` line came, every `expect` line is in its output, each window waited for is there by its title (the
+     Terminal's second tab and Files pane too, as far as the host's stand-in has them).
+
+**Sizes (S8c).** GUI.SHL as in the second batch: 673,552 bytes, code 670,848 (164 pages), data 2,640, bss 41,904; 631
+slots, 110 imports; the copy 165 pages, 660 KB. The four, from their links' maps (static as `make shared-statics`
+links them, byte for byte the EXEs shared-s8b builds):
+
+| | File static / shared | Stripped (installed) | Toolkit code / data+bss, static | Shared adds: stub, lock, C library |
+|---|---|---|---|---|
+| PDF | 996,008 / 636,910 (-36%) | 773,632 / 437,760 (-43%) | 338,444 / 27,168 | 2,084; 0; 636 |
+| CHAT | 918,868 / 557,917 (-39%) | 691,200 / 352,768 (-49%) | 340,976 / 23,996 | 2,084; 0; 520 |
+| WEB | 1,048,894 / 707,477 (-33%) | 807,424 / 486,912 (-40%) | 322,240 / 32,876 | 2,084; 0; 0 |
+| TERM | 1,018,064 / 641,540 (-37%) | 786,944 / 435,200 (-45%) | 353,832 / 39,308 | 2,084; 0; 116 |
+| **The four** | **3,981,834 / 2,543,844 (-1,437,990, 36%)** | **3,059,200 / 1,712,640 (-1,346,560, 44%)** | | |
+| **All seventeen** | **13,701,933 / 8,375,280 (-5,326,653, 39%)** | **10,319,360 / 5,211,136 (-5,108,224, 50%)** | | |
+
+(The toolkit's code is libgui.a's members and libglos's gfx and cp: 62,736 bytes of them, 67,056 in the PDF Viewer,
+whose MDI frames brought the small font. The seventeen as built today, CALC and NOTEPAD with them. Installed, the
+seventeen take 5,108,224 bytes less, 4,434,672 less with GUI.SHL's 673,552 once.)
+
+- **No lock's cost** in this batch: all four had it. Each pays the stub and at most 636 bytes of C functions only the
+  import table names.
+- **The shares are smaller where an app's own code is large:** the Web Reader's 287 KB (HTML, the HTTP client, TLS,
+  the picture codecs), the PDF Viewer's 233 KB and the Terminal's 231 KB (SSH's cryptography, the archives) against
+  Chat's 165 KB.
+
+**Memory, estimated from the maps** (the first batches' method: an app saves what it links of the toolkit, less what
+the shared link adds, less its own part, 36 KB; the copy, 660 KB, paid once). The batch cases print the measured
+figures.
+
+| | Toolkit held static | Saved shared (estimated) |
+|---|---|---|
+| PDF | 357 KB | about 318 KB |
+| CHAT | 356 KB | about 318 KB |
+| WEB | 347 KB | about 309 KB |
+| TERM | 384 KB | about 346 KB |
+
+| Running at once | Estimated, shared against static |
+|---|---|
+| two (TERM and PDF or CHAT, the largest) | about the same (5 KB less) |
+| three: shlib-batch3a's (CHAT, WEB, TERM) | about 310 KB less |
+| three: shlib-batch3b's (PDF, TERM, MONITOR) | about 320 KB less |
+| the four | about 630 KB less |
+| the fifteen of S8 (the first batches' estimates with these) | about 3,530 KB less |
+| the seventeen shared apps (with CALC and NOTEPAD, as S4 measured them) | about 4,100 KB less |
+
+The break-even is two apps of this batch's largest now (the Terminal saves 346 KB, the PDF Viewer and Chat 318): the
+toolkit is the larger part of each, and these link more of it than the earlier batches' apps.
+
+**Tests (S8c)**, 2026-12-20: `make -s -j8 all apps dos-tests` (-Werror; the four linked shared, wrapcheck 75 of 75
+each; CALC and PAINT linked again by the new rule, byte for byte as before, and the other eleven shared EXEs unchanged)
+and `make shared-statics` (the seventeen's static copies, the four's byte for byte the EXEs shared-s8b builds);
+`python3 tools/mkshlib.py --check` PASS (630 functions, 13 variables, 110 imports, 59 structures); `make host-test-run`
+PASS (shlib_test 0 failures on the 673,552-byte library, shlib_test.py's cases, shlib_stub_test 0 failures both ways);
+`make gui-goldens-run` (235 scripts; the four's: the PDF Viewer's 5 with 20 shots, Chat's 5 with 13, the Web Reader's 7
+with 22, the Terminal's 4 with 22): the pictures unchanged, 3,702 of the 3,708 byte for byte those of shared-s8b's own
+run, the other six grip's (its Files browser and Properties dialog show the drive's files' times, copied afresh each
+run). The dry runs above. Loop A: not run here (owed to the gate):
+`SHLIB_ONLY=batch3 make loopa-shlib` (`s8` with the first two batches'), and the native suite (`shlib-apps` on every
+case; the four's scripts: `NATIVE_ONLY=pdf-cont,pdf-handoff,pdf-links,pdf-run,pdf-select,pdf-session,`
+`pdf-weblink,chat,chat-again,chat-net,chat-settings,web,web-find,web-form,web-login,web-marks,web-marks2,web-reader,`
+`web-tabs,term,term-find,term-run,term-sess,term-tabs,termkeys`); and the https and sshc suites, whose Web Reader and
+Terminal are shared now.
+
+**What the plan had wrong, in short:** nothing new in the apps or the toolkit (no change to either; the threads' calls
+into the toolkit are a task's, as before). Two things seen: a shared app's link could still have linked toolkit code
+of libgui.a's from the app's own libraries (the PDF Viewer's and the Terminal's name it for their static links), now
+ruled out; and with the Terminal shared, a GLOS whose GUI.SHL is missing or damaged starts no Terminal, so the desktop
+can't run a DOS program in a Terminal window of its own (`TERM -close`; before, a static Terminal ran without the
+library); once FILES, the desktop itself, joins, GUI.SHL is as needed as the kernel. The break-even comes at two apps
+of these sizes; with the seventeen on GUI.SHL the installed apps are 5.1 MB smaller (4.4 MB with the library) and all
+seventeen running would hold about 4.1 MB less.
