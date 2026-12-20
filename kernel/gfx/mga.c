@@ -33,6 +33,7 @@
 #include "gfxmod.h"
 #include "mgadisp.h"
 #include "mm.h"
+#include "gpucard.h"
 #include "present.h"
 #include "sched.h"
 
@@ -653,6 +654,13 @@ void mga_display_sync(void)
     if (lent && !m.busy)                        /* (W1b: GLOS's own drawing all the CPU's, none of it in flight; the
                                                    app's engine work is its own, inside its presents) */
         return;
+    if (!m.up) {                                /* (2026-12-19: no Matrox desktop, nothing of its engine to wait for;
+                                                   the GPU lock may be another card's, a W2 Radeon claimant's: a glos
+                                                   shot's sync took it from the claimant mid-frame, and its settle met
+                                                   a busy R500, DEAD) */
+        m.busy = 0;
+        return;
+    }
     take();
     if (m.up && m.busy)
         drain("sync");
@@ -667,6 +675,21 @@ const mga_card_info *mga_card(void) { return m.up ? &m.info : 0; }
 int mga_desktop_card(void) { return m.desk; }
 
 u32 mga_regs_phys(void) { return mga.mmio_phys; }
+
+/* (W2) The GPU lock's view of the card (gpucard.h): DRAW_GPU's numbers while the desktop is on it. */
+static struct gpu_card_info mga_gi;
+
+static const struct gpu_card_info *gc_info(void)
+{
+    if (!m.up)
+        return 0;
+    mga_gi.vendor = 0x102B;
+    mga_gi.device = m.info.device, mga_gi.revision = m.info.revision, mga_gi.vram = m.info.vram;
+    mga_gi.bpp = m.info.bpp, mga_gi.fb_phys = m.info.fb_phys, mga_gi.regs_phys = m.info.regs_phys;
+    mga_gi.regs_bytes = 0x4000;                 /* (the registers' aperture) */
+    mga_gi.option = m.info.option, mga_gi.subsys = m.info.subsys;
+    return &mga_gi;
+}
 
 /* ---- apps' blocks (M8 step C) */
 
@@ -816,7 +839,11 @@ static void pc_surface(u32 *offset) { *offset = m.screen.color_off; }
 static u32 pc_taken(void) { return m.ups; }
 static int pc_block(u32 app, u32 off, u32 len) { return mga_app_block(app, off, len, 0, 0); }
 
-const struct present_card mga_present_card = { pc_up, pc_desk, pc_surface, pc_taken, pc_block, mga_vram_ptr, 0x102B, 0x4000 };
+const struct gpu_card mga_gpu_card = { gc_info, mga_desktop_card, mga_handover, mga_app_vram, mga_app_vram_free,
+                                       mga_app_block, mga_app_next, mga_app_gone, mga_vram_size, 0, 0 };
+
+const struct present_card mga_present_card = { pc_up, pc_desk, pc_surface, pc_taken, pc_block, mga_vram_ptr, 0x102B, 0x4000,
+                                               mga_engine_lend, mga_engine_lent, 1 };
 
 /* ---- the desktop's windows' pixels (step E) */
 

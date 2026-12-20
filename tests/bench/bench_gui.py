@@ -32,10 +32,12 @@ def lan_address():
 class BenchAgent:
     """What GuiDriver needs of jobs.Agent, for a real PC: ssh options (the destination glos@127.0.0.1 that
     GuiDriver adds is only a name: HostName says where), ssh(), and port/key for scp."""
-    def __init__(self):
+    def __init__(self, host=None, alias="bench-g400", known=None):
         self.key, self.port = KEY, 22
-        self.opts = ["ssh", "-o", "BatchMode=yes", "-o", "HostName=" + HOST, "-o", "HostKeyAlias=bench-g400",
+        self.opts = ["ssh", "-o", "BatchMode=yes", "-o", "HostName=" + (host or HOST), "-o", "HostKeyAlias=" + alias,
                      "-o", "IdentitiesOnly=yes", "-i", KEY, "-o", "StrictHostKeyChecking=yes", "-o", "LogLevel=ERROR"]
+        if known:                               # (another PC's host key in a file of its own: bench_glwin.py's PCS)
+            self.opts[1:1] = ["-o", "UserKnownHostsFile=" + known]
 
     def ssh(self, cmd, timeout=300):
         p = subprocess.run(self.opts + ["glos@127.0.0.1", cmd], capture_output=True, timeout=timeout)

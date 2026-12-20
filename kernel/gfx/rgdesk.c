@@ -16,8 +16,11 @@
 #include "gfxmod.h"
 
 #ifndef RGDESK_HOST_TEST
+#include "io.h"
 #include "kmod.h"
 #include "kprintf.h"
+#include "sched.h"
+#include "timer.h"
 #endif
 
 static const rg_device *dev;
@@ -25,6 +28,8 @@ static u8 *fb;
 static u32 fb_phys, fb_bytes;
 static u32 l_align, l_pmult, l_pmax, l_coord;   /* the module's limits (0: none) */
 static int (*l_pitch_ok)(u32 pitch_bytes, u32 bpp);     /* (2026-12-18) its own pitch rule (0: none) */
+static volatile u32 lent;                       /* (W2 G6) the engine lent to windowed GL's claimant (its app's id): the
+                                                   CPU draws the desktop from the claim's start to its end */
 
 void rgdesk_use(const rg_device *d, void *f, u32 phys, u32 bytes, const struct gfx_mod *m)
 {
@@ -48,7 +53,7 @@ static int surf(const struct gfx_surface *s, rg_surface *r, int *dx)
 {
     const u8 *p = s->pix;
     u32 off, b, k = 0;
-    if (!dev || !fb || p < fb || p >= fb + fb_bytes
+    if (!dev || lent || !fb || p < fb || p >= fb + fb_bytes
         || (s->fmt.bpp != 8 && s->fmt.bpp != 16 && s->fmt.bpp != 24 && s->fmt.bpp != 32))
         return -1;
     if ((l_pmult && s->pitch % l_pmult) || (l_pmax && s->pitch > l_pmax)
@@ -82,7 +87,7 @@ static void aim(const rg_surface *t, const struct gfx_rect *r, int dx)
     dev->clip(r->x + dx, r->y, r->x + dx + r->w, r->y + r->h);
 }
 
-static int r_fill(struct gfx_surface *s, const struct gfx_rect *r, unsigned px)
+static int r_fill_now(struct gfx_surface *s, const struct gfx_rect *r, unsigned px)
 {
     rg_surface t;
     int dx;
@@ -93,7 +98,7 @@ static int r_fill(struct gfx_surface *s, const struct gfx_rect *r, unsigned px)
     return 1;
 }
 
-static int r_copy(struct gfx_surface *d, const struct gfx_rect *r, const struct gfx_surface *s, int sx, int sy)
+static int r_copy_now(struct gfx_surface *d, const struct gfx_rect *r, const struct gfx_surface *s, int sx, int sy)
 {
     rg_surface t, f;
     int dx, fdx;
@@ -128,7 +133,7 @@ static int r_copy(struct gfx_surface *d, const struct gfx_rect *r, const struct 
     return 1;
 }
 
-static int r_mono(struct gfx_surface *s, const struct gfx_rect *r, int x, int y, const unsigned char *bits, int w, int h,
+static int r_mono_now(struct gfx_surface *s, const struct gfx_rect *r, int x, int y, const unsigned char *bits, int w, int h,
                   unsigned stride, unsigned fg, unsigned bg)
 {
     rg_surface t;
@@ -141,23 +146,125 @@ static int r_mono(struct gfx_surface *s, const struct gfx_rect *r, int x, int y,
     return 1;
 }
 
-static void r_sync(const struct gfx_surface *s)
+static void r_sync_now(const struct gfx_surface *s)
 {
     (void)s;
-    if (dev && dev->sync)
+    if (dev && !lent && dev->sync)
         dev->sync();
+}
+
+/* (2026-12-19, termfull on the ViRGE: the desk thread's wm_compose in r_copy faulted on the s3 module's registers,
+   which a session's rgdesk_down on the system VM's thread had just unmapped) Each op counted in and out; a detach
+   refuses new ones and waits for those under way (detach_now), so the module is never let go under a draw. An op
+   refused draws by the CPU (0), as with no device. */
+static volatile u32 in_op;
+static volatile u8 going;
+
+static int op_in(void)
+{
+#ifndef RGDESK_HOST_TEST
+    u32 f = irq_save();
+#endif
+    int ok = !going;
+    if (ok)
+        in_op++;
+#ifndef RGDESK_HOST_TEST
+    irq_restore(f);
+#endif
+    return ok;
+}
+
+static void op_out(void)
+{
+#ifndef RGDESK_HOST_TEST
+    u32 f = irq_save();
+#endif
+    in_op--;
+#ifndef RGDESK_HOST_TEST
+    irq_restore(f);
+#endif
+}
+
+static int r_fill(struct gfx_surface *s, const struct gfx_rect *r, unsigned px)
+{
+    int k;
+    if (!op_in())
+        return 0;
+    k = r_fill_now(s, r, px);
+    op_out();
+    return k;
+}
+
+static int r_copy(struct gfx_surface *d, const struct gfx_rect *r, const struct gfx_surface *s, int sx, int sy)
+{
+    int k;
+    if (!op_in())
+        return 0;
+    k = r_copy_now(d, r, s, sx, sy);
+    op_out();
+    return k;
+}
+
+static int r_mono(struct gfx_surface *s, const struct gfx_rect *r, int x, int y, const unsigned char *bits, int w, int h,
+                  unsigned stride, unsigned fg, unsigned bg)
+{
+    int k;
+    if (!op_in())
+        return 0;
+    k = r_mono_now(s, r, x, y, bits, w, h, stride, fg, bg);
+    op_out();
+    return k;
+}
+
+static void r_sync(const struct gfx_surface *s)
+{
+    if (!op_in())
+        return;
+    r_sync_now(s);
+    op_out();
 }
 
 const struct gfx_dev rgdesk_dev = { r_fill, r_copy, r_mono, r_sync };
 
 #ifndef RGDESK_HOST_TEST
 static const struct gfx_mod *mod;
+static struct { void *f; u32 phys, pitch, bpp, width, height; u8 valid; } last;    /* (W2 G6) the screen asked for */
+
+static void detach_now(void)
+{
+    u32 f = irq_save(), t0 = timer_ticks();
+    going = 1;                                  /* (no op begins from here: rgdesk_dev's op_in) */
+    while (in_op && timer_ticks() - t0 < 1024) {        /* (the ones under way end: a draw is short) */
+        irq_restore(f);
+        thread_sleep_until(timer_ticks() + 1);
+        f = irq_save();
+    }
+    irq_restore(f);
+    if (in_op)
+        kprintf("GLOS-WARN rgdesk-detach ops=%u still under way after 1 s\n", in_op);
+    if (dev && dev->sync)
+        dev->sync();
+    if (mod && mod->detach)
+        mod->detach();
+    rgdesk_use(0, 0, 0, 0, 0);
+    going = 0;
+}
+
+static u8 parked;                               /* (rgdesk_park: let go for a mode set's BIOS calls, last kept) */
 
 int rgdesk_up(void *f, u32 phys, u32 pitch, u32 bpp, u32 width, u32 height)
 {
     struct gfx_attach a;
     const rg_device *d;
-    rgdesk_down();
+    last.f = f, last.phys = phys, last.pitch = pitch, last.bpp = bpp, last.width = width, last.height = height;
+    last.valid = 1;
+    parked = 0;
+    detach_now();
+    if (lent) {                                 /* (W2 G6: a mode set or a session's end while a claim holds: the CPU
+                                                   draws on until the claim's end, rgdesk_unlend) */
+        kprintf("GLOS-DISPLAY 2d lent app=%u: the CPU draws until the claim ends\n", lent);
+        return 0;
+    }
     if (!(mod = kmod_ops(KMOD_GFX)) || mod->size < sizeof *mod || !mod->attach) {
         if (!kmod_gfx_over())                   /* (a mode set before the pack's graphics turn: said, not waited
                                                    for, a mode set's context may be a trap's; the next one attaches) */
@@ -178,6 +285,39 @@ int rgdesk_up(void *f, u32 phys, u32 pitch, u32 bpp, u32 width, u32 height)
     return 1;
 }
 
+/* (2026-12-19, the SiS 6326 on the P3) Before a mode set's BIOS calls: the family's 2D let go, so the card is as the
+   BIOS left it (the SiS attach opens its register window, SR0B D[6:5] and SR27 D6, and with it open the BIOS's 4F01h
+   gave no mode GLOS could use: every mode change from an attached desktop failed no-mode). 1 if one was attached;
+   rgdesk_unpark puts it back on the same screen (a mode set that found no mode), else the mode set's rgdesk_up. */
+int rgdesk_park(void)
+{
+    if (!dev || !mod)
+        return 0;
+    detach_now();
+    parked = 1;
+    return 1;
+}
+
+void rgdesk_unpark(void)
+{
+    if (parked && last.valid) {
+        parked = 0;
+        rgdesk_up(last.f, last.phys, last.pitch, last.bpp, last.width, last.height);
+    }
+}
+
+/* (2026-12-19) The linked family's engine draws a desktop at bpp: its module's depths; one built before the field (or
+   saying 0), 8, 16 and 32; no graphics module linked, none (the CPU's depths are display.c's own rule). */
+int rgdesk_takes(u32 bpp)
+{
+    const struct gfx_mod *m = kmod_ops(KMOD_GFX);
+    if (!m)
+        return 0;
+    if (m->size < offsetof(struct gfx_mod, depths) + sizeof m->depths || !m->depths)
+        return bpp == 8 || bpp == 16 || bpp == 32;
+    return bpp < 64 && ((m->depths >> (bpp / 8)) & 1u);
+}
+
 /* glos display's accel line for a loadable family's engine (mga.c's, with no Matrox card): its length; 0, no
    graphics module linked */
 u32 rgdesk_stat(char *buf, u32 max)
@@ -191,10 +331,42 @@ u32 rgdesk_stat(char *buf, u32 max)
 
 void rgdesk_down(void)
 {
-    if (dev && dev->sync)
-        dev->sync();
-    if (mod && mod->detach)
-        mod->detach();
-    rgdesk_use(0, 0, 0, 0, 0);
+    last.valid = 0;                             /* (the screen gone: nothing to attach to again at a claim's end) */
+    detach_now();
+}
+
+/* (W2 G6, DOS-GL's choice of 2026-12-19: lent for the whole claim) The engine lent to windowed GL's claimant from its
+   claim's start (rgdesk_lend: any context, interrupts off too: the flag alone, every op refused from then on) to its
+   end (rgdesk_unlend: after the claimant's engine was settled, the module attached again on the screen it last had,
+   which no mode set or session end could attach meanwhile). rgdesk_lent_sync: its engine idle and the module detached,
+   from a context that may wait, before the claimant's first turn. */
+void rgdesk_lend(u32 app) { lent = app; }
+
+u32 rgdesk_lent(void) { return lent; }
+
+void rgdesk_lent_sync(void)
+{
+    if (lent && (dev || mod)) {
+        const rg_device *d = dev;
+        if (d && d->sync)
+            d->sync();
+        if (mod && mod->detach)
+            mod->detach();
+        rgdesk_use(0, 0, 0, 0, 0);
+        mod = 0;                                /* (detached once: a later take from the claimant finds nothing to do;
+                                                   rgdesk_unlend's rgdesk_up looks the module up again) */
+        kprintf("GLOS-DISPLAY 2d desktop=cpu app=%u (lent to its windowed GL)\n", lent);
+    }
+}
+
+void rgdesk_unlend(void)
+{
+    u32 was = lent;
+    if (!was)
+        return;
+    lent = 0;
+    kprintf("GLOS-DISPLAY 2d desktop=engine app=%u (its claim ended)\n", was);
+    if (last.valid)
+        rgdesk_up(last.f, last.phys, last.pitch, last.bpp, last.width, last.height);
 }
 #endif

@@ -12,6 +12,7 @@
 #include "display.h"
 #include "desk.h"
 #include "gpu.h"
+#include "gpucard.h"
 #include "mgadisp.h"
 #include "mm.h"
 #include "io.h"
@@ -681,9 +682,16 @@ static int gpu(struct app *a, struct trapframe *tf)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     want = size >= __builtin_offsetof(struct glos_gpu, gpuwin) + sizeof g.gpuwin ? g.gpuwin : 0;    /* (2.28's ask,
                                                    read before gpu_app_open fills the structure afresh) */
+    if (gpu_card() == &radeon_gpu_card && want != 1)
+        return a2_fail(tf, GLOS_E_NO_GPU);      /* (W2: a Radeon's engine is lent to windowed GL's claim alone: the
+                                                   desktop's 2D module doesn't share it turn by turn, DOS-GL 12-19) */
     if ((r = gpu_app_open(a, &g)) != 0)
         return a2_fail(tf, (u32)r);
     present_gpu(a, &g, want);                   /* (2.28: the screen, and the card for windowed GL: gpuwin) */
+    if (gpu_card() == &radeon_gpu_card && !g.gpuwin) {
+        gpu_app_release(a);                     /* (the claim another's, or no window for it: not the engine either) */
+        return a2_fail(tf, GLOS_E_NO_GPU);
+    }
     return a2_wr(tf, &g, sizeof g, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
 }
 

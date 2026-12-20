@@ -3482,6 +3482,11 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
             if (i < 0)
                 return err(m, r, 0x06);
             k = &m->files.k[i];
+            if (al == 5 && !k->cd && !k->dev && k->f.n && k->f.n->dir != FAT_NO_ENTRY) {
+                unsigned short d5 = (unsigned short)r->dx;      /* (2026-12-19: kept, as MS-DOS 7.1 keeps it, through
+                                                   the close and writes after it: DOSDIFF, fsv_file_access) */
+                return fsv_file_access(&k->f, 1, &d5) != 0 ? err(m, r, 0x05) : ok(r);
+            }
             if (al == 5 || al == 7)
                 return k->cd ? err(m, r, 0x05) : ok(r);
             if (k->cd || k->dev || !k->f.n || k->f.n->dir == FAT_NO_ENTRY) {
@@ -3491,6 +3496,10 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
                 dt.ctime_10ms = 0;
             } else if ((e = fs_err(fsv_file_dates(&k->f, &dt), 0x06)) != 0) {
                 return err(m, r, (unsigned)e);
+            } else {
+                unsigned short d4;                      /* (a date 5705h set, before its write-back: that one) */
+                if (fsv_file_access(&k->f, 0, &d4) == 0)
+                    dt.adate = d4;
             }
             if (al == 4) {
                 r->cx = 0, r->dx = dt.adate;

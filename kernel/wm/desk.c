@@ -33,6 +33,7 @@
 #include "deskint.h"
 #include "display.h"
 #include "glos/region.h"
+#include "gpu.h"
 #include "idle.h"
 #include "saver.h"
 #include "io.h"
@@ -53,6 +54,7 @@ void wm_demo(struct wm *m);
 static struct wm desk;
 static struct waitq lockq = WAITQ("desktop"), wakeq = WAITQ("desktop");
 static struct thread *owner;                    /* who has the manager */
+static struct thread *desk_t;                   /* the desktop's thread (desk_thread) */
 static volatile u8 changed, repaint;
 static u8 demo;                                 /* the demonstration's windows are up: its clock stands */
 static char note[16];
@@ -177,11 +179,11 @@ static void d_free(void *p, u32 bytes, int kind)
         mm_win_free(p, bytes);
 }
 
-/* (W1b) A window whose outside pixels are the engine's owner's (present.c's claim: mga_engine_lent): it presents
-   them itself, so the desktop doesn't read them back from the card's memory with the CPU. */
+/* (W1b) A window whose outside pixels are the engine's owner's (present.c's claim: present_engine_lent, the Matrox's
+   or W2's Radeon's): it presents them itself, so the desktop doesn't read them back from the card's memory. */
 static int d_ext_own(const struct wm_window *w)
 {
-    u32 lent = mga_engine_lent();
+    u32 lent = present_engine_lent();
     return lent && w->owner && app_id((const struct app *)w->owner) == lent;
 }
 
@@ -236,20 +238,38 @@ int desk_app_full(const struct app *a)
 /* The manager, the caller's. An app's present open (API 2.28, kernel/wm/present.c) is waited out first, without
    the lock, as everything that draws or moves windows must; a holder taking it again passes (no present began
    while it held it). Then what an END left for the desktop (a window's new pixels) is applied. */
+/* (2026-12-19, athlon64's W2 runs: sshd's glos desk asleep on lockq while TEXCUBE presented at 1,070 fps) The lock
+   is taken in turn (tickets, served in order): a woken waiter that wasn't scheduled until the presenting app's next
+   desk_trylock (BEGIN's), or the composer's next desk_lock (kicked by every END outside a present), lost the race
+   each time and slept again, for good. desk_trylock takes it only while nobody waits: BEGIN is refused and END goes
+   outside the lock meanwhile. (thread_wake wakes every waiter; each looks whether its turn has come) */
+static volatile u32 tickets, serving;
+
 struct wm *desk_lock(void)
 {
     u32 f = irq_save();
+    int want = 0, queued = 0;
+    u32 my = 0;
     if (owner != current)
         for (;;) {
-            while (owner && owner != current)
+            if (!queued)
+                my = tickets++, queued = 1;
+            while ((owner && owner != current) || serving != my)
                 thread_block(&lockq);
             if (!present_shut())
                 break;
+            if (!want)                          /* (BEGIN refused until this holds the lock: presents back to back
+                                                   kept it at the gate for good, athlon64 2026-12-19) */
+                present_want(1), want = 1;
             irq_restore(f);
             screen_wait();
             f = irq_save();
         }
     owner = current;
+    if (want)
+        present_want(0);
+    if (queued)
+        serving++;                              /* (the next ticket's turn at the next unlock) */
     irq_restore(f);
     deskapp_fronts(&desk);
     return &desk;
@@ -259,7 +279,7 @@ struct wm *desk_lock(void)
 struct wm *desk_trylock(void)
 {
     u32 f = irq_save();
-    int got = !owner;
+    int got = !owner && serving == tickets;    /* (one waits for it: its turn first) */
     if (got)
         owner = current;
     irq_restore(f);
@@ -267,6 +287,30 @@ struct wm *desk_trylock(void)
         return 0;
     deskapp_fronts(&desk);
     return &desk;
+}
+
+/* (W2, athlon64 2026-12-19: a 32-bit window's BEGIN refused nearly every frame) For a present's BEGIN where the desktop
+   is the CPU's while the claim lasts (the Radeon's: its desk thread wants no engine): the manager, waited for up to
+   `ticks` while the desk thread has it (its turn, a window filled from a front: at 32 bits longer than a frame, so
+   each BEGIN found it busy with the fill the refused one before had asked for); anyone else's, a kernel thread
+   waiting for the engine (the app has it), or the time up: 0, as desk_trylock. */
+struct wm *desk_trylock_desk(u32 ticks)
+{
+    u32 until = timer_ticks() + ticks;
+    struct wm *m;
+    for (;;) {
+        u32 f;
+        int go;
+        if ((m = desk_trylock()) != 0)
+            return m;
+        f = irq_save();
+        go = desk_t && owner == desk_t && !gpu_kernel_waiting() && (s32)(until - timer_ticks()) > 0;
+        if (go)
+            thread_wait(&lockq, until);
+        irq_restore(f);
+        if (!go)
+            return 0;
+    }
 }
 
 void desk_unlock_quiet(void)
@@ -420,6 +464,7 @@ static void desk_thread(void *arg)
     static u8 saved;                            /* the saver's black screen is drawn */
     static u32 wake_at;                         /* the tick the next turn must come by (0: the usual five seconds) */
     (void)arg;
+    desk_t = current;
     for (;;) {
         f = irq_save();
         if (!changed) {                         /* (the clock, at the latest; sooner for a notification's time) */

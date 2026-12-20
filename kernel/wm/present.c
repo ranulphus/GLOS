@@ -76,7 +76,21 @@ static struct pstate_rect content;              /* ... its window's content on t
 static u8 ptr_over;                             /* ... the software pointer over them (drawn again at its end) */
 static struct present_front fronts[PSTATE_WINDOWS];
 
-static const struct present_card *const cards[] = { &mga_present_card };     /* (the cards with a part so far) */
+static const struct present_card *const cards[] = { &mga_present_card, &radeon_present_card };    /* (W2 G5) */
+static const struct present_card *lent_card;    /* (W2 G6) the card whose engine the claim was lent: lent back at its end */
+
+u32 present_engine_lent(void) { return lent_card ? lent_card->lent() : 0; }
+
+/* (W2, DOS-GL 12-19) The app's front blocks' contents are undefined (its card was taken, its blocks not kept): its
+   windows aren't filled from them until its next END names a fresh front. */
+void present_front_drop(u32 app)
+{
+    u32 f = irq_save(), i;
+    for (i = 0; i < ARRAY_SIZE(fronts); i++)
+        if (fronts[i].app == app)
+            fronts[i].how = 0;
+    irq_restore(f);
+}
 
 /* desk: the desktop's card, also while a session holds the screen (what GPUWIN offers, END's checks); 0: the card
    the desktop is on now (the CPU's fills from a front block, BEGIN) */
@@ -225,9 +239,15 @@ void present_poll(void)
 
 /* (interrupts off: *f the caller's flags) Until no present is open: over its limit, ended here; settling, settled
    here when nobody has the engine. */
+static volatile u32 wanted;
+
 static void gate_locked(u32 *f)
 {
+    int want = 0;
     while (pstate_shut(&ps)) {
+        if (!want)                              /* (2026-12-19: every waiter at the gate keeps BEGIN off while it
+                                                   waits, as desk_lock's: back-to-back presents starved them) */
+            wanted++, want = 1;
         u32 at;
         if (ps.state == PS_SETTLING) {
             irq_restore(*f);
@@ -244,6 +264,8 @@ static void gate_locked(u32 *f)
         at = ps.start + PSTATE_LIMIT;
         thread_wait(&gate, at ? at : 1);
     }
+    if (want)
+        wanted--;
 }
 
 void screen_wait(void)
@@ -282,6 +304,13 @@ void screen_leave(void)
 }
 
 int present_shut(void) { return pstate_shut(&ps); }
+
+/* (2026-12-19, athlon64's W2 run: sshd's `glos desk` never came back while TEXCUBE presented back to back on the
+   X1650) A desk_lock waiting at the gate woke at each END, found the lock free and a present open again (BEGIN's
+   desk_trylock had come first), and waited again, for good: the ssh thread with it. Now a waiter says so (wanted,
+   until it holds the lock), and BEGIN is refused meanwhile: the app's END names its frame outside a present, which
+   the waiter's turn composes. (interrupts off) */
+void present_want(int on) { wanted += on ? 1u : (u32)-1; }
 
 int present_holds(const struct app *a) { return a && pstate_holds(&ps, app_id(a)); }
 
@@ -331,9 +360,12 @@ void present_gpu(struct app *a, struct glos_gpu *g, u32 want)
                 kprintf("GLOS-GPU gpuwin app=%u\n", app_id(a));
             gpuwin_app = app_id(a);
             g->gpuwin = 1;
-            mga_engine_lend(gpuwin_app);        /* (W1b: the desktop the CPU's meanwhile) */
-            if (s.c->vendor == 0x102B)          /* (2.30, W1b: the Matrox's handovers from an app settle its ring
-                                                   and WARPs: mga_handover) */
+            if (lent_card && lent_card != s.c)
+                lent_card->lend(0);
+            lent_card = s.c;
+            s.c->lend(gpuwin_app);              /* (W1b, W2 G6: the desktop the CPU's meanwhile) */
+            if (s.c->owned)                     /* (2.30, W1b: the Matrox's handovers from an app settle its ring
+                                                   and WARPs, mga_handover; W2: a Radeon's its CP, radeon_gpu.c) */
                 g->engine = GLOS_GPU_ENGINE_OWNED;
         }
     }
@@ -346,7 +378,9 @@ static void forget(u32 id)
     u32 i;
     if (gpuwin_app == id) {
         gpuwin_app = 0;
-        mga_engine_lend(0);                     /* (W1b: the engine the desktop's again at its next draw) */
+        if (lent_card)                          /* (W1b, W2 G6: the engine the desktop's again) */
+            lent_card->lend(0);
+        lent_card = 0;
     }
     pstate_app_gone(&ps, id);
     for (i = 0; i < ARRAY_SIZE(fronts); i++)
@@ -387,6 +421,38 @@ static struct pstate_win *record(struct wm *m, u32 win, u32 app)
     return pw;
 }
 
+/* (W2, DOS-GL 12-19) A refused BEGIN's reason said once per reason for each app (the last app's alone kept): which of
+   them holds where presents fail (athlon64's 32-bit desktop: nearly all refused, none at 16 bits). */
+#define REFUSE_HOLDS 1u                         /* the engine not the app's */
+#define REFUSE_BUSY 2u                          /* a present open, GLOS's screen users, wanted, a kernel thread waiting */
+#define REFUSE_DESK 4u                          /* the manager someone's */
+#define REFUSE_LATE 8u                          /* at the end: users, the engine gone, pstate */
+static u32 refused_app, refused_seen, refused_n[4];
+static volatile u32 begins;                     /* (W2) BEGINs asked, said with a kernel take (present_begins) */
+/* (W2, athlon64 12-19: why=desk for whole runs, at 32 bits from the window's start and at 16 after a session) The
+   window whose last BEGIN found the manager busy, and its app: the END outside after it names its front without
+   kicking the desk thread. Its fill from the front kept the manager busy past the next BEGIN, which was refused
+   again, and its END kicked another fill, for good. The desk thread's next turn draws the newest front anyway; the
+   next BEGIN, the manager free, is the app's own copy. */
+static u32 desk_refused_win, desk_refused_app;
+
+u32 present_begins(void) { return begins; }
+
+static int refuse(u32 id, u32 why)
+{
+    static const char *const what[4] = { "holds", "busy", "desk", "late" };
+    u32 i = why == REFUSE_HOLDS ? 0 : why == REFUSE_BUSY ? 1 : why == REFUSE_DESK ? 2 : 3;
+    if (refused_app != id)
+        refused_app = id, refused_seen = 0, memset(refused_n, 0, sizeof refused_n);
+    refused_n[i]++;
+    if (!(refused_seen & why)) {
+        refused_seen |= why;
+        kprintf("GLOS-PRESENT refused app=%u why=%s (first; so far holds=%u busy=%u desk=%u late=%u)\n", id, what[i],
+                refused_n[0], refused_n[1], refused_n[2], refused_n[3]);
+    }
+    return GLOS_E_REFUSED;
+}
+
 int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_put put, void *ctx)
 {
     u32 id = app_id(a), gen_in = q->gen, f, n = 0, flags, drawn, k;
@@ -399,17 +465,41 @@ int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_
     u64 h = PSTATE_HASH0;
     int r;
 
+    begins++;
     if (gpuwin_app != id || !present_gpuwin(a, 0))
         return GLOS_E_NO_GPU;                   /* (the card for windowed GL the app's, DRAW_GPU's gpuwin 1; and the
                                                    screen of its windows' fronts' format) */
     if (!gpu_app_holds(a))
-        return GLOS_E_REFUSED;                  /* (the engine the app's first: GPU_LOCK, or held in the share) */
+        return refuse(id, REFUSE_HOLDS);        /* (the engine the app's first: GPU_LOCK, or held in the share) */
     f = irq_save();
-    k = pstate_shut(&ps) || users;
+    k = pstate_shut(&ps) || users || wanted || gpu_kernel_waiting();    /* (2026-12-19: a kernel thread waiting for
+                                                   the engine gets it at the app's next safe point, which an open present
+                                                   never is: athlon64's glos shot behind TEXCUBE) */
     irq_restore(f);
-    if (k || !(m = desk_trylock()))
-        return GLOS_E_REFUSED;                  /* (a present open, GLOS on the screen, the manager busy: no waiting
-                                                   with the engine the app's; its END names the frame's block) */
+    if (k) {
+        /* (W2, athlon64 12-19: DOS-GL drains before every BEGIN and calls no END after a refused one, so a kernel
+           thread waiting for a Radeon claimant's engine saw no END until its second ran out (ends=0, at=late), and
+           then met TEXCUBE's busy ring: its turn ends here instead, its engine idle) */
+        if (card(1) == &radeon_present_card) {
+            f = irq_save();
+            gpu_app_begin_turn(a);
+            irq_restore(f);
+        }
+        return refuse(id, REFUSE_BUSY);         /* (a present open, GLOS on the screen: no waiting with the engine the
+                                                   app's; its END names the frame's block) */
+    }
+    if (!(m = desk_trylock())) {                /* (12-19: desk_trylock_desk's 20 ms wait slowed GLQuake's window to
+                                                   15 ms a BEGIN on athlon64) */
+        f = irq_save();
+        desk_refused_win = win, desk_refused_app = id;
+        if (card(1) == &radeon_present_card)    /* (as a busy refusal: drained before BEGIN, a waiting kernel thread
+                                                   takes its engine here; runs 1-2's begins=0 were desk refusals) */
+            gpu_app_begin_turn(a);
+        irq_restore(f);
+        return refuse(id, REFUSE_DESK);
+    }
+    if (desk_refused_app == id && desk_refused_win == win)
+        desk_refused_win = desk_refused_app = 0;
     w = wm_find(m, win);
     if (!w || w->owner != (void *)a) {
         desk_unlock_quiet();
@@ -461,7 +551,7 @@ int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_
     if (users || !gpu_app_engine(a) || pstate_begin(&ps, id, win, q->gen, drawn, timer_ticks()) != 0) {
         irq_restore(f);                         /* (none of it moves without a wait, and there was none: a check) */
         desk_unlock_quiet();
-        return GLOS_E_REFUSED;
+        return refuse(id, REFUSE_LATE);
     }
     holder = a;
     pstate_sent(pw);
@@ -513,6 +603,15 @@ static int end_outside(struct app *a, u32 win, const struct glos_present_end *q,
     if ((q->front_offset & 63) || (q->front_pitch & 63) || !c || !c->block(id, q->front_offset, 1)
         || (ww && !front_fits(c, id, q->front_offset, q->front_pitch, ww, wh, bpp)))
         return GLOS_E_ARGUMENT;
+    if (desk_refused_app == id && desk_refused_win == win) {
+        /* (its BEGIN found the manager busy, above: the front named but no fill asked for, PF_QUIET, the screen
+           keeping the frame before until the next present. Not just no kick: off the Matrox the pointer is the desk
+           thread's to draw, and over a presenting window each END's PF_POINTER gave the desk thread a turn, which
+           filled the window by the CPU from a front a refused BEGIN's END had left: athlon64 474e33b5, 258 of
+           20,000 presents, 11 of 971 at 32 bits) */
+        front_note(win, id, q->front_offset, q->front_pitch, bpp, PF_SET | PF_QUIET);
+        return 0;
+    }
     front_note(win, id, q->front_offset, q->front_pitch, bpp, PF_SET);
     desk_kick();
     return 0;
@@ -529,6 +628,8 @@ int present_end(struct app *a, u32 win, const struct glos_present_end *q)
 
     if (!pstate_holds(&ps, id)) {
         r = end_outside(a, win, q, c);
+        if (c == &radeon_present_card)          /* (W2: after DOS-GL's fence either way, the engine idle) */
+            gpu_app_end_turn(a);
         irq_restore(f);
         return r;
     }
@@ -561,6 +662,9 @@ int present_end(struct app *a, u32 win, const struct glos_present_end *q)
     if (nvis > VIS && d.w > 0)
         gfx_region_set(&dmg, &d);
     thread_wake(&gate);
+    if (c == &radeon_present_card)              /* (W2, DOS-GL 12-19: a Radeon claimant's turn ends in its END, the
+                                                   engine idle after its fence, if anyone waits for it) */
+        gpu_app_end_turn(a);
     irq_restore(f);
     if (dmg.n && vnc_viewers())
         vnc_damage(&dmg, display_fb());

@@ -71,6 +71,18 @@ DOSDIFF 7
 4Eh after it           time=20A3 date=2A43
 5701h then a write     changed
 write in a new open    changed
+5704h access           cf=0
+5706h created          cf=1 ax=0001
+5705h set access       cf=0
+5707h set created      cf=1 ax=0001
+5704h after set        cf=0 cx=0000 dx=279F si=5678
+5706h after set        cf=1 ax=0001
+5705h with a time      cf=0
+5704h reopened         kept
+5706h reopened         cf=1
+5705h then a write     kept
+5704h not open         cf=1 ax=0006
+5707h not open         cf=1 ax=0001
 5701h NUL              cf=0
 5701h not open         cf=1 ax=0006
 5700h not open         cf=1 ax=0006

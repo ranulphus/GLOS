@@ -1400,6 +1400,54 @@ static int begin_locked(glos_handle w, unsigned gen, struct glos_rect_xywh *rc, 
     return r;
 }
 
+/* APITEST presentspin SECONDS (2026-12-19, athlon64's W2 stalls): presents back to back as fast as it can, BEGIN then
+   END (or END outside one when BEGIN is refused), for SECONDS, while the harness asks GLOS things that need the
+   desktop's lock and the screen (glos desk, glos shot): each must still be answered. Prints its presents and
+   refusals; exit 0. */
+static int presentspin_mode(unsigned seconds)
+{
+    static struct glos_rect_xywh rc[64];
+    unsigned char ev[GLOS_EV_MAX];
+    struct glos_present_begin b;
+    struct glos_gpu g;
+    glos_handle w;
+    unsigned off = 0, bytes = 0, pitch, t0, n_ok = 0, n_refused = 0, n_other = 0;
+    int r;
+    if (glos_init("Present spin", "apitest", "Tests") != 0)
+        return 98;
+    w = glos_window("APITEST S", 60, 60, 160, 100, GLOS_WK_NORMAL, GLOS_WF_FIXED, 0);
+    if (!w || glos_show(w, GLOS_WS_NORMAL) != 0)
+        return 97;
+    await(GLOS_EV_FOCUS, w, ev, 2000);
+    glos_sleep(500);
+    if (glos_gpu_present(&g) != 0 || !g.gpuwin)
+        return 96;
+    pitch = (160u * (g.surf_format.bpp / 8) + 63) & ~63u;
+    if (glos_vram(pitch * 100, 0, 4096, &off, &bytes) != 0 || glos_gpu_lock() != 0)
+        return 95;
+    printf("SPIN start\n");
+    fflush(stdout);
+    for (t0 = glos_ticks(); glos_ticks() - t0 < seconds * 1000u;) {
+        memset(&b, 0, sizeof b);
+        if (glos_gpu_lock() != 0)
+            return 94;
+        r = glos_present_begin(w, 0, rc, 64, &b);
+        if (r == 0 && b.n_rects) {
+            glos_present_end(w, b.gen, off, pitch, 0, 0, 0, 0);
+            n_ok++;
+        } else {
+            glos_present_end(w, r == 0 ? b.gen : 0, off, pitch, 0, 0, 0, 0);    /* (outside a present) */
+            if (r == GLOS_E_REFUSED)
+                n_refused++;
+            else
+                n_other++;
+        }
+    }
+    printf("SPIN presents=%u refused=%u other=%u\n", n_ok, n_refused, n_other);
+    fflush(stdout);
+    return 0;
+}
+
 static int present_mode(void)
 {
     static struct glos_rect_xywh rc[64];
@@ -5094,6 +5142,8 @@ int main(int argc, char **argv)
         return lfn_mode();
     if (argc > 1 && !strcmp(argv[1], "present"))
         return present_mode();
+    if (argc > 2 && !strcmp(argv[1], "presentspin"))     /* (2026-12-19: presents back to back) */
+        return presentspin_mode((unsigned)atoi(argv[2]));
     if (argc > 1 && !strcmp(argv[1], "svc")) { /* (2.33) a background app for sys()'s SERVICE_LIST: until its
                                                    service is ended (an app from its start: INIT names it) */
         glos_init("API test service", "apitest", "Tests");

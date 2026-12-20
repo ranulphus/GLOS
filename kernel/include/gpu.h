@@ -10,7 +10,8 @@ struct glos_gpu_share;
 
 /* What GLOS keeps of an app's use of the card (in its struct app). */
 struct gpu_app {
-    u32 regs;                                   /* the registers' place in the app (16 KB), 0 before GLOS_FN_GPU */
+    u32 regs;                                   /* the registers' place in the app, 0 before GLOS_FN_GPU ... */
+    u32 regs_bytes;                             /* ... and their size (W2: the card's, gpucard.h) */
     u32 view;                                   /* the card's memory as the app sees it: its own blocks mapped */
     u32 share_lin;                              /* the page GLOS shares with it, in the app ... */
     struct glos_gpu_share *share;               /* ... and in the kernel */
@@ -46,6 +47,11 @@ int gpu_fault(struct app *a, u32 lin);          /* its page fault at lin: 1 if o
                                                    its blocks of VRAM (mapped again) */
 int gpu_vram_alloc(struct app *a, u32 min, u32 max, u32 align, u32 *off, u32 *bytes);  /* GLOS_FN_VRAM: 0, GLOS_E_ */
 int gpu_vram_free(struct app *a, u32 off);
+void gpu_app_ending(struct app *a);
+u32 gpu_kernel_waiting(void);
+void gpu_app_end_turn(struct app *a);           /* (W2) a Radeon claimant's END: its turn ends if anyone waits (ints off) */
+void gpu_app_begin_turn(struct app *a);         /* (W2) ... its BEGIN refused while a kernel thread waits: likewise */
+int gpu_app_turn_radeon(const struct app *a);   /* (W2) a Radeon claimant whose turn it is: not paused till it ends */                   /* (2026-12-19) kernel threads waiting for the engine (present.c) */             /* (W2) its program ends (dpmi_end): the card's release, settled */
 void gpu_views_out(void);                       /* mga.c: the card is about to be another's: apps' blocks unmapped */
 void gpu_app_gone(struct app *a);               /* its end */
 void gpu_app_release(struct app *a);            /* (2.28, GLOS_GPU_RELEASE; its thread) its DRAW_GPU let go: as at its

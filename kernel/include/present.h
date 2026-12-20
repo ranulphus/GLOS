@@ -25,14 +25,25 @@ struct present_card {
     int (*block)(u32 app, u32 off, u32 len);    /* [off, off + len) lies in one block of the app's: 1 */
     void *(*ptr)(u32 off);                      /* the kernel's address of an offset in the card's memory */
     u32 vendor, regs_bytes;                     /* DRAW_GPU's 2.28 numbers (regs2: none so far) */
+    /* (W1b; W2 G6) The engine lent to windowed GL's claimant: the desktop drawn by the CPU meanwhile, the engine
+       back at the claim's end (app 0); lent: whose it is (0: the desktop's); owned: DRAW_GPU says ENGINE_OWNED */
+    void (*lend)(u32 app);
+    u32 (*lent)(void);
+    u32 owned;
 };
 extern const struct present_card mga_present_card;
+extern struct present_card radeon_present_card;        /* (W2 G5: kernel/gfx/radeon_gpu.c; regs_bytes set at its up) */
+u32 present_engine_lent(void);
+void present_front_drop(u32 app);
+u32 present_begins(void);                       /* (W2) BEGINs asked so far */               /* (W2) its fronts' contents undefined: not drawn till its next END */                  /* the claimant the engine is lent to, 0: none (desk.c's ext_own) */
 
 /* ---- the gate: GLOS's own use of the screen's pixels while an app's present may be open */
 void screen_wait(void);                         /* until no present is open (its limit ends one); never call with
                                                    desk_lock held, nor anything END needs */
 void screen_enter(void);                        /* ... and the screen GLOS's until screen_leave: no BEGIN between */
 int screen_try_enter(void);                     /* ... or 0 at once while one is open: the caller comes back later */
+void present_want(int on);                      /* (interrupts off) a desk_lock waits at the gate: BEGIN refused till
+                                                   it holds the lock (on 1, then 0) */
 void screen_leave(void);
 int present_shut(void);                         /* (interrupts off) a present is open, or ending */
 void present_poll(void);                        /* from anywhere, without waiting: one over its limit ended */

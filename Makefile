@@ -1029,7 +1029,7 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/app/clip.c kernel/app/stat.c kernel/app/endask.c kernel/app/endsess.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c \
          kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c \
          kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/rgdesk.c kernel/gfx/vdsrefuse.c \
-         kernel/gfx/own.c kernel/gfx/radeon.c \
+         kernel/gfx/own.c kernel/gfx/radeon.c kernel/gfx/radeon_gpu.c \
          kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/mixer.c \
          kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c \
          kernel/drv/fmtab.c kernel/drv/softopl.c kernel/drv/softfm.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c \
@@ -1076,7 +1076,7 @@ build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/ker
 # kernel (docs/milestones-m7.md step C). Its objects are built here; RetroGPU's tree is only read.
 MGAHAL := $(RETROGPU)/hal
 HAL_SRCS := $(addprefix $(MGAHAL)/src/,pci.c chip.c fifo.c engine.c blit.c cursor.c vram.c clocks.c crtc.c mode/edid.c \
-            mode/timing.c s3/mode.c nvidia/mode.c radeon/mode.c rage/mode.c rg/settle.c) \
+            mode/timing.c s3/mode.c nvidia/mode.c radeon/mode.c rage/mode.c rg/settle.c rg/vramres.c) \
             $(MGAHAL)/port/glos.c
 HAL_OBJS := $(patsubst $(MGAHAL)/%.c,build/mgahal/%.o,$(HAL_SRCS))
 build/mgahal/%.o: $(MGAHAL)/%.c $(wildcard $(MGAHAL)/include/mga/*.h $(MGAHAL)/include/mode/*.h \
@@ -1199,11 +1199,13 @@ $(foreach k,$(SND_KMODS),$(eval $(call SND_KMOD,$(word 1,$(subst :, ,$(k))),$(wo
 # (KMOD_<NAME>_SRCS, DOS-GL's list of its files, built here with the kernel's flags into build/kmod/obj/rgpu: never by
 # RetroGPU's own `make kmod-s3`, which writes into its tree) and GLOS's glue, kernel/gfx/NAME_kmod.c (its struct
 # gfx_mod: start by PCI ids, attach, detach, the engine's limits). Linked when the PC's card is the family's.
-GFX_KMODS := s3:1 3dlabs:2 radeon:3
+GFX_KMODS := s3:1 3dlabs:2 radeon:3 sis:4
 KMOD_S3_SRCS := hal/src/rg/s3_attach.c hal/src/s3/chip.c hal/src/s3/cursor.c hal/src/s3/engine2d.c
 KMOD_3DLABS_SRCS := hal/src/rg/3dlabs_attach.c hal/src/3dlabs/chip.c hal/src/3dlabs/wait.c hal/src/3dlabs/fifo.c \
                     hal/src/3dlabs/dma.c hal/src/3dlabs/width.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c
 KMOD_RADEON_SRCS := hal/src/rg/radeon_attach.c hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/nocp.c
+KMOD_SIS_SRCS := hal/src/rg/sis_attach.c hal/src/sis/chip.c hal/src/sis/queue.c hal/src/sis/engine2d.c \
+                 hal/src/sis/cursor.c hal/src/sis/recover.c hal/src/sis/no3d.c
 build/kmod/obj/rgpu/%.c.o: $(RETROGPU)/%.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KMODCC  $<"
@@ -1223,6 +1225,11 @@ build/kmod/radeon.o: $(KMOD_RADEON_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/ob
 	$(Q)echo "  KMODLD  $@"
 	$(Q)ld -m elf_i386 -r -S -o $@ $^
 -include $(KMOD_RADEON_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
+build/kmod/obj/gfx/sis_kmod.c.o: KCFLAGS += -DMGA_GLOS=1
+build/kmod/sis.o: $(KMOD_SIS_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/sis_kmod.c.o
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
+-include $(KMOD_SIS_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
 KMOD_OBJS := $(foreach k,$(NET_KMODS) $(SND_KMODS) $(GFX_KMODS),build/kmod/$(word 1,$(subst :, ,$(k))).o)
 KMOD_ARGS := $(foreach k,$(NET_KMODS),$(word 1,$(subst :, ,$(k))):net:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o) \
              $(foreach k,$(SND_KMODS),$(word 1,$(subst :, ,$(k))):sound:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o) \

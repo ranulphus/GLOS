@@ -49,6 +49,6 @@ static void detach(void)
 
 static int pitch_ok(u32 pitch_bytes, u32 bpp) { return rg_3dlabs_pitch_ok(pitch_bytes, bpp); }
 
-static const struct gfx_mod ops = { sizeof ops, attach, detach, 8, 0, 0, 2048, pitch_ok };
+static const struct gfx_mod ops = { sizeof ops, attach, detach, 8, 0, 0, 2048, pitch_ok, 0 };
 
 const struct kmod glos_kmod = { KMOD_MAGIC, KMOD_ABI, KMOD_GFX, 2, 0, "3dlabs", start, &ops };
