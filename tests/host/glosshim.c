@@ -859,6 +859,16 @@ int glos_present(glos_handle id, int x, int y, int cw, int ch)
         present_pixels += (unsigned long)(x1 - x) * (unsigned long)(y1 - y);
     return 0;
 }
+int glos_present_rects(glos_handle id, const struct glos_rect_xywh *rects, unsigned n)   /* (2.43) as the kernel's */
+{
+    unsigned i;
+    if (!n || n > GLOS_PRESENT_RECTS_MAX)
+        return GLOS_E_ARGUMENT;
+    for (i = 0; i < n; i++)
+        if (rects[i].w < 0 || rects[i].h < 0)
+            return GLOS_E_ARGUMENT;
+    return find(id) ? 0 : GLOS_E_HANDLE;
+}
 int glos_focus(glos_handle id) { if (!find(id)) return GLOS_E_HANDLE; set_focus(id); return 0; }
 int glos_focus_id(unsigned id) { (void)id; return GLOS_E_HANDLE; }      /* (another program's window: none here) */
 

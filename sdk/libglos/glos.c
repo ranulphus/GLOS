@@ -354,6 +354,19 @@ int glos_present(glos_handle w, int x, int y, int cw, int ch)
     return raw(GLOS_DRAW_PRESENT, &q, 0);
 }
 
+/* (2.43) PRESENT_RECTS: n rectangles (1 to GLOS_PRESENT_RECTS_MAX) to the screen in one call */
+int glos_present_rects(glos_handle w, const struct glos_rect_xywh *rects, unsigned n)
+{
+    struct glos_present_rects q;
+    memset(&q, 0, sizeof q);
+    q.size = sizeof q;
+    q.handle = w;
+    q.count = n;
+    if (n && n <= GLOS_PRESENT_RECTS_MAX)
+        memcpy(q.rect, rects, n * sizeof *rects);
+    return raw(GLOS_DRAW_PRESENT_RECTS, &q, 0);
+}
+
 int glos_screen(struct glos_screen *s)
 {
     memset(s, 0, sizeof *s);

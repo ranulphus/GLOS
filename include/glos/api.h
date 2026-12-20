@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 42           /* (2.42: MODULES' MAP falls back to NAME.PRV, the copy an update kept, when NAME.SHL
+#define GLOS_MINOR 43           /* (2.43: DRAW's PRESENT_RECTS, several rectangles to the screen in one call and one
+                                   turn of the desktop's (the toolkit's damaged rectangles each presented alone).
+                                   2.42: MODULES' MAP falls back to NAME.PRV, the copy an update kept, when NAME.SHL
                                    is missing or damaged (glos_mod_map's flags, GLOS_MODF_PREVIOUS), and says a damaged
                                    file apart from a missing one (GLOS_E_DAMAGED).
                                    2.41: DEVICE_LIST's details (why, flags, parent, ranges, DMA, the game port's
@@ -640,6 +642,9 @@ struct glos_ev_open {
 #define GLOS_DRAW_PRESENT_BEGIN GLOS_FN(GLOS_AREA_DRAW, 12) /* 2.28, struct glos_present_begin: the app's engine is to
                                                            copy its frame into the screen (docs/v1/glwin-api.md) */
 #define GLOS_DRAW_PRESENT_END   GLOS_FN(GLOS_AREA_DRAW, 13) /* 2.28, struct glos_present_end: ... it has */
+#define GLOS_DRAW_PRESENT_RECTS GLOS_FN(GLOS_AREA_DRAW, 14) /* 2.43, struct glos_present_rects: as PRESENT, for up to
+                                                           GLOS_PRESENT_RECTS_MAX rectangles at once (one call, one
+                                                           turn of the desktop's for them all) */
 
 /* A pixel format: bits a pixel, and where each colour's bits are in one (at 8 bits: GLOS's palette, the 6x6x6
    cube and greys of glos/gfx.h). */
@@ -860,6 +865,16 @@ struct glos_winvram {
    (GLOS_E_REFUSED). OBSCURED, GLOS_E_ROOM or a refused BEGIN: no present is open, and END outside a present names
    the front block all the same (gen BEGIN's answer, or 0 after a BEGIN that failed outright), which GLOS composes. */
 struct glos_rect_xywh { int x, y, w, h; };
+/* (2.43) PRESENT_RECTS: each rectangle as PRESENT's (in the client area; a w or h of 0: that one skipped, not the
+   whole area, which PRESENT with w 0 is for). count 1 to GLOS_PRESENT_RECTS_MAX; GLOS_E_ARGUMENT for more or none,
+   or a negative w or h (then nothing is presented). VERSION's DRAW bit 14 says a GLOS has it. */
+#define GLOS_PRESENT_RECTS_MAX 8
+struct glos_present_rects {
+    unsigned size;
+    glos_handle handle;         /* the window */
+    unsigned count;
+    struct glos_rect_xywh rect[GLOS_PRESENT_RECTS_MAX];
+};
 struct glos_present_begin {
     unsigned size;
     glos_handle handle;         /* the window */

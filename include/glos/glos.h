@@ -74,6 +74,7 @@ int glos_windows(unsigned app, struct glos_win_info *out, unsigned max, unsigned
 int glos_drag(glos_handle w, unsigned part);            /* GLOS_DRAG_ */
 int glos_pixels(glos_handle w, struct glos_pixels *p);  /* where its pixels are now (after every GLOS_EV_SIZE) */
 int glos_present(glos_handle w, int x, int y, int cw, int ch);  /* drawn there (cw 0: everywhere): to the screen */
+int glos_present_rects(glos_handle w, const struct glos_rect_xywh *rects, unsigned n);  /* (2.43) n at once (<= 8) */
 int glos_screen(struct glos_screen *s);
 /* Pixels of the app's own (8, 16 or 32 bits in `format`; an 8-bit picture's 256 colours in palette, 0x00RRGGBB,
    or NULL: GLOS's palette) into the window's client area at (x, y), and to the screen. */

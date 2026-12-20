@@ -634,6 +634,28 @@ static int present(struct app *a, struct trapframe *tf)
     return e ? a2_fail(tf, (u32)e) : a2_ok(tf, 0);
 }
 
+/* (2.43) PRESENT for several rectangles: one desk lock, one composer turn (deskapp.c's desk_win_present_rects) */
+static int present_rects(struct app *a, struct trapframe *tf)
+{
+    struct glos_present_rects q;
+    struct krect r[GLOS_PRESENT_RECTS_MAX];
+    u32 size, id, i, n = 0;
+    int e;
+    if (a2_rd(tf, &q, sizeof q, &size) != 0 || size < 12 || !q.count || q.count > GLOS_PRESENT_RECTS_MAX
+        || size < 12 + q.count * sizeof q.rect[0])
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    for (i = 0; i < q.count; i++) {
+        if (q.rect[i].w < 0 || q.rect[i].h < 0)
+            return a2_fail(tf, GLOS_E_ARGUMENT);
+        if (q.rect[i].w && q.rect[i].h)
+            r[n].x = q.rect[i].x, r[n].y = q.rect[i].y, r[n].w = q.rect[i].w, r[n].h = q.rect[i].h, n++;
+    }
+    if (!(id = win_id(a, q.handle)))
+        return not_window(a, tf, q.handle);
+    e = desk_win_present_rects(a, id, r, n);
+    return e ? a2_fail(tf, (u32)e) : a2_ok(tf, 0);
+}
+
 int api2_screen(struct trapframe *tf)
 {
     struct glos_screen q;
@@ -860,6 +882,7 @@ int api2_draw(struct app *a, struct trapframe *tf, u32 n)
     switch (n) {
     case GLOS_DRAW_PIXELS & 0xFF: return pixels(a, tf);
     case GLOS_DRAW_PRESENT & 0xFF: return present(a, tf);
+    case GLOS_DRAW_PRESENT_RECTS & 0xFF: return present_rects(a, tf);
     case GLOS_DRAW_SCREEN & 0xFF: return api2_screen(tf);
     case GLOS_DRAW_GPU & 0xFF: return gpu(a, tf);
     case GLOS_DRAW_GPU_UNLOCK & 0xFF:

@@ -215,7 +215,7 @@ static void before(void)
           && v.functions[GLOS_AREA_CORE][0] == 0x3FFFu && GLOS_HAS(&v, GLOS_CORE_RANDOM) && GLOS_HAS(&v, GLOS_CORE_END)
           && GLOS_HAS(&v, GLOS_WIN_CREATE) && GLOS_HAS(&v, GLOS_DRAW_SCREEN) && GLOS_HAS(&v, GLOS_WIN_EMBED)
           && GLOS_HAS(&v, GLOS_DRAW_MONITOR) && GLOS_HAS(&v, GLOS_DRAW_PRESENT_BEGIN) && GLOS_HAS(&v, GLOS_DRAW_PRESENT_END)
-          && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_DRAW, 14))
+          && GLOS_HAS(&v, GLOS_DRAW_PRESENT_RECTS) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_DRAW, 15))
           && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_WIN, 7))
           && GLOS_HAS(&v, GLOS_SHELL_SCHEDULE) && GLOS_HAS(&v, GLOS_SHELL_SHOW) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_SHELL, 11))
           && GLOS_HAS(&v, GLOS_FS_SECTORS) && GLOS_HAS(&v, GLOS_FS_FORMAT) && GLOS_HAS(&v, GLOS_FS_DEFRAG)
@@ -491,6 +491,17 @@ static void windows(void)
     }
     check("win-present", glos_present(w, 0, 0, 0, 0) == 0 && glos_present(w, 10, 10, 50, 20) == 0
           && glos_present(w, 0, 0, -1, 5) == GLOS_E_ARGUMENT, 0);
+    {                                           /* (2.43) PRESENT_RECTS: several at once; none, nine, or a negative
+                                                   size refused; a 0 size skipped; another's handle refused */
+        struct glos_rect_xywh rs[9] = { { 0, 0, 20, 10 }, { 30, 40, 50, 20 }, { 5, 5, 0, 7 }, { 100, 80, 99, 39 } };
+        int r1 = glos_present_rects(w, rs, 4), r2 = glos_present_rects(w, rs, 0), r3 = glos_present_rects(w, rs, 9);
+        int r4, r5;
+        rs[1].w = -1;
+        r4 = glos_present_rects(w, rs, 2);
+        r5 = glos_present_rects(0x7FFF0000u, rs, 1);
+        check("win-present-rects", r1 == 0 && r2 == GLOS_E_ARGUMENT && r3 == GLOS_E_ARGUMENT && r4 == GLOS_E_ARGUMENT
+              && r5 != 0, "r=%d,%d,%d,%d,%d", r1, r2, r3, r4, r5);
+    }
     r = glos_get_text(w, GLOS_PROP_WIN_TITLE, title, sizeof title);
     check("win-title", r == 0 && !strcmp(title, "APITEST W") && glos_set_text(w, GLOS_PROP_WIN_TITLE, "Renamed") == 0
           && glos_get_text(w, GLOS_PROP_WIN_TITLE, title, sizeof title) == 0 && !strcmp(title, "Renamed"), "r=%d %s", r, title);

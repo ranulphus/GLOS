@@ -33,6 +33,7 @@ int desk_win_close(struct app *a, u32 id);
 int desk_win_title(struct app *a, u32 id, const char *title);
 int desk_win_pixels(struct app *a, u32 id, struct kwindow *g);
 int desk_win_present(struct app *a, u32 id, const struct krect *r);        /* NULL: all of it */
+int desk_win_present_rects(struct app *a, u32 id, const struct krect *r, u32 n);   /* (2.43) n at once */
 int desk_win_vram(struct app *a, u32 id, u32 off, u32 pitch, int *shown);     /* GLOS_FN_WINVRAM (*shown: the
                                                                                    display is on those pixels) */
 struct wm;

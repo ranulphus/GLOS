@@ -223,6 +223,22 @@ int desk_win_present(struct app *a, u32 id, const struct krect *r)
     return w ? 0 : GLOS_E_HANDLE;
 }
 
+/* (2.43) Several rectangles at once (PRESENT_RECTS): one lock, one unlock, so one composer turn for them all. n 0: the
+   window's checked, nothing damaged. */
+int desk_win_present_rects(struct app *a, u32 id, const struct krect *r, u32 n)
+{
+    struct wm *m = desk_lock();
+    struct wm_window *w = own(m, a, id);
+    struct gfx_rect part;
+    u32 i;
+    for (i = 0; w && i < n; i++) {
+        part.x = r[i].x, part.y = r[i].y, part.w = r[i].w, part.h = r[i].h;
+        wm_damage(m, w, &part);
+    }
+    desk_unlock();
+    return w ? 0 : GLOS_E_HANDLE;
+}
+
 int desk_win_vram(struct app *a, u32 id, u32 off, u32 pitch, int *shown)
 {
     struct wm *m = desk_lock();

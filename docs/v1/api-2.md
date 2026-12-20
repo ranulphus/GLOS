@@ -739,6 +739,15 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   following one kind isn't woken for every line). libglos: `glos_sys_log_with()`. Tests: APITEST's sys-device-list
   (the new fields; the keyboard's two port ranges) and sys-log-kinds (the kinds; the busiest GLOS kind's lines alone;
   "other" has none of GLOS's).
+- **2.43 (2026-12-20): DRAW's PRESENT_RECTS** (Desktop's ask: the toolkit presents each damaged rectangle apart,
+  21% fewer pixels for 12% more calls, each a system call, two thread switches and a turn of the desktop's).
+  `GLOS_DRAW_PRESENT_RECTS` (DRAW function 14), `struct glos_present_rects { size, handle, count, rect[8] }` with
+  `struct glos_rect_xywh` rectangles in the client area: up to `GLOS_PRESENT_RECTS_MAX` (8) presented under one lock
+  of the desktop's, so one turn of its for them all. A rectangle with a w or h of 0 is skipped (not the whole area:
+  PRESENT with w 0 is for that); count 0 or over 8, a negative w or h, or a size that doesn't cover count
+  rectangles: GLOS_E_ARGUMENT, nothing presented; another's handle as PRESENT's. VERSION's DRAW bit 14 says a GLOS has
+  it. libglos: `glos_present_rects(w, rects, n)` (tests/host/glosshim.c's too). Kernel: api2win.c's present_rects,
+  deskapp.c's desk_win_present_rects. Tests: APITEST's win-present-rects, its version case.
 - **2.42 (2026-12-20): MODULES' MAP falls back to NAME.PRV; GLOS_E_DAMAGED** (the owner's choice: an update keeps
   the library it replaced as GUI.PRV, and an app still starts if the new GUI.SHL is missing or damaged). MAP tries
   NAME.SHL and, when it is missing (GLOS_E_NOT_FOUND) or damaged, NAME.PRV in the same folder: if that one is whole
