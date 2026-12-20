@@ -1258,7 +1258,10 @@ loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE dosl
 # shlib-two: CALC and NOTEPAD at once on a desktop, shared and then static (build/apps/static, below), their frames
 # counted. S5's versions, with the test library 1.(n+1) (make shlib-next) and SHLNEXT: shlib-old (CALC as built, on
 # 1.(n+1), against its goldens), shlib-refuse (SHLNEXT on 1.n), shlib-update (GUI.SHL replaced while CALC runs).
-# SHLIB_ONLY=s2, two, old, refuse, update (s4: two; s5: the three), with jobs.py shlib run directly: those alone.
+# S8's batches (the migration), three apps at once as shlib-two's two: shlib-batch1a (MIXER, RECORDER and MONITOR)
+# and shlib-batch1b (HELP, SKI and BENCH), what Help and the Monitor read beside them.
+# SHLIB_ONLY=s2, two, old, refuse, update, batch1a, batch1b (s4: two; s5: the three; batch1: the first batch's two;
+# s8: all S8's), with jobs.py shlib run directly: those alone.
 loopa-shlib: all build/dj/SHLTEST.EXE build/dj/SHLNEXT.EXE build/dj/APITEST.EXE build/apps/CALC.EXE build/apps/NOTEPAD.EXE \
              build/sdk/next/GUI.SHL gui-goldens check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py shlib -j $(JOBS)
@@ -2158,9 +2161,11 @@ $(shell mkdir -p build/apps; $(foreach a,$(APPS),h=$(if $(filter $(a),$(SHARED_A
   echo $$h | cmp -s - build/apps/$(a).link || echo $$h > build/apps/$(a).link;))
 # (S4) The SHARED_APPS linked static as well, on the side: build/apps/static/NAME.EXE, as the app was linked before it
 # joined (libgui.a, its own link options: the lock only where the app has it of its own; a map of its own beside it).
-# Never installed: the shlib suite's shlib-two compares them with the shared ones (the plan's 8.2, "today").
+# Never installed: the shlib suite's shlib-two and S8's batches compare them with the shared ones (the plan's 8.2,
+# "today").
 # `make shared-statics`.
 SHARED_STATICS := $(foreach a,$(SHARED_APPS),build/apps/static/$(shell echo $(a) | tr a-z A-Z).EXE)
+SHARED_EXES := $(foreach a,$(SHARED_APPS),build/apps/$(shell echo $(a) | tr a-z A-Z).EXE)
 define shared_app
 APP_LINK_STATIC_$(1) := $$(subst build/apps/$(2).map,build/apps/static/$(2).map,$$(APP_LINK_$(1)))
 APP_AFTER_STATIC_$(1) := $$(subst build/apps/$(2).map,build/apps/static/$(2).map,$$(APP_AFTER_$(1)))
@@ -2196,7 +2201,9 @@ endef
 $(foreach a,$(SHARED_APPS),$(eval $(call static_app,$(shell echo $(a) | tr a-z A-Z),$(a))))
 .PHONY: shared-statics
 shared-statics: $(SHARED_STATICS)
-loopa-shlib: $(SHARED_STATICS)                  # (shlib-two: CALC and NOTEPAD both ways)
+loopa-shlib: $(SHARED_STATICS) $(SHARED_EXES) build/apps/HELP.DAT build/apps/PCIIDS.DAT build/apps/USBIDS.DAT
+                                                # (shlib-two and S8's batches: their apps both ways, what Help
+                                                # and the Monitor read beside them)
 # The savers (phase D, D6; apps/savers): GLOS apps that draw with RetroGPU's DOS-GL as it is built there (no copy
 # of it), each NAME.SCR in GLOS's folder (kernel/wm/saver.c). (DJGPP's linker makes a DOS program of a name that
 # ends .EXE only: built as one, then named.)

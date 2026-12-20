@@ -23449,6 +23449,15 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
         maps = len(re.findall(r"GLOS-SHLIB map psp=", text))    # never refused, as GUITESTS in the gui suite)
         checks["shlib-refuse"] = "GLOS-SHLIB refuse" not in text
         info += " (GUI.SHL mapped %d times)" % maps if maps else ""
+        # (S8) ... and every start of a shared app mapped it: an app moved into SHARED_APPS that ran static here (its
+        # EXE not linked again) or started without the library would show only in the count above
+        starts, unmapped = shlib_starts(text, shared_apps())
+        checks["shlib-apps"] = not unmapped
+        if starts:
+            info += " (shared apps started: %s)" % " ".join("%s %d" % (p[:-4], n) for p, n in sorted(starts.items()))
+        for prog, at in unmapped[:8]:
+            notes.append("shlib-apps: %s started (GLOS's log, line %d) with no GLOS-SHLIB map before its app's start: "
+                         "linked static (build/apps/%s.link?) or its stub didn't map" % (prog, at, prog[:-4].lower()))
     if after:
         info += after(text, checks, notes) or ""
     for n in notes:
@@ -23456,6 +23465,65 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % ("%s-%s" % (tag_prefix, tag), "PASS" if not bad else "FAIL", info,
                                "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
+def shared_apps():
+    """(S8) The apps the build linked with the shared toolkit (the Makefile's SHARED_APPS, as built): their programs'
+    names, {"CALC.EXE", ...}, from build/apps/NAME.link, each app's stamp ("shared" or "static", S4)."""
+    d = os.path.join(ROOT, "build", "apps")
+    return {f[:-5].upper() + ".EXE" for f in (os.listdir(d) if os.path.isdir(d) else [])
+            if f.endswith(".link") and open(os.path.join(d, f)).read().strip() == "shared"}
+
+
+def shlib_starts(text, shared):
+    """(S8) The starts of the shared apps (programs' names in `shared`) in GLOS's log `text`, and those that mapped no
+    GUI.SHL: ({prog: starts}, [(prog, line)]). The stub maps before main, so before the app's INIT: in a machine
+    between the machine's start (`GLOS-NDOS start prog=P psp=X ... id=M`) and its app's (`GLOS-APP start id= prog=P
+    machine=M`), a map of PSP X, taken by the earliest such start still waiting for one (every machine's program has
+    the same PSP); in the system VM before its app's start (`GLOS-APP start id= prog=P psp=X thread=`), a map of PSP X
+    that no machine's start took (and for a session's child in a machine, not its first program, any such map). Only
+    shared apps' starts wait for a map, so a static app started beside one never takes its map."""
+    starts, unmapped, waiting, vm_maps = {}, [], [], {}     # waiting: [machine, prog, psp, mapped]
+    for n, line in enumerate(text.split("\n"), 1):
+        m = re.search(r"GLOS-NDOS start prog=(\S+) psp=(\w+) .* id=(\d+)", line)
+        if m and m.group(1).upper() in shared:
+            waiting.append([m.group(3), m.group(1).upper(), m.group(2).lower(), False])
+            continue
+        m = re.search(r"GLOS-NDOS end prog=.* id=(\d+) ", line)
+        if m:                                   # (a machine ended before its app's start: waits no more)
+            waiting[:] = [w for w in waiting if w[0] != m.group(1)]
+            continue
+        m = re.search(r"GLOS-SHLIB map psp=(\w+) ", line)
+        if m:
+            psp = m.group(1).lower()
+            w = next((w for w in waiting if w[2] == psp and not w[3]), None)
+            if w:
+                w[3] = True
+            else:
+                vm_maps[psp] = vm_maps.get(psp, 0) + 1
+            continue
+        m = re.search(r"GLOS-APP start id=\d+ prog=(\S+) (?:machine=(\d+)|psp=(\w+))", line)
+        if not m or m.group(1).upper() not in shared:
+            continue
+        prog = m.group(1).upper()
+        starts[prog] = starts.get(prog, 0) + 1
+        if m.group(2):                          # (in a machine)
+            w = next((w for w in waiting if w[0] == m.group(2) and w[1] == prog), None)
+            if w:
+                waiting.remove(w)
+                if not w[3]:
+                    unmapped.append((prog, n))
+            else:                               # (not the machine's first program: a session's child, its PSP its own,
+                psp = next((p for p, k in vm_maps.items() if k), None)     # its map one no start took)
+                if psp:
+                    vm_maps[psp] -= 1
+                else:
+                    unmapped.append((prog, n))
+        elif vm_maps.get(m.group(3).lower()):   # (in the system VM)
+            vm_maps[m.group(3).lower()] -= 1
+        else:
+            unmapped.append((prog, n))
+    return starts, unmapped
 
 
 def shl_header(path=None):
@@ -23704,9 +23772,11 @@ def shl_stat(agent):
 
 
 def shlib_suite(kind, *case):
-    """The shlib suite's cases in one matrix: S2's (shlib_case), S4's (shlib_two_case) and S5's (shlib_old_case,
-    shlib_refuse_case, shlib_update_case)."""
-    return {"s2": shlib_case, "two": shlib_two_case, "old": shlib_old_case, "refuse": shlib_refuse_case,
+    """The shlib suite's cases in one matrix: S2's (shlib_case), S4's (shlib_two_case), S5's (shlib_old_case,
+    shlib_refuse_case, shlib_update_case) and S8's batches (shlib_apps_case: SHLIB_SETS's)."""
+    if kind in SHLIB_SETS:
+        return shlib_apps_case(kind, *case)
+    return {"s2": shlib_case, "old": shlib_old_case, "refuse": shlib_refuse_case,
             "update": shlib_update_case}[kind](*case)
 
 
@@ -23723,41 +23793,100 @@ SHLIB_TWO_SCRIPTS = {                           # (GuiDriver's words: tests/host
     "close": ['key alt+f4', 'gone "Calculator"', 'wait "Untitled - Notepad"', 'key alt+f4', 'gone "Untitled - Notepad"',
               'expect CALC end', 'expect NOTEPAD end'],
 }
+# (S8) The migration's first batch (docs/v1/shared-toolkit-plan.md 10, S8): MIXER, RECORDER and MONITOR at once
+# (shlib-batch1a), then HELP, SKI and BENCH (shlib-batch1b): three at a time, as GLOS's SSH server keeps 8 channels a
+# connection (kernel/ssh/ssh.h, SSH_MAX_CHANNELS) and each app started holds one till its end, besides the case's own
+# commands. Each app is started and put to a little work while it has the keyboard (the window made last has it), then
+# the next: the Mixer's test streams (-demo) and one more at F9; the Sound Recorder's About box (the toolkit's
+# gui_about2); Help's first page, then its own by F1; Fall Line's demonstration held at the first step of ski.txt's
+# (the same figures on every PC); GLOS Bench on a folder with nothing in it. The last of each three is put to work
+# again once all run (the Monitor's pages, its Programs page the others; GLOS Bench's pages). Closed by Alt+F4 each,
+# the last made first, each once it has the keyboard (shlib_apps_case's close_titles: GLOS gives it to the topmost
+# window when the one above is gone).
+SHLIB_S8_APPS = {                               # program: (its start, its window's title at the end, its last lines)
+    "MIXER": (['run MIXER.EXE -demo', 'wait "Mixer"', 'pause 1500', 'key f9', 'said MIXER streams 1 PLAYER'],
+              "Mixer", ['expect MIXER end']),
+    "RECORDER": (['run RECORDER.EXE -demo', 'wait "New take - Sound Recorder"', 'pause 1500', 'key alt+h a',
+                  'wait "About Sound Recorder"', 'key enter', 'gone "About Sound Recorder"'],
+                 "New take - Sound Recorder", ['expect RECORDER end']),
+    "MONITOR": (['run MONITOR.EXE', 'wait "Monitor"'],
+                "Monitor", ['expect MONITOR has MIXER.EXE', 'expect MONITOR has RECORDER.EXE', 'expect MONITOR end']),
+    "HELP": (['run HELP.EXE', 'wait "Welcome to GLOS - Help"', 'said HELP page INDEX.MD', 'pause 1500', 'key f1',
+              'said HELP page HELP.MD', 'wait "Using Help - Help"'],
+             "Using Help - Help", ['expect HELP end']),
+    "SKI": (['run SKI.EXE -demo 7 -grade 2 -until 240 -speed 4 -day 20261121', 'wait "Fall Line"',
+             'said SKI at 240 x=435 y=827 speed=232 score=0 gates=1/0 falls=0'],
+            "Fall Line", ['expect SKI end']),
+    "BENCH": (['run BENCH.EXE -dir C:\\NOBENCH', 'wait "GLOS Bench"',
+               'said BENCH dir C:\\NOBENCH runs=0 packs=none glbench=0'],
+              "GLOS Bench", ['expect BENCH end']),
+}
+
+
+def shlib_s8_scripts(progs, use):
+    """(S8) A batch's scripts for shlib_apps_case: progs started in order (SHLIB_S8_APPS's), `use` the last one's work
+    once all run, closed the last first."""
+    return {"start": [l for p in progs for l in SHLIB_S8_APPS[p][0]], "use": use,
+            "close_titles": [SHLIB_S8_APPS[p][1] for p in reversed(progs)],
+            "ends": [l for p in progs for l in SHLIB_S8_APPS[p][2]]}
+
+
+SHLIB_PAGES = ['pause 1500', 'key ctrl+tab', 'pause 2000', 'key ctrl+tab', 'pause 1000', 'key ctrl+tab', 'pause 1000']
+# kind: (its case's name, the programs (C:\TEST's shared, C:\TEST\STATIC's static: make shared-statics), their
+# scripts, the files beside each besides the toolkit's fonts and icons)
+SHLIB_SETS = {
+    "two": ("shlib-two", ["CALC", "NOTEPAD"], SHLIB_TWO_SCRIPTS, []),
+    "batch1a": ("shlib-batch1a", ["MIXER", "RECORDER", "MONITOR"],
+                shlib_s8_scripts(["MIXER", "RECORDER", "MONITOR"], SHLIB_PAGES),
+                ["build/apps/PCIIDS.DAT", "build/apps/USBIDS.DAT"]),    # (the Monitor's devices' names)
+    "batch1b": ("shlib-batch1b", ["HELP", "SKI", "BENCH"], shlib_s8_scripts(["HELP", "SKI", "BENCH"], SHLIB_PAGES),
+                ["build/apps/HELP.DAT"]),       # (Help's guide: a box saying it isn't there, without it)
+}
 
 
 def shlib_two_case(profile, vcard, card, bits):
-    """The shared toolkit's step S4 (docs/v1/shared-toolkit-plan.md 10, S4; 8.2): CALC and NOTEPAD running at once,
-    started as a person starts them (each in a machine of its own: [dos] apps_in_machines, the default), twice in one
-    GLOS: shared (C:\\TEST: the Makefile's SHARED_APPS, the stub), then static (C:\\TEST\\STATIC: `make
-    shared-statics`, the same apps linked with libgui.a as before S3 and S4). Each time started, put to work
-    (Notepad's Find and Replace, Open and Print dialogs; a sum in the calculator) and closed; glos stat after the
-    start and after the work:
-    - shared: one copy of GUI.SHL (the file's version, stamp and pages), users=2; each app's lib its code's pages
-      shared (the copy's: in neither app's held_kb) and its own toolkit frames (own_kb) within the library's data
-      part (its initialised data and bss, in pages: the plan's "at most"); one load, a map for each, no refuse; the
-      copy freed at the last one's end (glos shlib linger 0);
+    """S4's shlib-two: CALC and NOTEPAD (shlib_apps_case)."""
+    return shlib_apps_case("two", profile, vcard, card, bits)
+
+
+def shlib_apps_case(kind, profile, vcard, card, bits):
+    """The shared toolkit's step S4 (docs/v1/shared-toolkit-plan.md 10, S4; 8.2), and S8's batches: the apps of
+    SHLIB_SETS[kind] running at once (S4's shlib-two: CALC and NOTEPAD; S8's shlib-batch1a and -batch1b: the first
+    batch's six, three at a time), started as a person starts them (each in a machine of its own: [dos]
+    apps_in_machines, the default), twice in one GLOS: shared (C:\\TEST: the Makefile's SHARED_APPS, the stub), then
+    static (C:\\TEST\\STATIC: `make shared-statics`, the same apps linked with libgui.a as before they joined). Each
+    time started, put to work (shlib-two: Notepad's Find and Replace, Open and Print dialogs, a sum in the calculator)
+    and closed; glos stat after the start and after the work:
+    - shared: one copy of GUI.SHL (the file's version, stamp and pages), its users the apps' count; each app's lib its
+      code's pages shared (the copy's: in no app's held_kb) and its own toolkit frames (own_kb) within the library's
+      data part (its initialised data and bss, in pages: the plan's "at most"); one load, a map for each, no refuse;
+      the copy freed at the last one's end (glos shlib linger 0);
     - static: no copy, no lib, no map;
     - the figures (the plan's 8.2, "today" against shared, by real apps): each app's held_kb both ways and the
-      shared one's own toolkit frames; the copy's KB once; GLOS's free memory before and with both running (mem's
-      free_kb counts the disk cache's frames as free), the kernel heap; the copy counted once by GLOS's free memory
-      too (the rest besides the apps' own frames, the copy and the heap's growth the same both ways)."""
+      shared one's own toolkit frames; the copy's KB once; GLOS's free memory before and with all of them running
+      (mem's free_kb counts the disk cache's frames as free), the kernel heap; the copy counted once by GLOS's free
+      memory too (the rest besides the apps' own frames, the copy and the heap's growth the same both ways)."""
+    case, progs, scripts, beside = SHLIB_SETS[kind]
     tag = "%s-%s-%d" % (profile, vcard, bits)
-    name = "shlib-two-" + tag
+    name = "%s-%s" % (case, tag)
     hdr = shl_header()
     out = os.path.join(ROOT, "out", name)
     os.makedirs(out, exist_ok=True)
     extra = []
     for d, b in (("/TEST/", "build/apps/"), ("/TEST/STATIC/", "build/apps/static/")):
-        extra += ["--file", "%sCALC.EXE=%sCALC.EXE" % (b, d), "--file", "%sNOTEPAD.EXE=%sNOTEPAD.EXE" % (b, d)]
-        for f in ("SMOOTH.DAT", "FONTS.DAT", "ICONS.DAT"):      # (beside each program: fonts.c, icons.c)
-            extra += ["--file", "sdk/gui/fonts/%s=%s%s" % (f, d, f)]
+        for p in progs:
+            extra += ["--file", "%s%s.EXE=%s%s.EXE" % (b, p, d, p)]
+        for f in ["sdk/gui/fonts/%s" % f for f in ("SMOOTH.DAT", "FONTS.DAT", "ICONS.DAT")] + beside:
+            extra += ["--file", "%s=%s%s" % (f, d, os.path.basename(f))]     # (beside each program: fonts.c, icons.c)
     agent = Agent(name, profile, card, ["--card", vcard] + extra + [
-        "--cmd", "SERSAY HX-START shlib-two", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=2400)
+        "--cmd", "SERSAY HX-START " + case, "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+        timeout=2400 + 600 * max(0, len(progs) - 2))
     agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
                    "-o", "ControlPersist=600"]
     checks, notes, figs = {"listen": agent.listening()}, [], {}
     own_max = (hdr["data"] + hdr["bss"] + 4095) // 4096 * 4    # (the data part's pages, every one touched)
     copy_kb = (hdr["ncode"] + hdr["ninit"]) * 4
+    exes = ["%s.EXE" % p for p in progs]
 
     def since(mark):
         return agent.log()[mark:]
@@ -23767,12 +23896,41 @@ def shlib_two_case(profile, vcard, card, bits):
 
     def play(g, phase, part):
         path = os.path.join(out, "%s-%s.txt" % (phase, part))
-        open(path, "w").write("\n".join(SHLIB_TWO_SCRIPTS[part]) + "\n")
+        open(path, "w").write("\n".join(scripts[part]) + "\n")
         g.play(os.path.relpath(path, ROOT))
         checks["%s-%s" % (phase, part)] = not g.bad
         if g.bad:
             notes.append("%s-%s: %s %s" % (phase, part, " ".join(g.bad), " ".join(g.notes)))
             del g.bad[:]
+
+    def close(g, phase):
+        """(S8) Each of close_titles by Alt+F4 once it has the keyboard (glos desk's focus): GLOS gives it to the
+        topmost window when the one above is gone. A window that hasn't it in 20 s is clicked on its title bar first
+        (its middle: no button there); one that still hasn't stops the closing (the keys would go to another window),
+        the rest left to glos exit."""
+        key = phase + "-close"
+        checks[key] = True
+        for title in scripts["close_titles"]:
+            def focused(d):
+                w = g.window(title, d)
+                return w is not None and d["focus"] == w["id"]
+            if not g.until(focused, 20):
+                w = g.window(title)
+                if w:
+                    g.point(w["x"] + w["w"] // 2, w["y"] - 9)
+                    agent.ssh("glos key 0:mouse:0:0:1,0.05:mouse:0:0:0")
+                if not g.until(focused, 10):
+                    d = g.desk()
+                    checks[key] = False
+                    notes.append("%s: %r hasn't the keyboard (glos desk: focus=%d, windows %r): the rest not closed"
+                                 % (key, title, d["focus"], [(w["id"], w["title"]) for w in d["win"] if w["shown"]]))
+                    return
+            agent.ssh("glos key " + gui_key_list(["alt+f4"]))
+            if not g.until(lambda d: g.window(title, d) is None, 60):
+                checks[key] = False
+                notes.append("%s: %r still there 60 s after its Alt+F4: the rest not closed" % (key, title))
+                return
+            time.sleep(0.5)
 
     try:
         if checks["listen"]:
@@ -23792,25 +23950,35 @@ def shlib_two_case(profile, vcard, card, bits):
                 for part, when in (("start", "idle"), ("use", "used")):
                     play(g, phase, part)
                     st, copies, apps, free, heap = shl_stat(agent)
-                    c, n = apps.get("CALC.EXE"), apps.get("NOTEPAD.EXE")
-                    f[when] = {"calc": c, "notepad": n, "free": free, "heap": heap}
+                    got = [apps.get(e) for e in exes]
+                    f[when] = {"apps": dict(zip(exes, got)), "free": free, "heap": heap}
                     if not st.rstrip().endswith("}"):
                         notes.append("%s %s: glos stat's line cut (%d bytes)" % (phase, when, len(st)))
-                    both = c is not None and n is not None
-                    checks["%s-%s-apps" % (phase, when)] = both
+                    every = None not in got
+                    checks["%s-%s-apps" % (phase, when)] = every
+                    if not every:
+                        notes.append("%s %s: not in glos stat's apps: %s (it has %s)" % (
+                            phase, when, " ".join(e for e, x in zip(exes, got) if x is None), " ".join(sorted(apps))))
                     if phase == "shared":
-                        libs = [x["lib"] for x in (c, n) if x and x["lib"]]
+                        libs = [x["lib"] for x in got if x and x["lib"]]
                         checks["shared-%s-one-copy" % when] = copies is not None and len(copies) == 1 \
                             and copies[0][:4] == ("GUI", hdr["ver"], hdr["stamp"], hdr["ncode"] + hdr["ninit"]) \
-                            and copies[0][4] == 2
-                        checks["shared-%s-frames-once" % when] = both and len(libs) == 2 \
+                            and copies[0][4] == len(exes)
+                        checks["shared-%s-frames-once" % when] = every and len(libs) == len(exes) \
                             and all(x[0] == "GUI" and x[1] == hdr["ncode"] * 4 for x in libs)
-                        checks["shared-%s-own" % when] = len(libs) == 2 and all(0 < x[2] <= own_max for x in libs)
-                        if not (checks["shared-%s-one-copy" % when] and checks["shared-%s-frames-once" % when]):
-                            notes.append("shared %s: copies=%r apps=%r" % (when, copies, apps))
+                        checks["shared-%s-own" % when] = len(libs) == len(exes) \
+                            and all(0 < x[2] <= own_max for x in libs)
+                        if not (checks["shared-%s-one-copy" % when] and checks["shared-%s-frames-once" % when]
+                                and checks["shared-%s-own" % when]):
+                            notes.append("shared %s: copies=%r (want one, users=%d) apps=%r (own at most %d KB)" % (
+                                when, copies, len(exes), apps, own_max))
                     else:
-                        checks["static-%s-no-lib" % when] = copies == [] and both and not c["lib"] and not n["lib"]
-                play(g, phase, "close")
+                        checks["static-%s-no-lib" % when] = copies == [] and every and not any(x["lib"] for x in got)
+                if "close" in scripts:
+                    play(g, phase, "close")
+                else:
+                    close(g, phase)
+                    play(g, phase, "ends")
                 said = g.finish(limit=180)
                 checks[phase + "-ends"] = not g.bad
                 if g.bad:
@@ -23820,34 +23988,40 @@ def shlib_two_case(profile, vcard, card, bits):
                     while time.time() - t1 < 30 and "GLOS-SHLIB free name=GUI" not in since(mark):
                         time.sleep(0.5)
                 t = since(mark)
-                f["machines"] = sum(len(lines(t, "GLOS-NDOS start prog=%s.EXE" % p)) for p in ("CALC", "NOTEPAD"))
+                f["machines"] = sum(len(lines(t, "GLOS-NDOS start prog=%s " % e)) for e in exes)
                 if phase == "shared":
                     checks["shared-load-map-free"] = len(lines(t, "GLOS-SHLIB load name=GUI")) == 1 \
-                        and len(lines(t, "GLOS-SHLIB map ")) == 2 and "GLOS-SHLIB refuse" not in t \
+                        and len(lines(t, "GLOS-SHLIB map ")) == len(exes) and "GLOS-SHLIB refuse" not in t \
                         and len(lines(t, "GLOS-SHLIB free name=GUI")) == 1
+                    starts, unmapped = shlib_starts(t, set(exes))
+                    checks["shared-each-mapped"] = sorted(starts) == sorted(exes) and not unmapped
+                    if not checks["shared-each-mapped"]:
+                        notes.append("shared: app starts %r, with no map before their start %r" % (starts, unmapped))
                     notes.append("shared: %r" % lines(t, "GLOS-SHLIB"))
                 else:
                     checks["static-no-map"] = "GLOS-SHLIB" not in t
             # The figures: each app's held_kb both ways and the shared one's own toolkit frames, the copy once. And
-            # GLOS's own view: the free memory both running took, less the apps' own frames (and the copy's, shared),
-            # less the kernel heap's growth (the first desktop's, in the shared phase: 86 KB on the bf6, 293 on the
-            # 486), is the same both ways within a quarter of the copy (the windows' page tables, 4 KB a context):
-            # counted per user, the copy would add 560 KB.
+            # GLOS's own view: the free memory all of them running took, less the apps' own frames (and the copy's,
+            # shared), less the kernel heap's growth (the first desktop's, in the shared phase: 86 KB on the bf6, 293 on
+            # the 486), is the same both ways within a quarter of the copy (the windows' page tables, 4 KB a context):
+            # counted per user, the copy would add 560 KB (S4's) an app.
             for when in ("idle", "used"):
                 sh, st = figs["shared"].get(when, {}), figs["static"].get(when, {})
+                sha, sta = sh.get("apps", {}), st.get("apps", {})
                 checks["shared-%s-free-once" % when] = False
                 row = []
-                for app in ("calc", "notepad"):
-                    a, b = sh.get(app), st.get(app)
+                for e in exes:
+                    a, b = sha.get(e), sta.get(e)
                     if a and b and a["lib"]:
                         row.append("%s static=%d shared=%d (own=%d) less=%d" % (
-                            app.upper(), b["held"], a["held"], a["lib"][2], b["held"] - a["held"]))
-                if len(row) == 2 and None not in (sh.get("free"), st.get("free"), figs["shared"]["free0"],
-                                                  figs["static"]["free0"]):
-                    tot_st = st["calc"]["held"] + st["notepad"]["held"]
-                    tot_sh = sh["calc"]["held"] + sh["notepad"]["held"]
-                    row.append("both: static=%d shared=%d+copy %d=%d less=%d" % (
-                        tot_st, tot_sh, copy_kb, tot_sh + copy_kb, tot_st - tot_sh - copy_kb))
+                            e[:-4], b["held"], a["held"], a["lib"][2], b["held"] - a["held"]))
+                if len(row) == len(exes) and None not in (sh.get("free"), st.get("free"), figs["shared"]["free0"],
+                                                          figs["static"]["free0"]):
+                    tot_st = sum(sta[e]["held"] for e in exes)
+                    tot_sh = sum(sha[e]["held"] for e in exes)
+                    row.append("%s: static=%d shared=%d+copy %d=%d less=%d" % (
+                        "both" if len(exes) == 2 else "all %d" % len(exes), tot_st, tot_sh, copy_kb, tot_sh + copy_kb,
+                        tot_st - tot_sh - copy_kb))
                     used_st, used_sh = figs["static"]["free0"] - st["free"], figs["shared"]["free0"] - sh["free"]
                     heap_st, heap_sh = st["heap"] - figs["static"]["heap0"], sh["heap"] - figs["shared"]["heap0"]
                     rest = (used_sh - tot_sh - copy_kb - heap_sh) - (used_st - tot_st - heap_st)
@@ -24676,14 +24850,18 @@ def main():
         return 0 if all(r[1] for r in matrix(lambda b: fmsynth_case(b), [(b,) for b in cases], a.jobs)) else 1
     if a.suite == "shlib":                      # (the shared toolkit's S2: SHLTEST, APITEST's MODULES; S4: shlib-two,
         # CALC and NOTEPAD at once, shared and static; S5: shlib-old, -refuse and -update, the test library 1.(n+1);
-        # bf6 and the 486. SHLIB_ONLY=KIND[,KIND]: s2, two, old, refuse, update; s4 for two, s5 for S5's three)
-        only = {k for w in os.environ.get("SHLIB_ONLY", "").split(",") if w
-                for k in {"s4": ("two",), "s5": SHLIB_S5}.get(w, (w,))}
-        if only - {"s2", "two"} - set(SHLIB_S5):
-            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update; s4, s5)" % ",".join(sorted(only)))
+        # S8: shlib-batch1a and -batch1b, the migration's first batch three apps at a time, shared and static; bf6 and
+        # the 486. SHLIB_ONLY=KIND[,KIND]: s2, two, old, refuse, update, batch1a, batch1b; s4 for two, s5 for S5's
+        # three, batch1 for the first batch's two, s8 for all S8's)
+        batches = tuple(k for k in SHLIB_SETS if k != "two")
+        alias = {"s4": ("two",), "s5": SHLIB_S5, "s8": batches, "batch1": ("batch1a", "batch1b")}
+        only = {k for w in os.environ.get("SHLIB_ONLY", "").split(",") if w for k in alias.get(w, (w,))}
+        if only - {"s2"} - set(SHLIB_SETS) - set(SHLIB_S5):
+            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, %s; s4, s5, batch1, s8)" % (
+                ",".join(sorted(only)), ", ".join(batches)))
             return 2
         cases = [("s2",) + c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]] \
-            + [(k,) + c for k in ("two",) + SHLIB_S5 for c in SHLIB_TWO_CASES]
+            + [(k,) + c for k in ("two",) + SHLIB_S5 + batches for c in SHLIB_TWO_CASES]
         cases = [c for c in cases if not only or c[0] in only]
         cases = [c for c in cases if not a.profile or c[1] in a.profile]
         return 0 if all(r[1] for r in matrix(shlib_suite, cases, a.jobs)) else 1
