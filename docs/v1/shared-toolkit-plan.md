@@ -1850,7 +1850,7 @@ wrong:
      the start-up menu's DOS). Suggested to GLOS (the kernel's, not done here): a notice of the kernel's own that stays
      when `[desktop] start`'s programs have all ended with none of them a shell (`glos_shell`), and Ctrl+Alt+Del with
      no shell turning the desktop off to the text console.
-   - **API 2.42** (GLOS's, being built; the owner's choice of 2026-12-20): an update keeps the GUI.SHL before it as
+   - **API 2.42** (GLOS's, d4bf2b09, landed with gate14; the owner's choice of 2026-12-20): an update keeps the GUI.SHL before it as
      GUI.PRV, and the kernel's MAP maps that when GUI.SHL is missing or damaged (a line "GLOS-SHLIB fallback name=GUI
      file=GUI.PRV why=...", a flag in MAP's answer; GLOS_E_DAMAGED, 23, when there is nothing to fall back to). With it
      Files starts on the previous library unless both files are bad. **So FILES' commit (and with it this batch) must
@@ -2021,7 +2021,7 @@ Desktop session's parts; the kernel's gdb private page is GLOS's. What was done,
    kernel's write of gdb's INT3 landing in the shared frames (CR0.WP clear) and stopping every app. The review set
    CR0.WP (S2): `prog_copy()`'s `ucopy()` now faults on the read-only page, `lin_ro_write()` refuses a write under a
    fixup, and gdb hears E14 ("Cannot insert breakpoint 2. Cannot access memory at address 0x7f40..."): nothing is
-   written, but no breakpoint can be set in the library either. GLOS's change, being built (its spec, 2026-12-20):
+   written, but no breakpoint can be set in the library either. GLOS's change (a8765cbb, in gate15, its gdbshl case):
    gdb's write into the debugged program's GUI.SHL code makes each page it touches the program's own copy (a frame of
    its own, read-only to the program, freed with its memory: not `MM_MAPPED`), writes there, answers OK, and says
    `GLOS-GDB private page lin= psp= (GUI.SHL's code: the debugged program's own copy)` once a page; reads show the
@@ -2045,9 +2045,9 @@ Desktop session's parts; the kernel's gdb private page is GLOS's. What was done,
    library (`reports-static`); shlib-gdb PASS with the private page, SKIP without; `SHLIB_ONLY`'s names (crash, gdb,
    s6, with others, a wrong one).
 
-**TODO (GLOS's): the private page** in kernel/dbg/gdbprog.c (with mem.c), to the spec in item 5. Until it lands,
-shlib-gdb says SKIP; once it has, `SHLIB_ONLY=gdb make loopa-shlib` is its proof, and supervisor.md §19.2's paragraph
-on the shared toolkit loses its "being built".
+**The private page landed** with GLOS's a8765cbb (kernel/dbg/gdbprog.c with mem.c), to the spec in item 5, in the
+same gate as these cases (gate15): `SHLIB_ONLY=gdb make loopa-shlib` is its proof (SKIP only on a kernel without
+it), beside the gdb suite's own gdbshl; supervisor.md §19.2 describes it as built.
 
 **What the plan had wrong, in short:** 11.1's danger (gdb's INT3 written into every app's toolkit) was closed by the
 review's CR0.WP before S6, and with it the breakpoint itself: the private page is now what lets a breakpoint be set,

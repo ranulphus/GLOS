@@ -2302,11 +2302,12 @@ gdb -ex 'set architecture i386' -ex 'target remote | ssh -W localhost:2345 pc'
 - **The shared toolkit** (§12.8) is at the same addresses in every program, its link's own: a DJGPP gdb takes
   its symbols with `add-symbol-file build/sdk/GUI.COF` and no offset (the program's addresses are offsets in its
   segments, and so are the library's); a Linux gdb works by address, `nm` of GUI.COF. The window's code is
-  read-only and shared by every program mapping that copy: gdb's INT3 is a memory write (`M`), which the kernel
-  makes with its fixup, so a breakpoint there is refused (`E14`, gdb's "Cannot insert breakpoint") rather than
-  written into every app's toolkit. (GLOS's side, being built: such a write makes the page the debugged program's
-  own copy first, `GLOS-GDB private page lin= psp=`, freed with its memory; the shlib suite's shlib-gdb checks it, and
-  says SKIP on a kernel without it.) Reads show the shared code.
+  read-only and shared by every program mapping that copy: gdb's INT3 is a memory write (`M`), so the kernel first
+  makes each page it touches the debugged program's own copy (a frame of its own, still read-only to it, freed with
+  its memory; logged once a page, `GLOS-GDB private page lin= psp=`), writes there and answers OK; every other
+  program keeps the shared frame, byte for byte. Reads show the debugged program's own view, its breakpoints in it;
+  taking a breakpoint out writes the byte back into its copy. (The gdb suite's gdbshl and the shlib suite's shlib-gdb
+  check it.)
 
 ## 20. 86Box deviations [86Box]
 
