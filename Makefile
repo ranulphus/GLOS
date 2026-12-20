@@ -2211,29 +2211,32 @@ build/apps/static/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) build/sdk/l
 endef
 $(foreach a,$(filter $(APPS),$(SHARED_APPS)),$(eval $(call static_app,$(shell echo $(a) | tr a-z A-Z),$(a))))
 # PKG (its words above): its own link, as it always was, with the toolkit's library in libgui.a's place on the line.
-# In SHARED_APPS (S8, the fourth batch): the stub, the lock (it had none: no thread) and the map's check, as
-# shared_app gives the APPS; and its static link on the side (make shared-statics), byte for byte the PKG.EXE before.
-# $(1) the EXE, $(2) the toolkit's library, $(3) what the link adds, $(4) a line after it (or none), $(5) a word said.
+# In SHARED_APPS (S8, the fourth batch): the stub, the lock and the map's check, as shared_app gives the APPS; and its
+# static link on the side (make shared-statics). Its window's work runs on a toolkit task's worker thread (apps/pkg/win.c,
+# 2026-12-20: closing the window during a Refresh, an Install, a Remove or an Upgrade used freed widgets), so the lock
+# and the map's check in each of its links, static too.
+# $(1) the EXE, $(2) the toolkit's library, $(3) a word said.
 PKG_DEPS := $(wildcard apps/pkg/*.c apps/pkg/*.h) apps/shared/sigcheck.c apps/shared/sigcheck.h $(NET_LIBS) \
             build/sdk/libsshc.a tools/glosmark.py
-PKG_SHARED_LINK := @build/sdk/gloswrap.opt -Wl,-Map,build/apps/PKG.map -Wl,--cref
+PKG_LINK = @build/sdk/gloswrap.opt -Wl,-Map,$(1:.EXE=.map) -Wl,--cref
+PKG_CHECK = python3 tools/wrapcheck.py sdk/libglos/wrap.list $(1:.EXE=.map)
 define pkg_exe
-$(1): $$(PKG_DEPS) $(2) $(if $(3),build/sdk/gloswrap.opt tools/wrapcheck.py) $(if $(findstring static/,$(1)),,build/apps/pkg.link)
+$(1): $$(PKG_DEPS) $(2) build/sdk/gloswrap.opt tools/wrapcheck.py $(if $(findstring static/,$(1)),,build/apps/pkg.link)
 	@mkdir -p $$(dir $$@)
-	$$(Q)echo "  DJCC    apps/pkg$(5)"
+	$$(Q)echo "  DJCC    apps/pkg$(3)"
 	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/bearssl/inc -Ithird_party/stb \
 	  -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Iapps/shared -o $$@ $$(wildcard apps/pkg/*.c) \
 	  apps/shared/sigcheck.c \
 	  build/sdk/libhttp.a build/sdk/libtls.a build/sdk/libbearssl.a build/sdk/libsshc.a $(2) \
-	  build/sdk/libglos.a -lm $(3)
-	$$(Q)$(or $(4),true)
+	  build/sdk/libglos.a -lm $(call PKG_LINK,$(1))
+	$$(Q)$(call PKG_CHECK,$(1))
 	$$(Q)python3 tools/glosmark.py $$@
 endef
 ifneq ($(filter pkg,$(SHARED_APPS)),)
-$(eval $(call pkg_exe,build/apps/PKG.EXE,build/sdk/libguis.a,$$(PKG_SHARED_LINK),python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/PKG.map, (shared)))
-$(eval $(call pkg_exe,build/apps/static/PKG.EXE,build/sdk/libgui.a,,, (static, on the side)))
+$(eval $(call pkg_exe,build/apps/PKG.EXE,build/sdk/libguis.a, (shared)))
+$(eval $(call pkg_exe,build/apps/static/PKG.EXE,build/sdk/libgui.a, (static, on the side)))
 else
-$(eval $(call pkg_exe,build/apps/PKG.EXE,build/sdk/libgui.a,,,))
+$(eval $(call pkg_exe,build/apps/PKG.EXE,build/sdk/libgui.a,))
 endif
 .PHONY: shared-statics
 shared-statics: $(SHARED_STATICS)

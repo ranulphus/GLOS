@@ -45,6 +45,10 @@
 static char base[260];                  /* GLOS's folder */
 static int windowed;
 
+/* (The window's work runs on a worker's thread, win.c's task: one piece of work at a time, which has every static
+   here to itself while it runs. The commands run here, at once, and ask the window nothing.) */
+static int stopped(void) { return windowed && pkg_cancelled(); }
+
 /* A message: on stdout, and on the window's status line when there is one. */
 void pkg_say(const char *fmt, ...)
 {
@@ -89,11 +93,16 @@ struct mem {
     unsigned char *p;
     size_t n, room;
     int too_big;
+    int cut;                            /* the window's Cancel: the download let go of (it is in memory alone) */
 };
 
 static int mem_put(void *arg, const void *d, unsigned n)
 {
     struct mem *m = arg;
+    if (stopped()) {
+        m->cut = 1;
+        return -1;
+    }
     if (m->n + n > (size_t)MAX_DOWNLOAD) {
         m->too_big = 1;
         return -1;
@@ -110,10 +119,21 @@ static int mem_put(void *arg, const void *d, unsigned n)
     return 0;
 }
 
+static void got_some(void *arg, unsigned long got, unsigned long total)
+{
+    (void)arg;
+    pkg_progress(got, total);
+}
+
+/* url's body into m: 0; or -1 and why (the window's Cancel too: stopped() says so; what came is let go of). */
 static int download(const char *url, struct mem *m, char *why, size_t room)
 {
     struct http_get g;
     memset(m, 0, sizeof *m);
+    if (stopped()) {
+        snprintf(why, room, "%s: cancelled", url);
+        return -1;
+    }
     if (!strncmp(url, "https://", 8) && !anchors_loaded) {
         char path[300];
         snprintf(path, sizeof path, "%s\\CERTS.DAT", base);
@@ -129,9 +149,12 @@ static int download(const char *url, struct mem *m, char *why, size_t room)
     g.anchors = &anchors;
     g.resolve = resolve_opt;
     g.body = mem_put;
+    g.progress = windowed ? got_some : 0;
     g.arg = m;
+    if (windowed)
+        pkg_progress(0, 0);
     if (http_get(&g) != 0) {
-        snprintf(why, room, "%s: %s", url, m->too_big ? "too big" : g.why);
+        snprintf(why, room, "%s: %s", url, m->cut ? "cancelled" : m->too_big ? "too big" : g.why);
         free(m->p);
         m->p = 0;
         return -1;
@@ -246,8 +269,9 @@ static void add_freedos(struct src *s, char *text)
     }
 }
 
-/* Every source's index read (a source that fails is said and passed over). */
-static void load_indexes(int quiet)
+/* Every source's index read (a source that fails is said and passed over): 0; 1 if the window's Cancel stopped it,
+   with what was read so far in the list. */
+static int load_indexes(int quiet)
 {
     int i;
     nav = 0;
@@ -257,6 +281,8 @@ static void load_indexes(int quiet)
         struct mem m, sig;
         join(url, sizeof url, s->url, s->freedos ? "index.lst" : "INDEX.TXT");
         if (download(url, &m, why, sizeof why) != 0) {
+            if (stopped())
+                return 1;
             if (!quiet)
                 pkg_say("PKG: %s\n", why);
             continue;
@@ -267,6 +293,10 @@ static void load_indexes(int quiet)
         } else {
             join(url, sizeof url, s->url, "INDEX.SIG");
             if (download(url, &sig, why, sizeof why) != 0) {
+                if (stopped()) {
+                    free(m.p);
+                    return 1;
+                }
                 pkg_say("PKG: %s: no signature: passed over\n", s->url);
             } else {
                 mem_put(&sig, "", 1);
@@ -282,6 +312,7 @@ static void load_indexes(int quiet)
         }
         free(m.p);
     }
+    return 0;
 }
 
 /* ---- versions */
@@ -578,102 +609,145 @@ static const char *install_root(void)
     return root;
 }
 
-static int install(const char *name, int quiet)
+/* A package to be installed: read and checked, every entry of it, before anything is written (prepare); then written
+   (commit). The window's Cancel is heeded while it downloads and while it is checked (nothing written yet: what came
+   is let go of), and between its files as they are written (those written so far, and the folders made for them,
+   taken away again by its list, as PKG REMOVE takes them: the package not installed). */
+struct prep {
+    const struct avail *a;
+    unsigned char *zip;
+    size_t n;
+    char *ini;                          /* (a GLOS package's GLOSPKG.INI) */
+    char dir[260];                      /* where it goes */
+};
+static struct zip z;                    /* (the package's entries: one package at a time) */
+
+static void prep_free(struct prep *p)
 {
-    char why[300], ver[32], dir[260] = "", lpath[300], *ini = 0;
-    unsigned char *zip = 0;
-    size_t n = 0;
-    int local = is_file(name);
-    const struct avail *a = local ? local_pkg(name, &zip, &n, why, sizeof why) : best(name);
-    static struct zip z;
-    FILE *lst;
-    int i, files = 0;
-    if (!a) {
+    free(p->zip);
+    free(p->ini);
+    p->zip = 0, p->ini = 0;
+}
+
+static int skipped(const struct prep *p, const struct zip_entry *e)    /* not one of the files written */
+{
+    return e->dir || !strcmp(e->name, "GLOSPKG.INI") || (p->a->src->freedos && !strncmp(e->name, "SOURCE\\", 7));
+}
+
+/* name's package (a file's, or the best a source has) fetched, opened and checked: 0; 1 refused (said); 2 the window's
+   Cancel (not said: p->a is the package). An upgrade's (the installed one still there) isn't refused for that. */
+static int prepare(const char *name, int upgrade, struct prep *p)
+{
+    char why[300], ver[32];
+    int local = is_file(name), i;
+    memset(p, 0, sizeof *p);
+    p->a = local ? local_pkg(name, &p->zip, &p->n, why, sizeof why) : best(name);
+    if (!p->a) {
         if (local)
             pkg_say("PKG: %s\n", why);
         else
             pkg_say("PKG: no source has %s\n", name);
         return 1;
     }
-    if (installed(a->name, ver, sizeof ver)) {
-        pkg_say("PKG: %s %s is installed already%s\n", a->name, ver,
-               local ? " (PKG REMOVE it first)" : vcmp(a->version, ver) > 0 ? " (PKG UPGRADE for the newer one)" : "");
-        free(zip);
+    if (!upgrade && installed(p->a->name, ver, sizeof ver)) {
+        pkg_say("PKG: %s %s is installed already%s\n", p->a->name, ver,
+               local ? " (PKG REMOVE it first)" : vcmp(p->a->version, ver) > 0 ? " (PKG UPGRADE for the newer one)" : "");
+        prep_free(p);
         return 1;
     }
-    if (!local && !(zip = fetch_zip(a, &n, why, sizeof why))) {
+    if (!local && !(p->zip = fetch_zip(p->a, &p->n, why, sizeof why))) {
+        if (stopped())
+            return 2;
         pkg_say("PKG: %s\n", why);
         return 1;
     }
-    if (zip_open(&z, zip, n, why, sizeof why) != 0) {
-        pkg_say("PKG: %s: %s\n", a->file, why);
-        free(zip);
+    if (zip_open(&z, p->zip, p->n, why, sizeof why) != 0) {
+        pkg_say("PKG: %s: %s\n", p->a->file, why);
+        prep_free(p);
         return 1;
     }
-    if (a->src->freedos) {
+    if (p->a->src->freedos) {
         const char *d = getenv("DOSDIR");
         if (d && *d)
-            snprintf(dir, sizeof dir, "%s", d);
+            snprintf(p->dir, sizeof p->dir, "%s", d);
         else                                    /* (FreeDOS's own folder) */
-            snprintf(dir, sizeof dir, "%sFREEDOS", install_root());
+            snprintf(p->dir, sizeof p->dir, "%sFREEDOS", install_root());
     } else {
         const struct zip_entry *e = zip_find(&z, "GLOSPKG.INI");
-        if (!e || !(ini = (char *)zip_read(&z, e, why, sizeof why))) {
-            pkg_say("PKG: %s: no GLOSPKG.INI%s%s\n", a->file, e ? ": " : "", e ? why : "");
-            free(zip);
+        if (!e || !(p->ini = (char *)zip_read(&z, e, why, sizeof why))) {
+            pkg_say("PKG: %s: no GLOSPKG.INI%s%s\n", p->a->file, e ? ": " : "", e ? why : "");
+            prep_free(p);
             return 1;
         }
-        ini = realloc(ini, e->usize + 1);
-        ini[e->usize] = 0;
-        snprintf(dir, sizeof dir, "%sAPPS\\%s", install_root(), a->name);
-        apply_manifest(ini, dir, sizeof dir, 0, 1, why, sizeof why);
+        p->ini = realloc(p->ini, e->usize + 1);
+        p->ini[e->usize] = 0;
+        snprintf(p->dir, sizeof p->dir, "%sAPPS\\%s", install_root(), p->a->name);
+        apply_manifest(p->ini, p->dir, sizeof p->dir, 0, 1, why, sizeof why);
     }
     for (i = 0; i < z.n; i++) {                 /* every entry read and checked before anything is written */
         unsigned char *d;
-        if (z.e[i].dir || !strcmp(z.e[i].name, "GLOSPKG.INI") || (a->src->freedos && !strncmp(z.e[i].name, "SOURCE\\", 7)))
+        if (skipped(p, &z.e[i]))
             continue;
+        if (stopped()) {
+            prep_free(p);
+            return 2;
+        }
         if (!(d = zip_read(&z, &z.e[i], why, sizeof why))) {
-            pkg_say("PKG: %s: %s: refused\n", a->file, why);
-            free(zip);
-            free(ini);
+            pkg_say("PKG: %s: %s: refused\n", p->a->file, why);
+            prep_free(p);
             return 1;
         }
         free(d);
     }
+    return 0;
+}
+
+/* p's files written where it goes, each in its list as it is (so that PKG REMOVE takes away exactly what was written,
+   however far it got), then its settings: 0; 1 (said); 2 the window's Cancel between two files (may_cut): its list
+   has what was written, and no setting, for the caller to take away (remove_pkg: not from here, whose folders' list
+   is as large as remove_pkg's, on a worker's stack). p freed. */
+static int commit(struct prep *p, int quiet, int may_cut)
+{
+    const struct avail *a = p->a;
+    char why[300], lpath[300];
+    FILE *lst;
+    int i, files = 0, cut = 0;
     snprintf(lpath, sizeof lpath, "%s\\PKG\\X", base);
     mkdirs(lpath);
     list_path(lpath, sizeof lpath, a->name);
     if (!(lst = fopen(lpath, "w"))) {
         pkg_say("PKG: can't write %s\n", lpath);
-        free(zip);
-        free(ini);
+        prep_free(p);
         return 1;
     }
     fprintf(lst, "GLOS-PKG-LIST 1\nname %s\nversion %s\nsource %s %s\n", a->name, a->version,
             a->src->local ? "local" : a->src->freedos ? "freedos" : "glos", a->src->url);
     {
-        char p[300], made[64][260];
+        char path[300], made[64][260];
         int nm = 0, j;
-        snprintf(p, sizeof p, "%s\\X", dir);    /* the folders made, outermost first, for the list (and removal) */
-        for (j = 3; p[j]; j++)
-            if (p[j] == '\\') {
+        snprintf(path, sizeof path, "%s\\X", p->dir);   /* the folders made, outermost first, for the list (and removal) */
+        for (j = 3; path[j]; j++)
+            if (path[j] == '\\') {
                 struct stat st;
-                p[j] = 0;
-                if (stat(p, &st) != 0 && nm < 64) {
-                    mkdir(p, 0777);
-                    snprintf(made[nm++], sizeof made[0], "%s", p);
+                path[j] = 0;
+                if (stat(path, &st) != 0 && nm < 64) {
+                    mkdir(path, 0777);
+                    snprintf(made[nm++], sizeof made[0], "%s", path);
                 }
-                p[j] = '\\';
+                path[j] = '\\';
             }
         for (i = 0; i < z.n; i++) {
-            char path[300];
             const struct zip_entry *e = &z.e[i];
             unsigned char *d;
             FILE *f;
-            if (e->dir || !strcmp(e->name, "GLOSPKG.INI") || (a->src->freedos && !strncmp(e->name, "SOURCE\\", 7)))
+            if (skipped(p, e))
                 continue;
-            snprintf(path, sizeof path, "%s\\%s", dir, e->name);
-            for (j = (int)strlen(dir) + 1; path[j]; j++)    /* its folders inside the package's */
+            if (may_cut && stopped()) {
+                cut = 1;
+                break;
+            }
+            snprintf(path, sizeof path, "%s\\%s", p->dir, e->name);
+            for (j = (int)strlen(p->dir) + 1; path[j]; j++)    /* its folders inside the package's */
                 if (path[j] == '\\') {
                     struct stat st;
                     path[j] = 0;
@@ -701,19 +775,79 @@ static int install(const char *name, int quiet)
         for (j = 0; j < nm; j++)
             fprintf(lst, "dir %s\n", made[j]);
     }
-    if (ini && apply_manifest(ini, dir, sizeof dir, lst, 0, why, sizeof why) != 0)
+    if (cut) {                                  /* (no setting written yet: the list has the files and folders) */
+        fclose(lst);
+        prep_free(p);
+        return 2;
+    }
+    if (p->ini && apply_manifest(p->ini, p->dir, sizeof p->dir, lst, 0, why, sizeof why) != 0)
         pkg_say("PKG: a setting refused: %s\n", why);
     fclose(lst);
-    free(zip);
-    free(ini);
     if (!quiet)
-        pkg_say("PKG installed %s %s in %s: %d files (%s)\n", a->name, a->version, dir, files,
+        pkg_say("PKG installed %s %s in %s: %d files (%s)\n", a->name, a->version, p->dir, files,
                a->src->local ? "local: from a file on this PC, not signed" : a->src->freedos
                ? "FreeDOS's, unsigned: trusted through HTTPS" : "signed");
+    prep_free(p);
     return 0;
 }
 
-/* ---- for the window (win.c) */
+static int install(const char *name, int quiet)
+{
+    struct prep p;
+    int r = prepare(name, 0, &p);
+    if (r == 0 && (r = commit(&p, quiet, 1)) == 2)
+        remove_pkg(p.a->name, 1);               /* (cut as it was written: what it wrote taken away again) */
+    if (r == 2)
+        pkg_say("PKG cancelled: %s not installed\n", p.a->name);
+    prep_free(&p);
+    return r ? 1 : 0;
+}
+
+/* Installed packages that a source has newer (names: those alone; n 0: all), each one's new version read and checked
+   before its old one is removed (so that a download that fails, or the window's Cancel, leaves the old one there);
+   once removed, the new one is written to its end. 0, or 1 if any failed. */
+static int upgrade(char **names, int n)
+{
+    char ver[32];
+    int i, j, rc = 0, any = 0;
+    for (i = 0; i < nav; i++) {
+        const struct avail *b;
+        struct prep p;
+        int how, wanted = n <= 0, r;
+        for (j = 0; j < n; j++)
+            wanted |= !strcasecmp(names[j], av[i].name);
+        if (!wanted || !(how = installed(av[i].name, ver, sizeof ver)) || (b = best(av[i].name)) != &av[i]
+            || vcmp(b->version, ver) <= 0)
+            continue;
+        if (how == 2) {                         /* (the user's own build stays until the user takes it away) */
+            pkg_say("PKG %s is a local package: not upgraded from a source (PKG REMOVE it first)\n", av[i].name);
+            continue;
+        }
+        any = 1;
+        if (stopped()) {
+            pkg_say("PKG cancelled: %s %s kept\n", b->name, ver);
+            break;
+        }
+        pkg_say("PKG upgrading %s %s to %s\n", b->name, ver, b->version);
+        r = prepare(b->name, 1, &p);
+        if (r == 2) {
+            pkg_say("PKG cancelled: %s %s kept\n", b->name, ver);
+            break;
+        }
+        if (r == 0 && remove_pkg(b->name, 1) != 0)
+            r = 1;
+        if (r == 0)
+            r = commit(&p, 0, 0);
+        prep_free(&p);
+        if (r != 0)
+            rc = 1;
+    }
+    if (!any)
+        pkg_say("PKG nothing to upgrade\n");
+    return rc;
+}
+
+/* ---- for the window (win.c): each but the first two on its worker's thread */
 
 int pkg_count(void) { return nav; }
 
@@ -729,32 +863,31 @@ void pkg_row(int i, const char **cells, char *inst, size_t room)
     cells[4] = av[i].summary;
 }
 
-void pkg_reload(void) { load_indexes(0); }
+/* Every source read again: 0; 1 if cancelled, the list and the sources' state as they were. */
+int pkg_reload(void)
+{
+    static struct src was_src[16];
+    struct avail *was = nav ? malloc((size_t)nav * sizeof *was) : NULL;
+    int was_n = nav;
+    if (was)
+        memcpy(was, av, (size_t)nav * sizeof *was);
+    memcpy(was_src, srcs, sizeof srcs);
+    if (load_indexes(0) == 0) {
+        free(was);
+        return 0;
+    }
+    nav = was ? was_n : 0;                      /* (no memory to keep the old list in: an empty one) */
+    if (was)
+        memcpy(av, was, (size_t)nav * sizeof *was);
+    memcpy(srcs, was_src, sizeof srcs);
+    free(was);
+    pkg_say("PKG cancelled: the list as it was\n");
+    return 1;
+}
+
 int pkg_install(const char *name) { return install(name, 0); }
 int pkg_remove(const char *name) { return remove_pkg(name, 0); }
-
-int pkg_upgrade_all(void)
-{
-    char ver[32];
-    int i, rc = 0, any = 0;
-    for (i = 0; i < nav; i++) {
-        const struct avail *b;
-        int how = installed(av[i].name, ver, sizeof ver);
-        if (!how || (b = best(av[i].name)) != &av[i] || vcmp(b->version, ver) <= 0)
-            continue;
-        if (how == 2) {                         /* (the user's own build stays until the user takes it away) */
-            pkg_say("PKG %s is a local package: not upgraded from a source (PKG REMOVE it first)\n", av[i].name);
-            continue;
-        }
-        pkg_say("PKG upgrading %s %s to %s\n", b->name, ver, b->version);
-        if (remove_pkg(b->name, 1) != 0 || install(b->name, 0) != 0)
-            rc = 1;
-        any = 1;
-    }
-    if (!any)
-        pkg_say("PKG nothing to upgrade\n");
-    return rc;
-}
+int pkg_upgrade_all(void) { return upgrade(NULL, 0); }
 
 /* ---- the commands */
 
@@ -849,29 +982,8 @@ int main(int argc, char **argv)
         for (i = 2; i < argc; i++)
             rc |= remove_pkg(argv[i], 0);
     } else if (!strcmp(argv[1], "UPGRADE")) {
-        char ver[32];
-        int any = 0;
         load_indexes(1);
-        for (i = 0; i < nav; i++) {
-            int j, wanted = argc <= 2;
-            const struct avail *b;
-            for (j = 2; j < argc; j++)
-                wanted |= !strcasecmp(argv[j], av[i].name);
-            int how;
-            if (!wanted || !(how = installed(av[i].name, ver, sizeof ver)) || (b = best(av[i].name)) != &av[i]
-                || vcmp(b->version, ver) <= 0)
-                continue;
-            if (how == 2) {
-                pkg_say("PKG %s is a local package: not upgraded from a source (PKG REMOVE it first)\n", av[i].name);
-                continue;
-            }
-            pkg_say("PKG upgrading %s %s to %s\n", b->name, ver, b->version);
-            if (remove_pkg(b->name, 1) != 0 || install(b->name, 0) != 0)
-                rc = 1;
-            any = 1;
-        }
-        if (!any)
-            pkg_say("PKG nothing to upgrade\n");
+        rc = upgrade(argv + 2, argc - 2);
     } else {
         pkg_say("PKG: %s? (SOURCES, LIST, INSTALL, REMOVE, UPGRADE)\n", argv[1]);
         rc = 2;
