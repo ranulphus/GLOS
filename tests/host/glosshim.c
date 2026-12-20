@@ -18,6 +18,8 @@
  *   click "TITLE" X Y [right] [double]
  *   drag "TITLE" X0 Y0 X1 Y1
  *   pause MS                   time passes (timers run)
+ *   statelead KEY              (host-only) the keyboard's state ahead of the events: KEY down and up in the state
+ *                              (glos_keys), the app's idle run after each, then its down and up events
  *   said LINE                  until the app has printed LINE (a job's end, which shows in no window): each
  *                              `said` of a line waits for another of it (read back from stdout's file: printed
  *                              to a pipe or a terminal, it goes by way of OUTDIR/stdout-BPP.log)
@@ -4119,6 +4121,31 @@ static int step(void)
                 key_event(codes[i], 1, 0);
             for (i = 0; i < n; i++)
                 key_event(codes[i], 0, 0);
+            return 1;
+        } else if (!strcmp(cmd, "statelead")) { /* statelead KEY (2026-12-20, host-only): the keyboard's state ahead
+                                                   of the events, as a loaded PC has it: the key down in the state
+                                                   (glos_keys), a tenth of a second passing (the app's idle functions
+                                                   and timers run, and see it so), up in the state, a tenth of a
+                                                   second again, and only then its down and up events (the 486 under
+                                                   load: Studio "recorded 3 notes keys=60,62,62 at=0,960,960"). The
+                                                   line read three times, as `said` waits: a step each */
+            static int phase;
+            unsigned code;
+            if (!word(&p, a, sizeof a) || !(code = shim_key_code(a)) || code >= 512)
+                fail("statelead: no key %s", a);
+            if (phase < 2) {
+                if (phase++ == 0)
+                    chord_down[code >> 3] |= (unsigned char)(1 << (code & 7));
+                else
+                    chord_down[code >> 3] &= (unsigned char)~(1 << (code & 7));
+                fseek(H.script, at, SEEK_SET);
+                H.line--;
+                H.clock += 100;
+                return 1;
+            }
+            phase = 0;
+            key_event(code, 1, 0);
+            key_event(code, 0, 0);
             return 1;
         } else if (!strcmp(cmd, "type")) {
             while (*p == ' ')                   /* (as Loop A's driver and glos type take it: no leading spaces) */

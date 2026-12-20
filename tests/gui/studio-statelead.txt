@@ -1,0 +1,28 @@
+#host-only
+# MIDI Studio and the keyboard's state ahead of its events (2026-12-20): on a loaded 486 a key's down and up were in
+# the keyboard's state (glos_keys) before their events were handled ("recorded 3 notes keys=60,62,62 at=0,960,960":
+# the state's look began a note, ended it, and the down event began another). A note begins at its key's down event
+# and ends at its up, whatever the state said meanwhile. As studio-countin, but each note's key down and up in the
+# state first, the idle looking after each (the host's `statelead KEY`), its events after: the same take.
+run STUDIO.EXE -demo
+wait "MIDI Studio"
+key alt+n
+key i
+said STUDIO count in 1
+key f7
+said STUDIO recording in=keys click=1 count=2000
+key f9
+said STUDIO take at 1000
+key f9
+said STUDIO take at 2000
+statelead z
+key f9
+said STUDIO take at 3000
+statelead x
+key f7
+said STUDIO recorded 2 notes keys=60,62 at=0,960 clicks=7
+key alt+f4
+wait "MIDI Studio"
+key alt+n
+gone "MIDI Studio"
+expect STUDIO end

@@ -958,7 +958,12 @@ static int click_on = 1, count_in;      /* (the user's: Record's Click and Count
 static unsigned long count_ms;          /* this take's count-in: a bar, or 0 */
 static unsigned long next_beat;         /* the next beat to be queued, from the take's start (the count-in's first) */
 static int song_waits;                  /* the song begins when the count-in ends */
-static struct { unsigned char on, pc, force; unsigned long ms; } held[128];
+static struct {
+    unsigned char on, pc, force;
+    unsigned char up;                   /* (a PC key's) rec_poll has seen its key up in the keyboard's state ... */
+    unsigned up_t;                      /* ... from then (GLOS's ms) ... */
+    unsigned long ms, up_ms;            /* the take's time it began at; (up) the take's time then */
+} held[128];
 static struct step *rec_step;
 static char rec_keys[200], rec_ats[200];
 
@@ -1060,11 +1065,12 @@ static void rec_on(unsigned key, unsigned force, int pc)
     if (!recording || key > 127 || held[key].on)
         return;
     held[key].on = 1, held[key].pc = (unsigned char)pc, held[key].force = (unsigned char)(force ? force : 100);
+    held[key].up = 0;
     held[key].ms = rec_now();                   /* (played in the count-in: at the song's start) */
     rec_sound(0x90, key, held[key].force);
 }
 
-static void rec_off(unsigned key)
+static void rec_off_at(unsigned key, unsigned long ms)  /* a note ended at the take's time ms */
 {
     unsigned long a, b, len;
     size_t k;
@@ -1072,7 +1078,7 @@ static void rec_off(unsigned key)
         return;
     held[key].on = 0;
     rec_sound(0x80, key, 0);
-    a = song_tick(song, held[key].ms), b = song_tick(song, rec_now());
+    a = song_tick(song, held[key].ms), b = song_tick(song, ms);
     len = b > a ? (b - a + GRID / 2) / GRID * GRID : 0;
     a = (a + GRID / 2) / GRID * GRID;
     if (song_note_add(&song->track[cur], a, len < GRID ? GRID : len, key, held[key].force) < 0)
@@ -1088,6 +1094,8 @@ static void rec_off(unsigned key)
     gui_damage(roll);
 }
 
+static void rec_off(unsigned key) { rec_off_at(key, rec_now()); }      /* ... now */
+
 static int pc_key(unsigned code)        /* the key a PC key plays, or -1 */
 {
     int i;
@@ -1097,23 +1105,38 @@ static int pc_key(unsigned code)        /* the key a PC key plays, or -1 */
     return -1;
 }
 
-/* The PC's keys as they are held (an idle's look): a key let go ends its note. */
+/* The PC's keys as the keyboard has them now (an idle's look, and each key event's first): a safety net alone. A PC
+   key's note begins at its key's down event (key) and ends at its up event (key_up), never by this look: on a loaded
+   PC the keyboard is ahead of the events, and a look that began a note for each key it saw down and ended it when
+   it saw the key up began one for a key whose events were still to come, ended it, and the key's down event began
+   another (D twice at one tick: the 486 under load, 2026-12-20). A note whose key this look sees up ends here only
+   when its up can no longer come: the window hasn't the keyboard (the up went to another window, or was lost while
+   a dialog was modal), or the key has been up for two seconds and still no up came (the focus gone meanwhile and
+   back: step entry's chord bound, key_held, for the same); the note ends where its key was first seen up. */
 static void rec_poll(void)
 {
     struct glos_keys k;
-    int i;
+    unsigned now;
+    int i, active;
     memset(&k, 0, sizeof k);
     k.size = sizeof k;
     click_poll();
     if (!recording || glos_keys(&k) != 0)
         return;
+    now = glos_ticks();
+    active = gui_window_active(win);
     for (i = 0; i < 24; i++) {
         unsigned key = PC_BASE + (unsigned)i;
-        int down = GLOS_KEY_DOWN(&k, pc_keys[i]);
-        if (down && !held[key].on)
-            rec_on(key, GLOS_KEY_DOWN(&k, 0x2A) || GLOS_KEY_DOWN(&k, 0x36) ? 127 : 100, 1);   /* (Shift: an accent) */
-        else if (!down && held[key].on && held[key].pc)
-            rec_off(key);
+        if (!held[key].on || !held[key].pc)
+            continue;
+        if (GLOS_KEY_DOWN(&k, pc_keys[i])) {
+            held[key].up = 0;                   /* (held still, or down again: its up is to come) */
+            continue;
+        }
+        if (!held[key].up)
+            held[key].up = 1, held[key].up_t = now, held[key].up_ms = rec_now();
+        if (!active || now - held[key].up_t >= 2000)
+            rec_off_at(key, held[key].up_ms);
     }
 }
 
@@ -1233,8 +1256,13 @@ static void key_up(struct gui_window *w, struct gui_ev *e)
 {
     int n = pc_key(e->key);
     (void)w;
-    if (n >= PC_BASE && n < PC_BASE + 24)
+    if (n >= PC_BASE && n < PC_BASE + 24) {
         pc_held[n - PC_BASE] = 0;
+        if (held[n].pc)                         /* (recording: the note its down began ends at its up, as the
+                                                   events have it, whatever the keyboard's state said meanwhile:
+                                                   rec_poll; with Shift let go of first or not) */
+            rec_off((unsigned)n);
+    }
 }
 
 static int key_held(unsigned key, const struct glos_keys *k)
@@ -1955,8 +1983,9 @@ static void tracks_event(struct gui_widget *l, int what)
 static int key(struct gui_window *w, struct gui_ev *e)
 {
     (void)w;
-    rec_poll();                                 /* (the keys let go since the last look end their notes first, before
-                                                   this key moves the time on: the same take on every PC) */
+    rec_poll();                                 /* (the clicks due, and the notes whose ups can no longer come ended,
+                                                   first, before this key moves the time on: the same take on every
+                                                   PC) */
     if (demo && e->key == 0x43) {               /* F9: a second heard */
         if (e->repeat)                          /* (once a press: the keyboard's repeat of a late up is no second
                                                    more: the 486 under load, 2026-12-20) */
@@ -1972,11 +2001,11 @@ static int key(struct gui_window *w, struct gui_ev *e)
         return 1;
     }
     if (recording && !(e->mods & ~GLOS_MOD_SHIFT) && pc_key(e->key) >= 0) {     /* (a key of the PC's piano: its
-                                                   note, however short the press; the idle's look at the keys ends it;
-                                                   with Shift an accent) */
-        if (!e->repeat)                         /* (a key held is one note: the keyboard repeating it is not
-                                                   another; a late up on a loaded 486 recorded D twice at one
-                                                   tick, 2026-12-20) */
+                                                   note, however short the press, begun here alone, never by the
+                                                   keyboard's state (rec_poll); its up event ends it (key_up), a
+                                                   down and up both waiting a sixteenth; with Shift an accent) */
+        if (!e->repeat)                         /* (a key held is one note: the keyboard repeating it, as a late up
+                                                   has it on a loaded 486, is not another: 2026-12-20) */
             rec_on((unsigned)pc_key(e->key), e->mods & GLOS_MOD_SHIFT ? 127 : 100, 1);
         return 1;
     }
