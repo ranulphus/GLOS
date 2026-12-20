@@ -587,6 +587,9 @@ Each step is merged on its own when its tests pass; the apps keep working static
   - api-2.md 12h; toolkit-2.md's static-library line; docs/gui.md for the SDK (link with `libguis.a`; no
     `UNIX_SBRK`; `gui_init` first);
   - release notes.
+- (As built (S9), 2026-12-20: the minor the stub keeps, read from the program by `pkg.py make` into the zip's
+  GLOSPKG.INI, `needs = GUI-1.N`, and by `index` into the line's seventh field; the documents as listed, docs/gui.md's
+  §1.15 with 5.4's rules.)
 
 ## 11. Risks
 
@@ -2084,3 +2087,62 @@ Step S7 on branch shared-s679: machines. What was done, and what the plan had wr
 **What the plan had wrong, in short:** a machine's MAP no longer reads through its own DOS where GLOS's folder is on
 a disk GLOS's file system has (the 12-20 load change): only on a floppy, a CD or the BIOS's disk, untested in Loop A.
 The rest held: one DPMI host, `mem.c`'s placement and one copy whichever VM maps it first.
+
+## As built (S9, 2026-12-20)
+
+Step S9 on branch shared-s679: packages and documents. What was done, and what the plan had wrong:
+
+1. **The minor a package needs: the SDK's, which the stub keeps** (5.3; 12's fifth answer). `sdk/gui/stub.c` has
+   kept it since S1 as `__gui_need_minor` (GUI_SHL_MINOR when the app was linked). `tools/pkg/pkg.py make` reads it
+   from each DJGPP program of the package's folder, by the program's own symbol table (that folder's copy is the
+   build's, with its symbols; the zip's is stripped, as before), and the package needs the largest. Not the newest
+   export the program calls (the refinement 5.3 leaves for later: it would need the stripped program's slots
+   traced, and the owner chose the SDK's minor), nor the library's minor at make's time (a program built with another
+   SDK would be labelled wrong). A program with the stub's words in it and no symbols (stripped already) is refused,
+   with why; any other file (static toolkit, Open Watcom's, data) needs nothing.
+2. **Where it is said:** the zip's GLOSPKG.INI, `needs = GUI-1.N` under `[package]` (written by make; the folder's own
+   file is left as it is; an author's `needs` kept where it asks for more, other libraries' words kept), and the
+   index line's seventh field (written by `index` from that file). A PKG before S9 reads six fields and passes a
+   seventh by (`add_glos`'s loop); a package with no shared program has its GLOSPKG.INI and index line byte for byte
+   as before (the pkg suite's NOTES).
+3. **PKG:** before an install or upgrade fetches anything, the index's needs; once the package's GLOSPKG.INI is read,
+   its own (a file on this PC; an index made before S9). Each library asked of MODULES' INFO; refused, said in the
+   line the program itself would say (the stub's, under the package's name): "NOTES needs GLOS's toolkit 1.5 or later;
+   this GLOS has 1.3. Update GLOS.", "... this GLOS has none." (no MODULES), "... GUI.SHL in GLOS's folder, and it is
+   missing or damaged. Reinstall GLOS."; another library than GUI, "GLOS's library NAME". On the command line and the
+   window's status line; nothing written, an upgrade's old version kept. Without GLOS (PKG from plain DOS, installing
+   for a GLOS to come) nothing is asked: that GLOS's MAP says it at the program's start.
+4. **Tests:** `tests/host/pkgtool_test.py` (in `make host-test-run`): the minor read from SHLTEST (1.n) and SHLNEXT
+   (1.(n+1)), a stripped one refused, make's GLOSPKG.INI (inserted, raised, kept, another library's, a wrong word, a
+   major unlike the program's), the index's seventh field and a plain package's six. PKG's host build
+   (`build/host/pkg`): `tests/host/pkgshim.c` answers MODULES INFO from GLOS's folder's GUI.SHL header, which
+   `tests/gui/mkpkgtool.py` writes saying 1.0, beside a signed GLOS source on the shim's network (signed by an Ed25519
+   of RFC 8032's in the fixture: the dev container has no cryptography module; checked against it on the host); the
+   #host-only `pkg-toolkit.txt` installs each row of PKG's window: a library GLOS hasn't (FOO) refused, NEWAPP (1.9)
+   refused from the index with the program's line on the status line, OLDAPP (1.0) installed, OLDIDX (1.7 in its
+   GLOSPKG.INI, not in its index line) refused once read; nothing of the refused written. The pkg suite (Loop A,
+   cheap): a repository of NEXTAPP (SHLNEXT, needing 1.(n+1)): `PKG INSTALL NEXTAPP` and the zip as a file on the PC
+   refused with that line, nothing installed; its other checks and lines unchanged.
+5. **Documents:** supervisor.md §4 (the window), §12.8 "Shared libraries" (MAP, INFO, the copies, the read, the
+   mapping, the guard, what says it), §19.1 (a crash in the library, symcrash's `--lib`), §19.2 (`add-symbol-file
+   build/sdk/GUI.COF`, a breakpoint in the shared code), §21's invariant 20 (CR0.WP; writes through the fixup copies;
+   `lin_ro_write`); api-2.md's 2.32 entry and 12h (MAP, INFO, the errors, 2.42's fallback, `flags` and
+   GLOS_E_DAMAGED); toolkit-2.md's static-library line; docs/gui.md §1.15 for the SDK (libguis.a with
+   `@gloswrap.opt`, no `UNIX_SBRK`, `gui_init` first, the version, 5.4's rules for an app's author, function pointers,
+   threads, debugging, the static library); release notes, "The shared toolkit"; gui.h's `gui_init` (-1 when GUI.SHL
+   can't be mapped) and the binder's schema ("the toolkit's copy": GUI.SHL's for a shared app, the fourth batch's
+   note).
+
+**Tests (S6, S7, S9)**, 2026-12-20: `make -s -j8 all apps dos-tests build/apps/PKG.EXE` (-Werror; SHLTEST with its
+crash mode, PKG both ways: wrapcheck through the lock) and `make shared-statics`; `python3 tools/mkshlib.py --check`
+PASS (630 functions, 13 variables, 110 imports, 59 structures); `make host-test-run` PASS (symcrash_test and
+pkgtool_test 0 failures, shlib_test, shlib_stub_test both ways); `make gui-goldens-run` PASS (241 scripts, pkg-toolkit
+among them, its shot of the refusal at each depth). GUI.SHL byte for byte the fifth batch's (673,552 bytes, stamp
+98ca2f5d): gui.h's change is two comments. The dry runs of S6's and S7's cases above. Loop A: not run here (owed to
+the gate): `SHLIB_ONLY=s6,s7 make loopa-shlib` (shlib-crash, shlib-gdb, which says SKIP until GLOS's private page,
+shlib-machine; bf6 and the 486) and `make loopa-pkg` (its toolkit-refused and toolkit-local-refused, its other lines
+unchanged).
+
+**What the plan had wrong, in short:** nothing in PKG's line; "says the minor it needs in its index entry" needed the
+zip to say it too (a file on the PC has no index, and an index may be older than its packages). The documents' list
+held; gui.h's two comments were owed by the fourth batch.
