@@ -1046,6 +1046,12 @@ static void layout_window(struct gui_window *win)
         gfx_region_set(&win->dirty, &all);
 }
 
+#ifndef __DJGPP__
+/* (host, 2026-12-20) What paint drew: its damage's pieces and their pixels (tests/host/glosshim.c's
+   GUI_PRESENT_STATS says them at a run's end, with what was presented). */
+unsigned long gui_drawn_area, gui_drawn_pieces;
+#endif
+
 /* What is damaged drawn into the window's back buffer, laid out first if it must be: 0 if nothing was. win->dirty
    says what (redraw copies it on and presents it; an MDI child's area shows it: gui_win_paint). */
 static int paint(struct gui_window *win)
@@ -1067,6 +1073,14 @@ static int paint(struct gui_window *win)
     if (win->dirty.rough) {                     /* (too many pieces: all of it, once) */
         gfx_region_set(&win->dirty, &all);
     }
+#ifndef __DJGPP__
+    {
+        unsigned i;
+        for (i = 0; i < win->dirty.n; i++)
+            gui_drawn_area += (unsigned long)win->dirty.r[i].w * (unsigned long)win->dirty.r[i].h;
+        gui_drawn_pieces += win->dirty.n;
+    }
+#endif
     draw_dirty(win, &sc);
     return 1;
 }

@@ -838,10 +838,26 @@ int glos_pixels(glos_handle id, struct glos_pixels *g)
     return 0;
 }
 
+/* (2026-12-20) What the program presented, counted: GLOS_DRAW_PRESENT's calls and the pixels of their rectangles (in
+   the client area; w 0: all of it), and the toolkit's own count of the pixels its damage drew (core.c's
+   gui_drawn_area, in its pieces). GUI_PRESENT_STATS=FILE in the environment appends a line for the run to FILE at
+   its end ("-": stderr): "PRESENTS SCRIPT BPP calls N pixels N drawn N pieces N". */
+static unsigned long present_calls, present_pixels;
+
 int glos_present(glos_handle id, int x, int y, int cw, int ch)
 {
-    (void)x, (void)y, (void)cw, (void)ch;
-    return find(id) ? 0 : GLOS_E_HANDLE;
+    struct hwin *w = find(id);
+    int x1, y1;
+    if (!w)
+        return GLOS_E_HANDLE;
+    if (!cw || !ch)
+        x = y = 0, cw = w->w, ch = w->h;
+    x1 = x + cw < w->w ? x + cw : w->w, y1 = y + ch < w->h ? y + ch : w->h;
+    x = x < 0 ? 0 : x, y = y < 0 ? 0 : y;
+    present_calls++;
+    if (x1 > x && y1 > y)
+        present_pixels += (unsigned long)(x1 - x) * (unsigned long)(y1 - y);
+    return 0;
 }
 int glos_focus(glos_handle id) { if (!find(id)) return GLOS_E_HANDLE; set_focus(id); return 0; }
 int glos_focus_id(unsigned id) { (void)id; return GLOS_E_HANDLE; }      /* (another program's window: none here) */
@@ -4936,6 +4952,24 @@ int glos_event(void *buf, unsigned room, unsigned wait_ms, unsigned areas)
 }
 
 #ifndef GLOSSHIM_NO_MAIN
+extern unsigned long gui_drawn_area __attribute__((weak)), gui_drawn_pieces __attribute__((weak));
+static const char *present_script;
+
+static void present_stats(void)         /* (GUI_PRESENT_STATS: glos_present's) */
+{
+    const char *to = getenv("GUI_PRESENT_STATS"), *s = present_script ? strrchr(present_script, '/') : NULL;
+    FILE *f;
+    if (!to || !to[0])
+        return;
+    if (!(f = strcmp(to, "-") ? fopen(to, "a") : stderr))
+        return;
+    fprintf(f, "PRESENTS %s %d calls %lu pixels %lu drawn %lu pieces %lu\n", s ? s + 1 : present_script ? present_script : "-",
+            H.bpp, present_calls, present_pixels, &gui_drawn_area ? gui_drawn_area : 0ul,
+            &gui_drawn_pieces ? gui_drawn_pieces : 0ul);
+    if (f != stderr)
+        fclose(f);
+}
+
 int main(int argc, char **argv)
 {
     char line[1024], *args[32], *p, buf[256];
@@ -4950,6 +4984,8 @@ int main(int argc, char **argv)
     }
     H.out = argv[2];
     H.bpp = atoi(argv[3]);
+    present_script = argv[1];
+    atexit(present_stats);
     {                                           /* (stdout a pipe or a terminal: by way of a file, for `said`) */
         struct stat st;
         int fd;
