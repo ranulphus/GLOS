@@ -1239,3 +1239,142 @@ C functions), so 8.1's "the stub, about 1.5 KB each" holds only for apps that ha
 KB now and the break-even three apps; S8's install line was done in S3; and "its own Loop A cases and goldens" for each
 app needed a check that each app's starts mapped the library (the native suite's map count could not tell one app
 running static), and the apps run three at a time in one case, not more (GLOS's 8 SSH channels).
+
+## As built (S8, second batch, 2026-12-20)
+
+Step S8's second group on branch shared-s8b (from gate13, which holds the first batch): PAINT, STUDIO, PLAYER, IMAGES
+and GAMES join the eight on GUI.SHL, one commit each; then their Loop A coverage. What was done, and what the plan had
+wrong:
+
+1. **Nothing in the five apps changed, nor in the toolkit** (no export, import or structure; `gfx_font_small`, gfx.h's
+   and not exported, is used by no app: the static Paint and Images had it from libgui.a's `wm_frame.o`, the MDI
+   children's frames, which is the library's own). `SHARED_APPS := calc notepad mixer monitor recorder help ski bench
+   paint studio player images games`. STUDIO, PLAYER, IMAGES and GAMES had libglos's lock and their maps checked
+   already (they have threads), so their links only swap libgui.a for the stub; PAINT had neither (and has no thread),
+   so it takes `@build/sdk/gloswrap.opt`, its map and wrapcheck, as the first batch's six did: 75 of 75 through the lock
+   in each. Their own code links as before and none of it is in GUI.SHL (the library holds the toolkit, gfx and cp,
+   cfg, tz and mask, the window manager's frame and theme, and libgcc's `__divdi3`): Paint's picfile.c (stb_image,
+   stb_image_write) and the archives' code for OpenRaster files (LZMA, inflate); Studio's song.c, smf.c and midiplay.c;
+   the Player's sources (WAV, MOD, S3M, XM, minimp3 and stb_vorbis under packed.c; smf.c, midiplay.c); Images' picfile.c
+   and thumbs.c; the Games Library's gamedb.c, gamelib.c, picfile.c and thumbs.c. The first batch's checks, for each:
+   - undefined or duplicate symbols: none. Each EXE's symbols that GUI.COF also defines are the 107 import stubs' names,
+     `gui_init` (the stub's) and `__divdi3` (libgcc's, pure: the app and the library each link their own, 368 bytes),
+     the same list as the first batch's MIXER;
+   - toolkit functions held as values: `gui_fopen`, `gui_unlink` and `gui_rename` handed to the apps' shared code
+     (Paint's `arc_files`, the Player's `source_files` and `wave_files`, the Games Library's `gamelib_read` and
+     `gamelib_write`), only called through;
+   - toolkit calls before `gui_init`: none. `PLAYER -time` (no window, no GLOS needed) runs before it and calls nothing
+     of the toolkit (source.c opens its files with its own fopen until `source_files`): under plain DOS the stub's
+     constructor finds no GLOS and maps nothing; under GLOS (the audio suite's player-time) the library is mapped and
+     never used, the program never an app. No `atexit`, no constructor;
+   - the pointers the library sets at its start: `gui_res_styles` alone, and none of the five reads or writes a resource
+     file or a widget's properties (`gui_load`, `gui_save`, `gui_props_*`, `gui_wprop*`). Paint's and Images' MDI areas
+     (`gui_mdi`) set the library's own `gui_mdi_ops`, as libgui.a's; no app sets or reads an ops pointer itself;
+   - exported variables used directly: `gui_font` (Paint, Images, Studio), `gui_bold` (the Player, Studio),
+     `gfx_fmt888` (Paint's canvases), at their fixed places;
+   - the toolkit's internals (guiint.h, vlistint.h, menuint.h): none.
+2. **Threads.** The toolkit's tasks run the library's code on an app's worker thread, as NOTEPAD's Find in Files does
+   (S4): Images' filmstrip (thumbs.c and picfile.c on the task's thread: `gui_fopen`, `gui_mkdir`, `gui_unlink`,
+   `gui_dir_read`) and the Games Library's scan (`gui_dir_read`, the array it gives freed by the app's own `free`: the
+   library's `malloc` is the app's, an import). Studio's and the Player's own threads, their feeders (`mp_feed`; the
+   ring filled by `source_read` and the decoders, `glos_audio_write`), call no toolkit function (the Player opens files
+   on the window's thread, `eng_open`, `eng_probe`) and reach the C library through the lock. In each of the four maps
+   `libguis.a(stub.o)` is among the callers of 25 of the wrappers (`__wrap_malloc`, `__wrap_fopen`, `__wrap_findfirst`
+   ...): the library's calls into the C library take the lock, as libgui.a's did. The feeders run only without
+   `-demo`, with a card: the batch cases below (`-demo`, the same lines on every PC) never start them; the audio suite
+   runs both apps for real (the Player through every kind of file, Studio through the card's FM), shared now.
+3. **Loop A** (tests/loopa/jobs.py; none run on this branch: owed to the gate):
+   - **The native suite's `shlib-apps`** takes the shared apps from `build/apps/NAME.link`, so it has the thirteen
+     without a change (checked against a log made for it: the five's starts in machines counted, an IMAGES start with
+     no map named, FILES's start passed over, a PAINT started in another app's machine taking the map no start took);
+     the five's scripts (paint and its 14 others, images and its 6, player and player-kinds, studio and its 7, games,
+     games-profile, games-run and gameswatch; the #host-only ones aside) run them shared against their goldens.
+   - **`shlib-batch2a` and `shlib-batch2b`** (SHLIB_SETS, `shlib_apps_case` as the first batch's: shlib-two's desktops,
+     shared then static, the same checks and figures). 2a: PAINT (GRID.PNG at its start, TINY.BMP by its Open dialog:
+     two pictures in its MDI area, neither changed, so no question at its end), the Player (`-demo`, TONE.WAV played to
+     its end by F9), Images (GRID.PNG; once all three run, its filmstrip, each thumbnail a toolkit task's work on a
+     worker's thread, then PgDn, PgUp and the strip hidden again). 2b: MIDI Studio (`-demo`, WALTZ.MID opened, its
+     arrangement shown and the roll again: F4, F4), the Games Library (its five games found, two by their maker as it
+     is typed; its library's file where none can be written, `-library C:\NOLIB\GAMES.CFG`, so both phases scan and add
+     the same), the Monitor (its pages; "MONITOR has STUDIO.EXE" and "has GAMES.EXE": `shlib_s8_scripts` now gives the
+     Monitor a "has" line for each program started before it, batch1a's lines as they were). Their files are the native
+     suite's (tests/gui/drives/C), at the same places: SHLIB_SETS's file lists take "SRC=DST" entries, put on the disk
+     once (`shlib_tree`), besides the ones beside each program. `SHLIB_ONLY=batch2` (both), `batch2a`, `batch2b`, or
+     `s8` (all four batches).
+   - **Dry runs:** `shlib_apps_case` against a GLOS made up for it (an agent and a GUI driver of its own: the scripts'
+     run lines start apps, each with a map in the shared phase, Alt+F4 closes the focused one, glos stat answers with
+     them) PASS for batch2a and batch2b, and for batch1a, batch1b and two (their scripts as before), and FAIL
+     (shared-each-mapped, shared-load-map-free) with one app's map left out; `SHLIB_ONLY`'s names (batch2, batch2a,
+     s8, batch1, a pair, a wrong one). Each app's part of the batch scripts, played on the host's build of it by
+     tests/host/glosshim.c with the cases' files alone on its drive: every `said` line came, every `expect` line is in
+     its output, and each window waited for is there by its title (a shot of each).
+
+**Sizes (S8b).** GUI.SHL as in the first batch but for gui_ev's repeat (33dd8a56): 673,552 bytes, code 670,848 (164
+pages), data 2,640, bss 41,904; 631 slots, 110 imports; the copy 165 pages, 660 KB. The five, from their links' maps
+(static as `make shared-statics` links them, byte for byte the EXEs gate13 builds):
+
+| | File static / shared | Stripped (installed) | Toolkit code / data+bss, static | Shared adds: stub, lock, C library |
+|---|---|---|---|---|
+| PAINT | 993,908 / 663,409 (-33%) | 784,384 / 464,384 (-41%) | 342,764 / 25,680 | 2,084; 7,076; 15,216 |
+| STUDIO | 729,339 / 410,997 (-44%) | 535,040 / 236,032 (-56%) | 300,832 / 25,468 | 2,084; 0; 636 |
+| PLAYER | 845,551 / 542,455 (-36%) | 637,440 / 351,744 (-45%) | 287,648 / 25,404 | 2,084; 0; 636 |
+| IMAGES | 838,703 / 486,486 (-42%) | 632,320 / 302,592 (-52%) | 332,076 / 27,024 | 2,084; 0; 636 |
+| GAMES | 809,533 / 502,995 (-38%) | 605,696 / 317,440 (-48%) | 290,192 / 27,004 | 2,084; 0; 116 |
+| **The five** | **4,217,034 / 2,606,342 (-1,610,692, 38%)** | **3,194,880 / 1,672,192 (-1,522,688, 48%)** | | |
+| **All thirteen** | **9,720,099 / 5,831,436 (-3,888,663, 40%)** | **7,260,160 / 3,498,496 (-3,761,664, 52%)** | | |
+
+(The toolkit's code is libgui.a's members and libglos's gfx and cp: 62,736 bytes of them, 67,056 in Paint and Images,
+whose MDI frames brought the small font. The thirteen as built today, CALC and NOTEPAD with them. Installed, the
+thirteen take 3,761,664 bytes less, 3,088,112 less with GUI.SHL's 673,552 once.)
+
+- **The lock's cost** fell on PAINT alone, the only one of the five without it: 24 KB with the stub (the first batch's
+  24-39 KB; Paint calls more of the C library itself). The four with threads pay the stub and at most 636 bytes of C
+  functions only the import table names, as NOTEPAD did (S4).
+- **The shares are smaller where an app's own code is large:** Paint's 276 KB (the picture codecs, the archives) and the
+  Player's 137 KB (the decoders) against Studio's 50 KB.
+
+**Memory, estimated from the maps** (the first batch's method: an app saves what it links of the toolkit, less what the
+shared link adds, less its own part, 36 KB; the copy, 660 KB, paid once). The batch cases print the measured figures.
+
+| | Toolkit held static | Saved shared (estimated) |
+|---|---|---|
+| PAINT | 360 KB | about 300 KB |
+| STUDIO | 319 KB | about 280 KB |
+| PLAYER | 306 KB | about 267 KB |
+| IMAGES | 351 KB | about 312 KB |
+| GAMES | 310 KB | about 272 KB |
+
+| Running at once | Estimated, shared against static |
+|---|---|
+| two (IMAGES and PAINT, the largest) | about 50 KB more |
+| three: shlib-batch2a's (PAINT, PLAYER, IMAGES) | about 220 KB less |
+| three: shlib-batch2b's (STUDIO, GAMES, MONITOR) | about 210 KB less |
+| the five | about 770 KB less |
+| the eleven of S8 (the first batch's estimates with these) | about 2,240 KB less |
+| the thirteen shared apps (with CALC and NOTEPAD, as S4 measured them) | about 2,810 KB less |
+
+The break-even is still three apps (two of the largest come within 50 KB of it): each app saves 190-345 KB, and the
+copy is 660 KB.
+
+**Tests (S8b)**, 2026-12-20: `make -s -j8 all apps dos-tests` (-Werror; the five linked shared, wrapcheck 75 of 75
+each) and `make shared-statics` (the thirteen's static copies, the five's byte for byte the EXEs gate13 builds);
+`python3 tools/mkshlib.py --check` PASS (630 functions, 13 variables, 110 imports, 59 structures); `make host-test-run`
+PASS (shlib_test 0 failures on the 673,552-byte library, shlib_test.py's cases, shlib_stub_test 0 failures both ways);
+`make gui-goldens-run` (235 scripts; the five's: Paint's 16 with 106 shots, Images' 5 with 35, the Player's 2 with 7,
+Studio's 9 with 15, the Games Library's 2 with 9): the pictures unchanged, 3,702 of the 3,708 byte for byte those of
+gate13's own run, the other six grip's (a #host-only script whose Files browser and Properties dialog show the times of
+the drive's files, copied afresh each run: they differ from run to run). The dry runs above. Loop A: not run here (owed
+to the gate): `SHLIB_ONLY=batch2 make loopa-shlib` (`s8` with the first batch's), and the native suite (`shlib-apps`
+on every case; the five's scripts: `NATIVE_ONLY=paint,paint-adjust,paint-blend,paint-clip,paint-curves,paint-effects,`
+`paint-effects2,paint-history,paint-mdi,paint-ora,paint-pcx,paint-reduce,paint-session,paint-text,paint-tools,images,`
+`images-edit,images-handoff,images-mdi,images-session,images-strip,images-view,player,player-kinds,studio,`
+`studio-arrange,studio-click,studio-countin,studio-lane,studio-meter,studio-record,studio-step,games,games-profile,`
+`games-run,gameswatch`); and the audio suite, whose Player and Studio (their threads, for real) are shared now.
+
+**What the plan had wrong, in short:** nothing new. The five needed no change, the toolkit none (no export: an app
+wanting `gfx_font_small` would have needed one, and none does); the threaded apps' threads don't call the toolkit,
+their tasks do, as NOTEPAD's; the lock's cost (the first batch's finding) fell on Paint alone; the break-even stays at
+three apps; with the thirteen on GUI.SHL the installed apps are 3.76 MB smaller (3.09 MB with the library) and all
+thirteen running would hold about 2.8 MB less. Seen on the way: `PLAYER -time` under GLOS maps the library, which it
+never uses (the stub maps before `main`); with no copy kept that is a load (S3, S4: 12-100 ms on the bf6, 211-458 on
+the 486), outside its own timing.
