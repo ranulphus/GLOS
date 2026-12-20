@@ -1888,15 +1888,16 @@ wrong:
      both, Files first as at the desktop's start: FILES.EXE with no argument, the desktop's shell (its desktop window
      under every other, `glos_shell`); its Start menu up by Ctrl+Esc and the native suite's C:\FM typed in its search
      field (files.txt's way), so the folder's window opens in the shell's own program; shown as thumbnails
-     (PICTURE.PNG's made by a toolkit task on a worker's thread, kept in THUMBS beside FILES.EXE: C:\TEST's or
-     C:\TEST\STATIC's, so made in both phases), closed by Ctrl+W. 5a: then Controls at its Dialogs page (a message, the
-     colour dialog left by Esc, its background work, a task with its dialog, left to finish) and the Monitor ("MONITOR
-     has FILES.EXE" and "has CONTROLS.EXE": the system VM's app on its Programs page); once all three run, the Monitor's
-     pages and the Start menu up again over the others' windows and away by Esc. 5b: then Disk Tools (C:\IMG\WORK.IMG
-     opened and looked into, as 4a's) and the Terminal (its command, then 3a's work: Find, a second tab, the Files
-     pane), all three the system VM's: three maps there, none a machine's, one copy, users=3. Each set closed the last
-     first, Files last (the copy freed at its end: `glos shlib linger 0`). `SHLIB_ONLY=batch5` (both), `batch5a`,
-     `batch5b`, or `s8` (all ten S8 sets); `make loopa-shlib` builds both apps both ways with the others.
+     (PICTURE.PNG's made by a toolkit task on a worker's thread, kept in THUMBS beside FILES.EXE), closed by Ctrl+W.
+     The static Files is in GLOS's folder too (gate15's correction, below). 5a: then Controls at its Dialogs page (a
+     message, the colour dialog left by Esc, its background work, a task with its dialog, left to finish) and the
+     Monitor ("MONITOR has FILES.EXE" and "has CONTROLS.EXE": the system VM's app on its Programs page); once all three
+     run, the Monitor's pages and the Start menu up again over the others' windows and away by Esc. 5b: then Disk
+     Tools (C:\IMG\WORK.IMG opened and looked into, as 4a's) and the Terminal (its command, then 3a's work: Find, a
+     second tab, the Files pane), all three the system VM's: three maps there, none a machine's, one copy, users=3.
+     Each set closed the last first, Files last (the copy freed at its end: `glos shlib linger 0`).
+     `SHLIB_ONLY=batch5` (both), `batch5a`, `batch5b`, or `s8` (all ten S8 sets); `make loopa-shlib` builds both apps
+     both ways with the others.
    - **Dry runs:** `shlib_apps_case` against a GLOS made up for it (its agent and GUI driver: `run` lines start apps,
      each mapped in the shared phase, in a machine or, for Files, the Terminal and Disk Tools, the system VM; Alt+F4
      closes the focused one; glos stat answers from them) PASS for batch5a and batch5b and for the earlier nine sets,
@@ -1906,6 +1907,37 @@ wrong:
      the cases' files alone on the drive: every `said` line came and every `expect` line is in the output, exactly
      (Files' end line ends in a space, `say("end", "")`, as start-run.txt has it: caught here, the made-up GLOS checks
      no output), each window waited for there by its title (a shot of C:\FM's thumbnails and of Controls' Dialogs page).
+   - **gate15 (2026-12-20): the static Files must be in GLOS's folder.** Both sets failed `static-start` on both
+     machines (5a also `static-use`, `static-close`, `static-ends`), and `shared-idle-free-once` and
+     `shared-used-free-once`; the shared phases passed whole. Only a program in GLOS's own folder may be the desktop's
+     shell (kernel/app/api2shell.c's DESKTOP refuses one that isn't `app_own`: app.c's `own_program`, the folder
+     itself and not one below it), and the static Files ran from C:\TEST\STATIC. Its desktop window came, but no
+     shell registered, so Ctrl+Esc went nowhere (deskin.c's `to_shell`, no shell and no [desktop] start to watch),
+     and `type C:\FM` went to its desktop window, whose type-ahead chose the Monitor's icon and Enter opened it: a
+     second Monitor in 5a (the one in a machine of its own that the static phase's figures counted, and whose
+     window was still there after the first's Alt+F4), a COMMAND.COM job for a C:\TEST\STATIC\MONITOR.EXE that
+     isn't there in 5b (the desktop off and on round it). No fault in GLOS or in Files: the case's design. Now the
+     static Files is on the disk as C:\TEST\FILES.STA and, once the shared phase is over, `shlib_shell_swap` renames
+     the shared FILES.EXE to FILES.SHR and it to FILES.EXE over SFTP, taking away first what the shared Files wrote
+     beside itself (THUMBS' pictures, FOLDERS.CFG, START.CFG, DESKTOP.CFG: none were on the disk before it ran), so
+     the static phase starts the static Files as the shared one started (`static-shell-swap`; its `run` line
+     C:\TEST\FILES.EXE, which GuiDriver now takes as it is) and makes its own thumbnail. The other static apps stay
+     in C:\TEST\STATIC.
+   - **The figures' failure came with it, not from Files being the shell.** `shared-*-free-once` checks that GLOS's
+     free memory counts the copy once (the rest besides the apps' own frames, the copy and the heap's growth the
+     same both ways, within a quarter of the copy), not that the copy is freed: that is `shared-load-map-free`, which
+     passed (Files closed last, `glos shlib linger 0`: freed at its end; while the desktop's own Files runs the copy
+     stays, as item 3 has it, and the case closes Files last so it can see the free). Every other set's rest was
+     +11 to +19 KB in this gate; 5a's was -2,282 and -2,002 KB (the static phase's second Monitor and its machine,
+     counted once in the apps' figures), 5b's +403 and +254 (a static phase that opened no folder, made no thumbnail,
+     no Start menu, and had the desktop off and on round the COMMAND.COM job). With the static Files the shell
+     doing the same work, the check stands as it is.
+   - Dry runs (fake_shlib's GLOS with C:'s files from the case's list, renamed and removed by `sftp -b`; only a
+     FILES.EXE in C:\TEST registers as the shell, the Start menu only with one; Files' THUMBS, START.CFG and
+     FOLDERS.CFG beside it, "made" said only for a thumbnail not there yet): the gate's case FAIL `static-start`
+     (wait-5, the Start menu) in both and `static-use` in 5a, as the gate; now PASS both, and FAIL with the swap's
+     renames refused (`static-shell-swap`, then the shared Files mapping in the static phase) or its removes doing
+     nothing (`static-start`: the thumbnail kept); the other nine sets PASS. `SHLIB_ONLY=batch5 make loopa-shlib`.
 
 **Sizes (S8e).** GUI.SHL as in the second to fourth batches: 673,552 bytes, code 670,848 (164 pages), data 2,640, bss
 41,904; 631 slots, 110 imports; the copy 165 pages, 660 KB. The two, from their links' maps (static as `make

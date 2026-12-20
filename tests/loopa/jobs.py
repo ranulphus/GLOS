@@ -19070,7 +19070,8 @@ class GuiDriver:
                 # "Terminal" while its own was still to come: gate 52, 2026-11-24, the 486 natively)
                 self.run_floor = max([w["id"] for w in self.desk()["win"]] + [0])
                 self.fresh_wait = True
-                prog = self.appdir + args[0] + "".join(" " + a for a in args[1:])
+                prog = ("" if re.match(r"^[A-Za-z]:\\", args[0]) else self.appdir) + args[0] \
+                    + "".join(" " + a for a in args[1:])     # (a program with its drive: as it is, not appdir's)
                 p = subprocess.Popen(self.agent.opts + ["glos@127.0.0.1", prog], stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE)
                 p.said = bytearray()
@@ -24373,11 +24374,16 @@ SHLIB_TWO_SCRIPTS = {                           # (GuiDriver's words: tests/host
 # FILES.EXE, no argument: its desktop window under every other, glos_shell), started first as at the desktop's start:
 # its Start menu up by Ctrl+Esc and the native suite's C:\FM typed in its search field (files.txt's way), so the
 # folder's window opens in the shell's own program; shown as thumbnails (PICTURE.PNG's made by a toolkit task on a
-# worker's thread and kept in THUMBS beside FILES.EXE, C:\TEST's or C:\TEST\STATIC's: made in both phases) and closed
-# by Ctrl+W. Its Power page and the restart flow (apps/shared/endflow.c) are never touched here: they are
-# files-power.txt's (the host's) and start-power.txt's (the softgui case's). Controls (the toolkit's reference) at its
-# Dialogs page: a message, the colour dialog (its square malloc'd while it is up) left by Esc, and its background work
-# (a toolkit task with its dialog, on a worker's thread) left to finish. Once all three run: the Monitor's pages,
+# worker's thread and kept in THUMBS beside FILES.EXE) and closed by Ctrl+W. Only a program in GLOS's own folder may
+# be the shell (kernel/app/api2shell.c's DESKTOP: app_own; one below it, C:\TEST\STATIC's, is refused, and its
+# Ctrl+Esc goes nowhere: gate15's static phases typed C:\FM into its desktop window), so the static Files is GLOS's
+# folder's too: on the disk as C:\TEST\FILES.STA, it becomes C:\TEST\FILES.EXE once the shared phase is over (the
+# shared one FILES.SHR), the shared Files' own files there taken away first (THUMBS' pictures, FOLDERS.CFG, START.CFG,
+# DESKTOP.CFG: shlib_shell_swap), so it starts as the shared one did and makes its thumbnail too. Its Power page and
+# the restart flow (apps/shared/endflow.c) are never touched here: they are files-power.txt's (the host's) and
+# start-power.txt's (the softgui case's). Controls (the toolkit's reference) at its Dialogs page: a message, the
+# colour dialog (its square malloc'd while it is up) left by Esc, and its background work (a toolkit task with its
+# dialog, on a worker's thread) left to finish. Once all three run: the Monitor's pages,
 # then the Start menu up again over the others' windows and away by Esc. In shlib-batch5b Files starts first again,
 # then Disk Tools and the Terminal as the fourth and third batches have them, the Terminal's work shlib-batch3a's; each
 # set closed the last first, Files last (the copy freed at its end: the desktop's shell holds it while it runs).
@@ -24466,6 +24472,32 @@ SHLIB_S8_APPS = {                               # program: (its start, its windo
 }
 
 
+SHLIB_SHELL = "FILES"                           # (the fifth batch) the desktop's shell: in GLOS's folder in both phases
+SHLIB_SHELL_OWN = ["THUMBS/*", "FOLDERS.CFG", "START.CFG", "DESKTOP.CFG"]     # (its files beside it: shlib_shell_swap)
+
+
+def shlib_shell_swap(agent, out):
+    """(S8, the fifth batch) The static phase's shell in GLOS's folder, where only a program may be the desktop's shell
+    (api2shell.c's DESKTOP: app_own): the shared FILES.EXE (its phase over) renamed FILES.SHR, the static one, on
+    the disk as FILES.STA, renamed FILES.EXE, and what the shared one wrote beside itself taken away (its thumbnails,
+    folders' views, Start menu's recent, desktop's icons: none on the disk before it ran), so the static one starts
+    as the shared one did. Over SFTP (its renames and removes are DOS's 56h and 41h in the system VM). (0 or 1,
+    sftp's output)."""
+    batch = os.path.join(out, "swap.sftp")
+    steps = ["rename /C/TEST/%s.EXE /C/TEST/%s.SHR" % (SHLIB_SHELL, SHLIB_SHELL),
+             "rename /C/TEST/%s.STA /C/TEST/%s.EXE" % (SHLIB_SHELL, SHLIB_SHELL)]
+    steps += ["-rm /C/TEST/" + f for f in SHLIB_SHELL_OWN] + ["ls -1 /C/TEST"]     # ("-": none there is no failure)
+    open(batch, "w").write("".join(l + "\n" for l in steps))
+    opts = agent.opts
+    p = subprocess.run(["sftp", "-P", str(agent.port)] + opts[opts.index("-o"):] + ["-b", batch, "glos@127.0.0.1"],
+                       capture_output=True, timeout=600)
+    text = (p.stdout + p.stderr).decode("latin-1").replace("\r", "")
+    listed = p.stdout.decode("latin-1").replace("\r", "").split("sftp> ls -1 /C/TEST\n")[1:]    # (the folder after it)
+    names = [l.strip().rsplit("/", 1)[-1].upper() for l in "".join(listed).split("\n") if not l.startswith("sftp>")]
+    return p.returncode == 0 and "%s.EXE" % SHLIB_SHELL in names and "%s.SHR" % SHLIB_SHELL in names \
+        and "%s.STA" % SHLIB_SHELL not in names, text
+
+
 def shlib_s8_scripts(progs, use):
     """(S8) A batch's scripts for shlib_apps_case: progs started in order (SHLIB_S8_APPS's), `use` the last one's work
     once all run, closed the last first. The Monitor, last, has each program started before it (its Programs page's
@@ -24506,8 +24538,9 @@ SHLIB_TERM = ['pause 1500', 'key ctrl+shift+f', 'wait "Find"', 'type shared', 'k
               'expect TERM tab new tabs=2', 'expect TERM tab closed tabs=1']
 SHLIB_START = SHLIB_PAGES + ['launch', 'wait "Start"', 'pause 1000', 'key esc', 'gone "Start"']   # (the Monitor's
                                                 # pages, then the shell's Start menu over them, and away)
-# kind: (its case's name, the programs (C:\TEST's shared, C:\TEST\STATIC's static: make shared-statics), their
-# scripts, the files beside each besides the toolkit's fonts and icons; a "SRC=DST" one at DST, once)
+# kind: (its case's name, the programs (C:\TEST's shared, C:\TEST\STATIC's static: make shared-statics; SHLIB_SHELL's
+# static one C:\TEST's), their scripts, the files beside each besides the toolkit's fonts and icons; a "SRC=DST" one
+# at DST, once)
 SHLIB_SETS = {
     "two": ("shlib-two", ["CALC", "NOTEPAD"], SHLIB_TWO_SCRIPTS, []),
     "batch1a": ("shlib-batch1a", ["MIXER", "RECORDER", "MONITOR"],
@@ -24560,7 +24593,8 @@ def shlib_apps_case(kind, profile, vcard, card, bits):
     Files, the Terminal and Disk Tools, GLOSAPPS, in the system VM, each its map there and its start of its PSP:
     shlib_starts), twice in one GLOS:
     shared (C:\\TEST: the Makefile's SHARED_APPS, the stub), then static (C:\\TEST\\STATIC: `make shared-statics`, the
-    same apps linked with libgui.a as before they joined). Each
+    same apps linked with libgui.a as before they joined; the shell's, Files', in GLOS's folder, as only a program
+    there may be the shell: shlib_shell_swap). Each
     time started, put to work (shlib-two: Notepad's Find and Replace, Open and Print dialogs, a sum in the calculator)
     and closed; glos stat after the start and after the work:
     - shared: one copy of GUI.SHL (the file's version, stamp and pages), its users the apps' count; each app's lib its
@@ -24581,7 +24615,10 @@ def shlib_apps_case(kind, profile, vcard, card, bits):
     extra = []
     for d, b in (("/TEST/", "build/apps/"), ("/TEST/STATIC/", "build/apps/static/")):
         for p in progs:
-            extra += ["--file", "%s%s.EXE=%s%s.EXE" % (b, p, d, p)]
+            if p == SHLIB_SHELL and b.endswith("static/"):      # (the shell's static copy: GLOS's folder's, by
+                extra += ["--file", "%s%s.EXE=/TEST/%s.STA" % (b, p, p)]       # another name till its phase)
+            else:
+                extra += ["--file", "%s%s.EXE=%s%s.EXE" % (b, p, d, p)]
         for f in ["sdk/gui/fonts/%s" % f for f in ("SMOOTH.DAT", "FONTS.DAT", "ICONS.DAT")] + beside:
             if "=" not in f:
                 extra += ["--file", "%s=%s%s" % (f, d, os.path.basename(f))]     # (beside each program: fonts.c,
@@ -24607,7 +24644,11 @@ def shlib_apps_case(kind, profile, vcard, card, bits):
 
     def play(g, phase, part):
         path = os.path.join(out, "%s-%s.txt" % (phase, part))
-        open(path, "w").write("\n".join(scripts[part]) + "\n")
+        lines = scripts[part]
+        if phase == "static":                   # (the shell's static copy is GLOS's folder's: shlib_shell_swap)
+            lines = [re.sub(r"^run %s\.EXE\b" % SHLIB_SHELL, lambda m: "run C:\\TEST\\%s.EXE" % SHLIB_SHELL, l)
+                     for l in lines]
+        open(path, "w").write("\n".join(lines) + "\n")
         g.play(os.path.relpath(path, ROOT))
         checks["%s-%s" % (phase, part)] = not g.bad
         if g.bad:
@@ -24653,6 +24694,10 @@ def shlib_apps_case(kind, profile, vcard, card, bits):
                 time.sleep(0.5)
             checks["mode"] = (" 640x480x%d " % bits) in line
             for phase, appdir in (("shared", "C:\\TEST\\"), ("static", "C:\\TEST\\STATIC\\")):
+                if phase == "static" and SHLIB_SHELL in progs:
+                    checks["static-shell-swap"], swapped = shlib_shell_swap(agent, out)
+                    if not checks["static-shell-swap"]:
+                        notes.append("static-shell-swap: %r" % swapped[-600:])
                 mark = len(agent.log())
                 _, copies, _, free0, heap0 = shl_stat(agent)
                 checks[phase + "-none-before"] = copies == []
