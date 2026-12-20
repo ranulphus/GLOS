@@ -188,3 +188,34 @@ u32 crashw_listed_only(struct crashw_file *f, u32 n, const char (*listed)[13], u
     }
     return kept;
 }
+
+int crashw_by(const char *prog)
+{
+    const char *base = prog, *p;
+    for (p = prog; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            base = p + 1;
+    return crashw_same(base, "REPORTS.EXE") ? CWB_REPORTS : crashw_same(base, "REPORT.EXE") ? CWB_REPORT : CWB_OTHER;
+}
+
+int crashw_held_by(int by, int mode)
+{
+    return by != CWB_OTHER && by == (mode == CW_ASK ? CWB_REPORTS : mode == CW_ALWAYS ? CWB_REPORT : -1);
+}
+
+int crashw_rate(u32 *at, u32 n, u32 now, u32 window)
+{
+    u32 i, k = 0;
+    for (i = 0; i < n; i++) {           /* (a free one, else the oldest) */
+        if (!at[i]) {
+            k = i;
+            break;
+        }
+        if (now - at[i] > now - at[k])
+            k = i;
+    }
+    if (at[k] && now - at[k] < window)
+        return 0;
+    at[k] = now | 1;
+    return 1;
+}

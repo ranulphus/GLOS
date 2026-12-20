@@ -154,6 +154,26 @@ int main(void)
         CHECK(crashw_listed_only(f, 2, names, 0) == 0);
     }
 
+    /* (Desktop 12-20) Whose a crash is, and the dealer's own crash held: REPORTS's with ask, REPORT's with always */
+    CHECK(crashw_by("C:\\GLOS\\REPORTS.EXE") == CWB_REPORTS && crashw_by("c:\\test\\reports.exe") == CWB_REPORTS);
+    CHECK(crashw_by("C:\\GLOS\\REPORT.EXE") == CWB_REPORT && crashw_by("REPORT.EXE") == CWB_REPORT);
+    CHECK(crashw_by("C:\\GLOS\\FILES.EXE") == CWB_OTHER && crashw_by("") == CWB_OTHER
+          && crashw_by("C:\\REPORTS.EXE\\X.EXE") == CWB_OTHER && crashw_by("C:\\GLOS\\MYREPORTS.EXE") == CWB_OTHER);
+    CHECK(crashw_held_by(CWB_REPORTS, CW_ASK) && !crashw_held_by(CWB_REPORT, CW_ASK));
+    CHECK(crashw_held_by(CWB_REPORT, CW_ALWAYS) && !crashw_held_by(CWB_REPORTS, CW_ALWAYS));
+    CHECK(!crashw_held_by(CWB_OTHER, CW_ASK) && !crashw_held_by(CWB_OTHER, CW_ALWAYS)
+          && !crashw_held_by(CWB_REPORTS, CW_NEVER) && !crashw_held_by(CWB_REPORT, CW_NEVER));
+    {                                           /* REPORTS three times a minute at most, across the ticks' wrap */
+        u32 at[3] = { 0, 0, 0 }, t0 = 0xFFFFF000u;
+        CHECK(crashw_rate(at, 3, t0, 60 * 1024) && crashw_rate(at, 3, t0 + 1024, 60 * 1024)
+              && crashw_rate(at, 3, t0 + 2048, 60 * 1024));
+        CHECK(!crashw_rate(at, 3, t0 + 3072, 60 * 1024) && !crashw_rate(at, 3, t0 + 59 * 1024, 60 * 1024));
+        CHECK(crashw_rate(at, 3, t0 + 61 * 1024, 60 * 1024));      /* (the first a minute old: its place taken) */
+        CHECK(crashw_rate(at, 3, t0 + 61 * 1024 + 10, 60 * 1024)); /* (the second's: a minute old too) */
+        CHECK(!crashw_rate(at, 3, t0 + 61 * 1024 + 20, 60 * 1024));        /* (the third's not yet) */
+        CHECK(crashw_rate(at, 3, t0 + 62 * 1024 + 20, 60 * 1024));
+    }
+
     printf("crashwords_test: %s\n", fails ? "FAIL" : "ok");
     return fails != 0;
 }

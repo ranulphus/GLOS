@@ -78,6 +78,7 @@ void deskdrv_poll(void);                /* (after the turn, the manager unlocked
 /* deskcrash.c: crash reports (docs/v1/update-plan.md 5): each one told or found at the start asked about (REPORTS.EXE),
    sent (REPORT) or left, by [report] send. */
 void deskcrash_turn(void);              /* each turn */
+u32 deskcrash_at(void);                 /* when the last crash report was told (|1), 0 none */
 
 /* deskupd.c: GLOS's updates (docs/v1/update-plan.md 3): an update staged (UPDATE\PENDING.TXT) as the tray's icon, its
    menu (restart to install, what's new, later) and its notice; after a restart, the update installed or put back. */

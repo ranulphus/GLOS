@@ -238,7 +238,7 @@ static int keep(const char *home, const char *dir, const char *text, u32 n)
         return -1;
     kprintf("GLOS-CRASH file=%s kind=panic\n", path);
     if (crash_notice)                           /* (the desktop, if it is up: it only queues the path, crash.h) */
-        crash_notice(path);
+        crash_notice(path, "");
     {
         char note[128];
         ksnprintf(note, sizeof note, "GLOS stopped last time (a panic). Its report: %s", path);

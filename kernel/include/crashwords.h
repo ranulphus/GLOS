@@ -27,6 +27,17 @@ int crashw_result(const char *text, char *id, u32 idroom, char *why, u32 whyroom
 /* The notice after a crash report sent unasked ([report] send = always): sent (its id), or kept (why). */
 void crashw_notice(int sent, const char *id, const char *why, char *title, u32 troom, char *text, u32 room);
 
+/* (Desktop 12-20) Whose a crash report is, by its program's path (the report's prog=): CWB_REPORTS (REPORTS.EXE, the
+   dialog [report] send = ask starts), CWB_REPORT (REPORT.EXE, which always runs), or CWB_OTHER. A crash of the
+   program that deals with crash reports in mode (CW_ASK: REPORTS, CW_ALWAYS: REPORT) isn't dealt with by it again:
+   crashw_held_by is 1 (each of its crashes would make another, and start it again). */
+enum { CWB_OTHER, CWB_REPORTS, CWB_REPORT };
+int crashw_by(const char *prog);
+int crashw_held_by(int by, int mode);
+/* (Desktop 12-20) REPORTS started at most n times in window ticks: at, the last n starts (|1; 0 none). 1 if it may
+   start now (counted), 0 if held. */
+int crashw_rate(u32 *at, u32 n, u32 now, u32 window);
+
 /* The desktop's start-up look, a step at a time (the coordinator's order of 2026-12-17: no DOS program on a start
    with nothing to offer, the usual case): CWL_START, then the folder's CRASH*.TXT listed by a thread of the kernel's;
    none (or the folder unread), the end, REPORT never run; else REPORT /? and, if it names /LIST, /LIST (the outbox's

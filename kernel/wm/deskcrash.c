@@ -23,7 +23,13 @@
  * already when the network answers, left out; main's REPORT has no /LIST), then /LIST; the newest three left are
  * dealt with as above, so that a PC with many old ones isn't flooded. GLOS's folder on the BIOS's disk (not the
  * file system's own: unread): nothing. A path is dealt with once while the desktop runs, told twice or told and
- * found. With send = never nothing is looked for. "GLOS-DESK crash look found=N [offered=K]" ends it. */
+ * found. With send = never nothing is looked for. "GLOS-DESK crash look found=N [offered=K]" ends it.
+ *
+ * (Desktop 12-20) No loop: a crash of the program that deals with crash reports (REPORTS with ask, REPORT with always;
+ * crash.c says whose a report is) isn't dealt with by it again, or a REPORTS that crashes as it starts would make
+ * another report, and another REPORTS, over and over; nor is REPORTS started more than three times a minute. Such a
+ * report is kept (offered at the next start), a line each, "GLOS-DESK crash held PATH why=reports|many [told]", and
+ * one notice says so (one in ten minutes, not one a crash: "told"). */
 #include <string.h>
 
 #include "agent.h"
@@ -51,14 +57,17 @@
 #define LOOK_AFTER (10 * 1024u)         /* the start's look, so long after the first turn (ticks: 1024 a second) */
 #define JOB_LIMIT (60 * 1024u)          /* REPORT /? and /LIST: a minute at most */
 #define SEND_LIMIT (300 * 1024u)        /* a send (its gathering, the server): five minutes */
+#define RATE_WINDOW (60 * 1024u)        /* REPORTS three times in this at most (ask) */
 
 /* News from crash.c and panicsave.c, for the next turn (interrupts off while it is changed). */
 static char cq[CQ][PATH];
-static u32 ncq, lost;
+static u8 cq_by[CQ];                    /* whose each is (crashw_by: REPORTS's, REPORT's) */
+static u32 ncq, lost, crash_at;
 
 /* The desktop's thread's alone from here. */
 static char work[WORK][PATH], seen[SEEN][PATH];
 static u32 nwork, nseen, first_turn;
+static u32 starts[3], held_told;        /* REPORTS's last starts; when a held report was last told in a notice */
 
 static int owner;                       /* (its address: whose the jobs are) */
 enum { J_NONE, J_PROBE, J_LIST, J_SEND };
@@ -78,13 +87,15 @@ static struct crashw_file found[FOUND]; /* ... and the folder's, with their date
 static u32 nfound;
 static volatile u8 dir_done, dir_native;
 
-void desk_crash_event(const char *path)
+void desk_crash_event(const char *path, const char *prog)
 {
     u32 f = irq_save(), i;
+    crash_at = timer_ticks() | 1;
     if (ncq < CQ) {
         for (i = 0; path[i] && i < PATH - 1; i++)
             cq[ncq][i] = path[i];
         cq[ncq][i] = 0;
+        cq_by[ncq] = (u8)crashw_by(prog ? prog : "");
         ncq++;
     } else {
         lost++;
@@ -92,6 +103,8 @@ void desk_crash_event(const char *path)
     irq_restore(f);
     desk_kick();
 }
+
+u32 deskcrash_at(void) { return crash_at; }
 
 static void home_of(char *out_, u32 room)
 {
@@ -102,14 +115,32 @@ static void home_of(char *out_, u32 room)
         out_[n - 1] = 0;                        /* ("C:\GLOS": "C:\" kept as it is) */
 }
 
-/* A crash report to deal with, unless it was already. */
-static void add(const char *path)
+static int see(const char *path)                /* 1 the first time a path is seen */
 {
     u32 i;
     for (i = 0; i < nseen && i < SEEN; i++)
         if (crashw_same(seen[i], path))
-            return;
+            return 0;
     ksnprintf(seen[nseen++ % SEEN], PATH, "%s", path);
+    return 1;
+}
+
+/* A crash report kept, not dealt with now (Desktop 12-20): a line, and a notice once in ten minutes. */
+static void held(const char *path, const char *why, const char *text)
+{
+    int tell = !held_told || timer_ticks() - held_told > 600 * 1024u;
+    kprintf("GLOS-DESK crash held %s why=%s%s\n", path, why, tell ? " told" : "");
+    if (tell) {
+        held_told = timer_ticks() | 1;
+        deskshell_note("Crash reports", text);
+    }
+}
+
+/* A crash report to deal with, unless it was already. */
+static void add(const char *path)
+{
+    if (!see(path))
+        return;
     if (nwork == WORK) {
         kprintf("GLOS-DESK crash dropped %s why=too-many\n", path);
         return;
@@ -377,6 +408,13 @@ static void work_turn(void)
         }
         if (!k)                                 /* (a path too long for any line: never offered) */
             k = 1;
+        if (!crashw_rate(starts, ARRAY_SIZE(starts), timer_ticks(), RATE_WINDOW)) {
+            for (i = 0; i < k; i++)             /* (crashes one after another: kept for the next start) */
+                held(work[i], "many", "Many programs crashed: their crash reports are kept, and offered when GLOS next "
+                     "starts.");
+            taken(k);
+            return;
+        }
         r = at > 6 ? api2_shell_start("REPORTS.EXE", args) : -1;
         for (i = 0; i < k; i++)
             kprintf("GLOS-DESK crash ask %s%s\n", work[i], r ? " not-started" : "");
@@ -397,6 +435,8 @@ static void work_turn(void)
 void deskcrash_turn(void)
 {
     static char q[CQ][PATH];                    /* (the desktop's thread's alone: not on its stack) */
+    u8 by[CQ];
+    char mode[16];
     u32 f, n, i, gone;
     if (!crash_notice) {                        /* (crash.h: crash.c and panicsave.c tell the desktop through it) */
         crash_notice = desk_crash_event;
@@ -405,14 +445,22 @@ void deskcrash_turn(void)
     f = irq_save();
     n = ncq;
     memcpy(q, cq, n * sizeof q[0]);
+    memcpy(by, cq_by, n);
     ncq = 0;
     gone = lost;
     lost = 0;
     irq_restore(f);
     if (gone)                                   /* (more than CQ in one turn: never seen so far) */
         kprintf("GLOS-DESK crash lost=%u\n", gone);
+    mode[0] = 0;
+    if (n)
+        kcfg_get("report", "send", mode, sizeof mode);
     for (i = 0; i < n; i++)
-        add(q[i]);
+        if (!crashw_held_by(by[i], crashw_mode(mode)))
+            add(q[i]);
+        else if (see(q[i]))                     /* (its own crash: never through itself again) */
+            held(q[i], "reports", by[i] == CWB_REPORTS ? "REPORTS crashed: crash reports are kept, and offered when "
+                 "GLOS next starts." : "REPORT crashed: crash reports are kept, and sent when GLOS next starts.");
     job_turn();
     look_turn();
     work_turn();

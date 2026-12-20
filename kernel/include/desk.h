@@ -146,10 +146,11 @@ void desk_drive_event(const struct glos_ev_drive *e);  /* (U7, API 2.35; kernel/
                                                    vdos.c tells the "*:" watches (GLOS_EV_DRIVE), told to the desktop
                                                    too, for its notices and its "Safely remove" icon. Any thread,
                                                    interrupts on or off */
-void desk_crash_event(const char *path);       /* (kernel/wm/deskcrash.c; crash.h's crash_notice) a crash report
-                                                   written (CRASHnnn.TXT): queued for the desktop's turn, which asks,
-                                                   sends or leaves it by [report] send. Any thread, interrupts on or
-                                                   off, a fault's path too: it only copies the path */
+void desk_crash_event(const char *path, const char *prog);      /* (kernel/wm/deskcrash.c; crash.h's crash_notice) a
+                                                   crash report written (CRASHnnn.TXT) for prog (its path, "" a panic's):
+                                                   queued for the desktop's turn, which asks, sends or leaves it by
+                                                   [report] send. Any thread, interrupts on or off, a fault's path too:
+                                                   it only copies the path */
 void desk_bar_place(int top, int hide); /* [desktop] bar, bar_hide: the task bar at the top, hidden until wanted */                /* [desktop] quiet: notifications held back, counted on the bar */
 void deskin_snap(int on);               /* a window dragged to the screen's edge snaps there ([desktop] snap) */
 struct app;

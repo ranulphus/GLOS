@@ -7,7 +7,8 @@
 /* (Agreed with GLOS, 2026-12-17) The desktop's (kernel/wm/deskcrash.c's desk_crash_event, set at its first turn as
    watch_drive_notice is), or NULL before it. Called from any thread, interrupts on or off, on a fault's path too:
    the function only copies the path into a small queue (interrupts saved and off) and wakes the desktop; all the
-   work (the setting read, a dialog started, REPORT run) is done on the desktop's own turn. */
-extern void (*crash_notice)(const char *path);
+   work (the setting read, a dialog started, REPORT run) is done on the desktop's own turn. (Desktop 12-20) prog: the
+   crashed program's path (the report's prog=; "" a panic's): a crash of REPORTS itself isn't offered by REPORTS. */
+extern void (*crash_notice)(const char *path, const char *prog);
 
 #endif
