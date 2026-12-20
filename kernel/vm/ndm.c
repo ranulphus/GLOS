@@ -1159,12 +1159,20 @@ u32 ndm_list(char *buf, u32 room)
                                                    state at a glance) */
     {
         const struct trapframe *t = m->t ? (const struct trapframe *)(m->t->esp0 - sizeof *t) : 0;
+        /* (2026-12-20) A protected-mode client's frame from ring 3 has no V86 segments: 16 bytes higher. Its
+           whole EIP said ("pm"): QDOSDGL's spin in a windowed machine read at=00b7:00b7 from the wrong place. */
+        int pm = t && !(t->eflags & 0x20000);
+        if (pm)
+            t = (const struct trapframe *)(m->t->esp0 - sizeof *t + 16);
 
-        n += (u32)ksnprintf(buf + n, room - n, "%u %s %s ticks=%u full=%u away=%u irr=%02x isr=%02x imr=%02x "
-                            "owed=%u at=%04x:%04x fl=%05x sw=%u\n", m->id, m->name, m->stop ? "ending" : "running",
+        n += (u32)ksnprintf(buf + n, room - n, pm ? "%u %s %s ticks=%u full=%u away=%u irr=%02x isr=%02x imr=%02x "
+                            "owed=%u at=%04x:%08x pm fl=%05x sw=%u\n" : "%u %s %s ticks=%u full=%u away=%u irr=%02x "
+                            "isr=%02x imr=%02x owed=%u at=%04x:%04x fl=%05x sw=%u\n", m->id, m->name,
+                            m->stop ? "ending" : "running",
                             m->mem ? (u32)(m->mem[0x46C] | m->mem[0x46D] << 8 | m->mem[0x46E] << 16) : 0, m->full,
                             m->away, m->pic.p[0].irr, m->pic.p[0].isr, m->pic.p[0].imr, m->owed,
-                            t ? t->cs & 0xFFFF : 0, t ? t->eip & 0xFFFF : 0, t ? t->eflags & 0xFFFFF : 0, m->sw_req);
+                            t ? t->cs & 0xFFFF : 0, t ? (pm ? t->eip : t->eip & 0xFFFF) : 0,
+                            t ? t->eflags & 0xFFFFF : 0, m->sw_req);
     }
     irq_restore(f);
     return n;
