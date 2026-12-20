@@ -41,7 +41,12 @@ const unsigned __gui_need_minor = GUI_SHL_MINOR;       /* what this app needs: i
    end (7F7FFFFFh: __glos_open_limits opens CS, DS and the alias first), a window that isn't free, a second MAP, and
    a call inside DOS; GLOS_E_VERSION for an older library or another major (with have_*), GLOS_E_NOT_FOUND for no
    file or a damaged one, GLOS_E_MEMORY. A GLOS before 2.32 has no MAP: VERSION's bit for it (MODULES' function 0,
-   kernel/app/api2.c's version()) is clear. */
+   kernel/app/api2.c's version()) is clear. (API 2.42, GLOS's, the owner's choice of 2026-12-20: an update keeps the
+   GUI.SHL before it as GUI.PRV, and MAP maps that when GUI.SHL is missing or damaged; GLOS_E_DAMAGED when GUI.SHL is
+   damaged and there is no GUI.PRV to fall back to. Before 2.42 a damaged file is GLOS_E_NOT_FOUND, as here.) */
+#ifndef GLOS_E_DAMAGED
+#define GLOS_E_DAMAGED GLOS_E_NOT_FOUND
+#endif
 
 static int gui_stub_has_map(void)
 {
@@ -141,7 +146,7 @@ int gui_init(int argc, char **argv)
         if (map_error == GLOS_E_VERSION)
             snprintf(line, sizeof line, "%s needs GLOS's toolkit %u.%u or later; this GLOS has %u.%u. Update GLOS.",
                      name, GUI_SHL_MAJOR, GUI_SHL_MINOR, have_major, have_minor);
-        else if (map_error == GLOS_E_NOT_FOUND)
+        else if (map_error == GLOS_E_NOT_FOUND || map_error == GLOS_E_DAMAGED)
             snprintf(line, sizeof line, "%s needs GLOS's toolkit, %s.SHL in GLOS's folder, and it is missing or "
                      "damaged. Reinstall GLOS.", name, GUI_SHL_NAME);
         else if (map_error == GLOS_E_MEMORY)
