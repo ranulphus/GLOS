@@ -1339,7 +1339,7 @@ loopa-shot: all dos-tests build/dj/SHOTDJ.EXE check-deps
 loopa-m5exit: all build/dj/SHOTDJ.EXE check-deps
 	$(Q)python3 tests/loopa/jobs.py m5exit -j $(JOBS)
 # glos gdb (M5 A7): the host's gdb through ssh -W on a DJGPP program.
-loopa-gdbprog: all build/dj/GDBME.EXE check-deps
+loopa-gdbprog: all build/dj/GDBME.EXE build/dj/SHLTEST.EXE check-deps
 	$(Q)python3 tests/loopa/jobs.py gdb -j $(JOBS)
 # glos key, type and mouse (M5 A4) against the same input from Loop A's --keys.
 # GLOS apps (M6 step A): APPTESTs at once, beside a spinning one, a session and a crash.
@@ -1759,6 +1759,7 @@ build/dj/SHLTEST.EXE: tests/dos/shltest.c tests/dos/shlib/next.h build/sdk/libgu
 	$(Q)$(DJCC) -O1 -Wall -Wextra -Werror -Iinclude -I$(SHLIB_DIR) -Itests/dos/shlib -o $@ $< build/sdk/libguis.a \
 	  build/sdk/libglos.a @build/sdk/gloswrap.opt -Wl,-Map,build/dj/SHLTEST.map -Wl,--cref
 	$(Q)python3 tools/wrapcheck.py sdk/libglos/wrap.list build/dj/SHLTEST.map
+	$(Q)$(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-nm $@ > build/dj/SHLTEST.sym     # (gdbshl's main, S6)
 	$(Q)python3 tools/glosmark.py $@
 # SHLNEXT (S5): SHLTEST built needing the test library 1.(n+1) (SHLTEST_NEXT; build/sdk/next's stub, its guishl.h):
 # refused on the toolkit's GUI.SHL (shlib-refuse), and the test library's new export called by its symbol on it

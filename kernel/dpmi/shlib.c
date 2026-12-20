@@ -601,6 +601,18 @@ static int info_call(struct trapframe *tf)
 
 /* ---- what glos stat and a crash report say */
 
+/* (S6) The context's library's code window: its linear start and its code's bytes (whole pages). 0, or -1 (none
+   mapped). */
+int shlib_code(const struct dpmi_ctx *c, u32 *lin, u32 *bytes)
+{
+    const struct shlib *s = c->shlib;
+
+    if (!s || !c->shlib_lin)
+        return -1;
+    *lin = c->shlib_lin, *bytes = s->ncode << 12;
+    return 0;
+}
+
 int shlib_name(const struct dpmi_ctx *c, char *out, u32 room)
 {
     const struct shlib *s = c->shlib;

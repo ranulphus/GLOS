@@ -207,6 +207,40 @@ int lin_fault(u32 lin)
        written for it (before CR0.WP, a client's buffer in the LDT alias had the kernel write its LDT: a
        descriptor of its choice, a call gate into ring 0).
    0 for anything else too: not a client's page, not present, writable already. */
+/* (The shared toolkit's S6, plan 11.1: a debugger's breakpoint in a shared library's code) The page at lin, one of
+   the context's library's code pages (present, read-only, MM_MAPPED: the copy's frame, every user's), made the
+   context's own: a frame of its own with the shared one's bytes, mapped read-only for the program as before (and
+   release() frees it at the end, as any frame of its own). Its frame, for the caller to write through kmap; 0 if
+   it can't be (not such a page, no memory). *made: 1 if this call copied it. A page that is the context's already
+   (copied before): its frame. The context loaded. */
+u32 lin_private(u32 lin, int *made)
+{
+    u32 pte, f;
+    void *src, *dst;
+    *made = 0;
+    if (!dctx || lin < USER_BASE || lin >= USER_END)
+        return 0;
+    pte = mm_lookup(lin);
+    if ((pte & 5) != 5 || (pte & MM_W))
+        return 0;
+    if (!(pte & MM_MAPPED))
+        return pte & ~0xFFFu;
+    if (mm_avail_frames() <= RESERVE / 4 || !(f = pmm_alloc()))
+        return 0;
+    src = kmap(pte & ~0xFFFu);
+    dst = kmap(f);
+    memcpy(dst, src, 4096);
+    kunmap(dst);
+    kunmap(src);
+    if (mm_map(lin & ~0xFFFu, f, MM_U | (pte & MM_UC)) != 0) {
+        pmm_free(f);
+        return 0;
+    }
+    dctx->frames++;
+    *made = 1;
+    return f;
+}
+
 int lin_ro_write(u32 lin, int fixup, u32 eip)
 {
     static u32 said[8];

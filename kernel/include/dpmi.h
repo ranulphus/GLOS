@@ -240,6 +240,7 @@ int lin_in_block(u32 lin);              /* inside a 0501h/0504h block of the cli
 void lin_info(u32 *out12);              /* 0500h's twelve dwords */
 int lin_fault(u32 lin);                 /* a page fault on a page still to be backed: 1 when it now is */
 int lin_ro_write(u32 lin, int fixup, u32 eip);  /* (CR0.WP) the kernel's write to a client's read-only page */
+u32 lin_private(u32 lin, int *made);    /* (S6) a shared library's code page made the context's own: its frame, or 0 */
 int lin_lock(u32 lin, u32 size);        /* 0600h: back what isn't yet; 0, or 0x8013 */
 int phys_map(u32 phys, u32 size, u32 *lin);
 int phys_unmap(u32 lin);
@@ -257,6 +258,7 @@ struct shlib;
 int shlib_call(struct trapframe *tf, u32 n);    /* MODULES' function n (MAP, INFO): the call's answer */
 void shlib_drop(struct dpmi_ctx *c);    /* its context ends: the copy's user gone (freed at none), or its load's own */
 int shlib_name(const struct dpmi_ctx *c, char *out, u32 room); /* "name=GUI ver=1.0 stamp=..." if it maps one: 0 */
+int shlib_code(const struct dpmi_ctx *c, u32 *lin, u32 *bytes); /* (S6) its library's code window, linear: 0, or -1 */
 u32 shlib_stat_ctx(const struct dpmi_ctx *c, char *buf, u32 max);       /* glos stat: ,"lib":{...}, or nothing */
 u32 shlib_stat(char *buf, u32 max);     /* glos stat: the copies in memory, a JSON array */
 extern u8 shlib_gui_refused;            /* (Desktop 12-20) GUI's last MAP refused: 1 missing or damaged, 2 too old (the

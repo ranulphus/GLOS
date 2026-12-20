@@ -7970,6 +7970,94 @@ def gdb_case(profile, card):
                                "" if not bad else " failed: " + " ".join(bad), info), not bad
 
 
+def gdbshl_case(profile, card):
+    """(The shared toolkit's S6, plan 11.1) A gdb write into GUI.SHL's shared code goes to a page of the debugged
+    program's own (kernel/dbg/gdbprog.c's prog_write, mem.c's lin_private). SHLTEST in its own mode (it waits for
+    SHLSTOP.TXT) under glos gdb, run to main (its stub has mapped GUI.SHL by then; main's address from its link map):
+    gdb reads a code byte in the library's window, writes CC there (a software breakpoint's byte) and reads CC back;
+    GLOS's log says `GLOS-GDB private page lin=...`, once. Meanwhile a second SHLTEST, map mode (its code compared
+    with GUI.SHL's file, byte for byte), passes: the shared frames untouched. The byte written back, gdb detaches,
+    SHLTEST stop ends the first, whose own checks pass (exit 0). No kernel-ro-write, no crash."""
+    import shlex
+    import time
+    tag = "%s-%s" % (profile, card)
+    name = "gdbshl-" + tag
+    main = None
+    for l in open(os.path.join(ROOT, "build/dj/SHLTEST.sym")):     # (nm's, as GDBME.sym)
+        m = re.match(r"^([0-9a-f]+) T _main$", l.strip())
+        if m:
+            main = int(m.group(1), 16)
+    addr = 0x7F400000 + 0x1000                  # (GLOS_MOD_AT's second page: GUI.SHL's code, every user's)
+    agent = Agent(name, profile, card, ["--file", "build/dj/SHLTEST.EXE=/TEST/SHLTEST.EXE",
+                                        "--cmd", "SERSAY HX-START gdbshl", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    out = os.path.join(ROOT, "out", name)
+    os.makedirs(out, exist_ok=True)
+    checks, info, text = {"listen": agent.listening(), "main": main is not None}, "", ""
+    job = None
+    try:
+        if checks["listen"] and main:
+            fwd = agent.opts + ["-W", "localhost:2345", "glos@127.0.0.1"]
+            checks["arm"] = agent.ssh("glos gdb")[0] == 0
+            job = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\SHLTEST.EXE own 0x1234"],
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            t0 = time.time()
+            while time.time() - t0 < 120 and "GLOS-GDB stop" not in agent.log():
+                time.sleep(0.5)
+            checks["stopped"] = "GLOS-GDB stop" in agent.log()
+            script = ["set architecture i386", "set pagination off", "set confirm off",
+                      "target remote | " + " ".join(shlex.quote(a) for a in fwd),
+                      "break *0x%x" % main, "continue", "delete",
+                      "x/1xb 0x%x" % addr, "set $orig = *(unsigned char *)0x%x" % addr,
+                      "set {unsigned char}0x%x = 0xcc" % addr, "x/1xb 0x%x" % addr,
+                      "shell sleep 1"]
+            g = subprocess.Popen(["gdb", "-q", "-batch"] + [x for s in script for x in ("-ex", s)]
+                                 + ["-ex", "shell sleep 60", "-ex", "set {unsigned char}0x%x = $orig" % addr,
+                                    "-ex", "detach"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            t0 = time.time()                    # (gdb holds the CC for 60 s: the second SHLTEST meanwhile)
+            while time.time() - t0 < 120 and "GLOS-GDB private page" not in agent.log():
+                time.sleep(0.5)
+            checks["private-said"] = agent.log().count("GLOS-GDB private page") == 1
+            rc, o, e = agent.ssh("C:\\TEST\\SHLTEST.EXE map", timeout=300)
+            o = o.replace("\r", "")
+            checks["other-unchanged"] = rc == 0 and "SHLTEST map ok lib=GUI" in o
+            if not checks["other-unchanged"]:
+                info += " other=%r" % o[-400:]
+            try:
+                text = g.communicate(timeout=240)[0].decode("latin-1")
+            except subprocess.TimeoutExpired:
+                g.kill()
+                text = g.communicate()[0].decode("latin-1")
+            open(os.path.join(out, "gdb.log"), "w").write(text)
+            bytes_ = re.findall(r"^0x%x[^:]*:\s+0x([0-9a-f]{2})" % addr, text, re.M)
+            checks["at-main"] = bool(re.search(r"Breakpoint 1, 0x0*%x in" % main, text))
+            checks["wrote"] = len(bytes_) >= 2 and bytes_[1] == "cc" and bytes_[0] != "cc"
+            if not checks["wrote"]:
+                info += " bytes=%r" % bytes_
+            agent.ssh("C:\\TEST\\SHLTEST.EXE stop", timeout=300)
+            try:
+                o1 = job.communicate(timeout=120)[0].decode("latin-1").replace("\r", "")
+            except subprocess.TimeoutExpired:
+                job.kill()
+                o1 = job.communicate()[0].decode("latin-1")
+            checks["first-ok"] = job.returncode == 0 and "SHLTEST own ok" in o1
+            if not checks["first-ok"]:
+                info += " first=%r" % o1[-300:]
+        checks["exit"] = agent.ssh("glos exit", timeout=300)[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        if job and job.poll() is None:
+            job.kill()
+    log = agent.wait()
+    checks["clean"] = not re.search(r"GLOS-PANIC|GLOS-CRASH|kernel-ro-write", log)
+    checks["done"] = hx_done(log)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-26s %s%s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad),
+                               info), not bad
+
+
 # ---- M5's exit: a job driven over SSH against its --keys/--shots twin
 
 EXIT_KEYS = [0x1E, 0x30, 0x2E]                  # a, b, c
@@ -25389,7 +25477,8 @@ def main():
         return 0 if all(r[1] for r in matrix(exit_case, EXIT_CASES, a.jobs)) else 1
     if a.suite == "gdb":
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
-        return 0 if all(r[1] for r in matrix(gdb_case, cases, a.jobs)) else 1
+        return 0 if all(r[1] for r in matrix(gdb_case, cases, a.jobs)
+                        + matrix(gdbshl_case, cases[:1], a.jobs)) else 1
     if a.suite == "input":
         return 0 if all(r[1] for r in matrix(input_case, [c for c in INPUT_CASES if not a.profile or c[0] in a.profile],
                                              a.jobs)) else 1

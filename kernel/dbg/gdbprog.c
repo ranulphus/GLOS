@@ -42,6 +42,7 @@
 #include "gdbprog.h"
 #include "io.h"
 #include "kprintf.h"
+#include "mm.h"
 #include "ndm.h"
 #include "sched.h"
 #include "timer.h"
@@ -298,6 +299,51 @@ static u8 *at(u32 a, u32 n)
 /* A copy to or from the program's memory, on the ssh thread: with the VM
    thread's context loaded for it (an app's thread may have run since the
    program stopped, and left its own: M6). */
+/* (The shared toolkit's S6, plan 11.1) A write into the program's memory: the part inside its shared library's code
+   window (read-only, every user's frames) goes into a page of the program's own, made on the first write
+   (lin_private: the shared page's bytes copied) and written through kmap; the rest as prog_copy does. A software
+   breakpoint in GUI.SHL's code stops the debugged program alone, the others mapping the same copy unchanged. 0, or
+   nonzero (nothing more written). */
+static u32 prog_write(u8 *dst, const u8 *src, u32 n)
+{
+    u32 f = irq_save(), r = 0, wl = 0, wb = 0, at_, k, fr;
+    struct dpmi_ctx *was = dctx, *c = target()->ctx;
+    int made;
+    if (g.machine && (!ndm_thread_dpmi(target(), &c) || !c)) {
+        irq_restore(f);
+        return 1;
+    }
+    dpmi_ctx_load(c);
+    if (c && shlib_code(c, &wl, &wb) != 0)
+        wb = 0;
+    while (n && !r) {
+        at_ = (u32)dst;
+        k = 4096 - (at_ & 0xFFF);
+        if (k > n)
+            k = n;
+        if (wb && at_ - wl < wb) {              /* (inside the code window: the program's own page) */
+            if (!(fr = lin_private(at_, &made))) {
+                r = 1;
+                break;
+            }
+            if (made)
+                kprintf("GLOS-GDB private page lin=%08x psp=%04x (GUI.SHL's code: the debugged program's own copy)\n",
+                        at_ & ~0xFFFu, c->psp);
+            {
+                u8 *pg = kmap(fr);
+                memcpy(pg + (at_ & 0xFFF), src, k);
+                kunmap(pg);
+            }
+        } else {
+            r = ucopy(dst, src, k);
+        }
+        dst += k, src += k, n -= k;
+    }
+    dpmi_ctx_load(was);
+    irq_restore(f);
+    return r;
+}
+
 static u32 prog_copy(void *dst, const void *src, u32 n)
 {
     u32 f = irq_save(), r;
@@ -436,7 +482,7 @@ static void command(char *p)
         }
         for (i = 0; i < n && hexv(q[i * 2]) >= 0 && hexv(q[i * 2 + 1]) >= 0; i++)
             mem[i] = (u8)((hexv(q[i * 2]) << 4) | hexv(q[i * 2 + 1]));
-        ksnprintf(out, sizeof out, i == n && prog_copy(m, mem, n) == 0 ? "OK" : "E14");
+        ksnprintf(out, sizeof out, i == n && prog_write(m, mem, n) == 0 ? "OK" : "E14");
         break;
     case 'c':
     case 's':
