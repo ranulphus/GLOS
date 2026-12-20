@@ -225,7 +225,7 @@ void gui_list_dim(struct gui_widget *w, int row, int on)
     struct lstore *s = store_of(w);
     if (row >= 0 && row < s->n && s->rows[row].dim != (on != 0)) {
         s->rows[row].dim = on != 0;
-        gui_damage(w);
+        gui_vl_owe(w);                          /* (that row's cells alone: 2026-12-20) */
     }
 }
 

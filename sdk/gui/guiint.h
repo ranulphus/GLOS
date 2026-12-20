@@ -441,6 +441,10 @@ void gui_wrapped(struct gui_widget *box, const char *text, int width); /* (dialo
    at its top, a flat one at its left); 0 if it doesn't reach it. gui_painting: the window being drawn (NULL between). */
 int gui_grip_cut(const struct gui_window *w, struct gfx_rect *r);
 extern struct gui_window *gui_painting;
+/* (2026-12-20, core.c's) A comparison owed by w before its window is next drawn (after its layout): settle(w) then,
+   which damages what of w changed (vlist.c's and code.c's finer damage); 0, or -1 (no room: the caller damages w
+   whole). Forgotten as w is freed. */
+int gui_owe(struct gui_widget *w, void (*settle)(struct gui_widget *w));
 /* (core.c, 2026-12-15) GUI_TRACE in the app's environment: a line on its standard output for the tests as the
    keyboard's focus moves (gui_focus) and as a list's row is chosen (vlist.c), "GUI WHAT X Y W H", the rectangle
    x, y, w, h of win's client area put on the screen. gui_tracing: 0 unless GUI_TRACE is set (and not 0). */
@@ -570,6 +574,8 @@ void gui_res_choice_chars(struct gui_widget *w, int chars);
 void gui_vlist_hooks(struct gui_widget *w, void (*sort)(struct gui_widget *w, int col, int down), void (*drop)(void *ctx));
 void *gui_vlist_ctx(struct gui_widget *w);     /* its model's ctx */
 void gui_vlist_set_ctx(struct gui_widget *w, void *ctx);       /* (undo.c's, M3) another ctx, the rows told again */
+void gui_vl_owe(struct gui_widget *w);          /* (2026-12-20) a row's look changed (gui_list_dim): the cells that
+                                                   differ damaged before its window is next drawn (vlist.c) */
 /* (parity plan G1) The grid: a virtual list whose detail view is grid.c's (vlist.c tests its record, NULL in every
    other list). vlist.c's, for grid.c: the record made the list's (and its class the grid's: 0, or -1 if w isn't a
    plain virtual list), found, the rows' room less a bar across at its foot, the current row moved as a key moves it
@@ -598,8 +604,45 @@ struct gui_grid_ops {
     void (*columns)(struct gui_widget *w, int *order, int *widths, int set);
     void (*changed)(struct gui_widget *w);
     void (*view)(struct gui_widget *w);  /* (G4) the list's view is changing: an edit committed (or given up) */
+    /* (2026-12-20, vlist.c's finer damage) The grid's own part of the look of the whole, mixed into h (its columns'
+       places, its scrolling across, its flags): 0 if its cells can't be compared (an edit under way, cells its app
+       draws). The cells of row i, shown on the screen's line `line`: each place's look (0 where it shows nothing) and
+       rectangle, room places at most, and the row's rectangle in rr; how many places. */
+    unsigned (*key)(struct gui_widget *w, unsigned h);
+    int (*line)(struct gui_widget *w, int i, int line, unsigned *look, struct gfx_rect *r, struct gfx_rect *rr, int room);
 };
 extern const struct gui_grid_ops *gui_grid_ops;
+/* (2026-12-20) Looks, for the finer damage's comparisons (vlist.c, grid.c): FNV-1a over words and strings (a string's
+   end mixed in too, so that "ab" then "c" isn't "a" then "bc"); never 0, which is "not known". */
+static inline unsigned gui_look(unsigned h, unsigned v)
+{
+    int i;
+    for (i = 0; i < 4; i++, v >>= 8)
+        h = (h ^ (v & 0xFF)) * 16777619u;
+    return h ? h : 1;
+}
+static inline unsigned gui_look_s(unsigned h, const char *s)
+{
+    for (; s && *s; s++)
+        h = (h ^ (unsigned char)*s) * 16777619u;
+    h = (h ^ 0x100) * 16777619u;
+    return h ? h : 1;
+}
+/* (... and) an icon's look: its pixels, not its address (an app may draw into its own: the Task Manager's level
+   meters), as gui_draw_icon_ink reads them (a mask's 36 bytes, or GUI_ICON_W by GUI_ICON_W) */
+static inline unsigned gui_look_icon(unsigned h, const unsigned char *icon)
+{
+    unsigned n, i, v;
+    if (!icon)
+        return gui_look(h, 0);
+    n = GUI_MASK_MAGIC(icon) ? 4 + GUI_ICON_W * 2 : GUI_ICON_W * GUI_ICON_W;
+    for (i = 0; i + 4 <= n; i += 4) {
+        memcpy(&v, icon + i, 4);
+        h = (h ^ v) * 0x9E3779B1u;
+    }
+    return gui_look(h, 1);
+}
+#define GUI_LOOK0 2166136261u
 /* vtree.c's, for list.c (gui_tree on the virtual tree) */
 void gui_vtree_hooks(struct gui_widget *w, void (*opening)(struct gui_widget *w, unsigned long id), void (*drop)(void *ctx));
 void *gui_vtree_ctx(struct gui_widget *w);

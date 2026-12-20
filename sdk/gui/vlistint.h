@@ -41,6 +41,15 @@ struct vlist {
                                            measured: each its own height (OWNED) */
     int rowh;                           /* (S5, owned) every row's height, measured once (0: the toolkit's, or each
                                            row's own: GUI_OWN_VARIABLE) */
+    /* (2026-12-20) Finer damage (vlist.c's "what its cells show"): a change to its rows (gui_vlist_changed, a row
+       chosen) is compared, before its window is next drawn, with what each cell showed when it was last drawn there,
+       and the cells that differ alone are damaged */
+    unsigned *seen;                     /* each cell's look as last drawn, by its line on the screen and its place (0:
+                                           not known) */
+    int seen_lines, seen_places;        /* (its size) */
+    unsigned seen_key;                  /* the look of the whole they were drawn in: its place, its columns, its top
+                                           row ... (0: none) */
+    unsigned seen_bar;                  /* the bar's state as drawn (0: not known) */
 };
 
 /* (vlist.c's) a column's place: its x and its width (the last shown has what is left) */

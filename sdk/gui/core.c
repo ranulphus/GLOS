@@ -217,6 +217,55 @@ static void ext_free(struct gui_widget *w)
     w->ext = NULL;
 }
 
+/* ---- (2026-12-20) Comparisons owed before a window is next drawn (vlist.c's and code.c's finer damage): a widget whose
+   content changed is compared then, after the window's layout, with what it showed when last drawn, and damages what
+   differs (its settle function). */
+#define OWED_MAX 32
+static struct {
+    struct gui_widget *w;
+    void (*settle)(struct gui_widget *w);
+} owed[OWED_MAX];
+static int nowed;
+
+int gui_owe(struct gui_widget *w, void (*settle)(struct gui_widget *w))
+{
+    int i;
+    for (i = 0; i < nowed; i++)
+        if (owed[i].w == w)
+            return 0;
+    if (nowed == OWED_MAX)
+        return -1;
+    owed[nowed].w = w, owed[nowed].settle = settle;
+    nowed++;
+    return 0;
+}
+
+static void owed_drop(struct gui_widget *w)
+{
+    int i = 0;
+    while (i < nowed)
+        if (owed[i].w == w)
+            owed[i] = owed[--nowed];
+        else
+            i++;
+}
+
+static void owed_settle(struct gui_window *win)        /* (paint's, after the layout) win's widgets' */
+{
+    int i = 0;
+    while (i < nowed) {
+        struct gui_widget *w = owed[i].w;
+        void (*settle)(struct gui_widget *w) = owed[i].settle;
+        if (w->win && w->win != win) {
+            i++;
+            continue;
+        }
+        owed[i] = owed[--nowed];
+        if (w->win)
+            settle(w);
+    }
+}
+
 static void destroy(struct gui_widget *w)
 {
     struct gui_window *win = w->win;
@@ -235,6 +284,8 @@ static void destroy(struct gui_widget *w)
     }
     drop_timers(w);
     gui_tip_forget(w);
+    if (nowed)
+        owed_drop(w);
     free(w->dnd);
     if (w->cls->destroy)
         w->cls->destroy(w);
@@ -1070,6 +1121,8 @@ static int paint(struct gui_window *win)
     if (win->mdi && !(win->flags & GUI_W_CHILD))        /* (parity plan M2: an MDI parent's children first, which
                                                    damage it where they show) */
         gui_mdi_ops->children(win);
+    if (nowed)                                  /* (what changed in its lists and code views: their finer damage) */
+        owed_settle(win);
     if (!win->dirty.n) {
         gui_scope_leave(&sc);
         return 0;

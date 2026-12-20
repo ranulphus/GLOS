@@ -26,6 +26,9 @@
 
 #define VL(w) ((struct vlist *)(w))
 
+static void owe(struct vlist *l);
+static void seen_drawn(struct vlist *l, const struct gfx_rect *clip);
+
 static int count(struct vlist *l) { int n = l->m.count ? l->m.count(l->m.ctx) : 0; return n > 0 ? n : 0; }
 static int head_h(struct vlist *l) { return l->heads ? GUI_ROW_H + 3 : 0; }      /* (a grid's: heads made) */
 
@@ -346,6 +349,8 @@ static void vl_draw(struct gui_widget *w, struct gfx_surface *s)
     }
     gfx_clip(s, &clip);
     gui_sb_draw(s, &l->sb, on);
+    if (l->seen)
+        seen_drawn(l, &clip);
 }
 
 /* (GUI_TRACE: core.c's gui_trace) "GUI row N X Y W H": the row chosen, its line or its cell in a grid. */
@@ -393,7 +398,7 @@ static void go(struct vlist *l, int row, int extend, int toggle)
     see(l, row);
     if (gui_tracing)
         trace_row(l, row);
-    gui_damage(&l->w);
+    owe(l);                                     /* (the rows whose choice or ring changed) */
     gui_send(&l->w, GUI_ON_SELECT);
 }
 
@@ -682,6 +687,7 @@ static void vl_destroy(struct gui_widget *w)
 {
     struct vlist *l = VL(w);
     int i;
+    free(l->seen);
     if (l->grid)
         gui_grid_ops->free(w);
     for (i = 0; l->heads && i < l->cols; i++)
@@ -718,6 +724,8 @@ int gui_vlist_is_chosen(struct gui_widget *w, unsigned long id)
 
 void gui_vlist_sort_show(struct gui_widget *w, int col, int down)
 {
+    if (VL(w)->sort_col == col && VL(w)->sort_down == down)
+        return;                                 /* (gui_list's every sort: its header as it was) */
     VL(w)->sort_col = col, VL(w)->sort_down = down;
     gui_damage(w);
 }
@@ -802,7 +810,7 @@ void gui_vlist_changed(struct gui_widget *w)
     if (l->grid)
         gui_grid_ops->changed(w);               /* (G1: its edit follows its row) */
     place(l, n);
-    gui_damage(w);
+    owe(l);                                     /* (the cells that show something else now) */
 }
 
 int gui_vlist_get(struct gui_widget *w) { return VL(w)->cur; }
@@ -823,7 +831,7 @@ void gui_vlist_set(struct gui_widget *w, int row)
         choose(l, l->cur_id, 1);
         see(l, row);
     }
-    gui_damage(w);
+    owe(l);                                     /* (the rows whose choice or ring changed) */
 }
 
 /* (2026-12-15) Rows came at the end of a list still being filled (Files' folder, a piece at a time): if End or
@@ -909,6 +917,8 @@ static GUI_APART void grid_draw(struct gui_widget *w, struct gfx_surface *s)
     gui_grid_ops->draw(w, s);
     gfx_clip(s, &clip);
     gui_sb_draw(s, &l->sb, on);
+    if (l->seen)
+        seen_drawn(l, &clip);
 }
 
 int gui_vl_make_grid(struct gui_widget *w, struct gui_grid *g)
@@ -977,3 +987,235 @@ int gui_vl_col(struct gui_widget *w, int p, int *x)    /* (S5, owner.c's) */
     *x = col_x(VL(w), p);
     return col_w(VL(w), p);
 }
+
+/* ---- (2026-12-20) Finer damage: what its cells show
+ *
+ * A change to the rows (gui_vlist_changed: the app's model changed; a row chosen, gui_vlist_set or a key) damaged the
+ * whole list, though one figure in one row was all that changed: the Task Manager's lists, filled again each second
+ * (gui_list_clear and gui_list_add), drew all of their rows each second. Now such a change is owed a comparison
+ * (owe), made before the window is next drawn, after its layout (core.c's gui_owe): each cell on the screen
+ * (its line, its place across) has a look, a hash of what draws it (its text, its icon; its row's choice, dimming and
+ * ring), and the look each cell had when it was last drawn into its window is kept (seen_drawn, after each drawing of
+ * the list: a cell drawn whole there takes its look, one drawn in part is "not known"). The cells whose look differs are
+ * damaged, adjacent ones as one rectangle, a row whole if all of it changed; the bar if its range moved. What the
+ * whole is drawn in (the list's place, its columns' places, its top row, its rows on the screen, a grid's scrolling
+ * across: its key) changed since: all of it, as before; so too the views that can't be compared (an icon view, rows
+ * the app draws, a grid's edit under way), and when no more can be owed. */
+
+#define SEEN_PLACES 64                  /* a grid's columns at most for its cells to be compared */
+#define SEEN_RECTS 8                    /* the damage's rectangles at most (adjacent cells joined), else the whole */
+
+static int comparable(struct vlist *l)
+{
+    return l->view == GUI_VIEW_DETAIL && !l->owned && !GUI_OWNER(&l->w);
+}
+
+static int places_of(struct vlist *l)
+{
+    return l->grid ? gui_grid_ops->line(&l->w, -1, 0, NULL, NULL, NULL, 0) : l->cols;
+}
+
+/* The look of the whole the cells are drawn in (after place, and a grid's fit: its key does it): 0, none to compare. */
+static unsigned seen_key(struct vlist *l)
+{
+    unsigned h = GUI_LOOK0;
+    int p;
+    if (!comparable(l))
+        return 0;
+    h = gui_look(h, (unsigned)l->w.r.x), h = gui_look(h, (unsigned)l->w.r.y);
+    h = gui_look(h, (unsigned)l->w.r.w), h = gui_look(h, (unsigned)l->w.r.h);
+    h = gui_look(h, (unsigned)l->top), h = gui_look(h, (unsigned)shown(l)), h = gui_look(h, (unsigned)l->foot);
+    h = gui_look(h, (unsigned)head_h(l)), h = gui_look(h, (unsigned)l->drop_at);
+    h = gui_look(h, !(l->w.flags & GUI_DISABLED));
+    h = gui_look(h, (unsigned)(size_t)gui_font), h = gui_look(h, (unsigned)GUI_ROW_H);     /* (a style's font is the
+                                                   one its drawing has, not the comparison's: then all of it) */
+    if (l->grid)
+        return gui_grid_ops->key(&l->w, h);
+    h = gui_look(h, (unsigned)l->cols);
+    for (p = 0; p < l->cols; p++) {
+        h = gui_look(h, (unsigned)l->order[p]);
+        h = gui_look(h, (unsigned)col_w(l, p));
+        h = gui_look(h, (unsigned)col_x(l, p));
+    }
+    return h;
+}
+
+/* Line `line` on the screen (row top + line, or none past the last): each place's look and rectangle (empty where
+   nothing of it shows), and the row's rectangle. */
+static int vl_line(struct vlist *l, int n, int line, unsigned *look, struct gfx_rect *r, struct gfx_rect *rr)
+{
+    int i = l->top + line, p, y0 = l->w.r.y + 1 + head_h(l), y = y0 + line * GUI_ROW_H;
+    struct gfx_rect in = { l->w.r.x + 1, y0, l->w.r.w - GUI_SB - 1, l->w.r.h - 2 - head_h(l) };
+    struct gui_vrow v;
+    unsigned row = GUI_LOOK0;
+    if (l->grid)
+        return gui_grid_ops->line(&l->w, i, line, look, r, rr, SEEN_PLACES);
+    rr->x = l->w.r.x + 1, rr->y = y, rr->w = l->w.r.w - GUI_SB - 1, rr->h = GUI_ROW_H;
+    gfx_rect_cut(rr, &in);
+    memset(&v, 0, sizeof v);
+    if (i < n) {
+        l->m.row(l->m.ctx, i, &v);
+        row = gui_look(row, 1u + (unsigned)is_chosen(l, v.id));
+        row = gui_look(row, (unsigned)v.dim);
+        row = gui_look(row, gui_is_focus(&l->w) && i == l->cur);
+    }
+    for (p = 0; p < l->cols; p++) {
+        int c = l->order[p];
+        r[p].x = col_x(l, p), r[p].y = y, r[p].w = col_w(l, p), r[p].h = GUI_ROW_H;
+        gfx_rect_cut(&r[p], &in);
+        look[p] = i < n ? gui_look_s(c == 0 ? gui_look_icon(row, v.icon) : row, v.cell[c]) : row;
+    }
+    return l->cols;
+}
+
+static unsigned bar_look(struct vlist *l)
+{
+    unsigned h = gui_look(GUI_LOOK0, (unsigned)l->sb.total);
+    h = gui_look(h, (unsigned)l->sb.page), h = gui_look(h, (unsigned)l->sb.pos);
+    h = gui_look(h, (unsigned)l->sb.r.x), h = gui_look(h, (unsigned)l->sb.r.y);
+    h = gui_look(h, (unsigned)l->sb.r.w), h = gui_look(h, (unsigned)l->sb.r.h);
+    return gui_look(h, !(l->w.flags & GUI_DISABLED));
+}
+
+static int inside(const struct gfx_rect *r, const struct gfx_rect *c)
+{
+    return r->x >= c->x && r->y >= c->y && r->x + r->w <= c->x + c->w && r->y + r->h <= c->y + c->h;
+}
+
+static int meets(const struct gfx_rect *r, const struct gfx_rect *c)
+{
+    return r->x < c->x + c->w && c->x < r->x + r->w && r->y < c->y + c->h && c->y < r->y + r->h;
+}
+
+/* The table its size (all "not known" if it changed): 0, or -1 (none: no memory). */
+static int seen_size(struct vlist *l, int lines, int places)
+{
+    if (l->seen && l->seen_lines == lines && l->seen_places == places)
+        return 0;
+    free(l->seen);
+    l->seen = calloc((size_t)lines * (size_t)places, sizeof *l->seen);
+    l->seen_lines = l->seen ? lines : 0, l->seen_places = l->seen ? places : 0;
+    l->seen_key = l->seen_bar = 0;
+    return l->seen ? 0 : -1;
+}
+
+/* (after a drawing of the list into its window) What each cell drawn shows now: a cell drawn whole takes its look,
+   one drawn in part is not known. clip: what of the list was drawn. */
+static void seen_drawn(struct vlist *l, const struct gfx_rect *clip)
+{
+    unsigned key, look[SEEN_PLACES];
+    struct gfx_rect r[SEEN_PLACES], rr;
+    int lines, places, line, p, n, y0;
+    if (gui_painting != l->w.win || !l->w.win)
+        return;
+    key = seen_key(l);
+    lines = shown(l) + 1, places = places_of(l);
+    if (!key || places > SEEN_PLACES || seen_size(l, lines, places) != 0) {
+        l->seen_key = 0;
+        return;
+    }
+    if (key != l->seen_key) {                   /* (drawn in another place, other columns ...: nothing known) */
+        memset(l->seen, 0, (size_t)lines * (size_t)places * sizeof *l->seen);
+        l->seen_bar = 0;
+        l->seen_key = key;
+    }
+    n = count(l), y0 = l->w.r.y + 1 + head_h(l);
+    for (line = 0; line < lines; line++) {
+        int y = y0 + line * GUI_ROW_H;
+        unsigned *s = l->seen + (size_t)line * (size_t)places;
+        if (y >= clip->y + clip->h || y + GUI_ROW_H <= clip->y)
+            continue;                           /* (not drawn: its row not asked for) */
+        vl_line(l, n, line, look, r, &rr);
+        for (p = 0; p < places; p++)
+            if (r[p].w > 0 && r[p].h > 0)
+                s[p] = inside(&r[p], clip) ? look[p] : meets(&r[p], clip) ? 0 : s[p];
+    }
+    if (inside(&l->sb.r, clip))
+        l->seen_bar = bar_look(l);
+    else if (meets(&l->sb.r, clip))
+        l->seen_bar = 0;
+}
+
+/* A rectangle to damage: joined to one above it of the same width; 0, or -1 with no room left. */
+static int seen_add(struct gfx_rect *d, int *nd, const struct gfx_rect *r)
+{
+    int k;
+    for (k = 0; k < *nd; k++)
+        if (d[k].x == r->x && d[k].w == r->w && d[k].y + d[k].h == r->y) {
+            d[k].h += r->h;
+            return 0;
+        }
+    if (*nd == SEEN_RECTS)
+        return -1;
+    d[(*nd)++] = *r;
+    return 0;
+}
+
+/* The owed comparison (before the list's window is drawn): what changed damaged. */
+static void settle(struct vlist *l)
+{
+    unsigned key, look[SEEN_PLACES];
+    struct gfx_rect r[SEEN_PLACES], rr, d[SEEN_RECTS];
+    int n = count(l), lines, places, line, p, nd = 0, full = 0;
+    if (!l->w.win || !gui_visible_in(&l->w))
+        return;                                 /* (not shown: what shows it again draws it whole) */
+    place(l, n);
+    key = seen_key(l);
+    lines = shown(l) + 1, places = places_of(l);
+    if (!key || places > SEEN_PLACES || key != l->seen_key || !l->seen || l->seen_lines != lines
+        || l->seen_places != places) {
+        if (key && places <= SEEN_PLACES)       /* (its drawing whole fills the table) */
+            seen_size(l, lines, places);
+        gui_damage(&l->w);
+        return;
+    }
+    for (line = 0; line < lines && !full; line++) {
+        unsigned *s = l->seen + (size_t)line * (size_t)places;
+        int differ = 0, same = 0;
+        vl_line(l, n, line, look, r, &rr);
+        for (p = 0; p < places; p++) {
+            if (r[p].w <= 0 || r[p].h <= 0)
+                continue;
+            if (s[p] != look[p])
+                differ++;
+            else
+                same++;
+        }
+        if (!differ)
+            continue;
+        if (!same) {                            /* (all of the row: its own rectangle, whatever its cells leave) */
+            full = seen_add(d, &nd, &rr) != 0;
+            continue;
+        }
+        for (p = 0; p < places && !full; p++) {         /* (each run of adjacent cells that changed, as one) */
+            struct gfx_rect run;
+            if (r[p].w <= 0 || r[p].h <= 0 || s[p] == look[p])
+                continue;
+            run = r[p];
+            while (p + 1 < places && r[p + 1].w > 0 && r[p + 1].h > 0 && s[p + 1] != look[p + 1]
+                   && r[p + 1].x == run.x + run.w && r[p + 1].y == run.y && r[p + 1].h == run.h)
+                run.w += r[++p].w;
+            full = seen_add(d, &nd, &run) != 0;
+        }
+    }
+    if (!full && l->sb.r.w > 0 && bar_look(l) != l->seen_bar)
+        full = seen_add(d, &nd, &l->sb.r) != 0;
+    if (full) {
+        gui_damage(&l->w);
+        return;
+    }
+    for (p = 0; p < nd; p++)
+        gui_damage_rect(l->w.win, &d[p]);
+}
+
+static void settle_w(struct gui_widget *w) { settle(VL(w)); }
+
+/* The rows changed: a comparison owed before its window is next drawn (core.c's gui_owe), or (it can't be compared, no
+   room) all of it damaged now. */
+static void owe(struct vlist *l)
+{
+    if (!comparable(l) || !l->w.win || gui_owe(&l->w, settle_w) != 0)
+        gui_damage(&l->w);
+}
+
+void gui_vl_owe(struct gui_widget *w) { owe(VL(w)); }

@@ -15,7 +15,8 @@
  * bar; a page's title, its tabs' strip (of the same size, and grown); a widget given the focus lower in a scrolling
  * area, the area scrolled and its bar. A rich text view's focus: the ring round its link alone as its window loses and
  * gains the keyboard and as the focus leaves it and comes back. (2026-12-20) A widget on a hidden page told new text:
- * nothing drawn. */
+ * nothing drawn. A list filled again the same, nothing; one figure changed, its cell; a row chosen, its row; a grid's
+ * cell, that cell; an icon's pixels changed in place, its cells. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -355,6 +356,97 @@ static void hidden_page(void)
     done(win);
 }
 
+/* (2026-12-20) Finer damage in lists: a list filled again (gui_list_clear, gui_list_add) with the same rows draws
+   nothing, with one figure changed that cell alone (the Task Manager's lists, each second); a row chosen, its row, and
+   another, the two; a grid's cell changed, that cell; an icon's pixels changed in place, the cells that show it. */
+static char fig[10][3][16], gfig[10][3][16];   /* (the list's rows, the grid's model) */
+static unsigned char meter_icon[GUI_ICON_W * GUI_ICON_W];
+
+static int f_count(void *ctx) { (void)ctx; return 10; }
+static unsigned long f_id(void *ctx, int row) { (void)ctx; return (unsigned long)row + 1; }
+static void f_cell(void *ctx, int row, int col, struct gui_cell *out)
+{
+    (void)ctx;
+    out->text = gfig[row][col];
+    if (col == 0)
+        out->icon = meter_icon;
+}
+
+static void refill(struct gui_widget *l)
+{
+    int r;
+    gui_list_clear(l);
+    for (r = 0; r < 10; r++) {
+        const char *cells[3];
+        cells[0] = fig[r][0], cells[1] = fig[r][1], cells[2] = fig[r][2];
+        gui_list_add(l, cells, NULL, NULL);
+    }
+}
+
+static void list_finer(void)
+{
+    static const char *const heads[3] = { "Name", "Use", "Memory" };
+    static const int widths[3] = { 100, 50, 80 };
+    struct gui_window *win = gui_window("lists", 560, 300, 0);
+    struct gui_widget *row = gui_hbox(win->root, -1, -1), *l, *g;
+    struct gui_column cols[3];
+    struct gui_grid_model m;
+    unsigned long n, cell = (unsigned long)widths[1] * GUI_ROW_H;
+    int r, k;
+    for (r = 0; r < 10; r++) {
+        snprintf(fig[r][0], 16, "Program %d", r);
+        snprintf(fig[r][1], 16, "%d%%", r);
+        snprintf(fig[r][2], 16, "%d KB", 100 + r);
+    }
+    memcpy(gfig, fig, sizeof gfig);
+    l = gui_list(row, 3, heads, widths);
+    memset(cols, 0, sizeof cols);
+    for (k = 0; k < 3; k++)
+        cols[k].size = sizeof cols[k], cols[k].head = heads[k], cols[k].width = widths[k];
+    memset(&m, 0, sizeof m);
+    m.size = sizeof m, m.count = f_count, m.id = f_id, m.cell = f_cell;
+    g = gui_grid(row, cols, 3, &m);
+    gui_grow(g, 1);
+    gui_grow(row, 1);
+    refill(l);
+    gui_vlist_changed(g);                       /* (its model told, as an app tells it: its first comparison as it is
+                                                   first drawn, which makes its table) */
+    gui_show(win, 1);
+    settled(win, "a list and a grid shown");
+    damage_drawn();
+    refill(l);
+    settled(win, "a list filled again with the same rows");
+    n = damage_drawn();
+    CHECK(n == 0, "a list filled again with the same rows: %lu pixels drawn", n);
+    snprintf(fig[4][1], 16, "%d%%", 77);
+    refill(l);
+    settled(win, "a list filled again, one figure changed");
+    n = damage_drawn();
+    CHECK(n && n <= cell, "a list filled again, one figure changed: %lu pixels drawn, its cell %lu", n, cell);
+    gui_list_set(l, 2);
+    settled(win, "a row chosen");
+    n = damage_drawn();
+    CHECK(n && n <= (unsigned long)l->r.w * GUI_ROW_H, "a row chosen: %lu pixels drawn, a row %lu", n,
+          (unsigned long)l->r.w * GUI_ROW_H);
+    gui_list_set(l, 5);
+    settled(win, "another row chosen");
+    n = damage_drawn();
+    CHECK(n && n <= 2ul * (unsigned long)l->r.w * GUI_ROW_H, "another row chosen: %lu pixels drawn, two rows %lu", n,
+          2ul * (unsigned long)l->r.w * GUI_ROW_H);
+    snprintf(gfig[6][1], 16, "%d%%", 55);
+    gui_vlist_changed(g);
+    settled(win, "a grid's cell changed");
+    n = damage_drawn();
+    CHECK(n && n <= cell, "a grid's cell changed: %lu pixels drawn, its cell %lu", n, cell);
+    meter_icon[5 * GUI_ICON_W + 5] = 9;
+    gui_vlist_changed(g);
+    settled(win, "an icon's pixels changed in place");
+    n = damage_drawn();
+    CHECK(n && n <= 10ul * (unsigned long)widths[0] * GUI_ROW_H, "an icon's pixels changed in place: %lu pixels drawn, "
+          "its column %lu", n, 10ul * (unsigned long)widths[0] * GUI_ROW_H);
+    done(win);
+}
+
 int main(void)
 {
     char *argv[] = { "C:\\GLOS\\DAMAGE.EXE", NULL };
@@ -372,6 +464,7 @@ int main(void)
     relayout();
     rich_focus();
     hidden_page();
+    list_finer();
     printf("damage_test: %s\n", fails ? "FAILED" : "each change's damage drawn alone is the window drawn whole");
     return fails != 0;
 }

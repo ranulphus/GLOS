@@ -1529,8 +1529,82 @@ static void drop(struct gui_grid *g)
 
 static void grid_free(struct gui_widget *w) { drop(G(w)); }
 
+/* (2026-12-20, vlist.c's finer damage) The grid's part of the whole's look: its columns' places, its scrolling across,
+   its flags (fitted first, as its drawing fits them); 0 while an edit is under way (its editor is placed over its cell
+   as the list is drawn) or the app draws a column's cells. */
+static unsigned grid_key(struct gui_widget *w, unsigned h)
+{
+    struct gui_grid *g = G(w);
+    int p;
+    if (g->editing)
+        return 0;
+    fit(g);
+    for (p = 0; p < g->n; p++)
+        if ((g->col[p].flags & GUI_COL_OWN) && GUI_OWNER(w))
+            return 0;
+    h = gui_look(h, (unsigned)g->n), h = gui_look(h, (unsigned)g->aw), h = gui_look(h, (unsigned)g->fw);
+    h = gui_look(h, (unsigned)g->fz), h = gui_look(h, (unsigned)g->hx), h = gui_look(h, (unsigned)g->hsb.r.w);
+    h = gui_look(h, g->flags & (GUI_GRID_LINES | GUI_GRID_CELLS)), h = gui_look(h, (unsigned)has_new(g));
+    for (p = 0; p < g->n; p++) {
+        h = gui_look(h, (unsigned)g->order[p]);
+        h = gui_look(h, (unsigned)g->px[p]);
+        h = gui_look(h, (unsigned)g->pw[p]);
+    }
+    return h;
+}
+
+/* (... and) Row i, on the screen's line `line`: each place's look (what draw_cell draws there: the cell's text as
+   shown, its check, icon, colour, flags and mark, with its row's choice, ring and current cell) and rectangle (as
+   grid_draw clips it), and the row's rectangle; how many places (i -1: only that). */
+static int grid_line(struct gui_widget *w, int i, int line, unsigned *look, struct gfx_rect *r, struct gfx_rect *rr,
+                     int room)
+{
+    struct gui_grid *g = G(w);
+    int p, y0 = w->r.y + 1 + HEAD_H, y = y0 + line * GUI_ROW_H, x0 = x0_of(g), cur = gui_vlist_get(w);
+    int focus = gui_is_focus(w), exists = i < rows_of(g) + has_new(g);
+    struct gfx_rect rows = { x0, y0, g->aw, w->r.h - 2 - HEAD_H - (g->hsb.r.w ? GUI_SB - 1 : 0) };
+    unsigned long id = 0;
+    unsigned row = GUI_LOOK0;
+    if (i < 0 || g->n > room)
+        return g->n;
+    rr->x = x0, rr->y = y, rr->w = g->aw, rr->h = GUI_ROW_H;
+    gfx_rect_cut(rr, &rows);
+    if (exists) {
+        id = id_at(g, i);
+        row = gui_look(row, 1u + (unsigned)gui_vlist_is_chosen(w, id));
+        row = gui_look(row, focus && i == cur);
+        row = gui_look(row, focus && i == cur && ((g->flags & GUI_GRID_CELLS) || g->cellshow) ? 1u + (unsigned)g->ccol
+                                                                                                : 0u);
+        row = gui_look(row, id == NEW_ID);
+    }
+    for (p = 0; p < g->n; p++) {
+        struct gfx_rect reg = region(g, p, y, GUI_ROW_H);
+        int c = g->order[p];
+        r[p].x = g->px[p], r[p].y = y, r[p].w = g->pw[p], r[p].h = GUI_ROW_H;
+        if (!g->pw[p] || !gfx_rect_cut(&r[p], &reg) || !gfx_rect_cut(&r[p], rr)) {
+            r[p].w = r[p].h = 0;
+            look[p] = 0;
+        } else if (!exists || id == NEW_ID) {
+            look[p] = gui_look(row, (unsigned)p);
+        } else {
+            struct gui_cell k;
+            char buf[96];
+            const char *why;
+            unsigned h;
+            memset(&k, 0, sizeof k);
+            g->m.cell(g->m.ctx, i, c, &k);
+            why = cell_why(g, id, c, &k);
+            h = gui_look_s(gui_look(row, (unsigned)c), cell_text(g, c, &k, buf, sizeof buf));
+            h = gui_look(h, (unsigned)k.on), h = gui_look_icon(h, k.icon), h = gui_look(h, k.rgb);
+            h = gui_look(h, k.flags), h = gui_look(h, why != NULL);
+            look[p] = gui_look_s(h, why);
+        }
+    }
+    return g->n;
+}
+
 static const struct gui_grid_ops grid_ops = { grid_draw, grid_event, grid_measure, grid_layout, grid_free,
-                                              grid_columns, grid_changed, grid_view };
+                                              grid_columns, grid_changed, grid_view, grid_key, grid_line };
 
 /* ---- making one */
 
