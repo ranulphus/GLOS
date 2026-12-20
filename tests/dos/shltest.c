@@ -42,6 +42,16 @@
  *                      `SHLTEST refuse gui_init=-1 app=1 notify=4 waited=MS`, code 3 (a refused toolkit's own: 1 is a
  *                      check's failure, here gui_init 0)
  *
+ * Step S6's (debugging and crashes):
+ *   SHLTEST crash      a fault inside the library, on purpose (shlib-crash): an app (gui_init) gives its exception
+ *                      handlers back to the host (as CRASHME does) and hands an exported function, gui_checked, a
+ *                      widget pointer into the page DJGPP's start-up uncommitted; the library's code reads the widget's
+ *                      class there and faults (a page fault, EIP in gui_checked, in the window), and GLOS ends it with
+ *                      a crash report that has the library's line (kernel/dbg/crash.c), named by tools/symcrash.py
+ *                      --lib build/sdk/GUI.COF. No export of the library's own for it: an exported function's own
+ *                      dereference does it. `SHLTEST crash faulting now in=gui_checked slot=ADDRESS app=N` first; a
+ *                      program that comes back says `SHLTEST crash FAIL still-here`, code 1
+ *
  * Every mode first says what MODULES' INFO says (`SHLTEST start ...`), and every one but stop, refused and refuse
  * checks that the library is there (its first page read at GLOS_MOD_AT, a fault caught): one whose constructor couldn't
  * map it says `SHLTEST MODE FAIL not-mapped`, code 1. */
@@ -53,6 +63,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <process.h>
+#include <sys/exceptn.h>
 #include <sys/segments.h>
 
 #include <glos/glos.h>
@@ -440,6 +451,25 @@ static int refuse_mode(int argc, char **argv)
     return 3;
 }
 
+/* ---- step S6: a crash inside the library */
+
+static int crash_mode(int argc, char **argv)
+{
+    struct gui_widget *volatile bad = (struct gui_widget *)0x40;  /* (in the null page: uncommitted, 0507h) */
+    int r = gui_init(argc, argv);
+
+    if (r != 0) {
+        printf("SHLTEST crash FAIL gui_init=%d\n", r);
+        return 1;
+    }
+    printf("SHLTEST crash faulting now in=gui_checked slot=%x app=%u\n", (unsigned)&gui_checked, glos_app());
+    fflush(stdout);
+    __djgpp_exception_toggle();                 /* its handlers back to the host: the fault is the host's to report */
+    r = gui_checked(bad);                       /* (the library's gui_checked reads bad->cls: a page fault there) */
+    printf("SHLTEST crash FAIL still-here r=%d\n", r);
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     struct glos_mod_info in;
@@ -480,6 +510,8 @@ int main(int argc, char **argv)
         printf("SHLTEST prv %s ver=%u.%u flags=%x\n", ok ? "ok" : "FAIL", in.major, in.minor, in.flags);
         return !ok;
     }
-    printf("SHLTEST: map | own V | own2 | stop | wcode | guard | nested | refused | next | refuse | prv\n");
+    if (argc > 1 && !strcmp(argv[1], "crash"))
+        return crash_mode(argc, argv);
+    printf("SHLTEST: map | own V | own2 | stop | wcode | guard | nested | refused | next | refuse | prv | crash\n");
     return 2;
 }

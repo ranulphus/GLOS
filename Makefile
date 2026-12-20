@@ -1298,11 +1298,14 @@ loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE dosl
 # shlib-batch4b (CONTROL, DISKS and MONITOR), no setting and no disk changed, PKG with no source it can reach;
 # shlib-batch5a (FILES, the desktop's shell, CONTROLS and MONITOR) and shlib-batch5b (FILES, DISKS and TERM: the system
 # VM's three), Files' Start menu and a folder's window, nothing restarted.
-# SHLIB_ONLY=s2, two, old, refuse, update, batch1a, batch1b, batch2a, batch2b, batch3a, batch3b, batch4a, batch4b,
-# batch5a, batch5b (s4: two; s5: the three; batch1 to batch5: each batch's two; s8: all S8's), with jobs.py shlib run
-# directly: those alone.
+# S6's shlib-crash (SHLTEST faulting inside the library: its report's lib line, symcrash.py naming gui_checked from
+# GUI.COF, the desktop's REPORTS, static, offering it) and shlib-gdb (a breakpoint in the library's gui_button: the
+# program debugged stops, another app with buttons runs on; SKIP on a kernel without gdb's private page).
+# SHLIB_ONLY=s2, two, old, refuse, update, prv, crash, gdb, batch1a, batch1b, batch2a, batch2b, batch3a, batch3b,
+# batch4a, batch4b, batch5a, batch5b (s4: two; s5: the three; s6: crash and gdb; batch1 to batch5: each batch's two; s8:
+# all S8's), with jobs.py shlib run directly: those alone.
 loopa-shlib: all build/dj/SHLTEST.EXE build/dj/SHLNEXT.EXE build/dj/APITEST.EXE build/apps/CALC.EXE build/apps/NOTEPAD.EXE \
-             build/sdk/next/GUI.SHL gui-goldens check-deps
+             build/apps/REPORTS.EXE build/apps/REPORT.EXE build/sdk/next/GUI.SHL gui-goldens check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py shlib -j $(JOBS)
 # An app's own threads (phase B step 4): THRTEST through the agent.
 loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE build/dj/VESALFB.EXE build/dj/VDSTEST.EXE \

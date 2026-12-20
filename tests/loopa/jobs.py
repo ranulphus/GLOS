@@ -24233,12 +24233,13 @@ def shl_stat(agent):
 
 def shlib_suite(kind, *case):
     """The shlib suite's cases in one matrix: S2's (shlib_case), S4's (shlib_two_case), S5's (shlib_old_case,
-    shlib_refuse_case, shlib_update_case), S8's batches (shlib_apps_case: SHLIB_SETS's) and 2.42's
-    shlib_prv_case."""
+    shlib_refuse_case, shlib_update_case), S6's (shlib_crash_case, shlib_gdb_case), S8's batches (shlib_apps_case:
+    SHLIB_SETS's) and 2.42's shlib_prv_case."""
     if kind in SHLIB_SETS:
         return shlib_apps_case(kind, *case)
     return {"s2": shlib_case, "old": shlib_old_case, "refuse": shlib_refuse_case,
-            "update": shlib_update_case, "prv": shlib_prv_case}[kind](*case)
+            "update": shlib_update_case, "prv": shlib_prv_case, "crash": shlib_crash_case,
+            "gdb": shlib_gdb_case}[kind](*case)
 
 
 # The shared toolkit's S4 (shlib-two): a desktop as the native suite's (bf6's G200 at 16 bits, the 486's VBE at 8),
@@ -25102,6 +25103,350 @@ def shlib_update_case(profile, vcard, card, bits):
         not bad
 
 
+# ---- the shared toolkit's S6 (debugging and crashes): docs/v1/shared-toolkit-plan.md 10, 11.1, 11.2. On shlib-two's
+# desktops (SHLIB_TWO_CASES: the bf6's G200 at 16 bits, the 486's VBE at 8).
+SHLIB_S6 = ("crash", "gdb")
+SHLIB_FONTS = ["sdk/gui/fonts/%s" % f for f in ("SMOOTH.DAT", "FONTS.DAT", "ICONS.DAT")]   # (beside each program)
+
+
+def coff_syms(path):
+    """{name: address} of a DJGPP program's or a COFF link's text symbols (tools/symcrash.py's own reader)."""
+    tools = os.path.join(ROOT, "tools")
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    import symcrash
+    return {n: a for a, n in symcrash.coff_symbols(os.path.join(ROOT, path))[0]}
+
+
+def guest_fetch(agent, path, dst):
+    """A file of the guest's (C:\\...) fetched over SFTP into dst: its bytes, or None."""
+    if os.path.exists(dst):
+        os.remove(dst)
+    f = subprocess.run(["scp", "-P", str(agent.port), "-i", agent.key, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+                        "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
+                        "glos@127.0.0.1:/" + path[0] + path[2:].replace("\\", "/"), dst], capture_output=True, timeout=120)
+    return open(dst, "rb").read() if f.returncode == 0 and os.path.exists(dst) else None
+
+
+def shlib_play(g, out, name, lines, checks, notes):
+    """(S6, S7) GuiDriver's words (tests/host/glosshim.c's commands) played as a script of their own, out/NAME.txt:
+    checks[name] the script's own (its windows, its clicks); its `expect` lines are the GuiDriver's finish()'s."""
+    path = os.path.join(out, name + ".txt")
+    open(path, "w").write("\n".join(lines) + "\n")
+    g.play(os.path.relpath(path, ROOT))
+    checks[name] = not g.bad
+    if g.bad:
+        notes.append("%s: %s %s" % (name, " ".join(g.bad), " ".join(g.notes)))
+        del g.bad[:]
+
+
+def shlib_crash_case(profile, vcard, card, bits):
+    """S6's shlib-crash: a fault inside the library, and its report. On a desktop with [report] send = ask (the
+    default), REPORTS.EXE and REPORT.EXE in GLOS's folder (C:\\TEST here) as a GLOS has them, SHLTEST crash typed over
+    SSH (an app in a machine of its own): its gui_checked() call hands the library a widget pointer into the null page,
+    and the library's code faults there (tests/dos/shltest.c; no export of its own for it).
+    - the crash: SHLTEST said it was faulting and never came back; GLOS's log has one report, the program's
+      (prog=C:\\TEST\\SHLTEST.EXE, a page fault: vec 0e), EIP in the library's code (GLOS_MOD_AT and the 2 MB after),
+      and the library's line, `lib name=GUI ver=1.n stamp=S at=7f400000` (kernel/dbg/crash.c), the version and stamp
+      of the GUI.SHL on the disk; its file, C:\\TEST\\CRASH\\CRASHnnn.TXT, fetched over SFTP, has the line too;
+    - tools/symcrash.py on the host, over the file and over the log's lines, with --exe build/dj/SHLTEST.EXE and the
+      library found by the report's stamp (build/sdk/GUI.COF): EIP named GUI:_gui_checked, the stack's return address
+      into SHLTEST's own code named from SHLTEST (its crash_mode, or main where gcc put it inline);
+    - the desktop's side: the report offered (`GLOS-DESK crash ask PATH`), REPORTS started for it (the agent's post of
+      `C:\\TEST\\REPORTS.EXE /CRASH`), never held (`GLOS-DESK crash held`: the guard against a REPORTS that crashes,
+      kernel/wm/deskcrash.c, is for REPORTS's own crashes, not a library's in another app); REPORTS's window "Crash
+      Report" shown (a picture kept, out/CASE/reports-BITS.png), REPORTS mapping no GUI.SHL (static by design: the
+      plan's S8 fifth batch, item 1; build/apps/reports.link says so, and its start has no map: shlib_starts), then
+      closed by Alt+F4;
+    - after it, the library unharmed: SHLTEST map (its code the file's, byte for byte) in another program."""
+    tag = "%s-%s-%d" % (profile, vcard, bits)
+    name = "shlib-crash-" + tag
+    hdr = shl_header()
+    out = os.path.join(ROOT, "out", name)
+    os.makedirs(out, exist_ok=True)
+    cfg = batfile("%s/GLOS.CFG" % name, ["; jobs.py shlib-crash: crash reports asked about (the default)", "[report]",
+                                        "send = ask"])
+    agent = Agent(name, profile, card, ["--card", vcard, "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--file", "build/dj/SHLTEST.EXE=/TEST/SHLTEST.EXE",
+                                        "--file", "build/apps/REPORTS.EXE=/TEST/REPORTS.EXE",
+                                        "--file", "build/apps/REPORT.EXE=/TEST/REPORT.EXE"]
+                  + [x for f in SHLIB_FONTS for x in ("--file", "%s=/TEST/%s" % (f, os.path.basename(f)))]
+                  + ["--cmd", "SERSAY HX-START shlib-crash", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=1500)
+    agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
+                   "-o", "ControlPersist=600"]
+    checks, notes, said = {"listen": agent.listening()}, [], []
+    lib_line = "lib name=GUI ver=%s stamp=%s at=7f400000" % (hdr["ver"], hdr["stamp"])
+
+    def since(mark):
+        return agent.log()[mark:]
+
+    def until(test, limit):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if test():
+                return True
+            time.sleep(1)
+        return bool(test())
+
+    def symcrash(path):
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "symcrash.py"), path, "--exe",
+                            os.path.join(ROOT, "build", "dj", "SHLTEST.EXE")], capture_output=True, text=True)
+        return p.returncode, p.stdout, p.stderr
+
+    def named(out_):                            # (EIP the library's gui_checked; the app's frame on the stack)
+        return re.search(r"^eip\s+7f[45][0-9a-f]{5}\s+GUI:_gui_checked(\+0x[0-9a-f]+)?$", out_, re.M) is not None \
+            and re.search(r"^stack\s+[0-9a-f]{8}\s+_(crash_mode|main)\+0x[0-9a-f]+$", out_, re.M) is not None \
+            and re.search(r"^lib\s+GUI %s stamp=%s: \S*GUI\.COF$" % (re.escape(hdr["ver"]), hdr["stamp"]), out_, re.M) \
+            is not None
+
+    try:
+        if checks["listen"]:
+            shlib_desktop(agent, bits, checks)
+            g = GuiDriver(agent, out, bits, False)
+            g.park()
+            checks["look"] = until(lambda: "GLOS-DESK crash look found=" in agent.log(), 180)  # (the start's: none)
+            mark = len(agent.log())
+            rc, o, e = agent.ssh("C:\\TEST\\SHLTEST.EXE crash", timeout=300)
+            o = o.replace("\r", "")
+            said.extend("crash: " + l for l in o.split("\n") if l.startswith("SHLTEST ") and "check=" not in l)
+            checks["faulted"] = re.search(r"^SHLTEST crash faulting now in=gui_checked slot=7f4\w+ app=[1-9]", o, re.M) \
+                is not None and "still-here" not in o and rc != 0
+            checks["reported"] = until(lambda: "GLOS-CRASH file=" in since(mark), 60)
+            t = since(mark)
+            rep = [l[len("GLOS-CRASH "):] for l in t.split("\n") if l.startswith("GLOS-CRASH ")]
+            m = re.search(r"^GLOS-CRASH cs:eip=\w+:([0-9a-f]{8}) ", t, re.M)
+            eip = int(m.group(1), 16) if m else 0
+            checks["report-prog"] = re.search(r"^GLOS-CRASH why=exception vec=0e .*prog=C:\\TEST\\SHLTEST\.EXE ", t,
+                                              re.M) is not None and len(re.findall(r"^GLOS-CRASH why=", t, re.M)) == 1
+            checks["report-eip-lib"] = 0x7F400000 <= eip < 0x7F600000
+            checks["report-lib-line"] = lib_line in rep
+            m = re.search(r"^GLOS-CRASH file=(\S+)", t, re.M)
+            path = m.group(1) if m else ""
+            checks["report-file"] = path.upper().startswith("C:\\TEST\\CRASH\\CRASH")
+            got = guest_fetch(agent, path, os.path.join(out, "CRASH.TXT")) if checks["report-file"] else None
+            checks["file-lib-line"] = got is not None and lib_line.encode() in got.split(b"\r\n")
+            if not (checks["report-prog"] and checks["report-eip-lib"] and checks["report-lib-line"]):
+                notes.append("the report: %r" % rep[:14])
+            open(os.path.join(out, "crash.log"), "w").write("\n".join("GLOS-CRASH " + l for l in rep) + "\n")
+            for key, f in (("symcrash-file", os.path.join(out, "CRASH.TXT")), ("symcrash-log", os.path.join(out, "crash.log"))):
+                if os.path.exists(f):
+                    src, sout, serr = symcrash(f)
+                    checks[key] = src == 0 and named(sout) and not serr.strip()
+                    notes.append("%s: %r%s" % (key, sout.strip().split("\n"), " " + serr.strip() if serr.strip() else ""))
+                else:
+                    checks[key] = False
+            # The desktop's side: offered, REPORTS started for it (never held), its window; REPORTS static.
+            checks["asked"] = until(lambda: ("GLOS-DESK crash ask %s" % path) in since(mark), 60)
+            checks["reports-posted"] = until(lambda: re.search(r'GLOS-AGENT post [^\n]*cmd="C:\\TEST\\REPORTS\.EXE '
+                                                               r'/CRASH', since(mark)) is not None, 60)
+            d = g.until(lambda d: g.window("Crash Report", d) is not None, 120)
+            checks["reports-window"] = d is not None
+            if d:
+                p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+                if p.returncode == 0 and p.stdout:
+                    open(os.path.join(out, "reports-%d.png" % bits), "wb").write(p.stdout)
+            t = since(mark)
+            checks["not-held"] = "GLOS-DESK crash held" not in t
+            starts, unmapped = shlib_starts(t, {"REPORTS.EXE"})
+            link = os.path.join(ROOT, "build", "apps", "reports.link")
+            checks["reports-static"] = starts.get("REPORTS.EXE") == 1 and [u[0] for u in unmapped] == ["REPORTS.EXE"] \
+                and os.path.exists(link) and open(link).read().strip() == "static"
+            if not checks["reports-static"]:
+                notes.append("REPORTS: starts %r, without a map %r" % (starts, unmapped))
+            if d:
+                w = g.window("Crash Report")
+                if w and not g.until(lambda d: d["focus"] == w["id"], 20):
+                    g.point(w["x"] + w["w"] // 2, w["y"] - 9)
+                    agent.ssh("glos key 0:mouse:0:0:1,0.05:mouse:0:0:0")
+                agent.ssh("glos key " + gui_key_list(["alt+f4"]))
+                checks["reports-closed"] = g.until(lambda d: g.window("Crash Report", d) is None, 60) is not None
+            notes.append("GLOS-DESK: %r" % [l for l in since(mark).split("\n") if "GLOS-DESK crash" in l][:6])
+            # The library unharmed by a fault in its code: another program maps the same copy, its code the file's.
+            shlib_typed(agent, "C:\\TEST\\SHLTEST.EXE map", "SHLTEST map ok lib=GUI ver=%s at=7f400000 theme=" %
+                        hdr["ver"], "map-after", checks, notes, said)
+        checks["exit"] = agent.ssh("glos exit", timeout=300)[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and "kernel-ro-write" not in text \
+        and len(re.findall(r"^GLOS-CRASH why=", text, re.M)) == 1       # (SHLTEST's alone: none of REPORTS's)
+    checks["done"] = hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    for n in notes + said:
+        print("    %s %s" % (name, n))
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
+def shlib_gdb_case(profile, vcard, card, bits):
+    """S6's shlib-gdb (plan 11.1; written to GLOS's spec of 2026-12-20, the kernel's half GLOS's): a breakpoint in the
+    library's code stops the program debugged alone. gdbprog.c has no Z0: gdb's breakpoints are M writes of an INT3,
+    and one into GUI.SHL's code (read-only, the same frames in every program) answered E14 before GLOS's change; with
+    it the write makes each page it touches the debugged program's own copy (a frame of its own, read-only to the
+    program), once a page: `GLOS-GDB private page lin= psp= (GUI.SHL's code: the debugged program's own copy)`.
+    On a desktop (each app in a machine of its own), CALC copied as CALCDBG.EXE (another program's name, the same
+    CALC: glos stat tells the two apart):
+    - glos gdb armed, CALCDBG started over SSH: stopped in its start-up code; the host's gdb (ssh -W, as the gdb suite's)
+      runs it to its main (from CALC.EXE's symbols: by then the stub's constructor has mapped GUI.SHL), then sets a
+      breakpoint at the library's gui_button (from build/sdk/GUI.COF) and continues: CALCDBG stops there (SIGTRAP:
+      gdb's "Breakpoint 2" at that address), and the private page's line is in GLOS's log once;
+    - while it is held there (gdb waits in a shell command of its own): CALC (the second app with buttons) started,
+      its window up and its keys clicked (7, 5, +, 4, =: "CALC = 79", as calc.txt's), no fault and no stop; SHLTEST map
+      (another program): its code the file's, byte for byte (the shared frames untouched); glos stat: one copy,
+      CALCDBG's lib one page fewer shared and one more its own than CALC's, the copy's users the programs mapping it
+      (the private page changes no count);
+    - gdb deletes the breakpoint (the byte written back into the private copy) and detaches: CALCDBG runs on to its
+      window; both closed by Alt+F4; the private page's line still once, no GLOS-WARN kernel-ro-write, nothing crashed.
+    A kernel without the private page answers the INT3's write E14 (gdb: "Cannot insert breakpoint 2"), and says no
+    such line: the case says SKIP (skipped: no gdb private page in this kernel), not FAIL, CALCDBG let go of and closed."""
+    tag = "%s-%s-%d" % (profile, vcard, bits)
+    name = "shlib-gdb-" + tag
+    hdr = shl_header()
+    out = os.path.join(ROOT, "out", name)
+    os.makedirs(out, exist_ok=True)
+    import shlex
+    lib, app = coff_syms("build/sdk/GUI.COF"), coff_syms("build/apps/CALC.EXE")
+    button, main_ = lib["_gui_button"], app["_main"]
+    agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/apps/CALC.EXE=/TEST/CALC.EXE",
+                                        "--file", "build/apps/CALC.EXE=/TEST/CALCDBG.EXE",
+                                        "--file", "build/dj/SHLTEST.EXE=/TEST/SHLTEST.EXE"]
+                  + [x for f in SHLIB_FONTS for x in ("--file", "%s=/TEST/%s" % (f, os.path.basename(f)))]
+                  + ["--cmd", "SERSAY HX-START shlib-gdb", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=1800)
+    agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
+                   "-o", "ControlPersist=600"]
+    checks, notes, said, procs = {"listen": agent.listening()}, [], [], []
+    stopped_flag, go_flag = os.path.join(out, "STOPPED"), os.path.join(out, "GO")
+    private = re.compile(r"GLOS-GDB private page lin=([0-9a-f]{8}) psp=(\w+) ")
+    skipped = None
+
+    def since(mark):
+        return agent.log()[mark:]
+
+    def until(test, limit):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if test():
+                return True
+            time.sleep(0.5)
+        return bool(test())
+
+    def calcs(d):                               # (the shown "Calculator" windows)
+        return [w for w in d["win"] if w["shown"] and w["title"] == "Calculator" and w["kind"] != "bar"]
+
+    try:
+        if checks["listen"]:
+            for f in (stopped_flag, go_flag):
+                if os.path.exists(f):
+                    os.remove(f)
+            shlib_desktop(agent, bits, checks)
+            g = GuiDriver(agent, out, bits, False)
+            g.park()
+            rc, text, _ = agent.ssh("glos gdb")
+            checks["arm"] = rc == 0 and "2345" in text
+            mark = len(agent.log())
+            a = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\CALCDBG.EXE -n"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE)
+            procs.append(a)
+            checks["stopped"] = until(lambda: "GLOS-GDB stop" in since(mark), 120)
+            fwd = agent.opts + ["-W", "localhost:2345", "glos@127.0.0.1"]
+            hold = "touch %s; n=0; while [ ! -e %s ] && [ $n -lt 1200 ]; do sleep 0.5; n=$((n+1)); done" % (
+                shlex.quote(stopped_flag), shlex.quote(go_flag))
+            script = ["set architecture i386", "set pagination off", "set confirm off",
+                      "target remote | " + " ".join(shlex.quote(x) for x in fwd),
+                      "break *0x%x" % main_, "continue", "info registers eip",     # (main: the library mapped by now)
+                      "break *0x%x" % button, "continue", "info registers eip",   # (its INT3: into GUI.SHL's code)
+                      "shell " + hold, "delete", "detach"]
+            gl = open(os.path.join(out, "gdb.log"), "w")
+            gp = subprocess.Popen(["gdb", "-q", "-batch"] + [x for s in script for x in ("-ex", s)], stdout=gl,
+                                  stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            until(lambda: os.path.exists(stopped_flag) or gp.poll() is not None, 600)
+            glog = open(os.path.join(out, "gdb.log"), encoding="latin-1").read()
+            eips = [int(x, 16) for x in re.findall(r"^eip\s+0x([0-9a-f]+)", glog, re.M)]
+            checks["at-main"] = eips[:1] == [main_]
+            priv = private.findall(since(mark))
+            if not priv and re.search(r"Cannot insert breakpoint 2|Cannot access memory at address 0x0*%x" % button, glog):
+                skipped = "skipped: no gdb private page in this kernel (the INT3's write into GUI.SHL's code: E14)"
+            else:
+                # (1) stopped at gui_button, SIGTRAP; the page made its own, once
+                checks["at-button"] = bool(re.search(r"Breakpoint 2, 0x0*%x in" % button, glog)) and eips[1:2] == [button]
+                checks["private-once"] = len(priv) == 1 and int(priv[0][0], 16) % 4096 == 0
+                notes.append("private page: %r (gui_button %08x)" % (priv, button))
+                # (2) another app with buttons, the same copy's code, runs on: its window, its keys clicked
+                m2 = len(agent.log())
+                shlib_play(g, out, "other", ['run CALC.EXE -n', 'wait "Calculator"', 'click "Calculator" 30 134',
+                                             'click "Calculator" 78 164', 'click "Calculator" 174 194',
+                                             'click "Calculator" 30 164', 'click "Calculator" 174 224',
+                                             'expect CALC = 79'], checks, notes)
+                # (3) another program's code the file's, byte for byte: the shared frames untouched
+                shlib_typed(agent, "C:\\TEST\\SHLTEST.EXE map", "SHLTEST map ok lib=GUI ver=%s at=7f400000 theme=" %
+                            hdr["ver"], "map-while-held", checks, notes, said)
+                t2 = since(m2)
+                checks["other-ran"] = "GLOS-CRASH" not in t2 and "GLOS-GDB stop" not in t2
+                st, copies, apps, _, _ = shl_stat(agent)
+                dbg, oth = (apps.get("CALCDBG.EXE") or {}).get("lib"), (apps.get("CALC.EXE") or {}).get("lib")
+                checks["stat-own-page"] = bool(dbg and oth) and oth[1] == hdr["ncode"] * 4 \
+                    and dbg[1] == oth[1] - 4 and dbg[2] >= 4
+                checks["stat-users"] = copies is not None and len(copies) == 1 and copies[0][4] == 2
+                notes.append("glos stat: copies=%r CALCDBG lib=%r CALC lib=%r" % (copies, dbg, oth))
+                checks["still-held"] = gp.poll() is None and "GLOS-GDB stop" not in since(m2)
+            open(go_flag, "w").close()          # (gdb: delete, detach; CALCDBG runs on)
+            try:
+                gp.wait(timeout=300)
+            except subprocess.TimeoutExpired:
+                gp.kill()
+                checks["gdb-ended"] = False
+            gl.close()
+            notes.append("gdb: eips=%r %r" % ([hex(x) for x in eips], [l for l in open(os.path.join(out, "gdb.log"),
+                         encoding="latin-1").read().split("\n") if l.startswith(("Breakpoint", "Cannot"))][:4]))
+            # Both closed (CALCDBG's window up now): the focused one by Alt+F4, until none.
+            checks["calcdbg-window"] = g.until(lambda d: len(calcs(d)) == (1 if skipped else 2), 120) is not None
+            for _ in range(2):
+                d = g.desk()
+                if not calcs(d):
+                    break
+                n = len(calcs(d))
+                if not g.until(lambda d: any(w["id"] == d["focus"] for w in calcs(d)), 20):
+                    w = calcs(g.desk())[0]
+                    g.point(w["x"] + w["w"] // 2, w["y"] - 9)
+                    agent.ssh("glos key 0:mouse:0:0:1,0.05:mouse:0:0:0")
+                agent.ssh("glos key " + gui_key_list(["alt+f4"]))
+                g.until(lambda d: len(calcs(d)) < n, 60)
+            checks["closed"] = not calcs(g.desk())
+            try:
+                o, e = a.communicate(timeout=120)
+                checks["calcdbg-ended"] = "CALC end" in o.decode("latin-1").replace("\r", "").split("\n")
+            except subprocess.TimeoutExpired:
+                a.kill()
+                checks["calcdbg-ended"] = False
+            ended = g.finish(limit=120)
+            checks["other-ended"] = not g.bad
+            if g.bad:
+                notes.append("CALC's end: %s %s %r" % (" ".join(g.bad), " ".join(g.notes), ended[-300:]))
+            if not skipped:                     # (4) still one private page; nothing written through the shared code
+                checks["private-still-once"] = len(private.findall(since(mark))) == 1
+        checks["exit"] = agent.ssh("glos exit", timeout=300)[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "kernel-ro-write" not in text
+    checks["done"] = hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    for n in notes + said:
+        print("    %s %s" % (name, n))
+    if skipped and not bad:
+        return "  %-22s SKIP %s" % (name, skipped), True
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad),
+                               " (" + skipped + ")" if skipped else ""), not bad
+
+
+
+
 def matrix(fn, combos, jobs):
     def one(pb):
         _CT.c, _CT.stack, _CT.agents, t0, ok = {}, [], [], time.time(), "0"
@@ -25595,20 +25940,22 @@ def main():
         # -batch2b, its second, shlib-batch3a and -batch3b, its third, shlib-batch4a and -batch4b, its fourth, and
         # shlib-batch5a and -batch5b, its fifth (Files, the desktop's shell, and Controls), shared and static; bf6 and
         # the 486, but batch3b (the PDF Viewer's floor is a Pentium: SHLIB_PENTIUM) the bf6 alone; 2.42's shlib-prv,
-        # GUI.PRV when GUI.SHL is missing or damaged. SHLIB_ONLY=KIND[,KIND]: s2, two, old, refuse, update, prv,
-        # batch1a, batch1b, batch2a, batch2b, batch3a, batch3b, batch4a, batch4b, batch5a, batch5b; s4 for two, s5 for
-        # S5's three, batch1 to batch5 for each batch's two, s8 for all S8's)
+        # GUI.PRV when GUI.SHL is missing or damaged; S6's shlib-crash (a fault inside the library: its report, symcrash,
+        # REPORTS) and shlib-gdb (a breakpoint in the library's code: SKIP on a kernel without gdb's private page).
+        # SHLIB_ONLY=KIND[,KIND]: s2, two, old, refuse, update, prv, crash, gdb, batch1a, batch1b, batch2a, batch2b,
+        # batch3a, batch3b, batch4a, batch4b, batch5a, batch5b; s4 for two, s5 for S5's three, s6 for crash and gdb,
+        # batch1 to batch5 for each batch's two, s8 for all S8's)
         batches = tuple(k for k in SHLIB_SETS if k != "two")
-        alias = {"s4": ("two",), "s5": SHLIB_S5, "s8": batches, "batch1": ("batch1a", "batch1b"),
-                 "batch2": ("batch2a", "batch2b"), "batch3": ("batch3a", "batch3b"), "batch4": ("batch4a", "batch4b"),
-                 "batch5": ("batch5a", "batch5b")}
+        alias = {"s4": ("two",), "s5": SHLIB_S5, "s6": SHLIB_S6, "s8": batches,
+                 "batch1": ("batch1a", "batch1b"), "batch2": ("batch2a", "batch2b"), "batch3": ("batch3a", "batch3b"),
+                 "batch4": ("batch4a", "batch4b"), "batch5": ("batch5a", "batch5b")}
         only = {k for w in os.environ.get("SHLIB_ONLY", "").split(",") if w for k in alias.get(w, (w,))}
-        if only - {"s2", "prv"} - set(SHLIB_SETS) - set(SHLIB_S5):
-            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, prv, %s; s4, s5, batch1, batch2, batch3, batch4, "
-                  "batch5, s8)" % (",".join(sorted(only)), ", ".join(batches)))
+        if only - {"s2", "prv"} - set(SHLIB_SETS) - set(SHLIB_S5) - set(SHLIB_S6):
+            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, prv, crash, gdb, %s; s4, s5, s6, batch1, batch2, "
+                  "batch3, batch4, batch5, s8)" % (",".join(sorted(only)), ", ".join(batches)))
             return 2
         cases = [("s2",) + c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]] \
-            + [(k,) + c for k in ("two",) + SHLIB_S5 + ("prv",) + batches for c in SHLIB_TWO_CASES
+            + [(k,) + c for k in ("two",) + SHLIB_S5 + ("prv",) + SHLIB_S6 + batches for c in SHLIB_TWO_CASES
                if not (k in SHLIB_PENTIUM and c[0].startswith("486"))]
         cases = [c for c in cases if not only or c[0] in only]
         cases = [c for c in cases if not a.profile or c[1] in a.profile]
