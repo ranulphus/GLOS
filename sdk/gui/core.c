@@ -2107,6 +2107,7 @@ int gui_win_wheel(struct gui_window *win, const struct gui_ev *e)
 void gui_win_leave(struct gui_window *win)
 {
     struct gui_ev l;
+    gui_tip_left(win);                          /* (its tooltip still to come: not later, elsewhere) */
     if (!win->hover)
         return;
     memset(&l, 0, sizeof l);

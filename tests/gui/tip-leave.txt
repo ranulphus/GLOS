@@ -1,0 +1,23 @@
+#host-only (nowindow: no window so titled is shown now)
+# A tooltip still to come when the pointer leaves (2026-12-20; sdk/gui/tip.c): the pointer on GUITEST's label that has
+# one, then (before its 600 ms: no pause between, as a pause here runs the app's timers) out of the window (over its
+# title bar: GLOS_EV_LEAVE, API 2.34), and time passes: no tooltip comes later, the pointer gone elsewhere. Within the
+# window the same (onto the list, which has none). Back on the label for its 600 ms, it comes as ever (and a shot's
+# parking the pointer leaves it shown).
+run GUITEST.EXE commands
+wait "GUITEST Commands"
+move "GUITEST Commands" 100 76
+move "GUITEST Commands" 118 -12
+pause 1000
+nowindow ""
+move "GUITEST Commands" 100 76
+move "GUITEST Commands" 100 150
+pause 1000
+nowindow ""
+move "GUITEST Commands" 100 76
+pause 700
+shot tip ""
+key alt+f4
+gone "GUITEST Commands"
+expect GUI commands
+expect GUI end

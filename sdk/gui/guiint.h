@@ -532,6 +532,8 @@ void gui_modal_off(struct gui_window *w);       /* ... and heard again */
 /* ---- tip.c */
 void gui_tip_hide(void);
 void gui_tip_forget(struct gui_widget *w);
+void gui_tip_left(struct gui_window *win);      /* (2026-12-20) the pointer gone from win: its tooltip still to come
+                                                   given up */
 void gui_tip_moved(int x, int y);
 unsigned gui_tip_due(unsigned now, unsigned wait);
 void gui_tip_fire(unsigned now);

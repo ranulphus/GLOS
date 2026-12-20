@@ -2,7 +2,8 @@
  * its own by the pointer, once the pointer has rested over a widget that has one (gui_tip) or over a part of a
  * widget that says it has one (gui_tip_at, from the widget's own handling of the pointer's moves: a toolbar's
  * button). It goes when the pointer moves on to something else, at a press, a key or the wheel, and when its
- * window loses the keyboard; it does not come back for the same thing until the pointer has been elsewhere.
+ * window loses the keyboard; it does not come back for the same thing until the pointer has been elsewhere. One not
+ * yet shown doesn't come at all once the pointer has left its window (gui_tip_left, 2026-12-20).
  * The window is a pop-up shown without the keyboard: the app's window keeps it. */
 #include <stdio.h>
 
@@ -55,6 +56,25 @@ void gui_tip_forget(struct gui_widget *w)
         T.w = NULL;
     }
     if (T.cw == w)
+        T.cw = NULL;
+}
+
+static int of_window(const struct gui_widget *w, const struct gui_window *win)    /* (an MDI child's: its parent's
+                                                   too, whose leave comes first) */
+{
+    return w && w->win && (w->win == win || (w->win->flags & GUI_W_CHILD && w->win->owner == win));
+}
+
+/* (2026-12-20) The pointer gone from win (2.34's GLOS_EV_LEAVE, an MDI child's leave): a tooltip of its still to come
+   doesn't come, here or wherever the pointer has gone; the next waits its time from where the pointer comes back. One
+   shown stays, as before, until the next move, press or key. */
+void gui_tip_left(struct gui_window *win)
+{
+    if (T.w && !T.pop && of_window(T.w, win)) {
+        T.w = NULL;
+        T.done = 0;
+    }
+    if (of_window(T.cw, win))
         T.cw = NULL;
 }
 
