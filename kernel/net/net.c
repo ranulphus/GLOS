@@ -69,9 +69,10 @@ static u8 sntp_due = 1;                         /* SNTP to be (re)started when i
 /* ---- work for the net thread, from others (lwIP is this thread's alone) */
 
 struct net_work {
-    void (*fn)(void *arg);
+    void (*fn)(void *arg);                      /* (set: the slot taken) */
     void *arg;
     volatile u8 done;
+    u8 nowait;                                  /* (2026-12-20) nobody waits: work_turn frees the slot */
     struct net_work *next;
 };
 static struct net_work *work_head, *work_tail;
@@ -105,7 +106,7 @@ int net_run(void (*fn)(void *arg), void *arg, int wait)
         irq_restore(f);
         return -1;
     }
-    w->fn = fn, w->arg = arg, w->done = 0, w->next = 0;
+    w->fn = fn, w->arg = arg, w->done = 0, w->nowait = !wait, w->next = 0;
     if (work_tail)
         work_tail->next = w;
     else
@@ -138,8 +139,16 @@ static void work_turn(void)
         irq_restore(f);
         w->fn(w->arg);
         f = irq_save();
-        w->done = 1;
-        thread_wake(&work_doneq);
+        /* (2026-12-20, Desktop's gate15: PKG's window fetches all said "no network") A no-wait call's slot freed
+           here: only a waiter freed one, so each net_run(..., 0) held its slot for good (each DNS lookup's:
+           net_lookup_start), and after 16 since the start every net_run failed: connects GLOS_E_NET_DOWN,
+           lookups refused, while the net thread's own sshd went on. */
+        if (w->nowait)
+            w->fn = 0;
+        else {
+            w->done = 1;
+            thread_wake(&work_doneq);
+        }
         irq_restore(f);
     }
 }

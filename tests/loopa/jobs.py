@@ -19847,6 +19847,44 @@ def fdboot_case(profile, kind):
     return "  %-22s %s%s" % ("floppy-" + tag, "PASS" if ok else "FAIL", "" if ok else " status=%s" % status), ok
 
 
+def netpool_case(profile, card):
+    """(2026-12-20, Desktop's gate15) The net thread's work pool (kernel/net/net.c's net_run, 16 slots) frees a
+    no-wait call's slot once its work has run: before, each DNS lookup (net_lookup_start: an app's glos_net_lookup,
+    PKG's fetches by name) held one for good, and after 16 since the start every net_run failed (connects
+    GLOS_E_NET_DOWN, lookups refused) while SSH went on. 24 `glos net resolve` in a row, each answered (exit 0, the
+    address said), then a ping of the host (net_run with a wait): all answered."""
+    tag = "%s-%s" % (profile, card)
+    name = "netpool-" + tag
+    agent = Agent(name, profile, card, ["--cmd", "SERSAY HX-START netpool", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, said = {"listen": agent.listening()}, []
+    try:
+        if checks["listen"]:
+            ok = 0
+            for i in range(24):
+                rc, o, e = agent.ssh("glos net resolve 10.0.2.2", timeout=60)
+                if rc == 0 and "10.0.2.2" in o:
+                    ok += 1
+                elif len(said) < 3:
+                    said.append("resolve %d: rc=%d %r" % (i + 1, rc, (o + e)[-120:]))
+            checks["resolves"] = ok == 24
+            rc, o, e = agent.ssh("glos ping 10.0.2.2", timeout=120)
+            checks["ping-after"] = rc == 0
+            if rc:
+                said.append("ping: rc=%d %r" % (rc, (o + e)[-200:]))
+        checks["exit"] = agent.ssh("glos exit", timeout=300)[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    checks["done"] = hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    for n in said:
+        print("    %s %s" % (name, n))
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def netapp_case(profile, card):
     """An app's TCP connections (M10 step B; GLOS_FN_NET, glos/net.h): NETTEST against an echo server on the
     host: names looked up and refused, a connection refused and one timed out, 1 MB echoed byte for byte, eight at
@@ -25877,7 +25915,8 @@ def main():
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "netapp":
         cases = [c for c in NETAPP_CASES if not a.profile or c[0] in a.profile]
-        return 0 if all(r[1] for r in matrix(netapp_case, cases, a.jobs)) else 1
+        return 0 if all(r[1] for r in matrix(netapp_case, cases, a.jobs)
+                        + matrix(netpool_case, [("bf6", "ne2kpci")], a.jobs)) else 1
     if a.suite == "control":
         cases = [c for c in CONTROL_CASES if not a.profile or c[0] in a.profile]
         return 0 if all(r[1] for r in matrix(control_case, cases, a.jobs)) else 1
