@@ -259,6 +259,8 @@ void shlib_drop(struct dpmi_ctx *c);    /* its context ends: the copy's user gon
 int shlib_name(const struct dpmi_ctx *c, char *out, u32 room); /* "name=GUI ver=1.0 stamp=..." if it maps one: 0 */
 u32 shlib_stat_ctx(const struct dpmi_ctx *c, char *buf, u32 max);       /* glos stat: ,"lib":{...}, or nothing */
 u32 shlib_stat(char *buf, u32 max);     /* glos stat: the copies in memory, a JSON array */
+extern u8 shlib_gui_refused;            /* (Desktop 12-20) GUI's last MAP refused: 1 missing or damaged, 2 too old (the
+                                           desktop clears it as it starts its shell: its notice says why) */
 void shlib_linger_set(u32 seconds);     /* a copy kept this long after its last user (glos shlib linger; 0: none) */
 u32 shlib_linger(void);
 

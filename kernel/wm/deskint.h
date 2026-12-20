@@ -59,6 +59,12 @@ u32 deskshell_note_act(const char *title, const char *text, const char *action, 
                                                    desktop's thread; life in seconds (0: the usual): its id, or 0 */
 u32 deskshell_note_put(u32 id, const char *title, const char *text, u32 life);     /* (Desktop 12-19) one said anew
                                                    (0 or gone: a new one), drawn again if shown: its id, or 0 */
+u32 deskshell_note_two(const char *title, const char *text, const char *action1, const char *action2,
+                       void (*told)(struct wm *m, u32 what), u32 life);       /* (Desktop 12-20) ... with two buttons;
+                                                   told(m, NOTE_ACTION1, _ACTION2, _DISMISSED or _TIMEOUT) however it
+                                                   goes: its id, or 0 */
+void deskshell_note_drop(u32 id);       /* one of GLOS's own taken away (its work forgotten) */
+int deskshell_note_state(u32 id);       /* ... 0 gone, 1 waiting its turn, 2 on the screen */
 
 /* desktray.c: GLOS's own tray icons (phase D, D2): the volume, the network, the pads, a remote session. */
 void desktray_turn(struct wm *m, int screen, int again);        /* each turn (again: another theme: drawn again) */
@@ -79,6 +85,12 @@ void deskdrv_poll(void);                /* (after the turn, the manager unlocked
    sent (REPORT) or left, by [report] send. */
 void deskcrash_turn(void);              /* each turn */
 u32 deskcrash_at(void);                 /* when the last crash report was told (|1), 0 none */
+
+/* desknoshell.c: the desktop with no shell (Desktop 12-20): its notice, Try again, Text console. */
+void desknoshell_turn(void);            /* each turn */
+enum { NSK_LAUNCH, NSK_SYSKEY, NSK_ENTER };
+int desknoshell_key(struct wm *m, int key);     /* a key the shell would have had with none (the launcher's, the task
+                                                   list's), or Enter with no app's window in front: 1 if used here */
 
 /* deskupd.c: GLOS's updates (docs/v1/update-plan.md 3): an update staged (UPDATE\PENDING.TXT) as the tray's icon, its
    menu (restart to install, what's new, later) and its notice; after a restart, the update installed or put back. */

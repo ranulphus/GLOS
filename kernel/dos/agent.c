@@ -416,17 +416,17 @@ int agent_post_job(void *app, const struct krun *r, const struct agent_opts *o, 
 }
 
 /* A job of nobody's (the kernel's: the desktop's start list): run, its output not kept. */
-int agent_post_detached(const char *cmd, const char *dir)
+int agent_post_detached(const char *cmd, const char *dir, u32 *seq)
 {
     static struct krun r;                   /* (the VM thread's alone: no other caller) */
-    u32 seq, i;
+    u32 own, i;
     memset(&r, 0, sizeof r);
     for (i = 0; cmd[i] && i < sizeof r.command - 1; i++)
         r.command[i] = cmd[i];
     for (i = 0; dir[i] && i < sizeof r.dir - 1; i++)
         r.dir[i] = dir[i];
     r.flags = KRUN_DETACH;
-    return agent_post_app(0, &r, &seq);
+    return agent_post_app(0, &r, seq ? seq : &own);
 }
 
 static struct agent_job *app_job(void *app, u32 seq)

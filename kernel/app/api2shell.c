@@ -346,6 +346,8 @@ static int start_in(const char *command, const char *dir, u32 *job)    /* 0, or 
 
 static int start(const char *command, u32 *job) { return start_in(command, "", job); }
 
+int api2_shell_run(const char *cmd, const char *dir, u32 *job) { return start_in(cmd, dir, job); }
+
 /* (2.34) The folder a file is in, as a program started for it begins in ("C:\" for one in a root), or "" (too long
    for a job's folder: the system's then). */
 static void folder_of(const char *path, char *out, u32 room)

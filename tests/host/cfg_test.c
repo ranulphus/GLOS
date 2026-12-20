@@ -73,7 +73,8 @@ void idle_config(void) { snprintf(applied, sizeof applied, "saver"); }
 void clock_zone(const char *tz) { snprintf(applied, sizeof applied, "zone %s", tz); }
 void net_sntp_restart(void) { snprintf(applied, sizeof applied, "sntp again"); }
 void cache_apply(const char *k, const char *v) { snprintf(applied, sizeof applied, "cache %s=%s", k, v); }
-int agent_post_detached(const char *cmd, const char *dir) { snprintf(applied, sizeof applied, "start %s", cmd); (void)dir; return 0; }
+int agent_post_detached(const char *cmd, const char *dir, u32 *seq) { snprintf(applied, sizeof applied, "start %s", cmd); (void)dir; if (seq) *seq = 1; return 0; }
+void desk_shell_posted(const char *cmd, const char *dir, u32 seq) { (void)cmd; (void)dir; (void)seq; }
 
 /* The DOS server, at once, on host files: open, read, create, write, close (dos.c's calls as config.c makes them). */
 static FILE *handle[8];

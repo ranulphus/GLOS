@@ -1600,6 +1600,10 @@ u32 app_askable(void *const *owners, u32 nowners, u32 *ids, char (*names)[16], u
     return n;
 }
 
+static u32 exit_look;                           /* app_exit_turn's last look (|1) */
+
+int app_exit_asked(void) { return exit_look && timer_ticks() - exit_look < 60 * 1024; }
+
 /* glos exit with apps running (the VM thread, each time it looks): the apps are asked to end and given five
    seconds to begin to (three were too few for two apps on a busy 486); those that have not by then, and
    programs made apps without asking at once, are ended. */
@@ -1608,6 +1612,7 @@ void app_exit_turn(void)
     static u32 asked_at;
     struct app *a;
     u32 f = irq_save(), n2 = 0;
+    exit_look = timer_ticks() | 1;
     for (a = apps; a; a = a->next)
         if (a->ctx && !a->kill && a->v2)
             n2++;

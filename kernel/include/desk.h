@@ -151,6 +151,10 @@ void desk_crash_event(const char *path, const char *prog);      /* (kernel/wm/de
                                                    queued for the desktop's turn, which asks, sends or leaves it by
                                                    [report] send. Any thread, interrupts on or off, a fault's path too:
                                                    it only copies the path */
+void desk_shell_posted(const char *cmd, const char *dir, u32 seq);     /* (kernel/wm/desknoshell.c; the VM thread,
+                                                   kcfg_desktop_started) one of [desktop] start's programs posted as job
+                                                   seq (0: not posted): the desktop's shell (FILES.EXE) is watched; cmd
+                                                   NULL first, a new desktop's start (no shell until told) */
 void desk_bar_place(int top, int hide); /* [desktop] bar, bar_hide: the task bar at the top, hidden until wanted */                /* [desktop] quiet: notifications held back, counted on the bar */
 void deskin_snap(int on);               /* a window dragged to the screen's edge snaps there ([desktop] snap) */
 struct app;
@@ -195,5 +199,9 @@ void api2_shell_hung(struct app *shell, u32 window, struct app *owner, int hung)
 int api2_shell_start(const char *prog, const char *args);      /* one of GLOS's own programs (in GLOS's folder)
                                                                    started for the desktop (the clock's double click:
                                                                    CONTROL.EXE time): 0, or GLOS_E_ */
+int api2_shell_run(const char *cmd, const char *dir, u32 *job);        /* (Desktop 12-20) a command line started for
+                                                   the desktop in folder dir ("": the system's), a detached job: 0 and
+                                                   its number in *job (set with interrupts off, before it can run), or
+                                                   GLOS_E_ */
 
 #endif

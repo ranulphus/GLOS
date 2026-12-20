@@ -36,6 +36,7 @@ static struct {                         /* GLOS's own notices with a button (des
     u32 id;
     void (*act)(struct wm *m, u32 arg);
     u32 arg;
+    u8 every;                           /* (deskshell_note_two) told of every end: act(m, NOTE_...) */
 } own_acts[4];
 static u32 note_win;                    /* the window of the one shown */
 static u8 note_again;                   /* ... said anew (deskshell_note_put): drawn again */
@@ -344,14 +345,16 @@ void desk_notify_app_gone(struct app *a)
 }
 
 /* One has gone from the screen: one of GLOS's own with a button (owner 0) has its work done if the button was
-   pressed. (An app's is told by the API: api2_note_event.) */
+   pressed (one with two, told however it went). (An app's is told by the API: api2_note_event.) */
 static void own_news(struct wm *m, const struct note_news *news)
 {
     u32 k;
     for (k = 0; news->id && !news->owner && k < ARRAY_SIZE(own_acts); k++)
         if (own_acts[k].id == news->id) {
             own_acts[k].id = 0;
-            if (news->what == NOTE_ACTION1)
+            if (own_acts[k].every)
+                own_acts[k].act(m, (u32)news->what);
+            else if (news->what == NOTE_ACTION1)
                 own_acts[k].act(m, own_acts[k].arg);
         }
 }
@@ -537,11 +540,14 @@ int deskshell_press(struct wm *m, u32 bit)
 }
 
 /* glos desk's lines for the tray: each icon, whose it is (an app's, or GLOS's own), where it is on the bar (-1,-1
-   behind the ^) and its tooltip. */
+   behind the ^) and its tooltip; (Desktop 12-20) and the notification on the screen, its window and title. */
 u32 deskshell_list(struct wm *m, char *buf, u32 max)
 {
     struct gfx_rect r;
+    const struct note *s = notes_shown(&notes);
     u32 n = 0, i;
+    if (s && note_win)
+        n = (u32)ksnprintf(buf, max, "note %u win=%u %s \"%s\"\n", s->id, note_win, s->owner ? "app" : "own", s->title);
     for (i = 0; i < WM_TRAY && n < max; i++)
         if (trays[i].id) {
             int on = wm_bar_part(m, WB_TRAY, trays[i].id, &r);
@@ -566,10 +572,8 @@ int deskshell_wheel(struct wm *m, int notches)
    other thread. */
 u32 deskshell_note(const char *title, const char *text) { return deskshell_note_act(title, text, 0, 0, 0, 0); }
 
-/* ... with one button (action: its words; NULL none), whose press calls act(m, arg) on the desktop's thread (the
-   manager locked); life in seconds (0: the usual). With the manager locked. Its id, or 0. */
-u32 deskshell_note_act(const char *title, const char *text, const char *action, void (*act)(struct wm *m, u32 arg),
-                       u32 arg, u32 life)
+static u32 own_note(const char *title, const char *text, const char *action, const char *action2,
+                    void (*act)(struct wm *m, u32 arg), u32 arg, u32 life, u8 every)
 {
     struct note n;
     u32 k = ARRAY_SIZE(own_acts), id;
@@ -581,6 +585,10 @@ u32 deskshell_note_act(const char *title, const char *text, const char *action, 
     if (k < ARRAY_SIZE(own_acts)) {             /* (no room for its work: no button) */
         strncpy(n.action[0], action, sizeof n.action[0] - 1);
         n.nactions = 1;
+        if (action2) {
+            strncpy(n.action[1], action2, sizeof n.action[1] - 1);
+            n.nactions = 2;
+        }
     }
     n.life = life;
     id = notes_add(&notes, &n, 0);
@@ -588,8 +596,44 @@ u32 deskshell_note_act(const char *title, const char *text, const char *action, 
         own_acts[k].id = id;
         own_acts[k].act = act;
         own_acts[k].arg = arg;
+        own_acts[k].every = every;
     }
     return id;
+}
+
+/* ... with one button (action: its words; NULL none), whose press calls act(m, arg) on the desktop's thread (the
+   manager locked); life in seconds (0: the usual). With the manager locked. Its id, or 0. */
+u32 deskshell_note_act(const char *title, const char *text, const char *action, void (*act)(struct wm *m, u32 arg),
+                       u32 arg, u32 life)
+{
+    return own_note(title, text, action, 0, act, arg, life, 0);
+}
+
+/* (Desktop 12-20) ... with two buttons, told(m, what) on the desktop's thread however it goes (NOTE_ACTION1, _ACTION2,
+   _DISMISSED, _TIMEOUT). With the manager locked. Its id, or 0. */
+u32 deskshell_note_two(const char *title, const char *text, const char *action1, const char *action2,
+                       void (*told)(struct wm *m, u32 what), u32 life)
+{
+    return own_note(title, text, action1, action2, told, 0, life, 1);
+}
+
+void deskshell_note_drop(u32 id)
+{
+    u32 k;
+    for (k = 0; id && k < ARRAY_SIZE(own_acts); k++)
+        if (own_acts[k].id == id)
+            own_acts[k].id = 0;
+    if (id)
+        notes_remove(&notes, 0, id);    /* (the turn takes its window away) */
+}
+
+int deskshell_note_state(u32 id)
+{
+    u32 i;
+    for (i = 0; id && i < notes.n; i++)
+        if (notes.q[i].id == id && !notes.q[i].owner)
+            return !i && notes.shown ? 2 : 1;
+    return 0;
 }
 
 /* (Desktop 12-19) One of GLOS's own notices said anew (id: deskshell_note's; 0, or one gone: a new one), a notice kept

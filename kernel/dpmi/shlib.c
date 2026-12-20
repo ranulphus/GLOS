@@ -389,9 +389,13 @@ static int name_of(const char *in, char *out)
     return i ? 0 : -1;
 }
 
+u8 shlib_gui_refused;
+
 static int refuse(struct trapframe *tf, u32 e, const char *why, const char *need, const char *have)
 {
     kprintf("GLOS-SHLIB refuse psp=%04x why=%s need=%s have=%s\n", dctx->psp, why, need, have);
+    if ((e == GLOS_E_NOT_FOUND || e == GLOS_E_VERSION) && !strncmp(need, "GUI-", 4))
+        shlib_gui_refused = (u8)(e == GLOS_E_VERSION ? 2 : 1);
     return a2_fail(tf, e);
 }
 

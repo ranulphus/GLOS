@@ -108,6 +108,8 @@ u32 app_began_as(u32 id);               /* the agent's job an app began as (its 
 int app_ask_end(u32 id);                /* API 2.0's GLOS_EV_END to an app: 0, or -1 */
 u32 app_askable(void *const *owners, u32 nowners, u32 *ids, char (*names)[16], u32 max);   /* (2.40; ints off) */
 void app_exit_turn(void);               /* glos exit with apps running: asked to end, then ended (the VM thread) */
+int app_exit_asked(void);               /* (Desktop 12-20) GLOS is ending its apps (app_exit_turn looked in the last
+                                           minute: glos exit, restart, reboot): an app's end is no news */
 struct app *app_by_id(u32 id);          /* (interrupts off) the live app with this id, or NULL */
 int app_terminal(const struct app *a);  /* it said GLOS_INIT_TERMINAL: a program run at a terminal */
 void *app_job_of(const struct app *a);  /* the agent's job it began as, or 0 */

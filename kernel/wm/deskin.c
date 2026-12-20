@@ -172,8 +172,10 @@ void desk_shell(struct app *a, int on)
 {
     if (on)
         shell = a;
-    else if (shell == a)
+    else if (shell == a) {
         shell = 0;
+        desk_kick();                            /* (the shell gone: desknoshell.c looks) */
+    }
 }
 
 struct app *desk_shell_app(void) { return shell; }
@@ -190,8 +192,8 @@ int desk_shell_set(struct app *a, int on)
 static int to_shell(struct wm *m, unsigned type)
 {
     struct kevent e;
-    if (!shell)
-        return 0;
+    if (!shell)                                 /* (none: the desktop's notice that says so, desknoshell.c) */
+        return desknoshell_key(m, type == KEV_SYSKEY ? NSK_SYSKEY : NSK_LAUNCH);
     memset(&e, 0, sizeof e);
     e.type = type;
     e.x = 0;
@@ -596,8 +598,11 @@ static void key_event(struct wm *m, u32 key, int down)
         return;                                 /* (one of the desktop's pop-up menus has the keyboard: deskpop.c) */
     if (deskpass_key(m, key, down, down ? key_char(key) : 0))
         return;                                 /* (the secrets' password dialog has the keyboard: deskpass.c) */
-    if (!w || !w->owner)
+    if (!w || !w->owner) {
+        if (down && !again && (key & 0xFF) == 0x1C)
+            desknoshell_key(m, NSK_ENTER);      /* (Enter: the no-shell notice's Try again, if it is up) */
         return;
+    }
     if (!down && !(held[key >> 3] & bit))       /* (the up of a key it never saw go down) */
         return;
     held[key >> 3] = (u8)(down ? held[key >> 3] | bit : held[key >> 3] & ~bit);
@@ -885,7 +890,7 @@ int desk_dnd_begin(struct app *a, u32 win_id, const u32 *picture, u32 pw, u32 ph
 int desk_launcher(void)
 {
     struct wm *m = desk_lock();
-    int ok = to_shell(m, KEV_LAUNCH);
+    int ok = shell && to_shell(m, KEV_LAUNCH);
     desk_unlock();
     return ok;
 }

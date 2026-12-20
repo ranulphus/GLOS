@@ -795,12 +795,14 @@ static void apply_read(void)
 }
 
 /* The desktop has come on (display.c, the VM thread): [desktop] start's programs, in GLOS's folder when they have
-   no folder of their own, each a job of nobody's. */
+   no folder of their own, each a job of nobody's; the desktop told of each (FILES.EXE, its shell, is watched:
+   kernel/wm/desknoshell.c). */
 void kcfg_desktop_started(void)
 {
     char list[128], cmd[200], dir[80], v[8];
-    u32 i, n;
+    u32 i, n, seq;
     const char *p, *slash = 0;
+    desk_shell_posted(0, 0, 0);                 /* (a new start: no shell until one is posted) */
     for (p = c.path; *p; p++)
         if (*p == '\\')
             slash = p;
@@ -813,12 +815,12 @@ void kcfg_desktop_started(void)
     if (kcfg_get("desktop", "tour", v, sizeof v) == 1 && !strcmp(v, "on")) {
         char why[64];
         ksnprintf(cmd, sizeof cmd, "%s\\HELP.EXE /TOUR", dir);
-        agent_post_detached(cmd, dir);
+        agent_post_detached(cmd, dir, 0);
         kcfg_set("desktop", "tour", "off", why, sizeof why);
         kprintf("GLOS-CFG desktop-tour cmd=%s\n", cmd);
     } else if (v[0] = 0, kcfg_get("desktop", "tips", v, sizeof v) == 1 && !strcmp(v, "on")) {
         ksnprintf(cmd, sizeof cmd, "%s\\HELP.EXE /TIP", dir);
-        agent_post_detached(cmd, dir);
+        agent_post_detached(cmd, dir, 0);
         kprintf("GLOS-CFG desktop-tip cmd=%s\n", cmd);
     }
     if (kcfg_get("desktop", "start", list, sizeof list) < 0 || !list[0])
@@ -837,7 +839,7 @@ void kcfg_desktop_started(void)
             k = (u32)ksnprintf(cmd, sizeof cmd, "%s\\", dir);
         memcpy(cmd + k, p, i);
         cmd[k + i] = 0;
-        agent_post_detached(cmd, dir);
+        desk_shell_posted(cmd, dir, agent_post_detached(cmd, dir, &seq) == 0 ? seq : 0);
         kprintf("GLOS-CFG desktop-start cmd=%s\n", cmd);
         p += i;
     }
