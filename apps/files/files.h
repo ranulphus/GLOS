@@ -30,7 +30,9 @@ void files_power(int what);             /* glos exit, glos restart or glos reboo
 void diskwarn_start(void);
 
 /* wall.c: the desktop's wallpaper (phase D) */
-int wall_load(int w, int h);            /* made for a desktop that size from [desktop] wallpaper: 1 if there is one */
+int wall_load(struct gui_widget *on, int w, int h);     /* made for the desktop's area `on`, that size, from [desktop]
+                                           wallpaper, by a task (`on` drawn again when it is ready): 1 if there is one,
+                                           or one being made */
 void wall_draw(struct gfx_surface *s, int ox, int oy, int w, int h);    /* it, or the desktop's colour */
 
 /* start.c: the Start menu (phase D) */

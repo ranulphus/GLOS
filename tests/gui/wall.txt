@@ -1,8 +1,10 @@
 # The desktop's wallpaper (apps/files/wall.c; phase D, D4): a picture side by side over the desktop, under the icons.
+# (Since 2026-12-20 made by a toolkit task, off the desktop's window thread: the shot once FILES has said it is ready.)
 config desktop wallpaper C:\FM\PICTURE.PNG
 config desktop wallpaper_style tile
 run FILES.EXE
 wait "Desktop"
+said FILES wallpaper ready tile C:\FM\PICTURE.PNG
 shot tiled "Desktop"
 key alt+f4
 gone "Desktop"

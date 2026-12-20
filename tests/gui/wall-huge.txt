@@ -1,0 +1,31 @@
+#host-only (its pictures are made for its runs alone: #fixture hugewall, tests/gui/mkhugewall.py)
+#fixture hugewall
+# A wallpaper of more pixels than the desktop allows (apps/files/wallmake.h's wallmake_most, 2026-12-20: 4
+# megapixels, fewer on a PC of less than 64 MB; the shim's has 64) is refused from its header, nothing decoded:
+# "FILES wallpaper refused WxH PATH" and a notification (none on the host), the desktop its colour. A camera's 4000 by
+# 3000 JPEG at the shell's start; a picture that fits shown, then a 6000 by 4000 PNG refused, the picture before let
+# go (the desktop's colour again: the same picture as at the start); either side of the limit, 2048 by 2048 allowed
+# (its header alone, so then no picture: unreadable) and 2048 by 2049 refused.
+config desktop wallpaper C:\FM\HUGE.JPG
+run FILES.EXE
+wait "Desktop"
+said FILES wallpaper refused 4000x3000 C:\FM\HUGE.JPG
+shot refused "Desktop"
+set desktop wallpaper C:\FM\PICTURE.PNG
+said FILES wallpaper ready fill C:\FM\PICTURE.PNG
+shot filled "Desktop"
+set desktop wallpaper C:\FM\HUGE.PNG
+said FILES wallpaper refused 6000x4000 C:\FM\HUGE.PNG
+shot refused-png "Desktop"
+same refused refused-png
+set desktop wallpaper C:\FM\EDGE.PNG
+said FILES wallpaper unreadable C:\FM\EDGE.PNG
+set desktop wallpaper C:\FM\OVER.PNG
+said FILES wallpaper refused 2048x2049 C:\FM\OVER.PNG
+key alt+f4
+gone "Desktop"
+expect FILES wallpaper refused 4000x3000 C:\FM\HUGE.JPG
+expect FILES wallpaper refused 6000x4000 C:\FM\HUGE.PNG
+expect FILES wallpaper unreadable C:\FM\EDGE.PNG
+expect FILES wallpaper refused 2048x2049 C:\FM\OVER.PNG
+expect FILES end 

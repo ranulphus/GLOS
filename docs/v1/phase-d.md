@@ -260,6 +260,18 @@ Each step is a branch, its tests, the gate, and a merge; the order is the one be
   it on an 8-bit desktop. Made again when either setting changes (the shell watches `[desktop]`:
   `GLOS_EV_SETTING`), when the theme changes, and when the desktop's size does. One that can't be read is no
   wallpaper. It costs the desktop's size in 32-bit pixels of the shell's memory (1.2 MB at 640 by 480).
+- **Made off the desktop's window thread** (2026-12-20): the picture is read, decoded and fitted by a toolkit task
+  (`gui_task_start`: a worker's thread), so the Start menu, the icons and the folder windows go on answering while
+  a big JPEG is decoded (seconds on a 486). What was shown stays until the new picture is ready (the desktop's
+  colour at the shell's start, and after a mode change, the picture before being another size's), then it is put
+  in and the desktop drawn once; a newer change calls off one still being made (dropped at its end). With no threads
+  it is made on the window's thread, as before. A picture of more than **4 megapixels** (16 MB decoded; a quarter
+  of the PC's memory's worth below 64 MB: 1 megapixel at 16 MB) is refused from its header, before the rest is read
+  or decoded, with a notification: the 16 MB desktop leaves 9 to 12 MB for every app and GLOS has no paging, and
+  decoding wants about 7 bytes a pixel at its peak (a camera's 12-megapixel JPEG: 48 MB decoded, more with the
+  decoder's planes). The Control Panel's preview (`wallmake.h`) has the same limit. Lines: `FILES wallpaper ready
+  STYLE PATH` (what `wall.txt` and `wall-fill.txt` wait for before their shots), `refused WxH PATH`, `unreadable
+  PATH`, `dropped STYLE PATH`.
 - **`[desktop] colour`** (the plan's third key, left out of D4 as first built; added 2026-11-26, the owner's
   choice: any colour, by a picker): `theme` (the default: the theme's own) or `RRGGBB`. The kernel's theme takes
   the desktop's colour from it (`theme_desk`, kernel/wm/theme.c), so the window manager's desktop, every app's

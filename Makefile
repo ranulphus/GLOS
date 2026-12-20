@@ -722,8 +722,9 @@ build/host/pkg: $(wildcard apps/pkg/*.c apps/pkg/*.h) apps/shared/sigcheck.c app
 	$(Q)$(GUI_HOST) $(PKG_HOST_FLAGS) -o $@ build/host/pkg-app.o build/host/pkg-sigcheck.o apps/pkg/win.c apps/pkg/zip.c \
 	  tests/host/pkgshim.c tests/host/glosshim.c $(GUI_SRCS) $(LIBGLOS_GFX) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) \
 	  sdk/config/assoc.c build/host/libsshc32.a build/host/libpdfbr32.a -lm
-# (The Control Panel's picture of the desktop is made by FILES' wallpaper code: apps/control/look.c.)
-build/host/control build/apps/CONTROL.EXE: apps/files/wallmake.h
+# (The Control Panel's picture of the desktop is made by FILES' wallpaper code: apps/control/look.c. Its static copy
+# too, make shared-statics: 2026-12-20, it had been left as it was when the header changed.)
+build/host/control build/apps/CONTROL.EXE build/apps/static/CONTROL.EXE: apps/files/wallmake.h
 # (U7's removable drives, apps/shared/drives.c: its header's users)
 build/host/files build/apps/FILES.EXE build/host/disks build/apps/DISKS.EXE build/host/control build/apps/CONTROL.EXE \
 build/host/monitor build/apps/MONITOR.EXE: apps/shared/drives.h

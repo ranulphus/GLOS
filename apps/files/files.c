@@ -533,14 +533,14 @@ static void app_event(const struct glos_ev *ev)
     case GLOS_EV_SETTING: {                     /* [desktop] wallpaper or its style changed: made again */
         const struct glos_ev_setting *st = (const struct glos_ev_setting *)ev;
         if (desk && !strcmp(st->section, "desktop") && !strncmp(st->key, "wallpaper", 9)) {
-            wall_load(area->r.w, area->r.h);
+            wall_load(area, area->r.w, area->r.h);     /* (by a task: the picture till then stays until it is ready) */
             gui_damage(area);
         }
         break;
     }
     case GLOS_EV_THEME:                         /* (the colour round a centred picture is the theme's) */
         if (desk) {
-            wall_load(area->r.w, area->r.h);
+            wall_load(area, area->r.w, area->r.h);
             gui_damage(area);
         }
         break;
@@ -555,7 +555,7 @@ static void desk_closed(struct gui_window *w)   /* the shell ends: the Start men
 
 static void desk_resized(struct gui_window *w)
 {
-    wall_load(w->w, w->h);                      /* (the wallpaper is made for the desktop's size) */
+    wall_load(area, w->w, w->h);                /* (the wallpaper is made for the desktop's size) */
     gui_damage(area);
 }
 
@@ -598,7 +598,8 @@ int main(int argc, char **argv)
         gui_screen_size(&desk->w, &desk->h);
         desk->h -= 20;
         gui_show(desk, 1);
-        wall_load(desk->w, desk->h);
+        wall_load(area, desk->w, desk->h);      /* (made by a task: the desktop's colour until it is ready, "FILES
+                                                   wallpaper ready ..." then) */
         glos_setting_watch("desktop", 1);
         diskwarn_start();                       /* (a disk nearly full is said: diskwarn.c) */
         desktop_items();

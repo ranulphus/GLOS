@@ -1,0 +1,23 @@
+#host-only (the shim's threads have turns only while the window's thread waits: GLOS's may make the first picture)
+# The desktop's wallpaper made by a toolkit task (apps/files/wall.c, 2026-12-20): the picture side by side at the
+# shell's start (wall.txt's), then the wallpaper changed twice at once, another picture and then its style: the first
+# picture still to be made is called off and dropped ("FILES wallpaper dropped"), the second shown alone, the picture
+# before shown until it is ready. Here the second change comes before the first picture is begun (the shim's threads
+# have turns only when the window's thread waits for an event); on GLOS the first may be made before it, as the CPU
+# and the keys' pace let it, so the script is the host's alone.
+config desktop wallpaper C:\FM\PICTURE.PNG
+config desktop wallpaper_style tile
+run FILES.EXE
+wait "Desktop"
+said FILES wallpaper ready tile C:\FM\PICTURE.PNG
+shot tiled "Desktop"
+set desktop wallpaper C:\PIX\GRID.PNG
+set desktop wallpaper_style stretch
+said FILES wallpaper ready stretch C:\PIX\GRID.PNG
+shot grid-stretched "Desktop"
+key alt+f4
+gone "Desktop"
+expect FILES wallpaper ready tile C:\FM\PICTURE.PNG
+expect FILES wallpaper dropped tile C:\PIX\GRID.PNG
+expect FILES wallpaper ready stretch C:\PIX\GRID.PNG
+expect FILES end 
