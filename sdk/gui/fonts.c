@@ -400,6 +400,35 @@ const struct gfx_font *gui_font_get(int face, int size)
     return other[size][face].name ? &other[size][face] : NULL;
 }
 
+/* (gui_label_fit, 2026-12-20) The font steps' sizes in pixels to the em: 14 and a quarter more or less a step,
+   rounded (round(14 * 1.25^n)): the bitmap sizes' 9, 11 and 14, and the Calculator's display's 18 and 22. */
+static const unsigned char steps_px[] = { 4, 5, 6, 7, 9, 11, 14, 18, 22, 27, 34, 43, 53, 67, 83, 104, 130, 163 };
+
+/* f's face a step smaller, none smaller than min pixels to the em: NULL if there is none (at min, no smaller size,
+   or a font the toolkit can't tell: an app's own). A scaled font (gui_font_scaled's, or a slot's copy of one: known by
+   its glyphs) goes to the same face at the largest step below its size; a bitmap face (gui_font_get's, or a slot's
+   copy) to its next smaller size of the three, FONTS.DAT's (9, 11, 14 pixels). */
+const struct gfx_font *gui_font_smaller(const struct gfx_font *f, int min)
+{
+    static const int size_px[3] = { 9, 11, 14 };
+    int family, px, size, which, i;
+    unsigned style;
+    if (!f)
+        return NULL;
+    if (gui_scaled_ops && gui_scaled_ops->spec(f, &family, &style, &px)) {
+        for (i = (int)sizeof steps_px - 1; i >= 0 && steps_px[i] >= px; i--)
+            ;
+        return i >= 0 && steps_px[i] >= min ? gui_scaled_ops->font(family, style, steps_px[i]) : NULL;
+    }
+    for (size = 0; size < 3; size++)
+        for (which = 0; which < 3; which++) {
+            const struct gfx_font *b = size == 1 ? built_of(which) : other[size][which].name ? &other[size][which] : NULL;
+            if (b && b->glyph == f->glyph)
+                return size && size_px[size - 1] >= min ? gui_font_get(which, size - 1) : NULL;
+        }
+    return NULL;
+}
+
 void gui_fonts_start(const char *argv0)
 {
     char *p;

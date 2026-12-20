@@ -1502,6 +1502,9 @@ int main(int argc, char **argv)
     status_add_secrets(gui_tab(tabs, GUI_T("Secrets")));
     gui_tabs_icon(tabs, npages, gui_icon("lock", 0));     /* (the page just added: after cfg_sections' own) */
     help = gui_label(box, "");
+    gui_label_fit(help, 9);                     /* (a setting's description wider than the window: a step smaller, to
+                                                   the small size's 9 pixels, then cut with "...": 2026-12-20, it was cut
+                                                   mid-word at the window's edge) */
     when_label = gui_label(box, "");
     row = gui_hbox(box, 6, 0);
     gui_space(row, 0, 0);

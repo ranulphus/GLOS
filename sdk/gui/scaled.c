@@ -568,9 +568,21 @@ static struct sfont *font_make(int fn, unsigned style, int px)
     return sf;
 }
 
+/* (fonts.c's gui_font_smaller, 2026-12-20) f's face and size, if it is a scaled font or a slot's copy of one (known
+   by its glyph table, as `need` and gui_scaled_aa know it): 1; else 0. */
+static int spec(const struct gfx_font *f, int *family, unsigned *style, int *px)
+{
+    const struct sfont *sf;
+    if (!f || f->need != need)
+        return 0;
+    sf = (const struct sfont *)(const void *)((const char *)(const void *)f->glyph - sizeof(struct sfont));
+    *family = sf->family, *style = sf->style, *px = sf->px;
+    return 1;
+}
+
 /* (fonts.c's, once a program makes or styles a scaled font: fonts.c doesn't call this file itself, so a program that
    uses none doesn't link it) */
-static const struct gui_scaled_ops ops = { gui_font_scaled, gui_scaled_aa, gui_scaled_smoothing };
+static const struct gui_scaled_ops ops = { gui_font_scaled, gui_scaled_aa, gui_scaled_smoothing, spec };
 
 void gui_scaled_link(void)
 {

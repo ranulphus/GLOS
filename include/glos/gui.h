@@ -608,6 +608,15 @@ void gui_label_style(struct gui_widget *w, const struct gfx_font *font, unsigned
                                            centred, 1 right; rgb GFX_NONE: the theme's text, whatever the theme
                                            comes to be (a colour given stays as given) */
 void gui_label_box(struct gui_widget *w, int on);      /* drawn in a white box, as a field (a display) */
+/* (new function, 2026-12-20) A label that fits its text to its width: while the text is wider than the label (inside a
+   box's edge), drawn in its font's face a step smaller at a time, none smaller than min_px pixels to the em; still too
+   wide at the smallest, cut with "..." (at its start when the label is aligned right: a number's last digits kept,
+   else at its end). The steps' sizes: 9, 11, 14, and a quarter more each beyond (18, 22, 27, ...) or less (7, 6 ...);
+   a scaled font (gui_font_scaled's, or a style's in gui_font) goes to the same face at the step below its size, a
+   bitmap face (gui_font_get's, gui_font's as the theme has it) to its next smaller size of 9, 11 and 14 pixels, where
+   FONTS.DAT has it; an app's own font is only cut. Its size as measured is still its font's (the box gives it its
+   width). min_px 0: off, its font always (as before) */
+void gui_label_fit(struct gui_widget *w, int min_px);
 struct gui_widget *gui_button(struct gui_widget *parent, const char *text, void (*on)(struct gui_widget *, int), int id);
 struct gui_widget *gui_check(struct gui_widget *parent, const char *text, int on);
 struct gui_widget *gui_radio(struct gui_widget *parent, const char *text, struct gui_widget *first_of_group);

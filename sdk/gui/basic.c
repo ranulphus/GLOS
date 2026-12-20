@@ -12,6 +12,9 @@ struct label {
     const struct gfx_font *font;
     unsigned rgb;
     int align, boxed;
+    int fit;                            /* (gui_label_fit, 2026-12-20) the smallest size, in pixels to the em, its text
+                                           is drawn a step smaller to fit in; 0: in its font, always. (The label is the
+                                           toolkit's to allocate, gui_label's: its own fields grow freely, 5.4) */
 };
 
 static void label_measure(struct gui_widget *w, int *pw, int *ph)
@@ -21,20 +24,76 @@ static void label_measure(struct gui_widget *w, int *pw, int *ph)
     *ph = l->font->height;
 }
 
+/* (gui_label_fit) The font a label's text is drawn in now: its own while the text fits its width (inside a box's
+   6 pixels each side), else its face a step smaller at a time (gui_font_smaller), none smaller than its fit; *cut 1
+   when even the last is too wide (the text cut with "..."). Its own font, never cut, without a fit or before it is
+   laid out. */
+const struct gfx_font *gui_label_font_now(struct gui_widget *w, int *cut)
+{
+    struct label *l = (struct label *)w;
+    const struct gfx_font *f, *g;
+    const char *t = gui_get_text(w);
+    int room;
+    *cut = 0;
+    if (w->cls != &gui_label_class)
+        return gui_font;
+    f = l->font, room = w->r.w - (l->boxed ? 12 : 0);
+    if (!l->fit || room <= 0 || gui_text_w(f, t) <= room)
+        return f;
+    while ((g = gui_font_smaller(f, l->fit)) != NULL) {
+        f = g;
+        if (gui_text_w(f, t) <= room)
+            return f;
+    }
+    *cut = 1;
+    return f;
+}
+
+/* (gui_label_fit) Too wide at its smallest: cut with "...", at its start for a label aligned right (its end kept, as
+   a number's last digits are), else at its end; the text as it reads, without its "&". */
+static void label_cut(struct label *l, struct gfx_surface *s, const struct gfx_font *f, int y, unsigned rgb)
+{
+    struct gui_widget *w = &l->w;
+    char t[256];
+    int pad = l->boxed ? 6 : 0, room = w->r.w - 2 * pad, dots = gfx_text_width(f, "...", 3), n, i = 0, x;
+    gui_strip_amp(t, gui_get_text(w), sizeof t);
+    if (l->align <= 0) {
+        gui_text_fit(s, w->r.x + pad, y, room, f, t, rgb);
+        return;
+    }
+    n = (int)strlen(t);
+    while (i < n) {                             /* (the fewest whole characters off its start) */
+        i++;
+        while (i < n && ((unsigned char)t[i] & 0xC0) == 0x80)
+            i++;
+        if (dots + gfx_text_width(f, t + i, n - i) <= room)
+            break;
+    }
+    x = gfx_text(s, w->r.x + w->r.w - pad - dots - gfx_text_width(f, t + i, n - i), y, f, "...", 3, rgb);
+    gfx_text(s, x, y, f, t + i, n - i, rgb);
+}
+
 static void label_draw(struct gui_widget *w, struct gfx_surface *s)
 {
     struct label *l = (struct label *)w;
-    int tw = gui_text_w(l->font, gui_get_text(w)), x = w->r.x, pad = l->boxed ? 6 : 0;
+    int cut = 0;
+    const struct gfx_font *f = l->fit ? gui_label_font_now(w, &cut) : l->font;
+    int tw = gui_text_w(f, gui_get_text(w)), x = w->r.x, pad = l->boxed ? 6 : 0;
+    unsigned rgb;
     if (l->boxed)
         gui_field_edge(w, s, &w->r, 1, 1);
+    rgb = w->flags & GUI_DISABLED ? GUI_DIM : l->rgb != GFX_NONE ? l->rgb : l->boxed ? GUI_FIELD_TEXT : GUI_TEXT;
+    if (cut) {
+        label_cut(l, s, f, w->r.y + (w->r.h - f->height) / 2, rgb);
+        return;
+    }
     if (l->align == 0)
         x += (w->r.w - tw) / 2;
     else if (l->align > 0)
         x += w->r.w - tw - pad;
     else
         x += pad;
-    gui_draw_text(s, x, w->r.y + (w->r.h - l->font->height) / 2, l->font, gui_get_text(w),
-                  w->flags & GUI_DISABLED ? GUI_DIM : l->rgb != GFX_NONE ? l->rgb : l->boxed ? GUI_FIELD_TEXT : GUI_TEXT);
+    gui_draw_text(s, x, w->r.y + (w->r.h - f->height) / 2, f, gui_get_text(w), rgb);
 }
 
 const struct gui_class gui_label_class = { "label", 0, label_draw, NULL, label_measure, NULL, NULL };
@@ -65,6 +124,14 @@ void gui_label_style(struct gui_widget *w, const struct gfx_font *font, unsigned
     gui_damage(w);
     if (w->win)
         gui_relayout(w->win);
+}
+
+void gui_label_fit(struct gui_widget *w, int min_px)
+{
+    if (!w || w->cls != &gui_label_class)
+        return;
+    ((struct label *)w)->fit = min_px <= 0 ? 0 : min_px < GUI_FONT_PX_MIN ? GUI_FONT_PX_MIN : min_px;
+    gui_damage(w);
 }
 
 /* ---- buttons */

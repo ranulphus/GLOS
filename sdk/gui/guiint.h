@@ -234,6 +234,8 @@ void gui_fonts_load(const struct gui_fontstate *f);
 int gui_fonts_base(struct gui_fontstate *f);    /* as the theme has them: 1 (0: none kept yet, no gui_init) */
 void gui_fonts_style(int face, int step, int px, struct gfx_aa list[3]);       /* a style's face at the theme's size
                                                    and step more, or (R1) at px pixels to the em (0: by the step) */
+const struct gfx_font *gui_font_smaller(const struct gfx_font *f, int min);    /* (gui_label_fit) f's face a step
+                                                   smaller, none smaller than min pixels: NULL if none (fonts.c) */
 /* (scaled.c, parity plan R1) The scaled fonts' cache, for fonts.c and the host tests (tests/host/rtext_test.c). */
 struct gui_scaled_stats {
     unsigned fonts;                             /* fonts made */
@@ -253,6 +255,8 @@ struct gui_scaled_ops {                         /* scaled.c's, which fonts.c cal
     const struct gfx_font *(*font)(int family, unsigned style, int px);   /* gui_font_scaled */
     const struct gfx_aa *(*aa)(const struct gfx_font *f);                 /* gui_scaled_aa */
     void (*smoothing)(int on);                                            /* gui_scaled_smoothing */
+    int (*spec)(const struct gfx_font *f, int *family, unsigned *style, int *px);    /* (2026-12-20) 1 and its face
+                                                   and size if f is a scaled font (or a slot's copy of one); else 0 */
 };
 extern const struct gui_scaled_ops *gui_scaled_ops;     /* (fonts.c) NULL until gui_scaled_link */
 extern struct gfx_aa gui_aa_scaled;             /* (fonts.c) every smoothing list's end; the scaled fonts' coverage after
@@ -454,6 +458,8 @@ extern const struct gui_class gui_combo_class;
 void gui_tabs_fix(struct gui_widget *tabs);     /* pages came or went other than by the tabs: the chosen one kept
                                                    among them */
 void gui_tabs_title_damage(struct gui_widget *page);    /* a page's title changed: its tabs' strip drawn again */
+const struct gfx_font *gui_label_font_now(struct gui_widget *w, int *cut);     /* (gui_label_fit) the font a label's
+                                                   text is drawn in at its width now; *cut 1: cut with "..." too */
 
 /* ---- split.c */
 void gui_split_gone(struct gui_widget *split, int which);      /* pane 1 or 2 folded away with the bar (0: back) */

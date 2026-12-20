@@ -18,6 +18,9 @@
  *
  * It prints the time a glyph takes to rasterise on this machine, at four sizes.
  *
+ * (2026-12-20) A label that fits its text (gui_label_fit): fit_tests, below, in both runs (the bitmap faces' part alone
+ * without the faces).
+ *
  * Step R2's part: the document (sdk/gui/rtext.c) and its file, GRT (sdk/gui/rtfile.c), below ("Step R2"), run first;
  *
  *     rtext_test doc         ... that part alone (no faces needed: for AddressSanitizer's runs) */
@@ -1293,6 +1296,117 @@ static void doc_tests(void)
     printf("rtext_test: the document: %d checks, %d failed\n", checks - c0, fails - f0);
 }
 
+/* ---- (2026-12-20) A label that fits its text (gui_label_fit, sdk/gui/basic.c and fonts.c's gui_font_smaller): its
+   face a step smaller at a time while the text is too wide (a scaled font's steps 22, 18, 14, 11; a size between
+   steps to the step below; a bitmap face's 14, 11, 9; a style's scaled font in the UI's slot known by its glyphs),
+   none smaller than its least; too wide still, cut with "...", drawn inside the label (aligned right: cut at its
+   start; left: at its end); a box's 6 pixels each side; off, its font always. Without PDFFONTS.DAT the bitmap faces'
+   part alone. */
+
+static int fit_cut;
+
+static const struct gfx_font *fit_font(struct gui_widget *l, int w, const char *text)   /* l w wide: its font now */
+{
+    l->r.x = 10, l->r.y = 2, l->r.w = w, l->r.h = 30;
+    gui_set_text(l, text);
+    return gui_label_font_now(l, &fit_cut);
+}
+
+static int fit_inside(struct gui_widget *l, int *left, int *right)     /* drawn on white: 1 if something was drawn
+                                                   and nothing outside it; the leftmost and rightmost columns inked */
+{
+    static unsigned px[320 * 34];
+    struct gfx_surface s;
+    int x, y, in = 0;
+    for (x = 0; x < 320 * 34; x++)
+        px[x] = 0xFFFFFF;
+    gfx_init(&s, px, 320, 34, 320 * 4, &gfx_fmt888);
+    l->cls->draw(l, &s);
+    *left = 320, *right = -1;
+    for (y = 0; y < 34; y++)
+        for (x = 0; x < 320; x++)
+            if (px[y * 320 + x] != 0xFFFFFF) {
+                if (x < l->r.x || x >= l->r.x + l->r.w || y < l->r.y || y >= l->r.y + l->r.h)
+                    return 0;
+                in = 1;
+                *left = x < *left ? x : *left, *right = x > *right ? x : *right;
+            }
+    return in;
+}
+
+static void fit_tests(int nofaces)
+{
+    static const char t[] = "The quick brown fox jumps";
+    struct gui_window *win = gui_window("Fit", 320, 60, 0);
+    struct gui_widget *l = gui_label(win->root, "");
+    const struct gfx_font *s9 = gui_font_get(GUI_FONT_SANS, 0), *s11 = gui_font_get(GUI_FONT_SANS, 1);
+    const struct gfx_font *m9 = gui_font_get(GUI_FONT_MONO, 0), *m11 = gui_font_get(GUI_FONT_MONO, 1);
+    const struct gfx_font *m14 = gui_font_get(GUI_FONT_MONO, 2), *f;
+    struct gfx_aa list[3];
+    struct gui_fontstate theirs;
+    int c0 = checks, f0 = fails, left, right;
+#define W(font) gfx_text_width(font, t, -1)
+    CHECK(s9 && s11 && m9 && m11 && m14, "fit: the bitmap faces (FONTS.DAT)");
+    if (!s9 || !s11 || !m9 || !m11 || !m14)
+        return;
+    /* off: its own font, never cut */
+    gui_label_style(l, s11, GFX_NONE, -1);
+    CHECK(fit_font(l, W(s9), t) == s11 && !fit_cut, "fit: off, its own font");
+    /* the bitmap Sans: 11, then 9; too wide at 9, cut at its end, inside the label */
+    gui_label_fit(l, 9);
+    CHECK(fit_font(l, 300, t) == s11 && !fit_cut, "fit: fits in its own");
+    CHECK(fit_font(l, W(s11), t) == s11 && !fit_cut, "fit: just fits in its own");
+    CHECK(fit_font(l, W(s11) - 1, t) == s9 && !fit_cut, "fit: a step smaller: %s", fit_font(l, W(s11) - 1, t)->name);
+    CHECK(fit_font(l, W(s9) - 1, t) == s9 && fit_cut, "fit: cut at the smallest");
+    CHECK(fit_inside(l, &left, &right) && left <= l->r.x + 2 && right >= l->r.x + l->r.w - 4, "fit: cut, drawn inside "
+          "it, all its width (%d..%d of %d..%d)", left, right, l->r.x, l->r.x + l->r.w - 1);
+    gui_label_fit(l, 10);                       /* (9 below the least: none smaller) */
+    CHECK(fit_font(l, W(s11) - 1, t) == s11 && fit_cut, "fit: no step below its least");
+    /* the bitmap Mono at 14, right-aligned: 11, 9, then cut at its start (its end at the label's right) */
+    gui_label_style(l, m14, GFX_NONE, 1);
+    gui_label_fit(l, 9);
+    CHECK(fit_font(l, W(m11), t) == m11 && !fit_cut, "fit: mono 14 to 11");
+    CHECK(fit_font(l, W(m11) - 1, t) == m9 && !fit_cut, "fit: mono 14 to 9");
+    CHECK(fit_font(l, W(m9) - 1, t) == m9 && fit_cut, "fit: mono cut");
+    CHECK(fit_inside(l, &left, &right) && right >= l->r.x + l->r.w - 3, "fit: cut at its start, drawn inside it to its "
+          "right (%d..%d of %d..%d)", left, right, l->r.x, l->r.x + l->r.w - 1);
+    gui_label_box(l, 1);                        /* (in a box: 6 pixels each side less) */
+    CHECK(fit_font(l, W(m11) + 12, t) == m11 && !fit_cut, "fit: boxed, to 11");
+    CHECK(fit_font(l, W(m11) + 11, t) == m9 && !fit_cut, "fit: boxed, to 9");
+    CHECK(fit_font(l, W(m9) + 11, t) == m9 && fit_cut && fit_inside(l, &left, &right), "fit: boxed, cut inside it");
+    gui_label_box(l, 0);
+    /* the UI's slot as the theme has it (the bitmap Sans at its size) */
+    if (gui_font->glyph == s11->glyph) {
+        gui_label_style(l, gui_font, GFX_NONE, -1);
+        CHECK(fit_font(l, W(s11) - 1, t) == s9 && !fit_cut, "fit: the UI's font to the small one");
+    }
+    if (!nofaces) {
+        const struct gfx_font *b22 = gui_font_scaled(GUI_FAMILY_SANS, GUI_FS_BOLD, 22);
+        const struct gfx_font *b18 = gui_font_scaled(GUI_FAMILY_SANS, GUI_FS_BOLD, 18);
+        const struct gfx_font *b14 = gui_font_scaled(GUI_FAMILY_SANS, GUI_FS_BOLD, 14);
+        const struct gfx_font *b11 = gui_font_scaled(GUI_FAMILY_SANS, GUI_FS_BOLD, 11);
+        const struct gfx_font *b16 = gui_font_scaled(GUI_FAMILY_SANS, GUI_FS_BOLD, 16);
+        gui_label_style(l, b22, GFX_NONE, 1);
+        gui_label_fit(l, 11);
+        CHECK(fit_font(l, W(b22), t) == b22 && !fit_cut, "fit: scaled 22 fits");
+        CHECK(fit_font(l, W(b22) - 1, t) == b18 && !fit_cut, "fit: scaled 22 to 18");
+        CHECK(fit_font(l, W(b14), t) == b14 && !fit_cut, "fit: scaled 22 to 14");
+        CHECK(fit_font(l, W(b11), t) == b11 && !fit_cut, "fit: scaled 22 to 11");
+        CHECK(fit_font(l, W(b11) - 1, t) == b11 && fit_cut && fit_inside(l, &left, &right), "fit: scaled, cut");
+        gui_label_style(l, b16, GFX_NONE, 1);   /* (between steps: to the step below) */
+        CHECK(fit_font(l, W(b16) - 1, t) == b14 && !fit_cut, "fit: scaled 16 to 14");
+        gui_fonts_save(&theirs);
+        gui_fonts_style(GUI_FAMILY_SERIF, 0, 18, list);        /* (a style's Serif 18 in the UI's slot) */
+        gui_label_style(l, gui_font, GFX_NONE, -1);
+        f = gui_font_scaled(GUI_FAMILY_SERIF, 0, 14);
+        CHECK(fit_font(l, W(gui_font) - 1, t) == f, "fit: the slot's Serif 18 to 14");
+        gui_fonts_load(&theirs);
+    }
+#undef W
+    gui_close(win);
+    printf("rtext_test: labels that fit: %d checks, %d failed\n", checks - c0, fails - f0);
+}
+
 int main(int argc, char **argv)
 {
     static const struct face_case cases[] = {
@@ -1330,6 +1444,7 @@ int main(int argc, char **argv)
         gui_fonts_style(GUI_FAMILY_MONO | GUI_FS_BOLD, 0, 9, list);             /* (mono, small) */
         CHECK(!strcmp(gui_font->name, gui_font_get(GUI_FONT_MONO, 0)->name), "the mono fallback: %s", gui_font->name);
         gui_fonts_apply();
+        fit_tests(1);
         printf("rtext_test (no faces): %d checks, %d failed\n", checks, fails);
         return fails != 0;
     }
@@ -1496,6 +1611,8 @@ int main(int argc, char **argv)
               && gui_style_font(s, GUI_FAMILY_SANS, 3) == -1, "gui_style_font's faces and sizes");
         gui_style_unref(s);
     }
+
+    fit_tests(0);
 
     /* the time a glyph takes: the printable ASCII made at each size, smoothed (the cache emptied first) */
     gui_font_budget(64 * 1024);
