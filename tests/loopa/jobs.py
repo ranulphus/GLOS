@@ -23941,6 +23941,23 @@ SHLIB_TWO_SCRIPTS = {                           # (GuiDriver's words: tests/host
 # suite's (the Control Panel's many scripts, disks-run, disks-defrag), the sshc suite's (DISKS -backup, headless:
 # shared, it calls nothing of the toolkit before gui_init) and the pkg suite's (PKG's commands and its window against
 # a signed source on the host), shared there now.
+# The fifth batch, the plan's "FILES last": FILES, CONTROLS and the Monitor again (shlib-batch5a), then FILES, DISKS
+# and TERM (shlib-batch5b: the system VM's three, GLOSAPPS each, so every map the system VM's and none a machine's),
+# nothing restarted, no setting or disk changed. Files is the desktop's shell as GLOS starts it ([desktop] start's
+# FILES.EXE, no argument: its desktop window under every other, glos_shell), started first as at the desktop's start:
+# its Start menu up by Ctrl+Esc and the native suite's C:\FM typed in its search field (files.txt's way), so the
+# folder's window opens in the shell's own program; shown as thumbnails (PICTURE.PNG's made by a toolkit task on a
+# worker's thread and kept in THUMBS beside FILES.EXE, C:\TEST's or C:\TEST\STATIC's: made in both phases) and closed
+# by Ctrl+W. Its Power page and the restart flow (apps/shared/endflow.c) are never touched here: they are
+# files-power.txt's (the host's) and start-power.txt's (the softgui case's). Controls (the toolkit's reference) at its
+# Dialogs page: a message, the colour dialog (its square malloc'd while it is up) left by Esc, and its background work
+# (a toolkit task with its dialog, on a worker's thread) left to finish. Once all three run: the Monitor's pages,
+# then the Start menu up again over the others' windows and away by Esc. In shlib-batch5b Files starts first again,
+# then Disk Tools and the Terminal as the fourth and third batches have them, the Terminal's work shlib-batch3a's; each
+# set closed the last first, Files last (the copy freed at its end: the desktop's shell holds it while it runs).
+# Files' drags to and from another shared app are the sshc suite's (sshc_case: FILES -browse and the Terminal's Files
+# pane, dnd-drag-files, dnd-to-pane, dnd-drag-pane and dnd-to-files: both apps shared now, each its own toolkit's
+# drag state, the drop GLOS's).
 SHLIB_S8_APPS = {                               # program: (its start, its window's title at the end, its last lines)
     "MIXER": (['run MIXER.EXE -demo', 'wait "Mixer"', 'pause 1500', 'key f9', 'said MIXER streams 1 PLAYER'],
               "Mixer", ['expect MIXER end']),
@@ -24010,6 +24027,16 @@ SHLIB_S8_APPS = {                               # program: (its start, its windo
     "CONTROL": (['run CONTROL.EXE update', 'wait "Control Panel"', 'said CONTROL update none',
                  'said CONTROL look picture=0 fill', 'said CONTROL start'],
                 "Control Panel", ['expect CONTROL end']),
+    "FILES": (['run FILES.EXE', 'wait "Desktop"', 'pause 1500', 'launch', 'wait "Start"', 'type C:\\\\FM\\n',
+               'gone "Start"', 'wait "C:\\FM"', 'said FILES start typed C:\\FM', 'said FILES folder C:\\FM',
+               'pause 1000', 'key alt+v t', 'said FILES view thumbnails', 'said FILES thumb PICTURE.PNG 96x72 made',
+               'key ctrl+w', 'gone "C:\\FM"'],
+              "Desktop", ['expect FILES end ']),        # (say("end", ""): its line ends in a space, as start-run.txt's)
+    "CONTROLS": (['run CONTROLS.EXE dialogs -today 20261214', 'wait "Controls"', 'pause 1500', 'key alt+m',
+                  'wait "A Message"', 'key enter', 'gone "A Message"', 'said CONTROLS Message clicked ok',
+                  'key alt+u', 'wait "Colour"', 'key esc', 'gone "Colour"',
+                  'said CONTROLS ColourDialog clicked cancelled', 'key alt+w', 'said CONTROLS Work clicked work done'],
+                 "Controls", ['expect CONTROLS end']),
 }
 
 
@@ -24051,6 +24078,8 @@ SHLIB_TERM = ['pause 1500', 'key ctrl+shift+f', 'wait "Find"', 'type shared', 'k
               'key ctrl+shift+e', 'said TERM pane tab=1 shown', 'wait "Files pane"', 'key esc', 'gone "Files pane"',
               'key ctrl+shift+e', 'said TERM pane tab=1 hidden',
               'expect TERM tab new tabs=2', 'expect TERM tab closed tabs=1']
+SHLIB_START = SHLIB_PAGES + ['launch', 'wait "Start"', 'pause 1000', 'key esc', 'gone "Start"']   # (the Monitor's
+                                                # pages, then the shell's Start menu over them, and away)
 # kind: (its case's name, the programs (C:\TEST's shared, C:\TEST\STATIC's static: make shared-statics), their
 # scripts, the files beside each besides the toolkit's fonts and icons; a "SRC=DST" one at DST, once)
 SHLIB_SETS = {
@@ -24078,6 +24107,12 @@ SHLIB_SETS = {
     "batch4b": ("shlib-batch4b", ["CONTROL", "DISKS", "MONITOR"],
                 shlib_s8_scripts(["CONTROL", "DISKS", "MONITOR"], SHLIB_PAGES),
                 ["build/apps/PCIIDS.DAT", "build/apps/USBIDS.DAT"] + shlib_tree("IMG", ("WORK.IMG",))),
+    "batch5a": ("shlib-batch5a", ["FILES", "CONTROLS", "MONITOR"],
+                shlib_s8_scripts(["FILES", "CONTROLS", "MONITOR"], SHLIB_START),
+                ["build/apps/PCIIDS.DAT", "build/apps/USBIDS.DAT"]      # (Files' folder: C:\FM, a picture and a text)
+                + shlib_tree("FM", ("PICTURE.PNG", "README.TXT"))),
+    "batch5b": ("shlib-batch5b", ["FILES", "DISKS", "TERM"], shlib_s8_scripts(["FILES", "DISKS", "TERM"], SHLIB_TERM),
+                shlib_tree("FM", ("PICTURE.PNG", "README.TXT")) + shlib_tree("IMG", ("WORK.IMG",))),
 }
 SHLIB_PENTIUM = {"batch3b"}                     # (S8's third batch) sets with a program whose floor is a Pentium (the
                                                 # PDF Viewer's, as the native suite's #pentium scripts): not the 486's
@@ -24093,9 +24128,11 @@ def shlib_apps_case(kind, profile, vcard, card, bits):
     SHLIB_SETS[kind] running at once (S4's shlib-two: CALC and NOTEPAD; S8's shlib-batch1a and -batch1b: the first
     batch's six, three at a time; shlib-batch2a and -batch2b: the second batch's five and the Monitor again;
     shlib-batch3a and -batch3b: the third batch's four, the Terminal in both, and the Monitor again; shlib-batch4a and
-    -batch4b: the fourth batch's three, the Control Panel and Disk Tools in both, and the Monitor again), started as a
-    person starts them (each in a machine of its own: [dos] apps_in_machines, the default; the Terminal and Disk
-    Tools, GLOSAPPS, in the system VM, each its map there and its start of its PSP: shlib_starts), twice in one GLOS:
+    -batch4b: the fourth batch's three, the Control Panel and Disk Tools in both, and the Monitor again; shlib-batch5a
+    and -batch5b: Files, the desktop's shell, first in both, with Controls and the Monitor, then with Disk Tools and the
+    Terminal), started as a person starts them (each in a machine of its own: [dos] apps_in_machines, the default;
+    Files, the Terminal and Disk Tools, GLOSAPPS, in the system VM, each its map there and its start of its PSP:
+    shlib_starts), twice in one GLOS:
     shared (C:\\TEST: the Makefile's SHARED_APPS, the stub), then static (C:\\TEST\\STATIC: `make shared-statics`, the
     same apps linked with libgui.a as before they joined). Each
     time started, put to work (shlib-two: Notepad's Find and Replace, Open and Print dialogs, a sum in the calculator)
@@ -25183,19 +25220,20 @@ def main():
     if a.suite == "shlib":                      # (the shared toolkit's S2: SHLTEST, APITEST's MODULES; S4: shlib-two,
         # CALC and NOTEPAD at once, shared and static; S5: shlib-old, -refuse and -update, the test library 1.(n+1);
         # S8: shlib-batch1a and -batch1b, the migration's first batch three apps at a time, shlib-batch2a and
-        # -batch2b, its second, shlib-batch3a and -batch3b, its third, and shlib-batch4a and -batch4b, its fourth,
-        # shared and static; bf6 and the 486, but batch3b (the PDF Viewer's floor is a Pentium: SHLIB_PENTIUM) the bf6
-        # alone; 2.42's shlib-prv, GUI.PRV when GUI.SHL is missing or damaged. SHLIB_ONLY=KIND[,KIND]: s2, two, old,
-        # refuse, update, prv, batch1a, batch1b, batch2a, batch2b, batch3a,
-        # batch3b, batch4a, batch4b; s4 for two, s5 for S5's three, batch1, batch2, batch3 and batch4 for each batch's
-        # two, s8 for all S8's)
+        # -batch2b, its second, shlib-batch3a and -batch3b, its third, shlib-batch4a and -batch4b, its fourth, and
+        # shlib-batch5a and -batch5b, its fifth (Files, the desktop's shell, and Controls), shared and static; bf6 and
+        # the 486, but batch3b (the PDF Viewer's floor is a Pentium: SHLIB_PENTIUM) the bf6 alone; 2.42's shlib-prv,
+        # GUI.PRV when GUI.SHL is missing or damaged. SHLIB_ONLY=KIND[,KIND]: s2, two, old, refuse, update, prv,
+        # batch1a, batch1b, batch2a, batch2b, batch3a, batch3b, batch4a, batch4b, batch5a, batch5b; s4 for two, s5 for
+        # S5's three, batch1 to batch5 for each batch's two, s8 for all S8's)
         batches = tuple(k for k in SHLIB_SETS if k != "two")
         alias = {"s4": ("two",), "s5": SHLIB_S5, "s8": batches, "batch1": ("batch1a", "batch1b"),
-                 "batch2": ("batch2a", "batch2b"), "batch3": ("batch3a", "batch3b"), "batch4": ("batch4a", "batch4b")}
+                 "batch2": ("batch2a", "batch2b"), "batch3": ("batch3a", "batch3b"), "batch4": ("batch4a", "batch4b"),
+                 "batch5": ("batch5a", "batch5b")}
         only = {k for w in os.environ.get("SHLIB_ONLY", "").split(",") if w for k in alias.get(w, (w,))}
         if only - {"s2", "prv"} - set(SHLIB_SETS) - set(SHLIB_S5):
-            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, prv, %s; s4, s5, batch1, batch2, batch3, batch4, s8)" % (
-                ",".join(sorted(only)), ", ".join(batches)))
+            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, prv, %s; s4, s5, batch1, batch2, batch3, batch4, "
+                  "batch5, s8)" % (",".join(sorted(only)), ", ".join(batches)))
             return 2
         cases = [("s2",) + c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]] \
             + [(k,) + c for k in ("two",) + SHLIB_S5 + ("prv",) + batches for c in SHLIB_TWO_CASES

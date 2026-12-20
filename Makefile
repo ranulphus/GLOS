@@ -1290,9 +1290,11 @@ loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE dosl
 # IMAGES) and shlib-batch2b (STUDIO, GAMES and MONITOR), on the native suite's files (tests/gui/drives/C);
 # shlib-batch3a (CHAT, WEB and TERM) and shlib-batch3b (PDF, TERM and MONITOR: the bf6 alone, the PDF Viewer's floor a
 # Pentium), with no network, PDFFONTS.DAT beside the PDF Viewer; shlib-batch4a (DISKS, PKG and CONTROL) and
-# shlib-batch4b (CONTROL, DISKS and MONITOR), no setting and no disk changed, PKG with no source it can reach.
-# SHLIB_ONLY=s2, two, old, refuse, update, batch1a, batch1b, batch2a, batch2b, batch3a, batch3b, batch4a, batch4b (s4:
-# two; s5: the three; batch1, batch2, batch3, batch4: each batch's two; s8: all S8's), with jobs.py shlib run
+# shlib-batch4b (CONTROL, DISKS and MONITOR), no setting and no disk changed, PKG with no source it can reach;
+# shlib-batch5a (FILES, the desktop's shell, CONTROLS and MONITOR) and shlib-batch5b (FILES, DISKS and TERM: the system
+# VM's three), Files' Start menu and a folder's window, nothing restarted.
+# SHLIB_ONLY=s2, two, old, refuse, update, batch1a, batch1b, batch2a, batch2b, batch3a, batch3b, batch4a, batch4b,
+# batch5a, batch5b (s4: two; s5: the three; batch1 to batch5: each batch's two; s8: all S8's), with jobs.py shlib run
 # directly: those alone.
 loopa-shlib: all build/dj/SHLTEST.EXE build/dj/SHLNEXT.EXE build/dj/APITEST.EXE build/apps/CALC.EXE build/apps/NOTEPAD.EXE \
              build/sdk/next/GUI.SHL gui-goldens check-deps
