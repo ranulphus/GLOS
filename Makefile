@@ -2162,7 +2162,7 @@ APP_AFTER_games := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/G
 # S8): build/sdk/libguis.a, the stub, in place of libgui.a (the toolkit is GLOS's GUI.SHL, mapped at the app's start),
 # with libglos's lock round the C library (@build/sdk/gloswrap.opt: the stub's import table names the app's malloc,
 # so it is the lock's) and the link's map checked (wrapcheck.py); libglos.a after them, as for every app.
-SHARED_APPS := calc notepad mixer monitor recorder help ski bench paint studio player images
+SHARED_APPS := calc notepad mixer monitor recorder help ski bench paint studio player images games
 # (S4) Each app's way of linking in a stamp, build/apps/NAME.link ("shared" or "static"), rewritten only when it changes:
 # an app moved into SHARED_APPS (or out) is linked again, though its EXE is newer than libguis.a.
 $(shell mkdir -p build/apps; $(foreach a,$(APPS),h=$(if $(filter $(a),$(SHARED_APPS)),shared,static); \
