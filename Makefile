@@ -663,7 +663,11 @@ APP_HOST_LIBS_control := $(DEVNAME_SRCS) $(RETROGPU)/hal/src/mode/edid.c \
 APP_LIBS_monitor := apps/shared/startup.c $(DEVNAME_SRCS)
 APP_HOST_LIBS_monitor := apps/shared/startup.c $(DEVNAME_SRCS)
 APP_CFLAGS_control := -I$(RETROGPU)/hal/include
-APP_DEPS_control := build/apps/PCIIDS.DAT build/apps/USBIDS.DAT
+# (2026-12-20: the Desktop page's picture made by a toolkit task, a worker's thread: libglos's lock of its own, so
+# that its static copy, make shared-statics, has it as well as the shared link)
+APP_DEPS_control := build/apps/PCIIDS.DAT build/apps/USBIDS.DAT build/sdk/gloswrap.opt tools/wrapcheck.py
+APP_LINK_control := @build/sdk/gloswrap.opt -Wl,-Map,build/apps/CONTROL.map -Wl,--cref
+APP_AFTER_control := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/CONTROL.map
 APP_DEPS_monitor := build/apps/PCIIDS.DAT build/apps/USBIDS.DAT
 build/apps/PCIIDS.DAT: apps/control/pciids/PCIIDS.DAT
 	@mkdir -p build/apps

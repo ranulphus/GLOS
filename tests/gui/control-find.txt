@@ -1,7 +1,9 @@
 # The Control Panel's search and the desktop's look (apps/control; phase D, D5): a setting found by a word of its
 # name or description (Ctrl+F, Enter; F3 the next); a word nothing has; the wallpaper's picture beside the Desktop
 # page following its field and its style (each picture once the page has said it made it: on the 486 it came after
-# a pause, gate11). Cancel: nothing is set.
+# a pause, gate11). Since 2026-12-20 a picture is made on a worker's thread (a toolkit task): the style moved three
+# steps at once, here the two pictures between are called off before they are made and the last alone is said (on
+# GLOS, as the keys' pace and the CPU let it). Cancel: nothing is set.
 run CONTROL.EXE
 wait "Control Panel"
 key ctrl+f

@@ -7,7 +7,9 @@
  * screen's own work area, then made small (80 by 60, stretched by the same); the task bar and a window are drawn on it
  * in the theme's colours. It follows the fields and the list as they change (parity plan B4: told by the Control
  * Panel as the user changes one and as one changes elsewhere, not polled): made again at once for the list, a picture
- * chosen or a colour picked, and for what is typed once the typing stops a moment. */
+ * chosen or a colour picked, and for what is typed once the typing stops a moment. Made on a worker's thread (a
+ * toolkit task, 2026-12-20: a big JPEG's decoding held the window seconds), the picture before it shown till then, one
+ * still being made for what the page said before called off. */
 #include "../files/wallmake.h"
 
 #include <strings.h>
@@ -44,32 +46,88 @@ static unsigned back(void)
     return colour && cfg_colour(gui_get_text(colour), &rgb) == 0 ? rgb : GUI_ROLE(GLOS_ROLE_DESK);
 }
 
-/* The picture again, from what the page says now; said ("CONTROL look picture=1 fill C:\FM\PICTURE.PNG": 0 for none,
-   the desktop's colour alone), what a script waits for once what it typed or chose is shown (control-find: on the
-   486 the picture came after a pause's end, gate11). */
+/* (2026-12-20) A picture is made on a worker's thread (the toolkit's tasks), not the window's: a big JPEG took
+   seconds to decode there (a 486's, a P3's with a camera's picture), the Control Panel deaf meanwhile, and again at
+   each pause in the typing. The record of one asked for: what it was asked for, and what it made. */
+struct lookjob {
+    char path[200], style[16];
+    int w, h;
+    unsigned back;                      /* (the desktop's colour as the page said it: the theme read here, not there) */
+    unsigned *small;                    /* made: PW by PH pixels (NULL: no picture) */
+};
+
+static struct gui_task *job;            /* the picture being made (NULL: none) ... */
+static struct lookjob *job_arg;         /* ... and its record: a picture made for any other came too late */
+
+/* The work: the picture read, decoded and put on the work area as FILES would (wallmake.h), then made small (each
+   place the mean of the pixels it stands for: the toolkit's scaling). Given up between the steps once another is
+   wanted (the decoding itself runs to its end). t NULL: on the window's thread (no threads). */
+static void look_work(struct gui_task *t, void *arg)
+{
+    struct lookjob *j = arg;
+    unsigned *full;
+    if (t && gui_task_cancelled(t))
+        return;
+    if ((full = wallmake(j->path, j->style, j->w, j->h, j->back)) != NULL) {
+        if (!t || !gui_task_cancelled(t))
+            j->small = gui_picture_fit(full, j->w, j->h, GUI_PIC_STRETCH, PW, PH, 0);
+        free(full);
+    }
+}
+
+/* ... shown (the picture till then stayed); said ("CONTROL look picture=1 fill C:\FM\PICTURE.PNG": 0 for none, the
+   desktop's colour alone), what a script waits for once what it typed or chose is shown (control-find: on the 486
+   the picture came after a pause's end, gate11). */
+static void look_shown(const struct lookjob *j)
+{
+    have = j->small != NULL;
+    if (have)
+        memcpy(small, j->small, sizeof small);
+    gui_damage(view);
+    printf("CONTROL look picture=%d %s%s%s\n", have, j->style, j->path[0] ? " " : "", j->path);
+    fflush(stdout);
+}
+
+static void look_done(struct gui_window *w, void *arg, int cancelled)    /* (the window's thread) */
+{
+    struct lookjob *j = arg;
+    (void)w;
+    if (j == job_arg) {                         /* (one called off isn't job_arg any more: dropped) */
+        job = NULL, job_arg = NULL;
+        if (!cancelled)
+            look_shown(j);
+    }
+    free(j->small);
+    free(j);
+}
+
+/* The picture again, from what the page says now. None: the desktop's colour at once. A picture: made by a task, the
+   one shown till then staying; one still being made for what the page said before is called off. */
 static void make(void)
 {
     struct glos_screen scr;
-    unsigned *full, *made;
-    int w = 640, h = 460;
+    struct lookjob *j;
+    if (job) {
+        gui_task_cancel(job);
+        job = NULL, job_arg = NULL;             /* (its end frees its record: look_done) */
+    }
+    if (!(j = calloc(1, sizeof *j)))
+        return;
+    snprintf(j->path, sizeof j->path, "%s", seen_path);
+    snprintf(j->style, sizeof j->style, "%s", seen_style);
+    j->w = 640, j->h = 460, j->back = back();
     memset(&scr, 0, sizeof scr);
     scr.size = sizeof scr;
     if (glos_screen(&scr) == 0 && scr.work_w > 0 && scr.work_h > 0)
-        w = scr.work_w, h = scr.work_h;
-    have = 0;
-    if ((full = wallmake(seen_path, seen_style, w, h, back())) != NULL) {
-        made = gui_picture_fit(full, w, h, GUI_PIC_STRETCH, PW, PH, 0);    /* (each place the mean of the pixels it
-                                                                               stands for: the toolkit's scaling) */
-        free(full);
-        if (made) {
-            memcpy(small, made, sizeof small);
-            free(made);
-            have = 1;
-        }
+        j->w = scr.work_w, j->h = scr.work_h;
+    if (j->path[0] && (job = gui_task_start(owner, NULL, look_work, j, look_done, 0)) != NULL) {
+        job_arg = j;
+        return;
     }
-    gui_damage(view);
-    printf("CONTROL look picture=%d %s%s%s\n", have, seen_style, seen_path[0] ? " " : "", seen_path);
-    fflush(stdout);
+    look_work(NULL, j);                         /* (no picture, or no threads: here) */
+    look_shown(j);
+    free(j->small);
+    free(j);
 }
 
 static void draw(struct gui_widget *w, struct gfx_surface *s)
