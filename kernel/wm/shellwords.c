@@ -36,3 +36,12 @@ const char *shellw_text(const struct shellw *s, int gui, int crashed, char *text
     ksnprintf(text, room, "Files isn't running: %s%s. Ctrl+Alt+Del: text console.", why[k], code);
     return word[k];
 }
+
+void shellw_prv_text(const char *name, const char *why, char *text, u32 room)
+{
+    const char *a = why, *b = "no-file";
+    while (*a && *a == *b)
+        a++, b++;
+    ksnprintf(text, room, "GLOS's toolkit (%s.SHL) is %s, so the previous one (%s.PRV) is in use. Run Update to "
+              "repair it.", name, *a || *b ? "damaged" : "missing", name);
+}

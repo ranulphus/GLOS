@@ -151,6 +151,10 @@ void desk_crash_event(const char *path, const char *prog);      /* (kernel/wm/de
                                                    queued for the desktop's turn, which asks, sends or leaves it by
                                                    [report] send. Any thread, interrupts on or off, a fault's path too:
                                                    it only copies the path */
+void desk_shl_fallback(const char *name, const char *why);      /* (kernel/wm/desknoshell.c; API 2.42, shlib.c's MAP)
+                                                   NAME.PRV mapped for NAME.SHL (why: NAME.SHL's, "no-file" missing): a
+                                                   notice once a boot, put up by the desktop's turn. MAP's trap path,
+                                                   interrupts off: it only copies the words */
 void desk_shell_posted(const char *cmd, const char *dir, u32 seq);     /* (kernel/wm/desknoshell.c; the VM thread,
                                                    kcfg_desktop_started) one of [desktop] start's programs posted as job
                                                    seq (0: not posted): the desktop's shell (FILES.EXE) is watched; cmd

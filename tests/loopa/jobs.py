@@ -18264,10 +18264,13 @@ def noshell_case(profile, vcard, card):
     FILES.EXE is the desktop's shell. With GUI.SHL away Files can't start (its map refused, its end 1): the desktop's
     own notice says so ("No desktop shell", why=gui), with Try again and Text console; closed by its x it stays away,
     Ctrl+Esc brings it back, and with it on the screen Ctrl+Alt+Del turns the desktop off to the text console (as glos
-    display off). GUI.SHL back, the desktop on again: Files registers ("GLOS-DESK shell up"), and no notice while it
-    starts (the 486's case is this alone: its Files registers seconds after its start). Ended after more than 30 s as
-    the shell (glos kill: 255), it is started again by itself, once; ended again, the notice, and Enter (no window in
-    front) is its Try again: Files up once more. glos exit: no notice as GLOS ends its apps."""
+    display off). The library back as GUI.PRV (API 2.42's fallback, GUI.SHL still missing), the desktop on again:
+    Files maps GUI.PRV and registers ("GLOS-DESK shell up"), no notice of a missing shell while it starts, and the
+    toolkit's notice ("GLOS-DESK toolkit previous name=GUI why=no-file") once for the whole boot, though Files maps
+    GUI.PRV three more times below (the 486's case is the usual start alone, GUI.SHL there: its Files registers seconds
+    after its start). Ended after more than 30 s as the shell (glos kill: 255), it is started again by itself, once;
+    ended again, the notice, and Enter (no window in front) is its Try again: Files up once more. GUI.SHL put back;
+    glos exit: no notice as GLOS ends its apps."""
     import json
     import time
     tag = "%s-%s" % (profile, vcard)
@@ -18347,7 +18350,9 @@ def noshell_case(profile, vcard, card):
             agent.ssh("glos key " + CAD_KEYS_DESK)                      # (Ctrl+Alt+Del with it up: the text console)
             checks["console"] = until(lambda: "GLOS-DESK noshell console" in since(m2), 60) \
                 and until(lambda: agent.ssh("glos display")[1].startswith("display off"), 60)
-            checks["back"] = agent.ssh("REN C:\\TEST\\GUI.SAV GUI.SHL")[0] == 0
+            # (API 2.42) Back as GUI.PRV, the library an update keeps, GUI.SHL still missing: Files maps it (MAP's
+            # fallback) and the desktop says so once this boot, however many maps after (Files started three more times)
+            checks["prv"] = agent.ssh("REN C:\\TEST\\GUI.SAV GUI.PRV")[0] == 0
         mark = len(agent.log())
         checks["on-ok"] = agent.ssh("glos display on 640x480x16")[0] == 0
         m = up(mark, 600)
@@ -18357,6 +18362,9 @@ def noshell_case(profile, vcard, card):
         time.sleep(5)
         checks["quiet"] = told not in since(mark) and not ours()
         checks["desktop"] = re.search(r"^window \d+ shown desktop at ", desk(), re.M) is not None
+        if full:
+            checks["fallback"] = "GLOS-SHLIB fallback name=GUI file=GUI.PRV" in since(mark) \
+                and until(lambda: "GLOS-DESK toolkit previous name=GUI why=no-file" in since(mark), 30)
         if full and m:
             t = ticks()                         # (more than 30 s as the shell, by GLOS's clock)
             checks["ran"] = t > 0 and until(lambda: ticks() - t > 33 * 1024, 180)
@@ -18372,12 +18380,16 @@ def noshell_case(profile, vcard, card):
             agent.ssh("glos key 0:0x1C")                                # (Enter: Try again)
             checks["try-again"] = until(lambda: re.search(r"GLOS-DESK noshell again seq=\d+\n", since(m4)), 60) \
                 and up(m4, 300) is not None and until(lambda: not ours(), 30)
+        if full:
+            checks["put-back"] = agent.ssh("REN C:\\TEST\\GUI.PRV GUI.SHL")[0] == 0
         mark = len(agent.log())
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
     text = agent.wait()
     checks["exit-quiet"] = told not in text[mark:]
+    checks["toolkit-once"] = text.count("GLOS-DESK toolkit previous") == (1 if full else 0) \
+        and (not full or text.count("GLOS-SHLIB fallback name=GUI file=GUI.PRV ver=") >= 3)
     checks["told-count"] = text.count(told) == (3 if full else 0)
     if not checks["told-count"]:
         info += " told: %r" % re.findall(r"GLOS-DESK noshell .*", text)

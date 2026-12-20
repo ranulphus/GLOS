@@ -14,7 +14,11 @@
  * the shell; none for a program that failed at its start. Nothing either when GLOS is ending its apps (glos exit,
  * restart, reboot: app.c's app_exit_asked), or with no FILES.EXE in [desktop] start. shellwords.c decides (the host's
  * test). Lines in the log: "GLOS-DESK shell up seq=N secs=S", "GLOS-DESK noshell why=W code=C by=end|key",
- * "GLOS-DESK noshell again seq=N [auto] [failed]", "GLOS-DESK noshell console". */
+ * "GLOS-DESK noshell again seq=N [auto] [failed]", "GLOS-DESK noshell console".
+ *
+ * (API 2.42) And the toolkit's fallback: when GLOS's MAP maps GUI.PRV, the library an update kept, because GUI.SHL is
+ * missing or damaged (shlib.c: desk_shl_fallback, whoever maps it: an app, the system VM, a machine's client), a notice
+ * once a boot says so, its button Update the Control Panel's Updates page: "GLOS-DESK toolkit previous name=N why=W". */
 #include <string.h>
 
 #include "agent.h"
@@ -37,6 +41,8 @@ static struct {
     u32 end, code;                      /* its end (tick |1) and exit code */
 } sh;
 static u8 hooked;
+static char fb_name[9], fb_why[16];     /* (2.42) the library mapped from NAME.PRV, NAME.SHL's why */
+static volatile u8 fb;                  /* ... 1 to be said, 2 said (once a boot) */
 
 /* The desktop's thread's alone. */
 static struct shellw w;
@@ -72,6 +78,28 @@ void desk_shell_posted(const char *cmd, const char *dir, u32 seq)
     sh.gen++;
     irq_restore(f);
     desk_kick();
+}
+
+void desk_shl_fallback(const char *name, const char *why)
+{
+    u32 f = irq_save(), i;
+    if (!fb) {
+        for (i = 0; name[i] && i < sizeof fb_name - 1; i++)
+            fb_name[i] = name[i];
+        fb_name[i] = 0;
+        for (i = 0; why[i] && i < sizeof fb_why - 1; i++)
+            fb_why[i] = why[i];
+        fb_why[i] = 0;
+        fb = 1;
+    }
+    irq_restore(f);
+    desk_kick();
+}
+
+static void update(struct wm *m, u32 arg)       /* (its notice's button) */
+{
+    (void)m, (void)arg;
+    api2_shell_start("CONTROL.EXE", "update");
 }
 
 static void drop(void)
@@ -166,6 +194,13 @@ void desknoshell_turn(void)
     u32 f = irq_save(), now = timer_ticks(), g = sh.gen, end = sh.end, code = sh.code;
     int want = sh.cmd[0] != 0;
     irq_restore(f);
+    if (fb == 1) {
+        char text[NOTE_TEXT];
+        fb = 2;
+        kprintf("GLOS-DESK toolkit previous name=%s why=%s\n", fb_name, fb_why);
+        shellw_prv_text(fb_name, fb_why, text, sizeof text);
+        deskshell_note_act("Toolkit", text, "Update", update, 0, 15);
+    }
     if (g != gen) {                     /* a new desktop's start: its shell (or none) */
         gen = g;
         drop();

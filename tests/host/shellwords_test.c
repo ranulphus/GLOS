@@ -101,6 +101,16 @@ int main(void)
     shellw_text(&s, 0, 0, t, sizeof t);
     CHECK(strlen(t) < 128);
 
+    /* (API 2.42) The toolkit's fallback: missing for no file, damaged for any other reason shlib.c gives */
+    shellw_prv_text("GUI", "no-file", t, sizeof t);
+    SAME(t, "GLOS's toolkit (GUI.SHL) is missing, so the previous one (GUI.PRV) is in use. Run Update to repair it.");
+    shellw_prv_text("GUI", "crc", t, sizeof t);
+    SAME(t, "GLOS's toolkit (GUI.SHL) is damaged, so the previous one (GUI.PRV) is in use. Run Update to repair it.");
+    shellw_prv_text("GUI", "no-files", t, sizeof t);
+    CHECK(strstr(t, " damaged,") != NULL);
+    shellw_prv_text("GUI", "no-fil", t, sizeof t);
+    CHECK(strstr(t, " damaged,") != NULL);
+
     printf("shellwords_test: %s\n", fails ? "FAIL" : "ok");
     return fails != 0;
 }

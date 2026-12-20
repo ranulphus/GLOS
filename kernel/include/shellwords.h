@@ -29,5 +29,8 @@ int shellw_next(const struct shellw *s, int shell, int leaving);
 /* The notice's text for an ended shell, and a word for the log (gui: GUI.SHL's last map refused since the shell was
    started, 1 missing or damaged, 2 too old; crashed: a crash report came as it ended). */
 const char *shellw_text(const struct shellw *s, int gui, int crashed, char *text, u32 room);
+/* (API 2.42) The notice when GLOS mapped NAME.PRV, the library an update kept, for NAME.SHL (why: NAME.SHL's,
+   shlib.c's: "no-file" missing, anything else damaged). */
+void shellw_prv_text(const char *name, const char *why, char *text, u32 room);
 
 #endif

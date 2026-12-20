@@ -20,6 +20,7 @@
 #include "../fs/fsv.h"
 #include "app.h"
 #include "arch.h"
+#include "desk.h"
 #include "dpmi.h"
 #include "io.h"
 #include "kfile.h"
@@ -394,7 +395,7 @@ u8 shlib_gui_refused;
 static int refuse(struct trapframe *tf, u32 e, const char *why, const char *need, const char *have)
 {
     kprintf("GLOS-SHLIB refuse psp=%04x why=%s need=%s have=%s\n", dctx->psp, why, need, have);
-    if ((e == GLOS_E_NOT_FOUND || e == GLOS_E_VERSION) && !strncmp(need, "GUI-", 4))
+    if ((e == GLOS_E_NOT_FOUND || e == GLOS_E_DAMAGED || e == GLOS_E_VERSION) && !strncmp(need, "GUI-", 4))
         shlib_gui_refused = (u8)(e == GLOS_E_VERSION ? 2 : 1);
     return a2_fail(tf, e);
 }
@@ -510,6 +511,7 @@ static int map_call(struct trapframe *tf)
         if (e2 == 0) {
             kprintf("GLOS-SHLIB fallback name=%s file=%s.PRV ver=%u.%u stamp=%08x why=%s (%s.SHL's)\n", name, name,
                     h2.major, h2.minor, h2.stamp, why, name);
+            desk_shl_fallback(name, why);       /* (the desktop's notice, once a boot: it only copies them) */
             h = h2;
             q.flags |= GLOS_MODF_PREVIOUS;
             e = 0;
