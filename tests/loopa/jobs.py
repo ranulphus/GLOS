@@ -18455,12 +18455,21 @@ def noshell_case(profile, vcard, card):
         except (ValueError, KeyError, TypeError):
             return 0
 
-    def click(x, y):
+    def point(x, y):
         m = re.search(r"pointer=(-?\d+),(-?\d+)", desk())
         px, py = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
         agent.ssh("glos mouse %d %d" % (x - px, y - py))
+
+    def click(x, y):
+        point(x, y)
         agent.ssh("glos mouse 0 0 1")
         agent.ssh("glos mouse 0 0 0")
+        # The pointer away again, to the screen's bottom left (GuiDriver.park's corner): every notice is shown where
+        # this one was, above the task bar's right end, and one with the pointer on it stays (notes.c: a second more
+        # from when it leaves). Left on the x, it held the next desktop's first notice up (the Toolkit one, as tall)
+        # and the no-shell notice queued behind it never came (gate15, 2026-12-20: told-ended, try-again).
+        m = re.search(r"^desk (\d+)x(\d+)x", desk(), re.M)
+        point(0, int(m.group(2)) - 1 if m else 479)
 
     def up(at, limit):                          # Files registered since at: its job's number, or None
         until(lambda: "GLOS-DESK shell up seq=" in since(at), limit)
