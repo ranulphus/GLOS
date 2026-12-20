@@ -3436,6 +3436,7 @@ static const char *const end_cmd[] = { "glos reboot", "glos restart", "glos exit
 
 static void end_go(struct ssh_chan *ch, u32 what)
 {
+    starts_deliberate();                        /* (the owner, 12-20: a deliberate end isn't a start that died) */
     if (what == ENDGO_REBOOT) {
         ssh_chan_exit(ch, 0);
         reboot_ask();                           /* (the apps' ends first; then half a second for the reply) */

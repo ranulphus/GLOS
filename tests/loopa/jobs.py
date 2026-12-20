@@ -2782,6 +2782,57 @@ def bootrescue_case(profile, card):
                              + " boot=%r" % [b1.strip(), b2.strip(), b3.strip(), b4.strip()]), not bad
 
 
+def bootquick_case(profile, card):
+    """(The owner, 2026-12-20) A deliberate glos reboot zeroes the start count (kernel/core/starts.c's
+    starts_deliberate): two quick restarts of a kernel that answers aren't two starts that died. From a STARTS sector
+    at count=0 and GLOSK.PRV beside the kernel: the first start (count 1), glos reboot within its two minutes ("GLOS-BOOT
+    starts count=0: a deliberate restart"); the second (count 1 again, not 2), glos reboot again at once; the third
+    the usual kernel still (glos boot: kernel=GLOSK.BIN starts=1), no fallback to GLOSK.PRV (which counting each
+    reboot made the third start's)."""
+    import time
+    tag = "%s-%s" % (profile, card)
+    name = "bootquick-" + tag
+    k = os.path.join(ROOT, "build/kernel/GLOSK.BIN")
+    starts = os.path.join(ROOT, "out", name + "-STARTS")
+    os.makedirs(os.path.dirname(starts), exist_ok=True)
+    open(starts, "wb").write(b"GLOS-STARTS count=0" + b" " * (510 - 19) + b"\r\n")
+    agent = Agent(name, profile, card, ["--file", k + "=/TEST/GLOSK.PRV", "--file", starts + "=/TEST/STARTS",
+                                        "--cmd", "SERSAY HX-START bootquick", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    boots = []
+
+    def starts_seen(n, limit=400):          # (start n's SSH, and its count line: each start's, and the deliberate
+        t0 = time.time()                    # restart's before the next, 2n - 1 of them by then)
+        while time.time() - t0 < limit and agent.log().count("GLOS-SSH listen") < n:
+            time.sleep(1)
+        while time.time() - t0 < limit and agent.log().count("GLOS-BOOT starts count=") < 2 * n - 1:
+            time.sleep(1)
+        return agent.log().count("GLOS-BOOT starts count=") >= 2 * n - 1
+    try:
+        if agent.listening() and starts_seen(1):
+            boots.append(agent.ssh("glos boot")[1].strip())
+            agent.ssh("glos reboot")
+            if starts_seen(2):
+                boots.append(agent.ssh("glos boot")[1].strip())
+                agent.ssh("glos reboot")
+                if starts_seen(3):
+                    boots.append(agent.ssh("glos boot")[1].strip())
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    text = agent.wait()
+    checks = {
+        "three-starts": len(boots) == 3,
+        "counts": boots == ["boot kernel=GLOSK.BIN starts=1 previous=GLOSK.PRV"] * 3,
+        "zeroed": text.count("GLOS-BOOT starts count=0: a deliberate restart") >= 2,
+        "no-fallback": "GLOS-BOOT fallback" not in text,
+        "clean": "GLOS-PANIC" not in text,
+    }
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)
+                             + " boot=%r" % boots), not bad
+
+
 def badnext_case(profile, card):
     """A refused kernel other than the usual one (loader/main.c's native_main, 2026-12-16: an update's trial kernel
     damaged on its way, UP2): the usual kernel instead, said, not a PC stopped at the refusal.
@@ -25137,6 +25188,7 @@ def main():
             return 0 if all(r[1] for r in res) else 1
         if os.environ.get("SSH_ONLY") == "bootrescue":  # (SSH_ONLY=bootrescue: the native rescue's loader half)
             return 0 if all(r[1] for r in matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
+                            + matrix(bootquick_case, [("bf6", "ne2kpci")], a.jobs)
                             + matrix(badnext_case, [("bf6", "ne2kpci")], a.jobs)
                             + matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
                             + matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)
@@ -25182,6 +25234,7 @@ def main():
             res += matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(softno_case, [("bf6", "ne2kpci")], a.jobs)      # (refused: not GLOS's own boot code)
             res += matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
+            res += matrix(bootquick_case, [("bf6", "ne2kpci")], a.jobs)    # (owner 12-20: quick glos reboots)
             res += matrix(badnext_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)

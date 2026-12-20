@@ -130,6 +130,21 @@ void starts_start(void)
     thread_create("starts", PRIO_BULK, runner, 0);
 }
 
+/* (the owner, 2026-12-20) A deliberate end (sshd.c's end_go: glos reboot, the Start menu's Restart, glos restart,
+   glos exit): a start of the usual kernel that answered it ends well, so its count goes back to 0 as two minutes up
+   sets it. Two quick restarts of a kernel that answers were taken for two starts that died and the next start was
+   GLOSK.PRV's (nearly: DOS-GL's reboots 53 s apart on t42pro, 12-20). A rescue restart (NETRESC), a crash, a hang
+   and a release's restart into its kernel never come here: they still count. */
+void starts_deliberate(void)
+{
+    if (!path[0] || (vm.bi->flags & BI_F_OTHERKERNEL) || count == (u32)-1 || !count)
+        return;
+    if (put(0) == 0) {
+        count = 0;
+        kprintf("GLOS-BOOT starts count=0: a deliberate restart\n");
+    }
+}
+
 int starts_usual(void)
 {
     if (!path[0] || put(0) != 0)
