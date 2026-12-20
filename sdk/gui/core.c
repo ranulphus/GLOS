@@ -340,9 +340,13 @@ static int usable(struct gui_widget *w)
     return 1;
 }
 
+/* (2026-12-20) A widget not shown (it, or what it is in, hidden: another tab's page) damages nothing: nothing of it is
+   drawn, and its place, where it was last laid out, is what shows there now (the Task Manager's Performance graphs and
+   System page's "Running for", told each second, drew the Programs page's list under them again). What hides or shows
+   it damages what it is in (gui_visible, a tab's change), and so draws it whole when it shows again. */
 void gui_damage(struct gui_widget *w)
 {
-    if (w && w->win)
+    if (w && w->win && gui_visible_in(w))
         gui_damage_rect(w->win, w->ext && w->ext->edged ? &w->ext->outer : &w->r);  /* (its border, padding too) */
 }
 

@@ -14,7 +14,8 @@
  * button after it; a button hidden and shown, the one after it; a line added to a scrolling area and taken away, its
  * bar; a page's title, its tabs' strip (of the same size, and grown); a widget given the focus lower in a scrolling
  * area, the area scrolled and its bar. A rich text view's focus: the ring round its link alone as its window loses and
- * gains the keyboard and as the focus leaves it and comes back. */
+ * gains the keyboard and as the focus leaves it and comes back. (2026-12-20) A widget on a hidden page told new text:
+ * nothing drawn. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -327,6 +328,33 @@ static void rich_focus(void)
     done(win);
 }
 
+
+/* (2026-12-20) A widget on a hidden page told new text damages nothing (its place is the shown page's); the page shown,
+   it is drawn whole there. */
+static void hidden_page(void)
+{
+    struct gui_window *win = gui_window("hidden", 320, 200, 0);
+    struct gui_widget *tabs = gui_tabs(win->root), *p1 = gui_tab(tabs, "Shown"), *p2 = gui_tab(tabs, "Hidden"), *lab;
+    unsigned long n;
+    gui_grow(tabs, 1);
+    gui_label(p1, "On the page shown");
+    lab = gui_label(p2, "On the hidden page");
+    gui_show(win, 1);
+    settled(win, "two pages, the first shown");
+    gui_tabs_set(tabs, 1);
+    settled(win, "the second page shown");
+    gui_tabs_set(tabs, 0);
+    settled(win, "the first page shown again");
+    damage_drawn();
+    gui_set_text(lab, "Told while its page is hidden");
+    settled(win, "a label on a hidden page told new text");
+    n = damage_drawn();
+    CHECK(n == 0, "a label on a hidden page told new text: %lu pixels drawn", n);
+    gui_tabs_set(tabs, 1);
+    settled(win, "the hidden page shown, the label's new text");
+    done(win);
+}
+
 int main(void)
 {
     char *argv[] = { "C:\\GLOS\\DAMAGE.EXE", NULL };
@@ -343,6 +371,7 @@ int main(void)
     inside_damage();
     relayout();
     rich_focus();
+    hidden_page();
     printf("damage_test: %s\n", fails ? "FAILED" : "each change's damage drawn alone is the window drawn whole");
     return fails != 0;
 }
