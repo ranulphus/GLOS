@@ -2395,7 +2395,11 @@ void display_sync(void)
         rgdesk_dev.sync(&d.fb);
 }
 
-void display_cursor_image(const u8 *and_mask, const u8 *xor_mask) { mga_cursor_image(and_mask, xor_mask); }
+void display_cursor_image(const u8 *and_mask, const u8 *xor_mask)
+{
+    mga_cursor_image(and_mask, xor_mask);
+    rgdesk_cursor_image(and_mask, xor_mask);
+}
 
 void display_evicter(void (*evict)(void)) { d.evict = evict; }
 
@@ -2410,7 +2414,16 @@ int display_vram_free(void *p) { return mga_store_free(p); }
 const struct gfx_dev *display_vram_dev(const void *p) { return mga_store_dev(p); }
 void display_vram_limit(u32 bytes) { mga_store_limit(bytes); }
 
-int display_cursor(int on, s32 x, s32 y) { return d.on && !d.held && !d.drawn && mga_cursor(on, x, y); }
+int display_cursor(int on, s32 x, s32 y)
+{
+    return d.on && !d.held && !d.drawn && (mga_cursor(on, x, y) || rgdesk_cursor(on, x, y));
+}
+
+/* (2026-12-20) The card's cursor as shown, for shots and VNC: the Matrox's or a family module's. */
+int display_cursor_state(s32 *x, s32 *y, const u8 **and_mask, const u8 **xor_mask)
+{
+    return mga_cursor_state(x, y, and_mask, xor_mask) || rgdesk_cursor_state(x, y, and_mask, xor_mask);
+}
 
 /* (M6) What the desktop drew, doubled onto the screen: each pixel of the half (src) two by two of the whole (dst). */
 static void present_rect(const struct gfx_surface *src, const struct gfx_surface *dst, s32 x, s32 y, s32 w, s32 h)

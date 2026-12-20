@@ -746,7 +746,7 @@ static int capture(struct vm_work *w, struct trapframe *tf)
     screen_leave();
     s->got = r;
     ndm_shot_unpark();
-    if (r > 0 && (s->kind == K_DIRECT || s->kind == K_PACKED) && mga_cursor_state(&s->cx, &s->cy, &s->cand, &s->cxor)) {
+    if (r > 0 && (s->kind == K_DIRECT || s->kind == K_PACKED) && display_cursor_state(&s->cx, &s->cy, &s->cand, &s->cxor)) {
         s->cursor = 1;
         s->black = gfx_pal_nearest(0x000000);
         s->white = gfx_pal_nearest(0xFFFFFF);
