@@ -24233,13 +24233,13 @@ def shl_stat(agent):
 
 def shlib_suite(kind, *case):
     """The shlib suite's cases in one matrix: S2's (shlib_case), S4's (shlib_two_case), S5's (shlib_old_case,
-    shlib_refuse_case, shlib_update_case), S6's (shlib_crash_case, shlib_gdb_case), S8's batches (shlib_apps_case:
-    SHLIB_SETS's) and 2.42's shlib_prv_case."""
+    shlib_refuse_case, shlib_update_case), S6's (shlib_crash_case, shlib_gdb_case), S7's (shlib_machine_case), S8's
+    batches (shlib_apps_case: SHLIB_SETS's) and 2.42's shlib_prv_case."""
     if kind in SHLIB_SETS:
         return shlib_apps_case(kind, *case)
     return {"s2": shlib_case, "old": shlib_old_case, "refuse": shlib_refuse_case,
-            "update": shlib_update_case, "prv": shlib_prv_case, "crash": shlib_crash_case,
-            "gdb": shlib_gdb_case}[kind](*case)
+            "update": shlib_update_case, "prv": shlib_prv_case, "crash": shlib_crash_case, "gdb": shlib_gdb_case,
+            "machine": shlib_machine_case}[kind](*case)
 
 
 # The shared toolkit's S4 (shlib-two): a desktop as the native suite's (bf6's G200 at 16 bits, the 486's VBE at 8),
@@ -25103,9 +25103,10 @@ def shlib_update_case(profile, vcard, card, bits):
         not bad
 
 
-# ---- the shared toolkit's S6 (debugging and crashes): docs/v1/shared-toolkit-plan.md 10, 11.1, 11.2. On shlib-two's
-# desktops (SHLIB_TWO_CASES: the bf6's G200 at 16 bits, the 486's VBE at 8).
+# ---- the shared toolkit's S6 (debugging and crashes) and S7 (machines): docs/v1/shared-toolkit-plan.md 10, 11.1, 11.2,
+# 11.5. On shlib-two's desktops (SHLIB_TWO_CASES: the bf6's G200 at 16 bits, the 486's VBE at 8).
 SHLIB_S6 = ("crash", "gdb")
+SHLIB_S7 = ("machine",)
 SHLIB_FONTS = ["sdk/gui/fonts/%s" % f for f in ("SMOOTH.DAT", "FONTS.DAT", "ICONS.DAT")]   # (beside each program)
 
 
@@ -25445,6 +25446,115 @@ def shlib_gdb_case(profile, vcard, card, bits):
                                " (" + skipped + ")" if skipped else ""), not bad
 
 
+def shlib_machine_case(profile, vcard, card, bits):
+    """S7's shlib-machine ([dos] apps_in_machines on, the default; plan 1.4, 11.5): an app in a machine and another in
+    the system VM share one copy. On a desktop, `glos shlib linger 0` (a copy freed at its last user's end), NOTEPAD
+    pinned to the system VM (its profile's machine = 0) and CALC as a person starts it (a machine of its own), twice:
+    - machine first: CALC started, the copy loaded by its MAP (GLOS's log: its machine's start, then the load, then its
+      map, before its INIT: shlib_starts), the load's `via=` said: `fsv` where GLOS's folder is on a drive of GLOS's own
+      file system (always in Loop A: C:\\TEST on its IDE disk), the kernel reading the file for the machine as for any
+      caller (shlib.c's file_open, 2026-12-20), not the machine's own DOS (that is `via=dos`, a folder on a drive only
+      DOS has: a floppy, a CD, the BIOS's disk); then NOTEPAD in the system VM: its map of the copy in memory (no
+      second load), its start a system VM one (`psp=`, not `machine=`);
+    - glos stat: one copy, users=2; each app's lib its code's pages the copy's (in neither's held_kb), its own part
+      within the data part; Notepad's Find and Replace, Open and Print dialogs and a sum in the calculator (shlib-two's
+      work); both closed; one load, two maps, one free, no refuse;
+    - system VM first: NOTEPAD then CALC, the load the system VM's (`via=` said too), CALC's machine mapping the copy;
+      the same checks.
+    (The kind-3 point, a program kept in the system VM that maps the library there: GLOSAPPS programs are kind 3 to
+    GLOS, and S8's shlib-batch5b has three of them at once, FILES, DISKS and TERM, every map the system VM's, one copy;
+    HVCRAFT, DOS-GL's, stays static: the owner's answer. The native suite's gui goldens run every shared app natively,
+    in machines, with S8's shlib-apps on each start.)"""
+    tag = "%s-%s-%d" % (profile, vcard, bits)
+    name = "shlib-machine-" + tag
+    hdr = shl_header()
+    out = os.path.join(ROOT, "out", name)
+    os.makedirs(out, exist_ok=True)
+    own_max = (hdr["data"] + hdr["bss"] + 4095) // 4096 * 4
+    agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/apps/CALC.EXE=/TEST/CALC.EXE",
+                                        "--file", "build/apps/NOTEPAD.EXE=/TEST/NOTEPAD.EXE"]
+                  + [x for f in SHLIB_FONTS for x in ("--file", "%s=/TEST/%s" % (f, os.path.basename(f)))]
+                  + ["--cmd", "SERSAY HX-START shlib-machine", "--cmd", "C:\\TEST\\GLOS.EXE",
+                     "--cmd", "SERSAY HX-DONE 0"], timeout=2400)
+    agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
+                   "-o", "ControlPersist=600"]
+    checks, notes = {"listen": agent.listening()}, []
+    calc = ['run CALC.EXE -n', 'wait "Calculator"']
+    notepad = ['run NOTEPAD.EXE', 'wait "Untitled - Notepad"']
+
+    def since(mark):
+        return agent.log()[mark:]
+
+    def lines(text, word):
+        return [l for l in text.split("\n") if word in l]
+
+    try:
+        if checks["listen"]:
+            checks["linger-0"] = agent.ssh("glos shlib linger 0")[1].strip() == "shlib linger=0"
+            checks["pin-notepad"] = pin_sysvm(agent, "NOTEPAD.EXE")
+            shlib_desktop(agent, bits, checks)
+            for order, first, second, use, close in (
+                    ("machine-first", ("CALC.EXE", calc), ("NOTEPAD.EXE", notepad), SHLIB_TWO_SCRIPTS["use"],
+                     SHLIB_TWO_SCRIPTS["close"]),
+                    ("sysvm-first", ("NOTEPAD.EXE", notepad), ("CALC.EXE", calc),
+                     ['type 12+7*3=', 'expect CALC = 57', 'key alt+tab', 'pause 1500', 'key ctrl+h',
+                      'wait "Find and replace"', 'key esc', 'gone "Find and replace"'],
+                     ['key alt+f4', 'gone "Untitled - Notepad"', 'wait "Calculator"', 'key alt+f4', 'gone "Calculator"',
+                      'expect CALC end', 'expect NOTEPAD end'])):
+                mark = len(agent.log())
+                checks[order + "-none-before"] = shl_stat(agent)[1] == []
+                g = GuiDriver(agent, out, bits, False)
+                shlib_play(g, out, order + "-first", first[1], checks, notes)
+                t = since(mark)
+                load = re.search(r"GLOS-SHLIB load name=GUI ver=(\S+) stamp=(\w+) .* via=(\w+)", t)
+                checks[order + "-first-loads"] = load is not None and load.group(1) == hdr["ver"] \
+                    and load.group(2) == hdr["stamp"] and len(lines(t, "GLOS-SHLIB map ")) == 1
+                checks[order + "-via"] = load is not None and load.group(3) == "fsv"
+                notes.append("%s: %s's load %r" % (order, first[0], load.group(0) if load else None))
+                m2 = len(agent.log())
+                shlib_play(g, out, order + "-second", second[1], checks, notes)
+                t2 = since(m2)
+                checks[order + "-second-maps"] = "GLOS-SHLIB load" not in t2 and len(lines(t2, "GLOS-SHLIB map ")) == 1
+                st, copies, apps, _, _ = shl_stat(agent)
+                libs = [(apps.get(e) or {}).get("lib") for e in ("CALC.EXE", "NOTEPAD.EXE")]
+                checks[order + "-one-copy"] = copies is not None and len(copies) == 1 \
+                    and copies[0][:4] == ("GUI", hdr["ver"], hdr["stamp"], hdr["ncode"] + hdr["ninit"]) \
+                    and copies[0][4] == 2
+                checks[order + "-frames-once"] = all(x and x[0] == "GUI" and x[1] == hdr["ncode"] * 4
+                                                     and 0 < x[2] <= own_max for x in libs)
+                notes.append("%s: copies=%r libs=%r" % (order, copies, libs))
+                shlib_play(g, out, order + "-use", use, checks, notes)
+                shlib_play(g, out, order + "-close", close, checks, notes)
+                ended = g.finish(limit=180)
+                checks[order + "-ends"] = not g.bad
+                if g.bad:
+                    notes.append("%s ends: %s %s %r" % (order, " ".join(g.bad), " ".join(g.notes), ended[-300:]))
+                t0 = time.time()
+                while time.time() - t0 < 30 and "GLOS-SHLIB free name=GUI" not in since(mark):
+                    time.sleep(0.5)
+                t = since(mark)
+                checks[order + "-load-map-free"] = len(lines(t, "GLOS-SHLIB load name=GUI")) == 1 \
+                    and len(lines(t, "GLOS-SHLIB map ")) == 2 and "GLOS-SHLIB refuse" not in t \
+                    and len(lines(t, "GLOS-SHLIB free name=GUI")) == 1
+                starts, unmapped = shlib_starts(t, {"CALC.EXE", "NOTEPAD.EXE"})
+                checks[order + "-each-mapped"] = starts == {"CALC.EXE": 1, "NOTEPAD.EXE": 1} and not unmapped
+                checks[order + "-where"] = re.search(r"GLOS-APP start id=\d+ prog=CALC\.EXE machine=\d+", t) is not None \
+                    and re.search(r"GLOS-APP start id=\d+ prog=NOTEPAD\.EXE psp=\w+", t) is not None \
+                    and "GLOS-NDOS start prog=NOTEPAD.EXE" not in t
+                if not (checks[order + "-each-mapped"] and checks[order + "-where"]):
+                    notes.append("%s: starts %r, unmapped %r; %r" % (order, starts, unmapped, lines(t, "GLOS-APP start")))
+                notes.append("%s: %r" % (order, lines(t, "GLOS-SHLIB")))
+        checks["exit"] = agent.ssh("glos exit", timeout=300)[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "kernel-ro-write" not in text
+    checks["done"] = hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    for n in notes:
+        print("    %s %s" % (name, n))
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
 
 
 def matrix(fn, combos, jobs):
@@ -25941,21 +26051,22 @@ def main():
         # shlib-batch5a and -batch5b, its fifth (Files, the desktop's shell, and Controls), shared and static; bf6 and
         # the 486, but batch3b (the PDF Viewer's floor is a Pentium: SHLIB_PENTIUM) the bf6 alone; 2.42's shlib-prv,
         # GUI.PRV when GUI.SHL is missing or damaged; S6's shlib-crash (a fault inside the library: its report, symcrash,
-        # REPORTS) and shlib-gdb (a breakpoint in the library's code: SKIP on a kernel without gdb's private page).
-        # SHLIB_ONLY=KIND[,KIND]: s2, two, old, refuse, update, prv, crash, gdb, batch1a, batch1b, batch2a, batch2b,
-        # batch3a, batch3b, batch4a, batch4b, batch5a, batch5b; s4 for two, s5 for S5's three, s6 for crash and gdb,
-        # batch1 to batch5 for each batch's two, s8 for all S8's)
+        # REPORTS) and shlib-gdb (a breakpoint in the library's code: SKIP on a kernel without gdb's private page); S7's
+        # shlib-machine (an app in a machine and one in the system VM, one copy). SHLIB_ONLY=KIND[,KIND]: s2, two, old,
+        # refuse, update, prv, crash, gdb, machine, batch1a, batch1b, batch2a, batch2b, batch3a, batch3b, batch4a,
+        # batch4b, batch5a, batch5b; s4 for two, s5 for S5's three, s6 for crash and gdb, s7 for machine, batch1 to
+        # batch5 for each batch's two, s8 for all S8's)
         batches = tuple(k for k in SHLIB_SETS if k != "two")
-        alias = {"s4": ("two",), "s5": SHLIB_S5, "s6": SHLIB_S6, "s8": batches,
+        alias = {"s4": ("two",), "s5": SHLIB_S5, "s6": SHLIB_S6, "s7": SHLIB_S7, "s8": batches,
                  "batch1": ("batch1a", "batch1b"), "batch2": ("batch2a", "batch2b"), "batch3": ("batch3a", "batch3b"),
                  "batch4": ("batch4a", "batch4b"), "batch5": ("batch5a", "batch5b")}
         only = {k for w in os.environ.get("SHLIB_ONLY", "").split(",") if w for k in alias.get(w, (w,))}
-        if only - {"s2", "prv"} - set(SHLIB_SETS) - set(SHLIB_S5) - set(SHLIB_S6):
-            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, prv, crash, gdb, %s; s4, s5, s6, batch1, batch2, "
-                  "batch3, batch4, batch5, s8)" % (",".join(sorted(only)), ", ".join(batches)))
+        if only - {"s2", "prv"} - set(SHLIB_SETS) - set(SHLIB_S5) - set(SHLIB_S6) - set(SHLIB_S7):
+            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, prv, crash, gdb, machine, %s; s4, s5, s6, s7, batch1, "
+                  "batch2, batch3, batch4, batch5, s8)" % (",".join(sorted(only)), ", ".join(batches)))
             return 2
         cases = [("s2",) + c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]] \
-            + [(k,) + c for k in ("two",) + SHLIB_S5 + ("prv",) + SHLIB_S6 + batches for c in SHLIB_TWO_CASES
+            + [(k,) + c for k in ("two",) + SHLIB_S5 + ("prv",) + SHLIB_S6 + SHLIB_S7 + batches for c in SHLIB_TWO_CASES
                if not (k in SHLIB_PENTIUM and c[0].startswith("486"))]
         cases = [c for c in cases if not only or c[0] in only]
         cases = [c for c in cases if not a.profile or c[1] in a.profile]
