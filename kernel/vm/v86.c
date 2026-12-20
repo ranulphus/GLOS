@@ -267,10 +267,16 @@ void vm_idle(u32 until)
 /* Something the VM may be waiting for happened (an IRQ raised, a kill, a
    deadline): wake it, and it takes the CPU from bulk work and from apps
    (a front thread, core/sched.c). */
+/* (2026-12-20, gate15's native-1: GLOS-PANIC why=thread_wake-with-interrupts-on thread=ndos) From any context: its
+   own interrupts off around the wake. A machine's thread serves its app's API calls with interrupts on (the system
+   VM's apps' calls have them off), so a caller there that kicked without irq_save panicked: agent_app_type, a shared
+   TERM in a desktop machine typing into the job in its window. */
 void vm_kick(void)
 {
+    u32 f = irq_save();
     if (!thread_wake(&vm.waitq) && vm.thread)
         sched_front(vm.thread);
+    irq_restore(f);
 }
 
 struct trapframe *vm_frame(void) { return (struct trapframe *)(vm.thread->stack_top - sizeof(struct trapframe)); }

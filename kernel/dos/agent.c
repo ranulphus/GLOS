@@ -320,12 +320,14 @@ static u32 app_state(const struct agent_job *j)
 
 static u32 code_of(const struct agent_job *j) { return (j->result & 0x10000) ? 126 : (j->result & 0xFF); }
 
-/* Its app told it has moved on (interrupts off or on: app_event is safe in either). */
+/* Its app told it has moved on (interrupts off or on: app_event is safe in either; the wake under its own irq_save,
+   12-20: thread_wake isn't). */
 static void tell(struct agent_job *j)
 {
     struct kevent e;
-    u32 st = app_state(j);
+    u32 st = app_state(j), f = irq_save();
     thread_wake(&j->readq);
+    irq_restore(f);
     if (!j->app_owner || st == j->told)
         return;
     j->told = (u8)st;
@@ -625,8 +627,13 @@ int agent_app_type(void *app, u32 seq, const u16 *keys, u32 n)
         irq_restore(f);
         return (int)i;
     }
-    for (i = 0; i < n && j->kt - j->kh < 64; i++)
-        j->keys[j->kt++ % 64] = keys[i];
+    {
+        u32 f = irq_save();                     /* (12-20: from a machine's thread, interrupts on: the ring the VM
+                                                   thread's feed reads, and the kick, as agent_app_keys guards its) */
+        for (i = 0; i < n && j->kt - j->kh < 64; i++)
+            j->keys[j->kt++ % 64] = keys[i];
+        irq_restore(f);
+    }
     feed(j);
     vm_kick();
     return (int)i;
