@@ -2270,7 +2270,9 @@ static int mode_set(void)
     pitch = le16(m + 0x10);
     if (le16(m + 0x32) >= (u32)d.w * (f.bpp / 8u)) {    /* VBE 3: the linear framebuffer's own layout */
         pitch = le16(m + 0x32);
-        if (f.bpp != 8)
+        if (f.bpp != 8 && (m[0x36] | m[0x38] | m[0x3A]))   /* (2026-12-20, DOS-GL's VSCAN: a VBE 1.2 BIOS has no
+                                                   36h-3Bh, 86Box's ViRGE's, whose row own_lfb_fix fills in: all its
+                                                   15- and 16-bit desktops were drawn with every channel 0, black) */
             f.rsize = m[0x36], f.rpos = m[0x37], f.gsize = m[0x38], f.gpos = m[0x39], f.bsize = m[0x3A], f.bpos = m[0x3B];
     }
     d.phys = le32(m + 0x28);
