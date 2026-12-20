@@ -448,7 +448,10 @@ static u32 machine(const struct app *a, int in_machine)        /* (as api.c's ca
     u32 m = (mixer_on() || mixer_found() ? GLOS_MACHINE_AUDIO : 0u) | (net_up() ? GLOS_MACHINE_NET : 0u);
     if (bpp)
         m |= GLOS_MACHINE_DESKTOP;
-    if (bpp && mga_desktop_card())
+    if (bpp && mga_desktop_card() && !in_machine)   /* (2026-12-20, DOS-GL: DRAW_GPU refuses a machine's program,
+                                                   so neither is said to it, as GPUWIN isn't: on a Matrox desktop its
+                                                   dglInit tried the Matrox window and failed, error 19, rather than
+                                                   take the software window) */
         m |= GLOS_MACHINE_GPU | (bpp == 16 ? GLOS_MACHINE_GLWIN : 0u);
     if (present_gpuwin(a, in_machine))          /* (2.28: kernel/wm/present.c) */
         m |= GLOS_MACHINE_GPUWIN;
