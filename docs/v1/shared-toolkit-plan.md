@@ -564,6 +564,9 @@ Each step is merged on its own when its tests pass; the apps keep working static
   desktop's shell: the library will have run every other app first); HVCRAFT if the owner wants it (it links
   DOS-GL; it gains the same 225 KB).
 - `install.py`, the stick and the CD carry `GUI.SHL`.
+- (As built, the fifth batch) FILES lands with GLOS's API 2.42 (an update keeps the GUI.SHL before it as GUI.PRV, and
+  MAP falls back to it) or after it: with the desktop's shell shared, GUI.SHL is as needed as the kernel. CONTROLS
+  joins with it; REPORTS stays static.
 
 ### S9: packages and documents
 - **PKG:** an app built with the shared toolkit says the minor it needs in its index entry (`tools/pkg/pkg.py`
@@ -1728,3 +1731,241 @@ its network a made-up one, slow by the shim's clock (tests/host/pkgshim.c), buil
 #host-only scripts, tests/gui/pkg-*.txt, that close the window and cancel while the work runs. The commands run at once
 as before and say what they said; PKG UPGRADE, as the window's, now removes the old version only once the new one is
 read and checked, so a download that fails leaves the old one installed.)
+
+## As built (S8, fifth batch, 2026-12-20)
+
+Step S8's last group on branch shared-s8e (from shared-s8d): CONTROLS and FILES join the twenty on GUI.SHL, one commit
+each, FILES last as S8 has it; a line of the stub's for GLOS's API 2.42; then their Loop A coverage. Every program that
+still linked the toolkit was looked at, and each that stays static is argued below. What was done, and what the plan had
+wrong:
+
+1. **The programs still static, each decided.** Before this batch five programs linked libgui.a: FILES, CONTROLS and
+   REPORTS (the `APPS` not in `SHARED_APPS`), HVCRAFT and GUITEST. No other program links the toolkit: UPDATE, REPORT
+   and FETCH link sdk/http, TLS and libglos alone; EDIT, SSH, SFTP, SSHKEY, TELNET and SERIAL are programs run at a
+   terminal; GLOS Setup (setup/) is a text-mode installer of Open Watcom's on the setup media; the savers draw with
+   DOS-GL; of the tests' programs only GUITEST, GUITESTS, SHLTEST and SHLNEXT touch the toolkit.
+   - **FILES: shared** (S8's last; items 3 to 6).
+   - **CONTROLS: shared.** The toolkit's reference (the parity plan's P1, which came after this plan, so S8's list
+     hasn't it): every widget on show with the code that made it. Shared, it shows the toolkit of the GLOS it runs on,
+     which is what a reference is for, and it is the library's widest single test (70 of libgui.a's 74 members,
+     statically). Nothing needs it without GUI.SHL.
+   - **REPORTS: static, decided here.** The crash dialog and Send a Report (update plan 5, after this plan). It is how a
+     fault of the library itself gets to the update server: a fault inside GUI.SHL is the app's, at the library's
+     address (11.2), and a library whose fault is in code REPORTS runs too (a dialog, a text view, buttons: the
+     commonest there is) would fault a shared REPORTS before anything was sent. Worse, the desktop starts a REPORTS for
+     each new crash report (kernel/wm/deskcrash.c with `[report] send = ask`, the default; a path is dealt with once,
+     but each fault is a new path), so a REPORTS that faults as it starts makes another report and another REPORTS, over
+     and over. Static, it has its own copy of the toolkit, apart from the stub's binding, the kernel's copy and MAP. It
+     runs only after a crash or when asked, so the memory it would save is seldom saved; what staying static costs, from
+     a shared link made for the figure (not committed): 649,094 bytes against 374,210, stripped 478,720 against 203,264
+     (275 KB installed), and about 258 KB of memory while its dialog is up. REPORT (apps/report), which does the
+     sending, links no toolkit and runs from any shell. To revisit once deskcrash.c doesn't offer a crash of REPORTS.EXE
+     itself through REPORTS (GLOS's to decide; suggested): then it is a word in `SHARED_APPS` and a Loop A set.
+   - **HVCRAFT: static,** the owner's answer to section 12's sixth question (2026-12-14).
+   - **GUITEST: static** by design; GUITESTS, the same program shared, runs the same scripts (S3).
+   - **UPDATE: nothing to do.** It must run when GUI.SHL is what it replaces, or what won't map, and it links no toolkit
+     (sdk/http, TLS, libsshc's Ed25519, libglos); its window is the Control Panel's Updates page (shared), which runs it
+     as a line of GLOS's shell. REPORT and FETCH likewise.
+2. **Nothing in the two apps changed, nor in the toolkit** (no export, import or structure: every toolkit function
+   they call is in exports.list and every structure they use in abi.txt). `SHARED_APPS` gains `controls files`. Both
+   had libglos's lock and their maps checked already (Files' tasks, Controls' background work), so their links only
+   swap libgui.a for the stub: 75 of 75 through the lock in each, `libguis.a(stub.o)` among the callers of 25 wrappers.
+   The first batches' checks, for each:
+   - undefined or duplicate symbols: none. Each EXE's symbols that GUI.COF also defines are the 107 import stubs'
+     names, `gui_init` and `__divdi3`, Disk Tools' list. Controls' static link had libglos's cfg.o and tz.o (36,896
+     bytes) for the toolkit's binder (bindset.o's `cfg_find`); shared, they are the library's private copy (S3) and the
+     EXE has none, since Controls calls no `cfg_*` itself (unlike the Control Panel: the fourth batch's item 2);
+   - toolkit functions held as values: Files' `gui_fopen`, `gui_unlink` and `gui_rename` handed to the archives' code
+     (`arc_files`) and `gui_fopen` to sessions.c, only called through (Paint's and the Terminal's way); Controls'
+     `gui_code_lex_c` (to `gui_code_lexer`) and `gui_check_host`, `_port`, `_ipv4` and `_dosname` (to `gui_set_check`,
+     its Masks page): the stub's slots, which jump to the library's own functions; the library calls them through
+     (code.c, check.c), never compares them with its own, and a resource file names neither;
+   - toolkit calls before `gui_init`: none; every way into either `main` calls it first. No `atexit`, no constructor;
+   - the pointers the library sets at its start: `gui_res_style_ops` (`gui_res_styles`), which Controls sets again
+     itself at its start (controls.c, for its Styles page's resources, written and read back in memory: `gui_save`,
+     `gui_load_text`). Those set by calls are set in the library by the same calls: Files' `gui_dnd_hook` (its lists a
+     drag's source and a drop's target), `gui_libc_hook` and `gui_post_hook` (its tasks), `gui_help_hook`; Controls'
+     `gui_bind_ops` and `gui_bind_cfg_check`, `gui_mdi_ops`, `gui_grid_ops`, `gui_own_ops`, `gui_scaled_ops`,
+     `gui_help_hook`, `gui_libc_hook` and `gui_post_hook`. Neither sets or reads an ops pointer itself;
+   - exported variables used directly: `gui_font` (both, and endflow.c's window), `gui_bold` (Controls), `gui_theme`
+     (Files' desktop: wall.c's colours), at their fixed places;
+   - the toolkit's internals: none. The app-allocated structures they hand the toolkit (the Start menu's `gui_model`
+     and `gui_tiles_model`, `gui_dirent` arrays, Controls' models and tour steps) are abi.txt's frozen ones.
+
+   Threads: Files' tasks (a big folder's listing, thumbnails, copying, moving, deleting and zipping, an SFTP folder's
+   listing and fetch, the properties' count, Find) run the library's `gui_dir_read`, `gui_fopen`, `gui_mkdir` and the
+   rest on their workers, whose C library calls come back through the app's import table under the lock, as libgui.a's
+   did; Controls' background work is a task with its dialog. Neither has a thread of its own outside the toolkit's.
+3. **Files' start, and MAP's refusal inside DOS.** `[desktop] start`'s programs are posted when the desktop has come on
+   (kernel/core/config.c `kcfg_desktop_started`, from display.c on the VM thread; after Help's tour or tip when
+   `[desktop] tour` or `tips` asks for one), each a detached job of the agent's (`agent_post_detached`: nobody's, its
+   output not kept), EXECed by the resident stub in the system VM one after another (a job whose program becomes an app
+   frees the stub at its INIT); FILES.EXE is marked GLOSAPPS (`glosmark --system`) and so is the system VM's however it
+   is started. The stub's constructor maps GUI.SHL before `main`, on the VM thread, before INIT. kernel/dpmi/shlib.c's
+   `file_open` refuses (`why=indos`) only while the system VM's InDOS byte is set, which is inside a DOS call: GLOS's
+   own DOS (kernel/vm/vdos.c) counts it up and down round each INT 21h, the EXEC's too (its child's first instruction
+   comes after the count went down), so while a program's own code runs, its constructors included, it is 0. FILES
+   -browse and -folder (the Start menu's Files, the desktop's Files icon: SHELL's RUN from the shell) start the same
+   way. So GLOS's answer of 2026-12-20 holds for Files as for the Terminal and Disk Tools: the refusal is for a MAP made
+   from inside a DOS call (an INT 21h hook's, a critical error handler's), never a program's start. shlib-batch5b has
+   all three system-VM apps mapping it there at once.
+
+   The first of the desktop's programs to start (Help's tip or tour, or Files) loads GUI.SHL (S4: 100 ms on the bf6,
+   454 on the 486, through the system VM's DOS; GLOS is moving the load to the kernel's own file system), once a
+   desktop; every shared app after it maps the copy in memory and reads 64 bytes. While the desktop is up the copy has
+   a user, so `glos shlib linger` matters only with no desktop (programs started over SSH, a desktop whose start list
+   hasn't Files). The gate's audio underruns of 2026-12-20 (the Mixer's first load holding the VM thread) don't come
+   while Files runs: its load was the desktop's start's; Loop A's audio suite starts no Files, so they are GLOS's fix.
+4. **When Files can't start, and API 2.42.** What a GLOS without the fallback does when GUI.SHL is missing or damaged:
+   - **Files itself:** the stub's constructor finds MAP refused, and Files' `gui_init` (the stub's own) prints why,
+     makes the program an app, posts the same as a notification and returns -1: "FILES needs GLOS's toolkit, GUI.SHL in
+     GLOS's folder, and it is missing or damaged. Reinstall GLOS." (an older library: "... needs GLOS's toolkit 1.n or
+     later; this GLOS has 1.m. Update GLOS."). Files ends at once, its job's code 1; nothing starts it again.
+   - **The desktop** (the kernel's) runs on without a shell: the desktop's colour, the task bar (windows' buttons, the
+     tray, the clock), the kernel's notices; that notice shown its usual 6 s, kept after Files has gone (notes.c's
+     `notes_orphan`: a notice without a button outlives its app). No icons and no Start menu: the task bar's mark,
+     Ctrl+Esc, the Windows key and Ctrl+Alt+Del's task list are all the shell's (deskin.c `to_shell`, vkbc.c's
+     `DESK_SYSKEY`), and with no shell they do nothing. Every other shared app is refused alike, each with its notice;
+     DOS programs run (machines and the system VM are the kernel's); the update notice's Restart is the kernel's own
+     (deskupd.c: lines of GLOS's shell, `glos reboot --update`), as is `[report] send = always` (REPORT).
+   - **SSH and the text console** are the kernel's and work: an SSH login's shell runs everything, `glos display off`
+     gives the PC its text console back (lcon.c: GLOS's shell at the prompt), UPDATE.EXE (no toolkit) can fetch a
+     release again, and GUI.SHL can be put back over SFTP. Missing: a way from the PC's own keyboard. With the desktop
+     on, the console isn't shown and no key turns the desktop off (only `[display] mode = none` for the next start, or
+     the start-up menu's DOS). Suggested to GLOS (the kernel's, not done here): a notice of the kernel's own that stays
+     when `[desktop] start`'s programs have all ended with none of them a shell (`glos_shell`), and Ctrl+Alt+Del with
+     no shell turning the desktop off to the text console.
+   - **API 2.42** (GLOS's, being built; the owner's choice of 2026-12-20): an update keeps the GUI.SHL before it as
+     GUI.PRV, and the kernel's MAP maps that when GUI.SHL is missing or damaged (a line "GLOS-SHLIB fallback name=GUI
+     file=GUI.PRV why=...", a flag in MAP's answer; GLOS_E_DAMAGED, 23, when there is nothing to fall back to). With it
+     Files starts on the previous library unless both files are bad. **So FILES' commit (and with it this batch) must
+     land with 2.42's fallback or after it:** before it, a GLOS whose GUI.SHL is damaged comes up with no shell, where
+     the static Files ran. The stub already says GLOS_E_DAMAGED in a missing file's words (its own commit here, inert
+     until 2.42's api.h has the code: stub.o is byte for byte what it was); nothing is coded against the flag, whose
+     name isn't given yet.
+   - The Terminal (the third batch) and the Control Panel (the fourth) were already so: with GUI.SHL bad, no Terminal
+     window for a DOS program and no Updates page. Now the shell too: GUI.SHL is as needed as the kernel, and the
+     fallback is what makes that safe.
+5. **The Start menu and the restart flow run in Files, shared,** with exports alone, unchanged: the Start menu
+   (start.c: a pop-up of the shell's own; its search field, list and tiles on the app's frozen models) and Power
+   (power.c over apps/shared/endflow.c: `glos COMMAND --check`, then `glos COMMAND` watched while GLOS asks every app,
+   Files among them, by the library's endask.c on each app's own toolkit data). The Loop A sets open the Start menu and
+   a folder's window and restart nothing; the flow's coverage is files-power.txt (the host's), start-power.txt (the
+   softgui case's, natively) and the Control Panel's update restart (the same endflow.c, the fourth batch).
+6. **Notices, and drag and drop between apps.** GLOS's notices are drawn by the kernel (deskshell.c, notes.c), not the
+   toolkit: an app's `glos_notify` (Files' "Disk nearly full", diskwarn.c, no button) and the kernel's own with one
+   button (`deskshell_note_act`: the update notice's Restart, its work the kernel's) are what they were, whether the
+   apps are shared or not; a press on an app's notice's button comes to that app as `GLOS_EV_NOTIFY`, to its own
+   toolkit. Drag and drop: dnd.c is in the library, but its state is each app's (the source's offer, the target's
+   formats, `gui_dnd_hook`: in the app's own data pages, plan 6); between two apps the drag is GLOS's (`glos_drag`,
+   DND's events, `GLOS_CLIP_FILES` or the SFTP URLs the drop carries), as between two static apps. Covered by the sshc
+   suite's `sshc_case`: FILES -browse and the Terminal's Files pane, drags both ways against OpenSSH (`dnd-drag-files`,
+   `dnd-to-pane`, `dnd-drag-pane`, `dnd-to-files`), both apps shared now.
+7. **Loop A** (tests/loopa/jobs.py; none run on this branch: owed to the gate):
+   - **The native suite's `shlib-apps`** takes the shared apps from `build/apps/NAME.link`: the twenty-two, nothing
+     changed (checked against a log made for it: Files started by `[desktop] start`, the agent's detached job, its map
+     of its PSP in the system VM before its start; a -browse start mapped; one with no map named; a Controls in a
+     machine with no map named). The batch's scripts run them shared against their goldens: Controls' 23 (`controls-*`)
+     and Files' 30 (`files`, `files-*` but the #host-only ones, `start-power`, `-recent`, `-run`, `-session`, `wall`,
+     `wall-fill`, `images-handoff`, `pdf-handoff`).
+   - **`shlib-batch5a` and `shlib-batch5b`** (`SHLIB_SETS`, `shlib_apps_case` as the first batches': shlib-two's
+     desktops, shared then static, the same checks and figures), nothing restarted, no setting or disk changed. In
+     both, Files first as at the desktop's start: FILES.EXE with no argument, the desktop's shell (its desktop window
+     under every other, `glos_shell`); its Start menu up by Ctrl+Esc and the native suite's C:\FM typed in its search
+     field (files.txt's way), so the folder's window opens in the shell's own program; shown as thumbnails
+     (PICTURE.PNG's made by a toolkit task on a worker's thread, kept in THUMBS beside FILES.EXE: C:\TEST's or
+     C:\TEST\STATIC's, so made in both phases), closed by Ctrl+W. 5a: then Controls at its Dialogs page (a message, the
+     colour dialog left by Esc, its background work, a task with its dialog, left to finish) and the Monitor ("MONITOR
+     has FILES.EXE" and "has CONTROLS.EXE": the system VM's app on its Programs page); once all three run, the Monitor's
+     pages and the Start menu up again over the others' windows and away by Esc. 5b: then Disk Tools (C:\IMG\WORK.IMG
+     opened and looked into, as 4a's) and the Terminal (its command, then 3a's work: Find, a second tab, the Files
+     pane), all three the system VM's: three maps there, none a machine's, one copy, users=3. Each set closed the last
+     first, Files last (the copy freed at its end: `glos shlib linger 0`). `SHLIB_ONLY=batch5` (both), `batch5a`,
+     `batch5b`, or `s8` (all ten S8 sets); `make loopa-shlib` builds both apps both ways with the others.
+   - **Dry runs:** `shlib_apps_case` against a GLOS made up for it (its agent and GUI driver: `run` lines start apps,
+     each mapped in the shared phase, in a machine or, for Files, the Terminal and Disk Tools, the system VM; Alt+F4
+     closes the focused one; glos stat answers from them) PASS for batch5a and batch5b and for the earlier nine sets,
+     and FAIL (`shared-each-mapped`, `shared-load-map-free`, the copy's users) with Files' or Controls' map left out of
+     5a and Files' or Disk Tools' out of 5b; `SHLIB_ONLY`'s names (batch5, batch5a, s8, batch4 with batch5b, a wrong
+     one). Files' and Controls' parts of the sets' scripts, played on their host builds by tests/host/glosshim.c with
+     the cases' files alone on the drive: every `said` line came and every `expect` line is in the output, exactly
+     (Files' end line ends in a space, `say("end", "")`, as start-run.txt has it: caught here, the made-up GLOS checks
+     no output), each window waited for there by its title (a shot of C:\FM's thumbnails and of Controls' Dialogs page).
+
+**Sizes (S8e).** GUI.SHL as in the second to fourth batches: 673,552 bytes, code 670,848 (164 pages), data 2,640, bss
+41,904; 631 slots, 110 imports; the copy 165 pages, 660 KB. The two, from their links' maps (static as `make
+shared-statics` links them, byte for byte the EXEs shared-s8d builds):
+
+| | File static / shared | Stripped (installed) | Toolkit code / data+bss, static | Shared adds: stub, lock, C library |
+|---|---|---|---|---|
+| CONTROLS | 1,221,637 / 549,408 (-55%) | 989,184 / 370,176 (-63%) | 583,580 (and 36,896 of cfg and tz) / 41,348 | 2,084; 0; 0 |
+| FILES | 1,198,084 / 853,640 (-29%) | 950,272 / 626,688 (-34%) | 325,576 / 27,012 | 2,084; 0; 48 |
+| **The two** | **2,419,721 / 1,403,048 (-1,016,673, 42%)** | **1,939,456 / 996,864 (-942,592, 49%)** | | |
+| **All twenty-two** | **18,827,655 / 11,590,731 (-7,236,924, 38%)** | **14,318,592 / 7,407,616 (-6,910,976, 48%)** | | |
+
+(The toolkit's code is libgui.a's members and libglos's gfx and cp: 62,736 bytes of them in Files, 67,056 in Controls,
+whose MDI page's frames bring the small font; Controls' binder brought sdk/config's cfg.o and tz.o besides, the
+library's private copy now. The twenty's figures are the fourth batch's, byte for byte. Installed, the twenty-two take
+6,910,976 bytes less, 6,237,424 less with GUI.SHL's 673,552 once. REPORTS, staying static: item 1.)
+
+- **No lock's cost** in this batch: both had it.
+- **Controls is the largest share of any app,** 55% of its file: it links nearly all of the toolkit (70 of 74 members)
+  and has little of its own (its pages: 187 KB of code besides the C library and libglos). **Files the smallest,** 29%:
+  its own code and libraries are the larger part (433 KB of code: the archives' readers and LZMA, the pictures' codecs,
+  SFTP) and it links less of the toolkit (34 members) than most.
+
+**Memory, with one copy always mapped.** By the first batches' method (an app saves what it links of the toolkit, less
+what the shared link adds, less its own part, 36 KB): Files holds 344 KB of the toolkit static and saves about 306
+shared; Controls holds 646 KB (the binder's cfg and tz with it) and saves about 608 (its own part likely nearer the
+data part's 44 KB, since it touches every widget's data: 600). The batch cases print the measured figures.
+
+The copy is now the desktop's: Files maps it whenever the desktop is up, so it is paid once, by the desktop, and every
+other shared app saves all of its saving from the first one started. Against the static toolkit:
+
+| The desktop running (estimated, against static) | Shared |
+|---|---|
+| alone: Files and the copy (660 less Files' 306) | about 355 KB more |
+| and one app: the Mixer (the least saving, 190), a typical one (290), the Terminal (346), Controls (608) | 165 KB more; 60 more; about the same; 255 less |
+| and two typical apps | about 230 KB less |
+| and three | about 525 KB less |
+| and five | about 1,110 KB less |
+| shlib-batch5a's three (FILES, CONTROLS, MONITOR) | about 570 KB less |
+| shlib-batch5b's three (FILES, DISKS, TERM) | about 265 KB less |
+| and all twenty-one other shared apps (the batches' estimates, CALC and NOTEPAD as S4 measured them) | about 5,810 KB less |
+
+Against S8d (the twenty shared, Files static): with the desktop up and no other app, 355 KB more (the copy has a user
+now); with any shared app running too, Files' 306 KB less, since the copy was mapped anyway. The earlier batches'
+break-evens (two or three apps of their own) counted the copy against each batch alone; with Files shared the question
+is only the desktop's own: it costs the copy less Files' saving, and pays that back with the second typical app it
+starts.
+
+**Tests (S8e)**, 2026-12-20: `make -s -j8 all apps dos-tests` (-Werror; the two linked shared, wrapcheck 75 of 75 each;
+the other twenty shared EXEs, REPORTS and GUI.SHL byte for byte shared-s8d's) and `make shared-statics` (the
+twenty-two's static copies: the twenty's byte for byte shared-s8d's, Files' and Controls' the EXEs before); `python3
+tools/mkshlib.py --check` PASS (630 functions, 13 variables, 110 imports, 59 structures); `make host-test-run` PASS
+(shlib_test 0 failures on the 673,552-byte library, shlib_test.py's cases, shlib_stub_test 0 failures both ways); `make
+gui-goldens-run` (235 scripts; the batch's: Controls' 23 with 199 shots, Files' 27, files-*, start-* and wall*, with
+142): the pictures unchanged, 3,702 of the 3,708 byte for byte those of shared-s8d's own run, the other six grip's (its
+Files browser and Properties dialog show the drive's files' times, copied afresh each run). The dry runs above. Loop A:
+not run here (owed to the gate): `SHLIB_ONLY=batch5 make loopa-shlib` (`s8` with the first four batches'); the native
+suite (`shlib-apps` on every case; the batch's scripts:
+`NATIVE_ONLY=controls-binding,controls-buttons,controls-calendar,controls-canvas,controls-code,`
+`controls-dialogs,controls-find,controls-grid,controls-lists,controls-masks,controls-mdi,controls-menus,`
+`controls-meters,controls-numbers,controls-owner,controls-props,controls-rich,controls-styles-res,controls-styles,`
+`controls-tabs,controls-terminal,controls-text,controls-wizard,files,files-address,files-arc-open,files-arc,`
+`files-attrs,files-big,files-bin,files-browse,files-clash,files-connect,files-find,files-handoff,files-img,files-job,`
+`files-lzh,files-openwith,files-props,files-rename,files-thumbs,files-tree,files-view-kept,files-zip,images-handoff,`
+`pdf-handoff,start-power,start-recent,start-run,start-session,wall-fill,wall`, and softgui's start-power); the sshc
+suite (`filesnet_case`, Files' SFTP folders; `sshc_case`'s drags between Files and the Terminal's pane), whose Files is
+shared now. And with GLOS's 2.42: GUI.SHL damaged on a disk with GUI.PRV, the desktop's Files started on GUI.PRV (its
+fallback line, Files' map, its shell), and with neither, the desktop as item 4 has it and the stub's line.
+
+**What the plan had wrong, in short:** nothing in the apps or the toolkit (no change to either; the stub's line for
+2.42's error is inert until then). S8's list predated Controls and REPORTS: Controls joins, REPORTS stays static so that
+a fault of the library can still be reported (and because the desktop starts a REPORTS for every crash report, with no
+guard against one that faults itself). "FILES last" was right, and more than an order: with the desktop's shell shared
+GUI.SHL is as needed as the kernel, so the step depends on GLOS's 2.42 fallback to GUI.PRV and lands with it or after;
+and a desktop whose shell can't start leaves the PC's own keyboard no way to the text console (SSH still has one), which
+is the kernel's to give. The memory question becomes the desktop's alone: the copy is always mapped while it is up, it
+costs 355 KB more than a static Files alone, and every app started from it saves its whole 190-610 KB; all twenty-two
+running would hold about 5.8 MB less, and installed they take 6.9 MB less (6.2 MB with the library).
