@@ -317,8 +317,8 @@ void rgdesk_unpark(void)
 /* ---- (2026-12-20) the pointer by the family's hardware cursor (the s3's, the Permedia 2's, the Radeon's, the
    SiS's: rg_device's cursor_*), as mga.c's by the Matrox's; the desk thread drew it otherwise, a turn for every move
    and for every present under it (W2's 32-bit window: 9% with the pointer over it). Its image is the module's to
-   place: the s3 at the offset given (the card's last KB, which no desktop reaches), the others at their own. None
-   while the engine is lent (the module detached): drawn by the desk thread then, as before. */
+   place: the s3 at the offset given (the card's last KB, which no desktop reaches), the others at their own. Kept
+   while the engine is lent to windowed GL (rgdesk_lent_sync): the cursor's hooks never touch the engine. */
 void rgdesk_cursor_image(const u8 *and_mask, const u8 *xor_mask)
 {
     u32 f = irq_save();
@@ -337,7 +337,7 @@ int rgdesk_cursor(int on, s32 x, s32 y)
         return 0;
     f = irq_save();                             /* (the attaches' cursor hooks are called with interrupts off: DOS-GL,
                                                    docs/s3.md "The cursor"; their registers' index and data pairs) */
-    if (dev && !lent && dev->caps && dev->cursor_load && dev->cursor_show && dev->cursor_move && cur_have) {
+    if (dev && dev->caps && dev->cursor_load && dev->cursor_show && dev->cursor_move && cur_have) {
         rg_caps c;
         memset(&c, 0, sizeof c);
         dev->caps(&c);
@@ -366,7 +366,7 @@ int rgdesk_cursor(int on, s32 x, s32 y)
 
 int rgdesk_cursor_state(s32 *x, s32 *y, const u8 **and_mask, const u8 **xor_mask)
 {
-    if (!dev || lent || !cur_shown)
+    if (!dev || !cur_shown)
         return 0;
     *x = cur_x, *y = cur_y, *and_mask = cur_and, *xor_mask = cur_xor;
     return 1;
@@ -404,24 +404,26 @@ void rgdesk_down(void)
 /* (W2 G6, DOS-GL's choice of 2026-12-19: lent for the whole claim) The engine lent to windowed GL's claimant from its
    claim's start (rgdesk_lend: any context, interrupts off too: the flag alone, every op refused from then on) to its
    end (rgdesk_unlend: after the claimant's engine was settled, the module attached again on the screen it last had,
-   which no mode set or session end could attach meanwhile). rgdesk_lent_sync: its engine idle and the module detached,
+   which no mode set or session end could attach meanwhile). rgdesk_lent_sync: its engine idle (the module attached
+   for its cursor since 12-20, its 2D refused),
    from a context that may wait, before the claimant's first turn. */
 void rgdesk_lend(u32 app) { lent = app; }
 
 u32 rgdesk_lent(void) { return lent; }
 
+static u32 lent_said;                           /* (the claim whose lend was said) */
+
 void rgdesk_lent_sync(void)
 {
-    if (lent && (dev || mod)) {
-        const rg_device *d = dev;
-        if (d && d->sync)
-            d->sync();
-        if (mod && mod->detach)
-            mod->detach();
-        rgdesk_use(0, 0, 0, 0, 0);
-        mod = 0;                                /* (detached once: a later take from the claimant finds nothing to do;
-                                                   rgdesk_unlend's rgdesk_up looks the module up again) */
-        kprintf("GLOS-DISPLAY 2d desktop=cpu app=%u (lent to its windowed GL)\n", lent);
+    /* (2026-12-20) The engine idle; the module stays attached, its 2D refused while lent (surf, r_sync_now), its
+       cursor still the pointer: the attaches' cursor hooks write registers and a CPU-written image, never the engine
+       or its ring (DOS-GL, the Radeon's, the Permedia 2's, the SiS's), and the image sits in the module's own place,
+       outside any block lent. rgdesk_unlend attaches again (the claimant's state over the engine's set-up). */
+    if (lent && dev && dev->sync)
+        dev->sync();
+    if (lent && lent_said != lent) {
+        lent_said = lent;
+        kprintf("GLOS-DISPLAY 2d desktop=cpu app=%u (lent to its windowed GL; the cursor kept)\n", lent);
     }
 }
 
@@ -431,6 +433,7 @@ void rgdesk_unlend(void)
     if (!was)
         return;
     lent = 0;
+    lent_said = 0;
     kprintf("GLOS-DISPLAY 2d desktop=engine app=%u (its claim ended)\n", was);
     if (last.valid)
         rgdesk_up(last.f, last.phys, last.pitch, last.bpp, last.width, last.height);
