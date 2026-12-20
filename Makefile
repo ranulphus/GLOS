@@ -1592,15 +1592,23 @@ LIBGLOS_GFX := kernel/gfx/gfx.c kernel/gfx/pal.c kernel/gfx/font.c kernel/gfx/re
 LIBGLOS_SRCS := sdk/libglos/glos.c sdk/libglos/glosthr.c sdk/libglos/gloswrap.c sdk/libglos/socket.c
 LIBGLOS_CFG := sdk/config/cfg.c sdk/config/tz.c sdk/config/cp.c sdk/config/cp_tables.c sdk/config/assoc.c  # (assoc: 2026-12-11, apps' glos/assoc.h)
 LIBGLOS_VGA := sdk/vga/vgapix.c          # (N6e: a machine's picture made RGB, the kernel's own code: the Terminal's)
+# (2026-12-20) libglos's wrappers round the C library, one object each (sdk/libglos/gwone.c built with GW_<name>):
+# a program links only those its calls reach. __exit's is gloswrap.c's.
+LIBGLOS_GW := $(filter-out __exit,$(shell grep -v '^\#' sdk/libglos/wrap.list))
 LIBGLOS_OBJS := $(patsubst sdk/libglos/%.c,build/sdk/glos/%.o,$(LIBGLOS_SRCS)) \
+                 $(foreach n,$(LIBGLOS_GW),build/sdk/glos/gw_$(n).o) \
                  $(patsubst sdk/config/%.c,build/sdk/glos/%.o,$(LIBGLOS_CFG)) \
                  $(patsubst sdk/vga/%.c,build/sdk/glos/%.o,$(LIBGLOS_VGA)) \
                  $(foreach f,$(LIBGLOS_GFX),build/sdk/glos/gfx_$(basename $(notdir $(f))).o)
 build/sdk/libglos.a: $(LIBGLOS_SRCS) include/glos/glos.h include/glos/api.h include/glos/gfx.h include/glos/net.h \
                       $(LIBGLOS_GFX) $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h include/glos/cp.h \
-                      $(LIBGLOS_VGA) include/glos/vgapix.h sdk/config/assoc.c include/glos/assoc.h
+                      $(LIBGLOS_VGA) include/glos/vgapix.h sdk/config/assoc.c include/glos/assoc.h \
+                      sdk/libglos/gwone.c sdk/libglos/gwfns.h sdk/libglos/wrap.list
 	@mkdir -p build/sdk/glos
 	$(Q)rm -f $@
+	$(Q)echo "  DJCC    sdk/libglos/gwone.c ($(words $(LIBGLOS_GW)) wrappers)"
+	$(Q)set -e; for n in $(LIBGLOS_GW); do \
+	  $(DJCC) -O2 -Wall -Wextra -Werror -Iinclude -DGW_$$n -c -o build/sdk/glos/gw_$$n.o sdk/libglos/gwone.c; done
 	$(Q)set -e; for f in $(LIBGLOS_SRCS); do echo "  DJCC    $$f"; \
 	  $(DJCC) -O2 -Wall -Wextra -Werror -Iinclude -c -o build/sdk/glos/$$(basename $$f .c).o $$f; done
 	$(Q)set -e; for f in $(LIBGLOS_CFG) $(LIBGLOS_VGA); do \
@@ -1659,9 +1667,13 @@ build/dj/SSETEST.EXE: tests/dos/ssetest.c
 dos-tests: build/dj/SSETEST.EXE
 # The linker's options for a program with threads (glos_thread: include/glos/glos.h): --wrap for each of the C
 # library's functions libglos puts its lock round (sdk/libglos/wrap.list). Used as @build/sdk/gloswrap.opt.
+# (2026-12-20) Then libglos.a and the C library as a group: the library's own files call wrappers (doprnt's
+# __wrap_putc), and with each wrapper an object of its own (sdk/libglos/gwone.c) those are found only by scanning
+# libglos.a again after the C library's files that need them.
 build/sdk/gloswrap.opt: sdk/libglos/wrap.list
 	@mkdir -p build/sdk
 	$(Q)grep -v '^#' $< | sed 's/^/-Wl,--wrap=/' > $@
+	$(Q)printf '%s\n' -Wl,--start-group build/sdk/libglos.a -lc -Wl,--end-group >> $@
 build/dj/APITEST.EXE: tests/api/apitest.c build/sdk/libglos.a tools/glosmark.py
 	@mkdir -p build/dj
 	$(Q)echo "  DJCC    $<"
