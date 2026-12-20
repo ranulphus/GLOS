@@ -326,12 +326,19 @@ static u32 g_vram_size(void) { return r.gi.vram; }
    the desktop's 2D module (rgdesk_unlend: attached again on its screen). */
 static u32 settled_for;                         /* (the app whose program's end settled it: not again at its end) */
 static int settled_how;                         /* ... and what rg_engine_settle said then */
+/* (12-20, DOS-GL: t42pro's kill said settle=-1 and nothing else) The engine as the release found it, before its first
+   drain (RBBM_STATUS, CP_RB_RPTR, CP_RB_WPTR, CP_CSQ_STAT: reads only), and RBBM_STATUS after the settle, said with
+   the release line (its program's end is a trap's context: no line from there) */
+static u32 rel_rbbm, rel_rptr, rel_wptr, rel_csq, rel_after, rel_drains;
 
 static void g_release(u32 id, int was_owner, int final)
 {
     int mine = (was_owner || (id && id == r.claimant)) && r.c.regs, at_exit = settled_for == id && id;
     if (mine && !at_exit) {
+        volatile u32 *R = r.c.regs;
+        rel_rbbm = R[0x0E40 / 4], rel_rptr = R[0x0710 / 4], rel_wptr = R[0x0714 / 4], rel_csq = R[0x07FC / 4];
         settled_how = take_from_claimant();
+        rel_after = R[0x0E40 / 4], rel_drains = drains;
         settled_for = id;
         if (settled_how == RG_SETTLE_DEAD && final)
             say_settle("release", settled_how, 0);
@@ -339,8 +346,9 @@ static void g_release(u32 id, int was_owner, int final)
     if (!final)                                 /* (its program's end, a trap's context: no line from there) */
         return;
     if (mine)                                   /* (said once, at the app's release or end: when, and what) */
-        kprintf("GLOS-RGPU release app=%u settle=%d%s%s\n", id, settled_how, at_exit ? " at-exit" : "",
-                id == r.claimant ? " claim-end" : "");
+        kprintf("GLOS-RGPU release app=%u settle=%d%s%s drains=%u rbbm=%08x>%08x rptr=%x wptr=%x csq-stat=%08x\n", id,
+                settled_how, at_exit ? " at-exit" : "", id == r.claimant ? " claim-end" : "", rel_drains, rel_rbbm,
+                rel_after, rel_rptr, rel_wptr, rel_csq);
     if (settled_for == id)
         settled_for = 0;
     if (id && id == r.claimant) {

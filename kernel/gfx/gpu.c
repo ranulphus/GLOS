@@ -567,8 +567,14 @@ static int extra_of(struct app *a, u32 off, u32 *start, u32 *bytes)
    claim's return) at the app's end (gpu_app_gone). */
 void gpu_app_ending(struct app *a)
 {
-    if (C->release && a->gpu.share)
-        C->release(a->id, g.prev == a || g.app == a, 0);
+    if (!C->release || !a->gpu.share)
+        return;
+    /* (12-20, DOS-GL after t42pro's RV350 kill: no settle on a CP that a running claimant's thread can still write,
+       only revoke, drain, settle) Its program's end, on its first thread (host.c's dpmi_end): its other threads, whose
+       views still have the registers, leave first (app_stop_threads, which its end does next anyway) */
+    if ((g.prev == a || g.app == a) && a == app_cur() && !app_in_machine(a))
+        app_stop_threads(a);
+    C->release(a->id, g.prev == a || g.app == a, 0);
 }
 
 int gpu_fault(struct app *a, u32 lin)
