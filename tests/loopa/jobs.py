@@ -23857,14 +23857,24 @@ SHLIB_TWO_SCRIPTS = {                           # (GuiDriver's words: tests/host
 # again once all run (the Monitor's pages, its Programs page the others; GLOS Bench's pages). Closed by Alt+F4 each,
 # the last made first, each once it has the keyboard (shlib_apps_case's close_titles: GLOS gives it to the topmost
 # window when the one above is gone).
+# The second batch: PAINT, PLAYER and IMAGES (shlib-batch2a), then STUDIO and GAMES with the Monitor again
+# (shlib-batch2b), on files as the native suite has them (tests/gui/drives/C: C:\PIX's GRID.PNG and TINY.BMP, C:\SND's
+# TONE.WAV and WALTZ.MID, C:\GAMES, names only): Paint opens one picture at its start and the other by its Open dialog
+# (two pictures in its MDI area, neither changed: no question at the end); the Player (-demo: no card asked for, no
+# time passing by itself) plays the tone to its end by F9; MIDI Studio (-demo) opens the waltz and shows its
+# arrangement and the roll again (F4, F4: the song unchanged); the Games Library finds its five games (its library's
+# file where none can be written, -library C:\NOLIB\GAMES.CFG: the same scan, all five added, in both phases) and two
+# by their maker as it is typed; Images shows the picture of its command line, and once all three run its filmstrip
+# (each thumbnail made by a toolkit task, on a worker's thread), the next picture and back, the strip hidden again.
+# The Player's and Studio's own threads (their feeders) come only without -demo, with a card: the audio suite's.
 SHLIB_S8_APPS = {                               # program: (its start, its window's title at the end, its last lines)
     "MIXER": (['run MIXER.EXE -demo', 'wait "Mixer"', 'pause 1500', 'key f9', 'said MIXER streams 1 PLAYER'],
               "Mixer", ['expect MIXER end']),
     "RECORDER": (['run RECORDER.EXE -demo', 'wait "New take - Sound Recorder"', 'pause 1500', 'key alt+h a',
                   'wait "About Sound Recorder"', 'key enter', 'gone "About Sound Recorder"'],
                  "New take - Sound Recorder", ['expect RECORDER end']),
-    "MONITOR": (['run MONITOR.EXE', 'wait "Monitor"'],
-                "Monitor", ['expect MONITOR has MIXER.EXE', 'expect MONITOR has RECORDER.EXE', 'expect MONITOR end']),
+    "MONITOR": (['run MONITOR.EXE', 'wait "Monitor"'],      # (and "has" each program before it: shlib_s8_scripts)
+                "Monitor", ['expect MONITOR end']),
     "HELP": (['run HELP.EXE', 'wait "Welcome to GLOS - Help"', 'said HELP page INDEX.MD', 'pause 1500', 'key f1',
               'said HELP page HELP.MD', 'wait "Using Help - Help"'],
              "Using Help - Help", ['expect HELP end']),
@@ -23874,20 +23884,60 @@ SHLIB_S8_APPS = {                               # program: (its start, its windo
     "BENCH": (['run BENCH.EXE -dir C:\\NOBENCH', 'wait "GLOS Bench"',
                'said BENCH dir C:\\NOBENCH runs=0 packs=none glbench=0'],
               "GLOS Bench", ['expect BENCH end']),
+    "PAINT": (['run PAINT.EXE C:\\PIX\\GRID.PNG', 'wait "GRID.PNG - Paint"',
+               'said PAINT open C:\\PIX\\GRID.PNG 300x200 PNG', 'pause 1500', 'key ctrl+o', 'wait "Open"',
+               'type C:\\\\PIX\\\\TINY.BMP\\n', 'gone "Open"', 'wait "TINY.BMP - Paint"',
+               'said PAINT picture TINY.BMP 2'],
+              "TINY.BMP - Paint", ['expect PAINT open C:\\PIX\\TINY.BMP 20x12 BMP', 'expect PAINT closed TINY.BMP',
+                                   'expect PAINT closed GRID.PNG', 'expect PAINT end']),
+    "PLAYER": (['run PLAYER.EXE -demo C:\\SND\\TONE.WAV', 'wait "Player"', 'said PLAYER added TONE.WAV WAV 0:02',
+                'said PLAYER playing 1 TONE.WAV', 'pause 1500', 'key f9', 'said PLAYER ended TONE.WAV',
+                'said PLAYER through'],
+               "Player", ['expect PLAYER end']),
+    "IMAGES": (['run IMAGES.EXE C:\\PIX\\GRID.PNG', 'wait "GRID.PNG - Images"',
+                'said IMAGES open C:\\PIX\\GRID.PNG 300x200 PNG'],
+               "GRID.PNG - Images", ['expect IMAGES end']),
+    "STUDIO": (['run STUDIO.EXE -demo C:\\SND\\WALTZ.MID', 'wait "MIDI Studio"',
+                'said STUDIO opened WALTZ.MID tracks=1 notes=3', 'pause 1500', 'key f4', 'said STUDIO arrangement on',
+                'pause 1000', 'key f4', 'said STUDIO arrangement off'],
+               "MIDI Studio", ['expect STUDIO end']),
+    "GAMES": (['run GAMES.EXE -library C:\\NOLIB\\GAMES.CFG', 'wait "Games"',
+               'said GAMES scanned folders=1 games=5 added=5', 'pause 1500', 'key ctrl+f', 'type id soft',
+               'said GAMES found 2 for "id soft"', 'key ctrl+a', 'key del', 'said GAMES found 5 for ""'],
+              "Games", ['expect GAMES end']),
 }
 
 
 def shlib_s8_scripts(progs, use):
     """(S8) A batch's scripts for shlib_apps_case: progs started in order (SHLIB_S8_APPS's), `use` the last one's work
-    once all run, closed the last first."""
+    once all run, closed the last first. The Monitor, last, has each program started before it (its Programs page's
+    "MONITOR has" lines)."""
     return {"start": [l for p in progs for l in SHLIB_S8_APPS[p][0]], "use": use,
             "close_titles": [SHLIB_S8_APPS[p][1] for p in reversed(progs)],
-            "ends": [l for p in progs for l in SHLIB_S8_APPS[p][2]]}
+            "ends": [l for p in progs for l in (["expect MONITOR has %s.EXE" % q for q in progs if q != p]
+                                                if p == "MONITOR" else []) + SHLIB_S8_APPS[p][2]]}
+
+
+def shlib_tree(folder, names=None):
+    """(S8) Files of the native suite's drive (tests/gui/drives/C/FOLDER: names, or all of it, its folders too) at the
+    same places on a shlib case's C:, as SHLIB_SETS's "SRC=DST" files."""
+    top = os.path.join("tests", "gui", "drives", "C", folder)
+    got = []
+    for root, _, files in os.walk(os.path.join(ROOT, top)):
+        for f in sorted(files):
+            rel = os.path.relpath(os.path.join(root, f), os.path.join(ROOT, top)).replace(os.sep, "/")
+            if names is None or rel in names:
+                got.append("%s/%s=/%s/%s" % (top, rel, folder, rel))
+    return sorted(got)
 
 
 SHLIB_PAGES = ['pause 1500', 'key ctrl+tab', 'pause 2000', 'key ctrl+tab', 'pause 1000', 'key ctrl+tab', 'pause 1000']
+SHLIB_STRIP = ['pause 1500', 'key t', 'said IMAGES filmstrip on',         # (Images' thumbnails, as images-strip.txt
+               'said IMAGES strip GRID.PNG 48x32', 'said IMAGES strip TINY.BMP 10x6',      # has them)
+               'key pgdn', 'wait "TINY.BMP - Images"', 'key pgup', 'wait "GRID.PNG - Images"', 'key t',
+               'said IMAGES filmstrip off']
 # kind: (its case's name, the programs (C:\TEST's shared, C:\TEST\STATIC's static: make shared-statics), their
-# scripts, the files beside each besides the toolkit's fonts and icons)
+# scripts, the files beside each besides the toolkit's fonts and icons; a "SRC=DST" one at DST, once)
 SHLIB_SETS = {
     "two": ("shlib-two", ["CALC", "NOTEPAD"], SHLIB_TWO_SCRIPTS, []),
     "batch1a": ("shlib-batch1a", ["MIXER", "RECORDER", "MONITOR"],
@@ -23895,6 +23945,13 @@ SHLIB_SETS = {
                 ["build/apps/PCIIDS.DAT", "build/apps/USBIDS.DAT"]),    # (the Monitor's devices' names)
     "batch1b": ("shlib-batch1b", ["HELP", "SKI", "BENCH"], shlib_s8_scripts(["HELP", "SKI", "BENCH"], SHLIB_PAGES),
                 ["build/apps/HELP.DAT"]),       # (Help's guide: a box saying it isn't there, without it)
+    "batch2a": ("shlib-batch2a", ["PAINT", "PLAYER", "IMAGES"],
+                shlib_s8_scripts(["PAINT", "PLAYER", "IMAGES"], SHLIB_STRIP),
+                shlib_tree("PIX", ("GRID.PNG", "TINY.BMP")) + shlib_tree("SND", ("TONE.WAV",))),
+    "batch2b": ("shlib-batch2b", ["STUDIO", "GAMES", "MONITOR"],
+                shlib_s8_scripts(["STUDIO", "GAMES", "MONITOR"], SHLIB_PAGES),
+                ["build/apps/PCIIDS.DAT", "build/apps/USBIDS.DAT"] + shlib_tree("SND", ("WALTZ.MID",))
+                + shlib_tree("GAMES")),
 }
 
 
@@ -23906,9 +23963,10 @@ def shlib_two_case(profile, vcard, card, bits):
 def shlib_apps_case(kind, profile, vcard, card, bits):
     """The shared toolkit's step S4 (docs/v1/shared-toolkit-plan.md 10, S4; 8.2), and S8's batches: the apps of
     SHLIB_SETS[kind] running at once (S4's shlib-two: CALC and NOTEPAD; S8's shlib-batch1a and -batch1b: the first
-    batch's six, three at a time), started as a person starts them (each in a machine of its own: [dos]
-    apps_in_machines, the default), twice in one GLOS: shared (C:\\TEST: the Makefile's SHARED_APPS, the stub), then
-    static (C:\\TEST\\STATIC: `make shared-statics`, the same apps linked with libgui.a as before they joined). Each
+    batch's six, three at a time; shlib-batch2a and -batch2b: the second batch's five and the Monitor again), started as
+    a person starts them (each in a machine of its own: [dos] apps_in_machines, the default), twice in one GLOS: shared
+    (C:\\TEST: the Makefile's SHARED_APPS, the stub), then static (C:\\TEST\\STATIC: `make shared-statics`, the same
+    apps linked with libgui.a as before they joined). Each
     time started, put to work (shlib-two: Notepad's Find and Replace, Open and Print dialogs, a sum in the calculator)
     and closed; glos stat after the start and after the work:
     - shared: one copy of GUI.SHL (the file's version, stamp and pages), its users the apps' count; each app's lib its
@@ -23931,7 +23989,12 @@ def shlib_apps_case(kind, profile, vcard, card, bits):
         for p in progs:
             extra += ["--file", "%s%s.EXE=%s%s.EXE" % (b, p, d, p)]
         for f in ["sdk/gui/fonts/%s" % f for f in ("SMOOTH.DAT", "FONTS.DAT", "ICONS.DAT")] + beside:
-            extra += ["--file", "%s=%s%s" % (f, d, os.path.basename(f))]     # (beside each program: fonts.c, icons.c)
+            if "=" not in f:
+                extra += ["--file", "%s=%s%s" % (f, d, os.path.basename(f))]     # (beside each program: fonts.c,
+                                                                                 # icons.c)
+    for f in beside:                            # (S8's second batch: the files both phases' apps open, once)
+        if "=" in f:
+            extra += ["--file", f]
     agent = Agent(name, profile, card, ["--card", vcard] + extra + [
         "--cmd", "SERSAY HX-START " + case, "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
         timeout=2400 + 600 * max(0, len(progs) - 2))
@@ -24904,14 +24967,16 @@ def main():
         return 0 if all(r[1] for r in matrix(lambda b: fmsynth_case(b), [(b,) for b in cases], a.jobs)) else 1
     if a.suite == "shlib":                      # (the shared toolkit's S2: SHLTEST, APITEST's MODULES; S4: shlib-two,
         # CALC and NOTEPAD at once, shared and static; S5: shlib-old, -refuse and -update, the test library 1.(n+1);
-        # S8: shlib-batch1a and -batch1b, the migration's first batch three apps at a time, shared and static; bf6 and
-        # the 486. SHLIB_ONLY=KIND[,KIND]: s2, two, old, refuse, update, batch1a, batch1b; s4 for two, s5 for S5's
-        # three, batch1 for the first batch's two, s8 for all S8's)
+        # S8: shlib-batch1a and -batch1b, the migration's first batch three apps at a time, and shlib-batch2a and
+        # -batch2b, its second, shared and static; bf6 and the 486. SHLIB_ONLY=KIND[,KIND]: s2, two, old, refuse,
+        # update, batch1a, batch1b, batch2a, batch2b; s4 for two, s5 for S5's three, batch1 and batch2 for each
+        # batch's two, s8 for all S8's)
         batches = tuple(k for k in SHLIB_SETS if k != "two")
-        alias = {"s4": ("two",), "s5": SHLIB_S5, "s8": batches, "batch1": ("batch1a", "batch1b")}
+        alias = {"s4": ("two",), "s5": SHLIB_S5, "s8": batches, "batch1": ("batch1a", "batch1b"),
+                 "batch2": ("batch2a", "batch2b")}
         only = {k for w in os.environ.get("SHLIB_ONLY", "").split(",") if w for k in alias.get(w, (w,))}
         if only - {"s2"} - set(SHLIB_SETS) - set(SHLIB_S5):
-            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, %s; s4, s5, batch1, s8)" % (
+            print("SHLIB_ONLY: %s? (s2, two, old, refuse, update, %s; s4, s5, batch1, batch2, s8)" % (
                 ",".join(sorted(only)), ", ".join(batches)))
             return 2
         cases = [("s2",) + c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]] \

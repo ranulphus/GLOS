@@ -1267,9 +1267,10 @@ loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE dosl
 # counted. S5's versions, with the test library 1.(n+1) (make shlib-next) and SHLNEXT: shlib-old (CALC as built, on
 # 1.(n+1), against its goldens), shlib-refuse (SHLNEXT on 1.n), shlib-update (GUI.SHL replaced while CALC runs).
 # S8's batches (the migration), three apps at once as shlib-two's two: shlib-batch1a (MIXER, RECORDER and MONITOR)
-# and shlib-batch1b (HELP, SKI and BENCH), what Help and the Monitor read beside them.
-# SHLIB_ONLY=s2, two, old, refuse, update, batch1a, batch1b (s4: two; s5: the three; batch1: the first batch's two;
-# s8: all S8's), with jobs.py shlib run directly: those alone.
+# and shlib-batch1b (HELP, SKI and BENCH), what Help and the Monitor read beside them; shlib-batch2a (PAINT, PLAYER and
+# IMAGES) and shlib-batch2b (STUDIO, GAMES and MONITOR), on the native suite's files (tests/gui/drives/C).
+# SHLIB_ONLY=s2, two, old, refuse, update, batch1a, batch1b, batch2a, batch2b (s4: two; s5: the three; batch1, batch2:
+# each batch's two; s8: all S8's), with jobs.py shlib run directly: those alone.
 loopa-shlib: all build/dj/SHLTEST.EXE build/dj/SHLNEXT.EXE build/dj/APITEST.EXE build/apps/CALC.EXE build/apps/NOTEPAD.EXE \
              build/sdk/next/GUI.SHL gui-goldens check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py shlib -j $(JOBS)
