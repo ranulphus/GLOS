@@ -1535,3 +1535,185 @@ can't run a DOS program in a Terminal window of its own (`TERM -close`; before, 
 library); once FILES, the desktop itself, joins, GUI.SHL is as needed as the kernel. The break-even comes at two apps
 of these sizes; with the seventeen on GUI.SHL the installed apps are 5.1 MB smaller (4.4 MB with the library) and all
 seventeen running would hold about 4.1 MB less.
+
+## As built (S8, fourth batch, 2026-12-20)
+
+Step S8's fourth group on branch shared-s8d (from shared-s8c): DISKS, CONTROL and PKG join the seventeen on GUI.SHL,
+one commit each (Disk Tools' after a change of its own); then their Loop A coverage. What was done, and what the plan
+had wrong:
+
+1. **One app changed: Disk Tools' headless backups.** `DISKS -backup` and `-restore` (the command a scheduled backup
+   runs, `glos_schedule_set`) never call `gui_init`, but reached the toolkit twice: bknet.c's SSH folder (through
+   `bknet_open`) and `bk_work`'s temporary file, each by `gui_path_join`. Static, harmless; shared, a toolkit function
+   is a slot in the window, bound by the stub's constructor before `main`, and when the stub couldn't map the library
+   (GUI.SHL missing or damaged, an older GLOS, no memory; or no GLOS at all) the call is a jump to nothing, where a
+   static DISKS went on (and without GLOS ended with its "backup failed" line). Now `bknet_home_file` (bknet.h) joins
+   a name to GLOS's folder as `gui_path_join` does, and both use it; the window's paths keep the toolkit's. A walk of
+   the shared EXE's calls from `headless` (468 functions) reaches nothing in the window: the toolkit's callers are
+   disks.c's, defrag.c's and drives.c's windows, and `bk_tick` and `ask`, which return first without a task.
+   `SHARED_APPS` gains `disks control pkg`. The first batches' checks, for each:
+   - undefined or duplicate symbols: none. DISKS's and PKG's symbols that GUI.COF also defines are the 107 import
+     stubs' names, `gui_init` and `__divdi3`, the third batch's list; CONTROL's add libglos's `cfg_*` and `tz_*`
+     (item 2);
+   - toolkit functions held as values: none in the three, nor in their shared code (fatimg.c, diskjob.c, drives.c,
+     backup.c, remote.c, sessions.c; pciids.c, devname.c, usbtree.c, startup.c, endflow.c, FILES' wallmake.h;
+     sigcheck.c), checked against exports.list with comments and strings left out;
+   - toolkit calls before `gui_init`: Disk Tools' above, now none. The Control Panel calls it first and has no other
+     way into `main`. PKG's command (SOURCES, LIST, INSTALL, REMOVE, UPGRADE: pkg.c, zip.c, sdk/http, TLS, libsshc's
+     Ed25519) calls nothing of the toolkit and never `gui_init` (`glos_init` makes it an app): its messages reach the
+     window's status line through `pkg_status`, which does nothing unless the window is up (the walk: from
+     `load_sources`, `load_indexes`, `remove_pkg`, `cmd_list` and `pkg_say`, only `pkg_status` calls into the
+     window); its window reads its sources first, before `gui_init`, with no status line yet. Under GLOS the stub maps
+     the library before `main` for every PKG command and every headless DISKS, unused, as `PLAYER -time` and `WEB -dump`
+     (the second and third batches). No `atexit`, no constructor;
+   - the pointers the library sets at its start: `gui_res_style_ops` alone (by `gui_res_styles`), read only for
+     resource files, which none of the three has. The ones set by calls are set in the library by the same calls: the
+     Control Panel's binder `gui_bind_ops` (`gui_binder`) and `gui_bind_cfg_check` (`gui_bind_setting`), its and Disk
+     Tools' help menus `gui_help_hook`, Disk Tools' tasks `gui_libc_hook` and `gui_post_hook`; no app sets or reads an
+     ops pointer itself;
+   - exported variables used directly: `gui_font` (the Control Panel's status lines, the defragmenter's map, endflow's
+     window) and `gui_mono` (the Control Panel's editor fields), at their fixed places;
+   - the toolkit's internals (guiint.h, vlistint.h, menuint.h, rtint.h, piece.h): none.
+2. **Two copies of GLOS.CFG's schema in the Control Panel, harmless.** It calls libglos's `cfg_find`, `cfg_check`,
+   `cfg_colour` and `cfg_section_ok` itself, so its EXE links sdk/config's cfg.o and tz.o (36,896 bytes), which the
+   library has too, unexported, for the binder (`gui_bind_setting` looks the setting up in its own). Both objects have
+   no data and no bss, only code and constants, so the copies can't differ in anything but their addresses, and no
+   `struct cfg_key` pointer crosses between them (the binder takes a section and a key, by name). The static link had
+   one copy, the same bytes: nothing is added. One consequence for S9's documents: include/glos/gui.h says a bound
+   setting is "made to fit it from the schema compiled into the app"; linked shared, the schema is GUI.SHL's, GLOS's
+   own (for the Control Panel, shipped with GLOS, the same thing; for an SDK app, the GLOS it runs on, which is better).
+3. **A theme the Control Panel applies.** Its binder's Apply (SETTINGS' SET) writes `[desktop] theme`; GLOS sends
+   GLOS_EV_THEME to every app, and each app's toolkit, the library's code on that app's own `gui_theme`, fonts and
+   windows in its own frames (plan 6; S2's SHLTEST proved the data private), reads the theme again in `gui_step`
+   (`theme_read`, `gui_fonts_apply`, `gui_style_rebase`, every window laid out and drawn), the Control Panel's own
+   included. Nothing changed: the Control Panel writes no toolkit variable, and the event reaches each app as before.
+   Its desktop's picture (look.c, FILES' wallmake.h: stb_image, the app's own copy, then the library's
+   `gui_picture_fit`), the saver's preview (`gui_preview`), the clock, the devices and drives pages and Custom
+   Resolutions (RetroGPU's EDID and timing code) call exports alone; the Updates page's restart (apps/shared/endflow.c)
+   is GLOS's shell's, and the Control Panel is asked whether it may end by the library's endask.c, as before.
+4. **Threads.** Disk Tools' jobs run on a toolkit task's worker thread, as before: reading, writing and checking
+   disks, formats, new images, copying out of an image, backups and restores over SFTP; of the toolkit there
+   `gui_task_progress`, `gui_task_cancelled`, `gui_task_post` (the host key and password asked on the window's
+   thread) and the copying out's `gui_fopen`, `gui_mkdir`, `gui_set_time`, `gui_unlink`, `gui_is_dir` and
+   `gui_path_join`; libsshc, remote.c, backup.c, diskjob.c and fatimg.c call none. The Control Panel and PKG have no
+   thread (PKG's downloads run on the window's thread, `gui_step` showing the status line first). DISKS had the lock and
+   its map checked already, so its link only swaps libgui.a for the stub; CONTROL and PKG had neither, so they take
+   `@build/sdk/gloswrap.opt`, a map and wrapcheck, as PAINT did: 75 of 75 through the lock in each, `libguis.a(stub.o)`
+   among the callers of 25 wrappers. Disk Tools stays the system VM's (`glosmark --system`): it maps the library there,
+   as the Terminal does.
+5. **PKG's rules.** PKG isn't one of `APPS` (no host build; include paths and libraries of its own), so its rule was its
+   own and named libgui.a. Now `pkg_exe` (below `SHARED_APPS`) keeps its link line as it was with the toolkit's library
+   in libgui.a's place: in `SHARED_APPS`, the stub, the lock and the map's check, as `shared_app` gives the APPS
+   (otherwise libgui.a, as before), and its static link on the side, build/apps/static/PKG.EXE (`make
+   shared-statics`, `loopa-shlib`), byte for byte the PKG.EXE before. `shared_app` and `static_app` are evaluated for
+   the `SHARED_APPS` that are `APPS`; the `.link` stamps cover PKG too (`build/apps/pkg.link`). Install lists: nothing
+   to do (install.py, the stick and the CD carry GUI.SHL since S3; no setup floppy carries any of the three).
+6. **Loop A** (tests/loopa/jobs.py; none run on this branch: owed to the gate):
+   - **The native suite's `shlib-apps`** takes the shared apps from `build/apps/NAME.link`: the twenty, PKG's stamp
+     with them, nothing else changed (checked against a log made for it: a PKG start and a system-VM DISKS start with no
+     map named, FILES passed over). The Control Panel's eleven Loop A scripts and Disk Tools' disks-backup and
+     disks-schedule (the #host-only ones aside; disks-defrag in the native suite's run of its own, defrag_gui_case;
+     disks-run the gui suite's) run them shared against their goldens; the control suite (every setting changed by
+     keys, a screen mode kept and one let go back) runs the Control Panel shared.
+   - **`shlib-batch4a` and `shlib-batch4b`** (`SHLIB_SETS`, `shlib_apps_case` as the first batches': shlib-two's
+     desktops, shared then static, the same checks and figures), changing no setting and no disk. 4a: Disk Tools (the
+     system VM's) opens the native suite's C:\IMG\WORK.IMG (files-img.txt's 160 KB FAT12 volume) by its Open dialog,
+     looks into DOCS and back, and closes the image's window, reading alone; Packages with no source it can reach (no
+     SOURCES.TXT: GLOS's own and FreeDOS's https sources, and `--certs` naming a file that isn't there, so each is
+     passed over at once for want of trust anchors: the same line in both phases, where CERTS.DAT beside PKG.EXE would
+     be C:\TEST's or C:\TEST\STATIC's; no network touched), then Refresh and the same again; the Control Panel at its
+     Updates page (no update waiting) and, once all three run, its Desktop page found by Ctrl+F, the native suite's
+     C:\FM\PICTURE.PNG typed in the wallpaper field (its picture of the desktop made: stb_image, `gui_picture_fit`) and
+     taken out again, never applied: Alt+F4 closes it with nothing set (its binder writes only by Apply or OK; no
+     question at the close). 4b: the Control Panel and Disk Tools again, and the Monitor (its pages; "MONITOR has
+     CONTROL.EXE" and "has DISKS.EXE": the system VM's app on its Programs page). PKG's window lists what its sources
+     offer, not what is installed, so with no source it lists nothing; its real list is the pkg suite's (its window
+     and commands against a signed source on the host), shared there now, as Disk Tools' headless backups are the sshc
+     suite's (`DISKS -backup`) and the Control Panel's settings the control suite's. `SHLIB_ONLY=batch4` (both),
+     `batch4a`, `batch4b`, or `s8` (all eight batches); `make loopa-shlib` builds PKG both ways with the others.
+   - **Dry runs:** `shlib_apps_case` against a GLOS made up for it (Disk Tools and the Terminal the system VM's) PASS
+     for batch4a and batch4b, and for batch3a, batch3b, batch2a, batch2b, batch1a, batch1b and two, and FAIL
+     (shared-each-mapped, shared-load-map-free) with Disk Tools' map left out of 4a, PKG's out of 4a and the Control
+     Panel's out of 4b; SHLIB_ONLY's names (batch4, batch4a, batch4b, s8, a wrong one). Each app's part of the batch
+     scripts, played on its host build by tests/host/glosshim.c with the cases' files alone on its drive (and GLOS.CFG
+     as the harness makes it, `[desktop] theme = classic`): every `said` line came, every `expect` line is in its
+     output, each window waited for is there by its title (a shot of each), GLOS.CFG unchanged after the Control
+     Panel's. PKG has no host build: its part was played on one put together for it outside the Makefile (its window on
+     the real toolkit, the network's code stubbed, the trust anchors' load as the real one's for a file that isn't
+     there).
+
+**Sizes (S8d).** GUI.SHL as in the third batch: 673,552 bytes, code 670,848 (164 pages), data 2,640, bss 41,904; 631
+slots, 110 imports; the copy 165 pages, 660 KB. The three, from their links' maps (static as `make shared-statics`
+links them: DISKS's byte for byte its fix's commit's EXE, CONTROL's and PKG's byte for byte what shared-s8c builds;
+CONTROL and PKG had no map of their own, so theirs were linked again by the same recipe with one, the same EXEs):
+
+| | File static / shared | Stripped (installed) | Toolkit code / data+bss, static | Shared adds: stub, lock, C library |
+|---|---|---|---|---|
+| DISKS | 896,781 / 589,731 (-34%) | 678,912 / 390,144 (-43%) | 290,192 / 27,004 | 2,084; 0; 116 |
+| CONTROL | 946,916 / 621,584 (-34%) | 740,352 / 425,984 (-42%) | 337,872 / 27,016 | 2,084; 7,076; 16,012 |
+| PKG | 862,304 / 601,088 (-30%) | 640,512 / 383,488 (-40%) | 277,136 / 16,092 | 2,084; 7,076; 12,012 |
+| **The three** | **2,706,001 / 1,812,403 (-893,598, 33%)** | **2,059,776 / 1,199,616 (-860,160, 42%)** | | |
+| **All twenty** | **16,407,934 / 10,187,683 (-6,220,251, 38%)** | **12,379,136 / 6,410,752 (-5,968,384, 48%)** | | |
+
+(The toolkit's code is libgui.a's members and libglos's gfx and cp, 62,736 bytes of them in each. The twenty as built
+today; the seventeen's figures are the third batch's, byte for byte. Installed, the twenty take 5,968,384 bytes less,
+5,294,832 less with GUI.SHL's 673,552 once.)
+
+- **The lock's cost** fell on the Control Panel and PKG, which hadn't it: 25 KB and 21 KB with the stub (the first
+  batch's 24-39 KB). Disk Tools, which had it, pays the stub and 116 bytes.
+- **The shares are smaller** than the third batch's (30-34% of the file against 33-39%) because these link less of
+  the toolkit (277-338 KB of its code against 322-354 KB) and two of them pay the lock; their own code and libraries
+  (the maps' code less the toolkit's, libglos's and the C library's: Disk Tools 178 KB, the Control Panel 195, PKG 177)
+  are no larger than the third batch's. PKG's window is a list, four buttons and a status line, and still links 277 KB
+  of the toolkit statically (26 of libgui.a's members: the core, its theme and fonts, dialogs, menus, lists, fields).
+
+**Memory, estimated from the maps** (the first batches' method: an app saves what it links of the toolkit, less what
+the shared link adds, less its own part, 36 KB; the copy, 660 KB, paid once). The batch cases print the measured
+figures.
+
+| | Toolkit held static | Saved shared (estimated) |
+|---|---|---|
+| DISKS | 310 KB | about 272 KB |
+| CONTROL | 356 KB | about 296 KB |
+| PKG | 286 KB | about 230 KB |
+
+| Running at once | Estimated, shared against static |
+|---|---|
+| two (CONTROL and DISKS, the largest) | about 90 KB more |
+| three: shlib-batch4a's (DISKS, PKG, CONTROL), the three | about 140 KB less |
+| three: shlib-batch4b's (CONTROL, DISKS, MONITOR) | about 225 KB less |
+| the eighteen of S8 (the first batches' estimates with these) | about 4,330 KB less |
+| the twenty shared apps (with CALC and NOTEPAD, as S4 measured them) | about 4,900 KB less |
+
+The break-even is three apps of this batch (the third batch's came at two of its largest): the lock's cost and the
+smaller shares. PKG's commands and a scheduled backup, run with no window, map the library unused: with a copy kept
+(the desktop's apps, `glos shlib linger`) they hold less than static (their toolkit's code isn't loaded, its data
+pages never touched); with none, the map is a load (S3, S4: 12-100 ms on the bf6, 211-458 on the 486) outside their
+own work.
+
+**Tests (S8d)**, 2026-12-20: `make -s -j8 all apps dos-tests` (-Werror; the three linked shared, wrapcheck 75 of 75
+each; the other seventeen shared EXEs, FILES, CONTROLS, REPORTS and GUI.SHL byte for byte shared-s8c's) and `make
+shared-statics` (the twenty's static copies: the seventeen's byte for byte shared-s8c's, the Control Panel's and PKG's
+the EXEs before, Disk Tools' its fix's commit's); `python3 tools/mkshlib.py --check` PASS (630 functions, 13 variables,
+110 imports, 59 structures); `make host-test-run` PASS (shlib_test 0 failures on the 673,552-byte library,
+shlib_test.py's cases, shlib_stub_test 0 failures both ways); `make gui-goldens-run` (235 scripts; the batch's: the
+Control Panel's 21 with 115 shots, Disk Tools' 5 with 28; PKG has none): the pictures unchanged, 3,702 of the 3,708
+byte for byte those of shared-s8c's own run, the other six grip's (its Files browser and Properties dialog show the
+drive's files' times, copied afresh each run). The dry runs above. Loop A: not run here (owed to the gate):
+`SHLIB_ONLY=batch4 make loopa-shlib` (`s8` with the first three batches'); the native suite (`shlib-apps` on every
+case; the batch's scripts: `NATIVE_ONLY=control,control-apply,control-custres,control-find,control-padmap,`
+`control-reveal,control-secrets,control-services,control-startup,control-updates,control-zone,disks-backup,`
+`disks-schedule`, and disks-defrag's run of its own); the gui suite's disks-run; the control suite; the sshc suite
+(`DISKS -backup`, headless) and the pkg suite (PKG's commands and its window), whose apps are shared now.
+
+**What the plan had wrong, in short:** an app with a way into `main` that skips `gui_init` must call nothing of the
+toolkit on it, and Disk Tools' backups did (`gui_path_join`, twice): a scheduled backup would have jumped to nothing
+on a GLOS whose GUI.SHL couldn't be mapped; now its own join. An app that calls libglos's config code itself keeps its
+own copy of it beside the library's (the Control Panel's `cfg_*` and `tz_*`): pure code, so harmless, and the binder's
+schema is GUI.SHL's (gui.h's "compiled into the app" is S9's to reword). PKG needed rules of its own, not being one of
+`APPS`. Seen on the way: with the Control Panel shared, a GLOS whose GUI.SHL is missing or damaged can't show its
+Updates page (the desktop's update notice starts `CONTROL.EXE update`), so the way back is UPDATE.EXE from a shell
+(SSH's: the Terminal is shared too); and PKG's window, closed while a Refresh, Install, Remove or Upgrade is under way
+(its `pkg_status` turns the loop, `gui_step(0)`, inside the button's work), frees its widgets under that work, which
+then uses them (`fill` after the window is gone: a crash, found by the host's player, which hands the next keys to that
+inner turn). It is PKG's own, static or shared, and not changed here.
