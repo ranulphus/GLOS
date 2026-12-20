@@ -34,7 +34,9 @@ not changed by it.
   the app has never heard of with fallbacks of its own.
 - **Loading:** at the program's start (a constructor in the stub, before `main`), one API call: MODULES' MAP. GLOS
   reads the file the first time through the caller's own DOS, as a crash report is written, keeps one copy per
-  version in memory while any program maps it, and frees it after the last.
+  version in memory while any program maps it, and frees it after the last. (As built since 2026-12-20: on a drive of
+  GLOS's own file system, always for a fixed disk, the kernel reads it itself whoever asks; the caller's DOS only
+  elsewhere. As built (S7).)
 - **Versions:** 1.n. A library keeps every older export; an app needs at least the minor it was built with, and
   is refused with a plain message when GLOS's library is older.
 - **Kernel:** a new file `kernel/dpmi/shlib.c` and small hooks (about 4 KB of code, one static pointer; tables
@@ -216,6 +218,8 @@ program on it is.
 
 - **One call does it all:** MODULES' MAP (5.1). The program asks at its start; the kernel reads the header,
   finds a copy in memory with the same name and stamp, and maps it; or loads one, then maps it.
+- (As built (S7): since 2026-12-20 the kernel's own file system reads the file when GLOS's folder is on a drive it
+  has, `via=fsv` on the load's line, for every caller, a machine's program too; what follows is the rest, `via=dos`.)
 - **Read through the caller's own DOS,** as `crash.c`'s `write_file()` writes a report: `rm_call()` INT 21h 48h for
   a 4 KB DOS block, 3Dh to open `vm_glos_home()` + `\GUI.SHL`, 3Fh into the block piece by piece, each piece
   copied into a fresh frame through `kmap`, then 3Eh and 49h. That works:
@@ -550,6 +554,8 @@ Each step is merged on its own when its tests pass; the apps keep working static
     using buttons runs on;
   - `shlib-crash`: SHLTEST faults inside the library on purpose; the report has the library's line and
     symcrash names the function.
+- (As built (S6), 2026-12-20: shlib-crash and shlib-gdb are the shlib suite's; shlib-gdb says SKIP until the kernel's
+  private page is there, GLOS's.)
 
 ### S7: machines
 - **Tests** with `[dos] apps_in_machines` on (the default):
@@ -557,6 +563,10 @@ Each step is merged on its own when its tests pass; the apps keep working static
     copy read through its own DOS when it was first;
   - the native suite's gui goldens with the shared apps;
   - a kind-3 program (HVCRAFT) stays in the system VM and maps the library there.
+- (As built (S7), 2026-12-20: shlib-machine in both orders, the first load `via=fsv` whoever asks (GLOS's folder on a
+  disk of GLOS's own file system); the native suite's shlib-apps since S8; the kind-3 point is S8's shlib-batch5b
+  (FILES, DISKS and TERM, GLOSAPPS: kind 3, all three the system VM's on one copy), HVCRAFT static by the owner's
+  choice.)
 
 ### S8: the migration
 - The rest, a few at a time, each with its own Loop A cases and goldens: MIXER, MONITOR, RECORDER, HELP, SKI,
@@ -583,7 +593,9 @@ Each step is merged on its own when its tests pass; the apps keep working static
 ### 11.1 Debugging
 - **gdb's breakpoints** are INT3s written into the program's memory (`gdbprog.c`'s `M`, `prog_copy()` then
   `ucopy()`). GLOS runs with CR0.WP clear (`loader/stub.asm` sets only PG and PE), so the kernel's write would land
-  in the shared frames and stop every app. `lin_private()`: before a debugger's write into the library's code,
+  in the shared frames and stop every app. (As built (S6): since the review CR0.WP is set, so the write faults,
+  `ucopy()`'s fixup fails it and gdb hears E14: no app is stopped, and no breakpoint is set either: the private
+  page is what will let one be set.) `lin_private()`: before a debugger's write into the library's code,
   that page becomes the debugged context's own (a frame, a copy, mapped read-only without `MM_MAPPED`, so the
   context's end frees it).
 - **Symbols:** gdb's addresses are the program's own (§19.2), and the library's are its link's, so a DJGPP gdb
@@ -1969,3 +1981,106 @@ and a desktop whose shell can't start leaves the PC's own keyboard no way to the
 is the kernel's to give. The memory question becomes the desktop's alone: the copy is always mapped while it is up, it
 costs 355 KB more than a static Files alone, and every app started from it saves its whole 190-610 KB; all twenty-two
 running would hold about 5.8 MB less, and installed they take 6.9 MB less (6.2 MB with the library).
+
+## As built (S6, 2026-12-20)
+
+Step S6 on branch shared-s679 (from gate15, which holds all of S8 and API 2.42's GUI.PRV): debugging and crashes, the
+Desktop session's parts; the kernel's gdb private page is GLOS's. What was done, and what the plan had wrong:
+
+1. **The crash report's line was GLOS's already** (S2): `kernel/dbg/crash.c` writes `lib name=GUI ver=1.N stamp=S
+   at=7f400000` when EIP, or one of the report's twelve 32-bit stack words, is in the library's window. A return
+   address deeper in the stack than the report's twelve words isn't seen.
+2. **`tools/symcrash.py --lib build/sdk/GUI.COF`** names the addresses in the library's code from its link,
+   `GUI:_gui_checked+0x3`, beside the program's own (`--exe`, `--sym`, `--map`); the library's addresses are the
+   program's own segment offsets too, so nothing is added or taken away. Without `--lib` a report's lib line finds the
+   link in the build: `build/sdk/GUI.COF` or `build/sdk/next/GUI.COF`, the one whose GUI.SHL beside it has the
+   report's stamp (the copy that ran); one of another stamp is used with a warning, and a library the build hasn't
+   says `NAME:?` for its addresses. `--lib` alone names the library's addresses only. Function and offset, not source
+   lines: the library's objects are compiled without `-g`, as the apps' are (GUI.COF's DWARF is libgcc's alone); a
+   `-g` compile of them would give GUI.COF lines without changing a byte of GUI.SHL, left for when it is wanted.
+   `tests/host/symcrash_test.py` (in `make host-test-run`): made-up reports, a CRASHnnn.TXT and a serial log of two,
+   the library's addresses from the build's GUI.COF, the program's from a made-up nm list.
+3. **A fault inside the library on purpose, with no export for it** (5.4 untouched): `SHLTEST crash` makes itself an
+   app, gives its exception handlers back to the host (as CRASHME), and hands `gui_checked` a widget pointer into the
+   null page (DJGPP's start-up uncommitted it); the library's code reads the widget's class there: a page fault, EIP
+   in `gui_checked`. gcc put SHLTEST's crash function inline in `main`, so the stack's app frame is named `_main+...`.
+4. **Loop A's shlib-crash** (shlib-two's desktops; `[report] send = ask`, REPORTS and REPORT in GLOS's folder): one
+   report, SHLTEST's (vec 0e), EIP in the library's code, the lib line with the disk's GUI.SHL's version and stamp,
+   in the log and in the CRASHnnn.TXT (fetched over SFTP); `symcrash.py` on the host over both, `--exe
+   build/dj/SHLTEST.EXE` and the library found by the stamp: EIP `GUI:_gui_checked`, the app's frame SHLTEST's own.
+   The desktop's side: offered (`GLOS-DESK crash ask`), REPORTS started for it, never held: deskcrash.c's guard
+   (gate15: a crash of REPORTS's own isn't offered through REPORTS) is for REPORTS's crashes, and a library fault in
+   another app is an ordinary report. REPORTS's window up (a picture kept for a person), REPORTS mapping no GUI.SHL
+   (static, as the fifth batch decided: its `.link` stamp, and its start with no map, `shlib_starts`), closed by
+   Alt+F4; then SHLTEST map in another program, the library's code the file's byte for byte: a fault in the
+   library's code harms only its app.
+5. **gdb and the shared code: the plan's danger was closed before S6, and the breakpoint with it.** 11.1 feared the
+   kernel's write of gdb's INT3 landing in the shared frames (CR0.WP clear) and stopping every app. The review set
+   CR0.WP (S2): `prog_copy()`'s `ucopy()` now faults on the read-only page, `lin_ro_write()` refuses a write under a
+   fixup, and gdb hears E14 ("Cannot insert breakpoint 2. Cannot access memory at address 0x7f40..."): nothing is
+   written, but no breakpoint can be set in the library either. GLOS's change, being built (its spec, 2026-12-20):
+   gdb's write into the debugged program's GUI.SHL code makes each page it touches the program's own copy (a frame of
+   its own, read-only to the program, freed with its memory: not `MM_MAPPED`), writes there, answers OK, and says
+   `GLOS-GDB private page lin= psp= (GUI.SHL's code: the debugged program's own copy)` once a page; reads show the
+   program's own view; the INT3 taken out goes back into the copy. (`lin_ro_write()` has the copy already, for a
+   direct write with no fixup; the plan's `lin_private()` may be that branch, asked for by gdbprog.c.)
+6. **Loop A's shlib-gdb, written to that spec** (shlib-two's desktops): CALC copied as CALCDBG.EXE (the same program,
+   another name for glos stat), `glos gdb` armed, CALCDBG started; the host's gdb (ssh -W, as the gdb suite's) runs it
+   to its `main` (CALC.EXE's symbols: the stub's constructor has mapped GUI.SHL by then), sets a breakpoint at the
+   library's `gui_button` (GUI.COF's) and continues: CALCDBG stops there (gdb's "Breakpoint 2" at that address), the
+   private page's line once. While gdb holds it (in a shell command of its own): CALC, a second app with buttons,
+   started, its keys clicked (7, 5, +, 4, =: "CALC = 79", calc.txt's), nothing stopped or crashed; SHLTEST map, its
+   code the file's byte for byte (the shared frames untouched); glos stat: one copy, users 2, CALCDBG's lib a page
+   fewer shared and a page more its own than CALC's. Then the breakpoint deleted, gdb detached, both closed: the
+   line still once, no `kernel-ro-write`. **On a kernel without the private page** (gdb: "Cannot insert breakpoint 2",
+   no line) the case says `SKIP skipped: no gdb private page in this kernel`, not FAIL, and lets CALCDBG go. It is the
+   shlib suite's, not the gdb suite's (a desktop, shlib_typed, shl_stat): `SHLIB_ONLY=gdb`.
+7. **Dry runs** (neither case run in Loop A here): both against a GLOS made up for them (an agent, its log, glos desk,
+   glos stat, the apps' output, gdb's answers, the report's file over scp; symcrash.py the real one on a report made
+   from GUI.COF's and SHLTEST's real addresses). shlib-crash PASS, and FAIL with the lib line left out
+   (`report-lib-line`, `file-lib-line`, both symcrash checks), the report held (`not-held`), or REPORTS mapping the
+   library (`reports-static`); shlib-gdb PASS with the private page, SKIP without; `SHLIB_ONLY`'s names (crash, gdb,
+   s6, with others, a wrong one).
+
+**TODO (GLOS's): the private page** in kernel/dbg/gdbprog.c (with mem.c), to the spec in item 5. Until it lands,
+shlib-gdb says SKIP; once it has, `SHLIB_ONLY=gdb make loopa-shlib` is its proof, and supervisor.md §19.2's paragraph
+on the shared toolkit loses its "being built".
+
+**What the plan had wrong, in short:** 11.1's danger (gdb's INT3 written into every app's toolkit) was closed by the
+review's CR0.WP before S6, and with it the breakpoint itself: the private page is now what lets a breakpoint be set,
+not what keeps the others safe. The crash report's line was S2's. symcrash names functions, not lines (no `-g`).
+
+## As built (S7, 2026-12-20)
+
+Step S7 on branch shared-s679: machines. What was done, and what the plan had wrong:
+
+1. **What reads the file now.** The plan (3.3, S7) has a machine's first MAP read GUI.SHL through the machine's own
+   DOS. Since GLOS's 2026-12-20 change (shlib.c's `file_open`, with 2.42: the Mixer's first load held the system VM 178
+   ms), the kernel's own file system reads it whenever GLOS's folder is on a drive it has (`kfile_volume()`, the fixed
+   disks GLOS's FAT driver mounts: always for a GLOS on a hard disk, so always in Loop A), whoever asks: a machine's
+   program, an app's thread, the VM thread; the load's line says `via=fsv`. Through the caller's own DOS, `via=dos`,
+   only when GLOS's folder is on a drive only DOS has (a floppy, a CD, the BIOS's disk); for a machine's program that
+   is the machine's own DOS, as 3.3 said. The plan's design-in-brief and 3.3 say so now.
+2. **Loop A's shlib-machine** (shlib-two's desktops, `glos shlib linger 0`): NOTEPAD pinned to the system VM (its
+   profile's `machine = 0`, as the shlib suite pins SHLTEST) and CALC as a person starts it, a machine of its own;
+   both orders. Machine first: CALC's MAP loads the copy (`via=fsv` checked: what is true, not what the plan said),
+   then NOTEPAD's maps it (no second load); system VM first: the same the other way round. Each time: each start
+   mapped before its INIT, CALC's a machine's (`machine=`), NOTEPAD's the system VM's (`psp=`, no machine started for
+   it); glos stat one copy, users=2, each app's lib its code's pages the copy's and its own part within the data part;
+   shlib-two's work (Find and Replace, Open, Print; a sum); both closed; one load, two maps, one free, no refuse.
+   `SHLIB_ONLY=machine` (or `s7`). Dry runs against the made-up GLOS: PASS, and FAIL (both orders' `via`) with a load
+   through DOS.
+3. **`via=dos` in a machine is untested in Loop A:** the suite's GLOS starts from C:\TEST on its IDE disk. S2's
+   shlib case has a machine's program load first (`machine-load`), on the same disk, so `via=fsv` there too since
+   12-20. A GLOS started from a floppy or a CD with a shared app's MAP made first in a machine would test it: not
+   added here.
+4. **The native suite's gui goldens with the shared apps** were S8's: every shared app's scripts natively, in machines,
+   against their goldens, with `shlib-apps` checking every start mapped.
+5. **The kind-3 point** (a program kept in the system VM mapping the library there): GLOSAPPS programs are kind 3 to
+   GLOS (`glosmark --system`: FILES, DISKS, TERM), and S8's shlib-batch5b runs all three at once, every map the system
+   VM's, one copy, users=3 (shlib-batch3a and -3b have the Terminal so beside machines' apps). HVCRAFT, DOS-GL's
+   kind 3, stays static, the owner's answer to 12's sixth question. Nothing duplicated here.
+
+**What the plan had wrong, in short:** a machine's MAP no longer reads through its own DOS where GLOS's folder is on
+a disk GLOS's file system has (the 12-20 load change): only on a floppy, a CD or the BIOS's disk, untested in Loop A.
+The rest held: one DPMI host, `mem.c`'s placement and one copy whichever VM maps it first.
