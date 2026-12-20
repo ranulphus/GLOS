@@ -1137,9 +1137,14 @@ build/kernel/dpmi/shlib.c.o: KCFLAGS += -Os
 # drvwords.c: pure, the host's tests' too): a look a minute, a notice's or a restart's few lines, never a hot path;
 # built for size (2026-12-19, the update's restart as the Start menu's: 4.4 KB less, the image kept at 734 pages).
 # (2026-12-20) The desktop with no shell (desknoshell.c, shellwords.c) and the crash reports' own (deskcrash.c) too.
+# (2026-12-20, the 1200 KB setup floppy full: main at 2,369 of its 2,371 clusters) The desktop's other cold code too:
+# its notices (deskshell.c), tray (desktray.c), pop-ups (deskpop.c: the task bar's menus, the switcher's strip), the
+# desk's turn and its look at the start list (desk.c) and the notes (notes.c): drawn when they change, a few times a
+# second at most, never per pixel or per packet (deskin.c, present.c, wm.c and frame.c stay -O2).
 build/kernel/wm/updwords.c.o build/kernel/wm/deskupd.c.o build/kernel/wm/crashwords.c.o \
 build/kernel/wm/drvwords.c.o build/kernel/wm/desknoshell.c.o build/kernel/wm/shellwords.c.o \
-build/kernel/wm/deskcrash.c.o: KCFLAGS += -Os
+build/kernel/wm/deskcrash.c.o build/kernel/wm/deskshell.c.o build/kernel/wm/desktray.c.o \
+build/kernel/wm/deskpop.c.o build/kernel/wm/desk.c.o build/kernel/wm/notes.c.o: KCFLAGS += -Os
 # (2026-12-20, the 1.2 MB setup floppy at 2,369 of its 2,371 clusters, G3) The agent shell's sessions and commands
 # (shsess.c), the disk tools' commands (diskcmd.c) and the settings (config.c): a person's typing, a command's few
 # lines, a setting changed; never a hot path. Built for size.
