@@ -2421,7 +2421,9 @@ build/dj/DCACHE.EXE: tests/dos/dcache.c include/glos/api.h
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O1 -Wall -Werror -Iinclude -o $@ $<
-# CRASHME (tests/dos/crashme.c): a fault with no handler, for the crash report (M4b).
+# CRASHME (tests/dos/crashme.c): a fault with no handler, for the crash report (M4b); (2026-12-20) the desk suite's
+# REPORTS that crashes too (repguard), so with the DOS tests.
+dos-tests: build/dj/CRASHME.EXE
 build/dj/CRASHME.EXE: tests/dos/crashme.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $<"

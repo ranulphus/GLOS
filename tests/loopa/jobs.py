@@ -18255,6 +18255,216 @@ def tour_case(profile, vcard, card):
         not bad
 
 
+NOSHELL_CASES = [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")]
+CAD_KEYS_DESK = "0.5:0x1D:down,0.6:0x38:down,0.7:0x153,0.9:0x38:up,1:0x1D:up"
+
+
+def noshell_case(profile, vcard, card):
+    """The desktop with no shell (kernel/wm/desknoshell.c; the Desktop session, 2026-12-20): [desktop] start's
+    FILES.EXE is the desktop's shell. With GUI.SHL away Files can't start (its map refused, its end 1): the desktop's
+    own notice says so ("No desktop shell", why=gui), with Try again and Text console; closed by its x it stays away,
+    Ctrl+Esc brings it back, and with it on the screen Ctrl+Alt+Del turns the desktop off to the text console (as glos
+    display off). GUI.SHL back, the desktop on again: Files registers ("GLOS-DESK shell up"), and no notice while it
+    starts (the 486's case is this alone: its Files registers seconds after its start). Ended after more than 30 s as
+    the shell (glos kill: 255), it is started again by itself, once; ended again, the notice, and Enter (no window in
+    front) is its Try again: Files up once more. glos exit: no notice as GLOS ends its apps."""
+    import json
+    import time
+    tag = "%s-%s" % (profile, vcard)
+    full = profile != "486dx2"
+    cfg = batfile("noshell-%s/GLOS.CFG" % tag, ["; jobs.py desk, the desktop's shell", "[desktop]", "start = FILES.EXE"])
+    agent = Agent("noshell-" + tag, profile, card, ["--card", vcard, "--file", cfg + "=/TEST/GLOS.CFG",
+        "--file", "build/apps/FILES.EXE=/TEST/FILES.EXE",
+        "--cmd", "SERSAY HX-START noshell", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+        timeout=1500)
+    checks, info = {"listen": agent.listening()}, ""
+    told = "GLOS-DESK noshell why="
+    mark = 0
+
+    def until(test, limit):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if test():
+                return True
+            time.sleep(1)
+        return bool(test())
+
+    def since(at):
+        return agent.log()[at:]
+
+    def desk():
+        return agent.ssh("glos desk")[1].replace("\r", "")
+
+    def note():                                 # the notification on the screen: ((x, y, w, h) or None, its title)
+        d = desk()
+        m = re.search(r'^note \d+ win=(\d+) \w+ "(.*)"$', d, re.M)
+        if not m:
+            return None
+        w = re.search(r"^window %s \w+(?: \w+)? at (-?\d+),(-?\d+) (\d+)x(\d+) " % m.group(1), d, re.M)
+        return (tuple(int(v) for v in w.groups()) if w else None), m.group(2)
+
+    def ours():
+        n = note()
+        return n is not None and n[1] == "No desktop shell"
+
+    def ticks():                                # GLOS's own time (1024 a second): 86Box's, not the host's
+        try:
+            return json.loads(agent.ssh("glos stat")[1])["ticks"]
+        except (ValueError, KeyError, TypeError):
+            return 0
+
+    def click(x, y):
+        m = re.search(r"pointer=(-?\d+),(-?\d+)", desk())
+        px, py = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+        agent.ssh("glos mouse %d %d" % (x - px, y - py))
+        agent.ssh("glos mouse 0 0 1")
+        agent.ssh("glos mouse 0 0 0")
+
+    def up(at, limit):                          # Files registered since at: its job's number, or None
+        until(lambda: "GLOS-DESK shell up seq=" in since(at), limit)
+        m = re.search(r"GLOS-DESK shell up seq=(\d+) secs=(\d+)", since(at))
+        return m
+
+    try:
+        if full:
+            checks["away"] = agent.ssh("REN C:\\TEST\\GUI.SHL GUI.SAV")[0] == 0
+            mark = len(agent.log())
+            checks["on"] = agent.ssh("glos display on 640x480x16")[0] == 0
+            checks["told"] = until(lambda: "GLOS-DESK noshell why=gui code=1 by=end" in since(mark), 240)
+            checks["refused"] = re.search(r"GLOS-SHLIB refuse psp=\w+ why=no-file need=GUI-", since(mark)) is not None
+            checks["shown"] = until(ours, 60)   # (after the stub's own notice: its 6 s first)
+            n = note()
+            if n and n[0]:                      # its x (notes.c: 10 by 10, 8 from the top right)
+                x, y, w, h = n[0]
+                click(x + w - 8 - 5, y + 8 + 5)
+            checks["closed"] = until(lambda: not ours(), 30)
+            m2 = len(agent.log())
+            time.sleep(3)
+            checks["stays-closed"] = not ours() and told not in since(m2)
+            agent.ssh("glos key 0:0x1D:down,0.1:0x01,0.3:0x1D:up")     # (Ctrl+Esc: the launcher's key)
+            checks["back-by-key"] = until(lambda: "GLOS-DESK noshell why=gui code=1 by=key" in since(m2), 60) \
+                and until(ours, 30)
+            agent.ssh("glos key " + CAD_KEYS_DESK)                      # (Ctrl+Alt+Del with it up: the text console)
+            checks["console"] = until(lambda: "GLOS-DESK noshell console" in since(m2), 60) \
+                and until(lambda: agent.ssh("glos display")[1].startswith("display off"), 60)
+            checks["back"] = agent.ssh("REN C:\\TEST\\GUI.SAV GUI.SHL")[0] == 0
+        mark = len(agent.log())
+        checks["on-ok"] = agent.ssh("glos display on 640x480x16")[0] == 0
+        m = up(mark, 600)
+        checks["up"] = m is not None
+        if m:
+            info += " (Files up after %s s)" % m.group(2)
+        time.sleep(5)
+        checks["quiet"] = told not in since(mark) and not ours()
+        checks["desktop"] = re.search(r"^window \d+ shown desktop at ", desk(), re.M) is not None
+        if full and m:
+            t = ticks()                         # (more than 30 s as the shell, by GLOS's clock)
+            checks["ran"] = t > 0 and until(lambda: ticks() - t > 33 * 1024, 180)
+            m3 = len(agent.log())
+            checks["kill"] = agent.ssh("glos kill " + m.group(1))[0] == 0
+            checks["auto"] = until(lambda: re.search(r"GLOS-DESK noshell again seq=\d+ auto", since(m3)), 60)
+            m = up(m3, 300)
+            checks["auto-up"] = m is not None and told not in since(m3)
+            m4 = len(agent.log())
+            checks["kill2"] = m is not None and agent.ssh("glos kill " + m.group(1))[0] == 0
+            checks["told-ended"] = until(lambda: "GLOS-DESK noshell why=ended code=255 by=end" in since(m4), 60) \
+                and until(ours, 60) and re.search(r"GLOS-DESK noshell again seq=\d+ auto", since(m4)) is None
+            agent.ssh("glos key 0:0x1C")                                # (Enter: Try again)
+            checks["try-again"] = until(lambda: re.search(r"GLOS-DESK noshell again seq=\d+\n", since(m4)), 60) \
+                and up(m4, 300) is not None and until(lambda: not ours(), 30)
+        mark = len(agent.log())
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["exit-quiet"] = told not in text[mark:]
+    checks["told-count"] = text.count(told) == (3 if full else 0)
+    if not checks["told-count"]:
+        info += " told: %r" % re.findall(r"GLOS-DESK noshell .*", text)
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    warns = re.findall(r"GLOS-WARN.*", text)
+    if warns:
+        info += " (warnings: %r)" % warns[:3]
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % ("noshell-" + tag, "PASS" if not bad else "FAIL",
+                             info if not bad else " failed: " + " ".join(bad) + info), not bad
+
+
+def reportsguard_case(profile, vcard, card):
+    """Crash reports with a REPORTS that crashes (kernel/wm/deskcrash.c's guard; the Desktop session, 2026-12-20):
+    [report] send = ask, C:\\TEST\\REPORTS.EXE a stand-in that faults (CRASHME). A program's crash: the desktop starts
+    REPORTS for its report (CRASH000), REPORTS crashes, and its own report (CRASH001, prog=...REPORTS.EXE) is held, not
+    offered through REPORTS again: one REPORTS, two crash reports, "GLOS-DESK crash held ... why=reports told" (the
+    notice "Crash reports", once for the whole run), and nothing more after. Four crashes one after another: REPORTS started three times
+    a minute at most, each report offered or held (why=many), and each REPORTS's own crash held."""
+    import time
+    tag = "%s-%s" % (profile, vcard)
+    cfg = batfile("repguard-%s/GLOS.CFG" % tag, ["; jobs.py desk, a REPORTS that crashes", "[report]", "send = ask"])
+    agent = Agent("repguard-" + tag, profile, card, ["--card", vcard, "--file", cfg + "=/TEST/GLOS.CFG",
+        "--file", "build/dj/CRASHME.EXE=/TEST/CRASHME.EXE", "--file", "build/dj/CRASHME.EXE=/TEST/REPORTS.EXE",
+        "--cmd", "SERSAY HX-START repguard", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, info = {"listen": agent.listening()}, ""
+    posts = re.compile(r'GLOS-AGENT post [^\n]*cmd="C:\\TEST\\REPORTS\.EXE /CRASH')
+    own = re.compile(r"GLOS-DESK crash held \S+ why=reports")
+
+    def until(test, limit):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if test():
+                return True
+            time.sleep(1)
+        return bool(test())
+
+    def since(at):
+        return agent.log()[at:]
+
+    try:
+        checks["on"] = agent.ssh("glos display on 640x480x16")[0] == 0
+        checks["look"] = until(lambda: "GLOS-DESK crash look found=" in agent.log(), 180)   # (the start's: none)
+        mark = len(agent.log())
+        rc = agent.ssh("C:\\TEST\\CRASHME.EXE", timeout=300)[0]
+        checks["crashme"] = rc != 0             # (255 in the system VM; a machine's end has its own code)
+        info += " (CRASHME's code %d)" % rc
+        checks["asked"] = until(lambda: "GLOS-DESK crash ask C:\\TEST\\CRASH\\CRASH000.TXT" in since(mark), 60)
+        checks["held"] = until(lambda: "GLOS-DESK crash held C:\\TEST\\CRASH\\CRASH001.TXT why=reports" in since(mark),
+                               120)
+        time.sleep(15)                          # (nothing more: REPORTS's own crash never through REPORTS)
+        t = since(mark)
+        checks["once"] = len(posts.findall(t)) == 1 and len(own.findall(t)) == 1 \
+            and len(re.findall(r"GLOS-CRASH file=\S+CRASH\d+\.TXT", t)) == 2
+        checks["its-own"] = re.search(r"GLOS-CRASH why=\S+ .*prog=C:\\TEST\\REPORTS\.EXE", t) is not None
+        if not checks["once"]:
+            info += " once: %r" % re.findall(r"GLOS-(?:DESK crash|CRASH file|AGENT post).*", t)[:8]
+        m2 = len(agent.log())
+        t0 = time.time()
+        for i in range(4):
+            agent.ssh("C:\\TEST\\CRASHME.EXE", timeout=300)
+        span = time.time() - t0
+
+        def settled():                          # (each of the four offered or held; each REPORTS's own crash held)
+            t = since(m2)
+            return len(re.findall(r"GLOS-DESK crash (?:ask \S+|held \S+ why=many)", t)) >= 4 \
+                and len(own.findall(t)) >= len(posts.findall(t))
+        until(settled, 180)
+        time.sleep(15)
+        t = since(m2)
+        asks, many = len(re.findall(r"GLOS-DESK crash ask ", t)), len(re.findall(r"GLOS-DESK crash held \S+ why=many", t))
+        n = len(posts.findall(t))
+        checks["each"] = asks + many == 4
+        checks["rate"] = n <= 3 or span > 50    # (four within 50 s of the host's: within a minute of GLOS's too)
+        checks["no-loop"] = len(own.findall(t)) == n
+        info += " (four: %d offered by %d REPORTS, %d held, %.0f s)" % (asks, n, many, span)
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-DESK crash lost" not in text
+    checks["told-once"] = len(re.findall(r"GLOS-DESK crash held \S+ why=\w+ told", text)) == 1    # (the notice once)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % ("repguard-" + tag, "PASS" if not bad else "FAIL",
+                             info if not bad else " failed: " + " ".join(bad) + info), not bad
+
+
 def saver_case(profile, vcard, card):
     """A saver that is a program (phase D, D6; kernel/wm/saver.c, apps/savers): [saver] saver = stars, the saver
     asked for (glos idle saver). STARS.SCR's full-screen window comes, drawn by the card's engine on a Matrox card
@@ -24905,7 +25115,8 @@ def main():
     if a.suite == "desk":
         cases = [c for c in DESK_CASES if not a.profile or c[0] in a.profile]
         res = [] if os.environ.get("DESK_ONLY") in ("hover", "hoverpair", "tour", "saver", "termrom", "termmach",
-                                                    "termgfx", "termalt", "termfull", "childfull", "vgastat", "s3lfb", "termsnap", "bench") \
+                                                    "termgfx", "termalt", "termfull", "childfull", "vgastat", "s3lfb",
+                                                    "termsnap", "bench", "noshell", "repguard") \
             else matrix(desk_case, cases, a.jobs)
         # (the G100 since RetroGPU d51210f, 2026-11-18: its window's first lock divided by nothing, and on the real
         # card the memory's size was misread)
@@ -24946,6 +25157,11 @@ def main():
         benches = [c for c in BENCH_CASES if not a.profile or c[0] in a.profile]
         if os.environ.get("DESK_ONLY") == "bench":      # (DESK_ONLY=bench: GLOS Bench's smoke run on the G400, G6)
             return 0 if all(r[1] for r in matrix(bench_case, benches, a.jobs)) else 1
+        noshells = [c for c in NOSHELL_CASES if not a.profile or c[0] in a.profile]
+        if os.environ.get("DESK_ONLY") == "noshell":    # (DESK_ONLY=noshell: the desktop with no shell, 2026-12-20)
+            return 0 if all(r[1] for r in matrix(noshell_case, noshells, a.jobs)) else 1
+        if os.environ.get("DESK_ONLY") == "repguard":   # (DESK_ONLY=repguard: a REPORTS that crashes, 2026-12-20)
+            return 0 if all(r[1] for r in matrix(reportsguard_case, tours, a.jobs)) else 1
         res += matrix(saver_case, savers, a.jobs)       # ... and a saver that is a program (phase D)
         res += matrix(hover_case, hovers, a.jobs)
         res += matrix(hover_pair_case, pairs, a.jobs)
@@ -24960,6 +25176,8 @@ def main():
         res += matrix(s3lfb_case, s3, a.jobs)           # ... and an S3 card's framebuffer found by PCI
         res += matrix(termsnap_case, roms, a.jobs)      # ... and sized in whole characters (API 2.18)
         res += matrix(bench_case, benches, a.jobs)      # ... and GLOS Bench's smoke run on the G400 (G6)
+        res += matrix(noshell_case, noshells, a.jobs)   # ... and the desktop with no shell (Desktop 12-20)
+        res += matrix(reportsguard_case, tours, a.jobs) # ... and a REPORTS that crashes (Desktop 12-20)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "win":
         cases = [(win_case,) + c for c in WIN_CASES if not a.profile or c[0] in a.profile] \
