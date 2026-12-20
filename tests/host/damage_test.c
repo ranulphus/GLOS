@@ -1,0 +1,348 @@
+/* damage_test.c - what a change damages, drawn alone, is what the window drawn whole shows (make host-test;
+ * 2026-12-19). Each present here also draws its window whole and compares (damagecheck.h, core.c's gui_damage_check);
+ * each check makes a change, draws what it damaged and finds no place drawn otherwise than whole. The checks find a
+ * change made behind the toolkit's back (a label's text replaced without gui_set_text). A code view given a line wider
+ * than itself: its bar across with that line's range at once (it was measured as the lines were drawn, after the bar
+ * was). A combo box's list closed by Enter with nothing on it chosen: its drop button up again (combo_close damaged
+ * nothing). A grid with a frozen column and a bar across, its lower rows alone drawn again: the frozen column's edge
+ * down all of them (it stopped at the height of the rows drawn, from the top). A window shown: its focus's look with
+ * the keyboard and a terminal's cursor drawn (the window is drawn before it has the keyboard), and gone again as it
+ * loses it. An editor's bar across alone drawn again: the range of the widest line shown (the rows in the piece drawn
+ * measured it, none). A field's text and a code view's margin drawn inside what is drawn: the rest of the window as it
+ * was (drawn past it, they were drawn again over themselves in each piece). A layout damages what moved: a label's new
+ * text of the same size, a status line's, its own place alone (with a terminal beside it too); a label grown, the
+ * button after it; a button hidden and shown, the one after it; a line added to a scrolling area and taken away, its
+ * bar; a page's title, its tabs' strip (of the same size, and grown); a widget given the focus lower in a scrolling
+ * area, the area scrolled and its bar. A rich text view's focus: the ring round its link alone as its window loses and
+ * gains the keyboard and as the focus leaves it and comes back. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <glos/gui.h>
+
+#include "damagecheck.h"
+
+void glosshim_unit(int bpp);
+
+static int fails;
+
+#define CHECK(c, ...) do { if (!(c)) { printf("damage_test: " __VA_ARGS__); printf("\n"); fails++; } } while (0)
+
+static void settled(struct gui_window *win, const char *what)
+{
+    int n = damage_settled(win);
+    CHECK(n == 0, "%s: %d place(s) drawn otherwise than the window drawn whole", what, n);
+}
+
+static void key_to(struct gui_widget *w, unsigned key, unsigned mods)
+{
+    struct gui_ev e;
+    memset(&e, 0, sizeof e);
+    e.type = GUI_EV_KEY, e.key = key, e.mods = mods;
+    gui_event_to(w, &e);
+}
+
+static void done(struct gui_window *win)
+{
+    gui_close(win);
+    gui_step(0);
+}
+
+static unsigned long area(const struct gui_widget *w) { return (unsigned long)w->r.w * (unsigned long)w->r.h; }
+
+/* The checks themselves: a label's text replaced behind the toolkit's back, then something else damaged and drawn. */
+static void checker(void)
+{
+    struct gui_window *win = gui_window("checker", 200, 80, 0);
+    struct gui_widget *a = gui_label(win->root, "A label"), *b = gui_label(win->root, "Another");
+    gui_show(win, 1);
+    settled(win, "two labels shown");
+    free(a->text);
+    a->text = strdup("Changed!");
+    gui_damage(b);
+    printf("damage_test: (a place drawn otherwise, as it should be:)\n");
+    fflush(stdout);
+    CHECK(damage_settled(win) == 1, "a label's text changed without its damage: not found");
+    done(win);
+}
+
+/* A code view's bar across: its range from the widest line shown, before the bar is drawn. */
+static void code_bar(void)
+{
+    struct gui_window *win = gui_window("code", 300, 160, 0);
+    struct gui_widget *w = gui_code(win->root);
+    char *text = malloc(400), *p = text;
+    int i;
+    gui_grow(w, 1);
+    gui_show(win, 1);
+    settled(win, "a code view shown");
+    p += sprintf(p, "short\n");
+    for (i = 0; i < 120; i++)
+        *p++ = (char)('a' + i % 26);
+    p += sprintf(p, "\nshort again\n");
+    gui_code_set(w, text, (size_t)(p - text));
+    settled(win, "a code view given a line wider than itself");
+    done(win);
+}
+
+/* A combo box's drop button, pressed while its list is down, up as the list closes. */
+static void combo_button(void)
+{
+    struct gui_window *win = gui_window("combo", 300, 160, 0);
+    struct gui_widget *c = gui_combo(win->root, 20);
+    gui_combo_add(c, "One");
+    gui_combo_add(c, "Two");
+    gui_combo_add(c, "Three");
+    gui_show(win, 1);
+    gui_focus(c);
+    settled(win, "a combo box shown");
+    key_to(c, GUI_K_F4, 0);
+    settled(win, "its list dropped");
+    key_to(c, GUI_K_ENTER, 0);
+    settled(win, "its list closed by Enter, nothing on it chosen");
+    done(win);
+}
+
+/* A grid with its first column frozen and a bar across: the frozen column's edge, its lower rows drawn again alone. */
+static int g_count(void *ctx) { (void)ctx; return 40; }
+static unsigned long g_id(void *ctx, int row) { (void)ctx; return (unsigned long)row + 1; }
+static void g_cell(void *ctx, int row, int col, struct gui_cell *out)
+{
+    static char t[32];
+    (void)ctx;
+    snprintf(t, sizeof t, "r%d c%d", row, col);
+    out->text = t;
+}
+
+static void grid_edge(void)
+{
+    struct gui_window *win = gui_window("grid", 300, 200, 0);
+    struct gui_column cols[6];
+    struct gui_grid_model m;
+    struct gui_widget *g;
+    struct gfx_rect low;
+    int i;
+    memset(cols, 0, sizeof cols);
+    for (i = 0; i < 6; i++)
+        cols[i].size = sizeof cols[i], cols[i].head = "Col", cols[i].width = 90;
+    memset(&m, 0, sizeof m);
+    m.size = sizeof m, m.count = g_count, m.id = g_id, m.cell = g_cell;
+    g = gui_grid(win->root, cols, 6, &m);
+    gui_grow(g, 1);
+    gui_grid_frozen(g, 1);
+    gui_show(win, 1);
+    settled(win, "a grid with a frozen column shown");
+    low.x = g->r.x + 1, low.y = g->r.y + g->r.h * 2 / 3, low.w = g->r.w - 2, low.h = GUI_ROW_H;
+    gui_damage_rect(win, &low);                 /* (a row low in it drawn again: a cell changed there) */
+    settled(win, "a grid's low row drawn again");
+    done(win);
+}
+
+/* A window shown, then without the keyboard and with it again: its focus's look, a terminal's cursor. */
+static void activation(void)
+{
+    struct gui_window *win = gui_window("active", 320, 220, 0);
+    struct gui_widget *b = gui_button(win->root, "Focus", NULL, 0), *l = gui_label(win->root, "A label");
+    struct gui_widget *t = gui_terminal(win->root, 0);
+    gui_grow(t, 1);
+    gui_term_feed(t, "C:\\>", 4);
+    gui_show(win, 1);
+    CHECK(win->focus == b, "the first focus: %p, not the button", (void *)win->focus);
+    gui_damage(l);                              /* (something drawn: the window compared whole) */
+    settled(win, "a window shown: its focus and a terminal's cursor with the keyboard's look");
+    win->active = 0;
+    gui_active_changed(win);
+    settled(win, "the window without the keyboard");
+    win->active = 1;
+    gui_active_changed(win);
+    settled(win, "the window with the keyboard again");
+    done(win);
+}
+
+/* An editor's bar across alone drawn again: its range from the widest line shown, none of them in the piece drawn. */
+static void editor_bar(void)
+{
+    struct gui_window *win = gui_window("editor", 300, 200, 0);
+    struct gui_widget *e = gui_editor(win->root);
+    char text[600], *p = text;
+    struct gfx_rect low;
+    int i;
+    gui_grow(e, 1);
+    for (i = 0; i < 120; i++)
+        *p++ = (char)('a' + i % 26);
+    for (i = 0; i < 30; i++)
+        p += sprintf(p, "\nline %d", i);
+    gui_editor_set(e, text, (size_t)(p - text));
+    gui_show(win, 1);
+    settled(win, "an editor with a wide first line shown");
+    low.x = e->r.x, low.y = e->r.y + e->r.h - GUI_SB, low.w = e->r.w - GUI_SB, low.h = GUI_SB;
+    gui_damage_rect(win, &low);                 /* (a piece of damage that holds its bar across alone) */
+    settled(win, "the editor's bar across alone drawn again");
+    done(win);
+}
+
+/* What a widget draws stays inside what is drawn: the back buffer filled with a colour no widget draws, a piece of
+   it damaged and drawn (the checks off: they draw the window whole), the pixels outside the piece that changed. */
+static unsigned long outside(struct gui_window *win, const struct gfx_rect *piece)
+{
+    unsigned *px = win->back_mem;
+    unsigned long n = 0;
+    int x, y, was = gui_damage_checks;
+    for (y = 0; y < win->h; y++)
+        for (x = 0; x < win->w; x++)
+            px[y * win->w + x] = 0x123456;
+    gui_damage_checks = 0;
+    gui_damage_rect(win, piece);
+    gui_step(0);
+    gui_damage_checks = was;
+    for (y = 0; y < win->h; y++)
+        for (x = 0; x < win->w; x++)
+            if (px[y * win->w + x] != 0x123456 && (x < piece->x || y < piece->y || x >= piece->x + piece->w
+                                                   || y >= piece->y + piece->h))
+                n++;
+    damage_drawn();
+    return n;
+}
+
+static void inside_damage(void)
+{
+    struct gui_window *win = gui_window("inside", 320, 220, 0);
+    struct gui_widget *f = gui_field(win->root, 30), *c = gui_code(win->root);
+    struct gfx_rect piece;
+    char *text = strdup("one\ntwo\nthree\nfour\nfive\nsix\n");
+    unsigned long n;
+    gui_grow(c, 1);
+    gui_set_text(f, "Some text in a field, past its middle");
+    gui_code_set(c, text, strlen(text));
+    gui_show(win, 1);
+    settled(win, "a field and a code view shown");
+    piece.x = f->r.x, piece.y = f->r.y, piece.w = f->r.w / 3, piece.h = f->r.h;
+    n = outside(win, &piece);
+    CHECK(n == 0, "a field's left third drawn again: %lu pixels changed outside it", n);
+    piece.x = c->r.x + c->r.w / 2, piece.y = c->r.y + 4, piece.w = c->r.w / 4, piece.h = c->r.h / 2;
+    n = outside(win, &piece);
+    CHECK(n == 0, "a piece of a code view's text drawn again: %lu pixels changed outside it", n);
+    done(win);
+}
+
+/* A layout damages what moved, and a change in place its own place alone. */
+static void relayout(void)
+{
+    struct gui_window *win = gui_window("relayout", 420, 320, 0);
+    struct gui_widget *lab = gui_label(win->root, "Status: ready"), *row = gui_hbox(win->root, -1, -1);
+    struct gui_widget *grow = gui_label(row, "Short"), *b1 = gui_button(row, "One", NULL, 0);
+    struct gui_widget *b2 = gui_button(row, "Two", NULL, 0), *tabs = gui_tabs(win->root), *sc, *low, *line;
+    struct gui_widget *p2, *st, *t;
+    unsigned long n;
+    int i;
+    gui_label(gui_tab(tabs, "First"), "On the first page");
+    p2 = gui_tab(tabs, "Second");
+    gui_label(p2, "On the second page");
+    sc = gui_scroll(win->root);
+    for (i = 0; i < 8; i++)
+        gui_label(sc, "A line in a scrolling area");
+    low = gui_button(sc, "Low down", NULL, 0);
+    t = gui_terminal(win->root, 0);
+    gui_size(t, 0, 40);
+    st = gui_status(win);
+    gui_set_text(st, "Ready");
+    gui_show(win, 1);
+    settled(win, "a window of widgets shown");
+    damage_drawn();
+
+    gui_set_text(lab, "Status: yaedr");         /* (the same letters: the same width) */
+    settled(win, "a label's text, its size the same");
+    n = damage_drawn();
+    CHECK(n && n <= area(lab), "a label's text, its size the same: %lu pixels drawn, the label %lu", n, area(lab));
+    gui_set_text(st, "Ydrea");
+    settled(win, "the status line's text, its size the same");
+    n = damage_drawn();
+    CHECK(n && n <= area(st), "the status line's text: %lu pixels drawn, the line %lu", n, area(st));
+    gui_set_text(grow, "Much longer than it was");
+    settled(win, "a label grown, the buttons after it moved");
+    gui_visible(b1, 0);
+    settled(win, "a button hidden, the one after it moved");
+    gui_visible(b1, 1);
+    settled(win, "the button shown again");
+    (void)b2;
+    line = gui_label(sc, "Another line");
+    settled(win, "a line added to a scrolling area: its bar");
+    gui_remove(line);
+    settled(win, "the line taken away again");
+    gui_set_text(p2, "Sceond");                 /* (the same letters: the strip's titles where they were) */
+    settled(win, "a page's title, its size the same: its tabs' strip");
+    gui_set_text(p2, "The second page");
+    settled(win, "a page's title grown");
+    gui_focus(low);
+    settled(win, "a widget low in a scrolling area given the focus: the area scrolled, its bar");
+    damage_drawn();
+    gui_set_text(lab, "Status: ready");
+    settled(win, "a label's text again, a terminal beside it");
+    n = damage_drawn();
+    CHECK(n && n <= area(lab), "a label's text with a terminal in the window: %lu pixels drawn, the label %lu", n,
+          area(lab));
+    done(win);
+}
+
+/* A rich text view's look by the focus: the ring round the link Tab reached, and nothing else of it. */
+static void rich_focus(void)
+{
+    struct gui_window *win = gui_window("rich", 360, 240, 0);
+    struct gui_widget *v = gui_richview(win->root), *other = gui_button(win->root, "Other", NULL, 0);
+    struct gui_rdoc *d = gui_rdoc_new();
+    unsigned long n;
+    int i;
+    gui_grow(v, 1);
+    for (i = 0; i < 12; i++) {
+        gui_rdoc_block(d, GUI_RB_PARA, 0);
+        gui_rdoc_text(d, "A paragraph of the document, with ", -1, 0, NULL);
+        gui_rdoc_text(d, "a link", -1, 0, i == 3 ? "there" : NULL);
+        gui_rdoc_text(d, " in it.", -1, 0, NULL);
+    }
+    gui_richview_set(v, d);
+    gui_show(win, 1);
+    gui_focus(v);
+    key_to(v, GUI_K_TAB, 0);                    /* (to the link: its ring) */
+    settled(win, "a rich text view's link reached by Tab");
+    damage_drawn();
+    win->active = 0;
+    gui_active_changed(win);
+    settled(win, "its window without the keyboard");
+    n = damage_drawn();
+    CHECK(n && n < area(v) / 20, "its window without the keyboard: %lu pixels drawn, the view %lu", n, area(v));
+    win->active = 1;
+    gui_active_changed(win);
+    settled(win, "its window with the keyboard again");
+    n = damage_drawn();
+    CHECK(n && n < area(v) / 20, "its window with the keyboard again: %lu pixels drawn, the view %lu", n, area(v));
+    gui_focus(other);
+    settled(win, "the focus gone to a button");
+    n = damage_drawn();
+    CHECK(n && n < area(v) / 20 + area(other), "the focus gone to a button: %lu pixels drawn", n);
+    gui_focus(v);
+    settled(win, "the focus back in the view");
+    n = damage_drawn();
+    CHECK(n && n < area(v) / 20 + area(other), "the focus back in the view: %lu pixels drawn", n);
+    done(win);
+}
+
+int main(void)
+{
+    char *argv[] = { "C:\\GLOS\\DAMAGE.EXE", NULL };
+    glosshim_unit(32);
+    if (gui_init(1, argv) != 0)
+        return printf("damage_test: no gui_init\n"), 1;
+    damage_checks_on();
+    checker();
+    code_bar();
+    combo_button();
+    grid_edge();
+    activation();
+    editor_bar();
+    inside_damage();
+    relayout();
+    rich_focus();
+    printf("damage_test: %s\n", fails ? "FAILED" : "each change's damage drawn alone is the window drawn whole");
+    return fails != 0;
+}

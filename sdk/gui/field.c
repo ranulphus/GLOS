@@ -162,6 +162,8 @@ static void field_draw(struct gui_widget *w, struct gfx_surface *s)
     f_visible(f);
     x0 = w->r.x + 4 - f_width(f, f->off);
     gui_field_edge(w, s, &w->r, on, 1);         /* (over its padding to its edge: parity plan S2) */
+    gfx_rect_cut(&in, &clip);                   /* (2026-12-19: inside what is drawn now; the text drawn past it was
+                                                   drawn again over itself, darker, in each piece of the damage) */
     gfx_clip(s, &in);
     if (focus && a != b)
         gfx_fill(s, x0 + f_width(f, a), y, f_width(f, b) - f_width(f, a), gui_font->height, GUI_CHOSEN);
@@ -592,9 +594,14 @@ static void combo_close(struct combo *c)
 {
     if (c->pop) {
         struct gui_window *p = c->pop;
+        struct gfx_rect b = { c->f.w.r.x + c->f.w.r.w - COMBO_BTN - 1, c->f.w.r.y + 1, COMBO_BTN, c->f.w.r.h - 2 };
         c->pop = NULL;
         c->view->user = NULL;
         gui_close_later(p);
+        if (c->f.w.win)                         /* (2026-12-19) its drop button, drawn pressed while the list was
+                                                   down (combo_draw): Enter with nothing on the list chosen, Esc's
+                                                   close by a key the field took, left it pressed */
+            gui_damage_rect(c->f.w.win, &b);
     }
     c->hot = -1;
 }
@@ -1376,10 +1383,22 @@ static void editor_draw(struct gui_widget *w, struct gfx_surface *s)
     }
     e_bars(e);
     gui_field_edge(w, s, &frame, on, 0);        /* (its frame, or a style's border round it: S2) */
-    gfx_rect_cut(&in, &clip);
-    gfx_clip(s, &in);
     total = e_total_rows(e);
     e->widest = 0;
+    for (r = e->top; r < e->top + shown + 1 && r < total; r++) {  /* (2026-12-19) the widest of the rows shown, all of
+                                                   them, whatever of them is drawn now: the rows in the piece alone
+                                                   made the bar's range follow what was damaged last */
+        size_t a, b;
+        int rw;
+        if (w->r.y + 2 + (r - e->top) * e->font->height >= in.y + in.h)
+            break;
+        e_row(e, r, &a, &b);
+        rw = e_x(e, a, b) + 8;
+        if (rw > e->widest)
+            e->widest = rw;
+    }
+    gfx_rect_cut(&in, &clip);
+    gfx_clip(s, &in);
     for (r = e->top; r < e->top + shown + 1 && r < total; r++) {
         size_t a, b, p;
         int x, y = w->r.y + 2 + (r - e->top) * e->font->height, l;
@@ -1388,11 +1407,6 @@ static void editor_draw(struct gui_widget *w, struct gfx_surface *s)
         if (y >= in.y + in.h)
             break;
         x = w->r.x + 4 - e->left;
-        {
-            int rw = e_x(e, a, b) + 8;
-            if (rw > e->widest)
-                e->widest = rw;
-        }
         if (focus || sa != sb) {                /* the chosen part's background */
             size_t ca = sa > a ? sa : a, cb = sb < b ? sb : b;
             int end_too = sb > b && sa <= b;    /* (the line's end chosen too: a little more) */

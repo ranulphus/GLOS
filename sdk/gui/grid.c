@@ -529,7 +529,7 @@ static void place_editor(struct gui_grid *g);
 static void grid_draw(struct gui_widget *w, struct gfx_surface *s)
 {
     struct gui_grid *g = G(w);
-    int on = !(w->flags & GUI_DISABLED), focus = gui_is_focus(w), first, lines, cur, i, p;
+    int on = !(w->flags & GUI_DISABLED), focus = gui_is_focus(w), first, lines, cur, i, p, rows_h;
     int y0 = w->r.y + 1 + HEAD_H, x0;
     struct gfx_rect clip = s->clip, rows;
     fit(g);
@@ -539,6 +539,7 @@ static void grid_draw(struct gui_widget *w, struct gfx_surface *s)
     lines = gui_vlist_shown(w, &first);
     cur = gui_vlist_get(w);
     rows.x = x0, rows.y = y0, rows.w = g->aw, rows.h = w->r.h - 2 - HEAD_H - (g->hsb.r.w ? GUI_SB - 1 : 0);
+    rows_h = rows.h;
     draw_head(g, s, &clip);
     gfx_rect_cut(&rows, &clip);
     for (i = first; i < first + lines; i++) {   /* the rows on the screen, their cells on show asked for now */
@@ -581,8 +582,9 @@ static void grid_draw(struct gui_widget *w, struct gfx_surface *s)
         gfx_clip(s, &rows);
         gfx_fill(s, x0, y > y0 ? y - 1 : y, g->aw, 2, GUI_MARK);
     }
-    if (g->fz && g->hsb.r.w)                    /* (the frozen columns' edge) */
-        gfx_fill(s, x0 + g->fw - 1, w->r.y + 1, 1, HEAD_H + rows.h, GUI_LINE);
+    if (g->fz && g->hsb.r.w)                    /* (the frozen columns' edge, all of the rows' height: 2026-12-19,
+                                                   the rows in the piece drawn had it stop short of the rows below) */
+        gfx_fill(s, x0 + g->fw - 1, w->r.y + 1, 1, HEAD_H + rows_h, GUI_LINE);
     gfx_clip(s, &clip);
     if (g->hsb.r.w) {                           /* the bar across, and the corner by the upright one */
         gui_sb_draw(s, &g->hsb, on);

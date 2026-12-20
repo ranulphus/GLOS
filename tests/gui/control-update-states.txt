@@ -2,7 +2,7 @@
 # The Control Panel's Updates page (2026-12-17, the desktop's side of updates: docs/v1/update-plan.md 3): the last
 # update's end when none is staged, read again every three seconds while the page is shown: put back (FAILED.TXT: its
 # version, the one GLOS went back to and why), then installed (INSTALLED.TXT: an old FAILED.TXT is no longer said),
-# then none at all; then one staged, its Restart... there.
+# then none at all; then one staged, its Restart now there.
 update failed 1.4.0 1.3.0
 run CONTROL.EXE update
 wait "Control Panel"

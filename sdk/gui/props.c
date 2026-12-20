@@ -207,10 +207,12 @@ static void pg_draw(struct gui_widget *w, struct gfx_surface *s)
 static void pg_layout(struct gui_widget *w)    /* the field over the value being edited, or out of sight */
 {
     struct pgrid *g = PG(w);
+    struct gui_sb was = g->sb;
     int place_now;
     if (!g->edit)
         return;
     place(g);
+    gui_sb_relaid(w, &was, &g->sb);
     place_now = g->cur - g->top;
     if (g->editing && place_now >= 0 && place_now < rows_fit(g)) {
         int sx = split_x(g), y = list_r(g).y + place_now * GUI_ROW_H;

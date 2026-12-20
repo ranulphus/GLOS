@@ -258,16 +258,30 @@ the next start installs it (kernel/core/update.c); the desktop says so, and rest
   deskshell_note_act, for any of GLOS's own notices: its words, and the work its press does on the desktop's thread
   with the manager locked; four such may wait at once, a fifth has no button); its close box and its time running
   out do nothing. Apps' notifications had two buttons already (the API's).
-- **Restart** (the menu's or the notice's; `GLOS-DESK update restart V`): programs open (an app's own window with a
-  button on the task bar, shown or minimised; a program once, whatever its windows), a pop-up at the icon asks first:
-  "Restart to install GLOS V?", "These programs will be closed:", three of their titles and "and N more", **Restart
-  now**, **Cancel** (`GLOS-DESK update restart asked programs=N`). None open, at once. Then `glos reboot`, a line of
-  GLOS's shell (shsess_exec), the line the Start menu's Restart the PC runs: sshd.c refuses it while a DOS job runs
-  or waits (a notice: "A DOS program is running or waiting to run: end it, then restart."; `GLOS-DESK update restart
-  refused code=N`), else the apps are asked to end (GLOS_EV_END; five seconds, fifteen at most) and the PC restarts,
-  its start installing the update. GLOS has no check of unsaved work anywhere (the Start menu's Restart asks
-  nothing; a toolkit app ends at GLOS_EV_END without asking, sdk/gui/core.c): the pop-up naming the programs is the
-  check there is.
+- **Restart** (the menu's or the notice's; `GLOS-DESK update restart V`), as built first: programs open (an app's
+  own window with a button on the task bar), a pop-up at the icon asked first ("These programs will be closed:"),
+  then `glos reboot`. **As the Start menu's since 2026-12-19** (branch `upd-restart`; GLOS's 681304a3 gave `glos
+  reboot --update --check` and `--update --end-dos`): lines of GLOS's shell (shsess_exec, each session kept to its
+  end: freed sooner, GLOS's asking would be dropped), as FILES' Start menu runs Restart the PC:
+  1. `glos reboot --update --check`: the DOS programs that can't answer, "glos reboot: running: C:\WP\WP.EXE (job
+     3)" or "... running: WAITSEC.COM in machine 1", exit 1 (0: none). Some: a pop-up at the icon, "These DOS
+     programs will be ended:" ("This DOS program ..."), their file names (three, then "and N more"), "Restart to
+     install GLOS V anyway?", **Restart anyway**, **Cancel** (`GLOS-DESK update restart dos=N`). Restart anyway: `glos
+     reboot --update --end-dos` (`GLOS-DESK update restart anyway`). None, or a GLOS that knows no --check: `glos
+     reboot --update` (which refuses for DOS programs itself).
+  2. GLOS asks its apps (API 2.40, docs/v1/end-session.md; why GLOS_END_UPDATE: their questions say "restart to
+     install an update"), its lines on stdout followed (kernel/wm/updwords.c's updw_ask_feed): from "asking N
+     programs", **one notice kept up to date** (deskshell_note_put: its words replaced in place, drawn again with its
+     time from now, 60 seconds; closed or run out, the next line brings it back): "Restarting to install GLOS V:
+     asking 2 programs...", then "Restarting to install GLOS V: waiting for Notepad..." while a program asks its user
+     (the first of those still asking; "NOTEPAD.EXE" said as a word, "Notepad"). No window, no End anyway: each app's
+     own question has Cancel, and a silent one is taken as yes.
+  3. A refusal (`GLOS-DESK update restart refused code=N`), the same notice's words: "glos reboot: refused by
+     NOTEPAD.EXE, PAINT.EXE" is "Notepad and Paint cancelled the restart. The update is still ready." (three named,
+     then "and N more"); "a job is running" (a DOS program started since the check), "A DOS program is running or
+     waiting to run: end it, then restart."; another, "GLOS can't restart now: WHY." ("already asking the apps").
+
+  The pop-up naming the open programs went: GLOS asks them itself now.
 - **After a restart**: installed and kept, "GLOS updated", "GLOS was updated to V." (`GLOS-DESK update installed
   V`); while its kernel is on its trial (KEEP.TXT) nothing yet: a minute's look says it once the kernel is kept.
   Put back, "Update put back", "The update to V didn't start, so GLOS went back to W (WHY)." (`GLOS-DESK update
@@ -276,17 +290,28 @@ the next start installs it (kernel/core/update.c); the desktop says so, and rest
   followed it (INSTALLED.TXT there: FAILED.TXT is left by a later install).
 - **The Control Panel's Updates page**: a line under the update settings, from UPDATE's own files read by the
   Control Panel (gui_fopen) every three seconds while the page is shown: "GLOS V is ready: restart to install it."
-  with **Restart...**; else "The update to V didn't start: GLOS went back to W." and "Why: WHY." on a line of its
+  with **Restart now**; else "The update to V didn't start: GLOS went back to W." and "Why: WHY." on a line of its
   own (W as the desktop's); "The last update installed GLOS V."; "No update is waiting to be installed." (`CONTROL update ready V|failed V|installed V|none`).
   Not UPDATE STATUS: it names no version for PENDING.TXT, lists the installed releases' folders as staged (their
-  STAGED.TXT stays), and is a DOS program to run each time. Restart... asks (Yes, No: "The programs that are open are
-  closed first"), then runs glos reboot as a GLOS_RUN_SHELL job, as the Start menu does (FILES's files_shell); a
-  refusal is said in GLOS's words (`CONTROL update restart V`, `... refused: WORDS`). "Last checked" isn't there:
-  nothing on the disk says when the service last checked (owed: GLOS's).
+  STAGED.TXT stays), and is a DOS program to run each time. Its button, **Restart now** (Restart... until 2026-12-19,
+  which asked Yes or No first: "The programs that are open are closed first"), asks GLOS to end as the Start menu's
+  Restart the PC does: the Start menu's flow, moved from apps/files/power.c to **apps/shared/endflow.c** (FILES and
+  CONTROL link it; power.c keeps GLOS's own apps' titles and the desktop's window), with `update` set: `glos reboot
+  --update --check`; DOS programs, "This DOS program will be ended: WP.EXE (C:\WP). Restart to install GLOS V
+  anyway?" (**Restart anyway**: `glos reboot --update --end-dos`; Cancel), else `glos reboot --update`;
+  "Restarting..." half a second into GLOS's asking, its programs live ("Waiting for Notepad: it's asking you about
+  unsaved work"), **End anyway** (`glos reboot --force`) and **Cancel**; "Notepad cancelled the restart." for a
+  refusal, the shell's words for another, under the title "Restart". Programs by a profile's title, else as a word
+  ("Notepad"); `CONTROL update restart V`, then endflow's lines, `CONTROL shell LINE`, `CONTROL power-window ...`,
+  `power-line`, `power-dos`, `power-anyway`, `power-cancelled`, `power-refused` (FILES' with its own word). "Last
+  checked" isn't there: nothing on the disk says when the service last checked (owed: GLOS's).
 - **The host's shim** (tests/host/glosshim.c): a script's `update staged V | none | failed V [W] | installed V`
   (before its run too) writes GLOS's UPDATE folder in the drives as UPDATE and the start leave it; `glos reboot`, a
   line of the shell, is made up ("SHIM GLOS reboot", its end 0.3 s on), refused after `reboot busy` with sshd.c's
-  words (`reboot ok` again).
+  words (`reboot ok` again). Since 2026-12-19 its made-up 2.40 `glos reboot` (fake_power_run, the `power ...` lines)
+  takes `--update` before `--check` or `--end-dos` as well as alone, the same but for the asking's why, said in a
+  line of its own when the apps are asked: "SHIM GLOS reboot asks why=update" (`why=restart`, `why=exit` for the
+  rest); after `power enddos no` (an early 2.40 build) `--update --check` is no command either.
 - **Tests**: tests/host/updwords_test.c (host-test: the files read, TOLD.TXT made and read again, what is news step
   by step from staged to kept to put back, a failure after an install never said, the words within their room, the
   service's notification and no other, glos reboot's refusal, when to look); GUI scripts, host-only:
@@ -296,12 +321,36 @@ the next start installs it (kernel/core/update.c); the desktop says so, and rest
   Updates group's new line ("No update is waiting to be installed." where the drives have no UPDATE folder):
   control-updates' nine and control-report's one (no other app's code changed). The desktop's (kernel-drawn) icon, notice and
   pop-up have no host pictures: Loop A's (owed).
+  (2026-12-19, the restart as the Start menu's) updwords_test also follows glos reboot's lines word for word as
+  endsess.c and sshd.c write them (each kind, a line in two reads, a last line without its end, one too long), the
+  check's DOS programs (three named, the fourth counted) and when the question is asked (exit 1 with some; not 0, not
+  127), the notice step by step as programs begin and stop asking their users, "refused by" said with one, two,
+  three and five names, the question's lines within a pop-up's 48 bytes; notes_test the notice said anew (waiting,
+  shown: drawn again with its time from now, gone: -1). GUI script control-update-ready.txt (host-only), anew:
+  staged, Restart now with nothing to ask (--update --check, --update, GLOS ends); Notepad asking its user,
+  "Restarting..." and its refusal; a DOS program, its question, Cancel, then Restart anyway (--update --end-dos,
+  `SHIM GLOS reboot asks why=update`); a GLOS without --update --check, the refusal in the shell's words.
+  Pictures (against the branch's base, every script at 8, 16 and 32 bits: 3,660 the same): control-update-ready's
+  ready (Restart now's words) and refused ("Notepad cancelled the restart." where sshd.c's job refusal was) changed,
+  its ask (the old Yes/No question) gone, asking, dos and refused-job new; control-update-states' ready (Restart
+  now); files-power's and start-power's all the same (the Start menu's flow moved to endflow.c unchanged). grip's six
+  differ by the drives' copy time alone (their Modified column, the run's clock: so on any two runs).
 - **The kernel's image**: 737 -> 739 of its 768 pages (`__kernel_end` c03e1000 -> c03e3000): +8,928 bytes of code
   and words (deskupd.c 3.7 KB, updwords.c 4.3 KB, the rest deskshell.c's button and desktray.c's icon), +1 KB of
   statics (a look's results, the version and notes kept, four notices' buttons); TOLD.TXT's and a manifest's text
   in a kilobyte of the heap, only while a look runs.
+  (2026-12-19, the restart as the Start menu's) 734 of 768 pages before and after (`__kernel_end` c03de000): the
+  base's .data ended 16 bytes short of .bss's page (.bss is 4 KB aligned), so 17 bytes more would have cost a page. The
+  restart's code and words are +3,648 bytes at -O2 (updwords.c's line following and refusal's names the most, notes.c's
+  notes_put, deskshell.c's deskshell_note_put); deskupd.c and the desk's three words files (updwords.c, crashwords.c,
+  drvwords.c, cold code) are built with -Os now (the Makefile's per-object KCFLAGS, as dos21.c and shlib.c), 4.4 KB
+  less: text and rodata 752 bytes under the base's (2,062,617 against 2,063,369), .bss +192 bytes (the lines
+  followed, the errors kept; the old question's 160-byte buffer gone), 484 bytes left in the last page.
 - **Owed**: a Loop A case (a release staged by hand in UPDATE on a native PC: the icon, the notice, Restart with
-  Notepad open, the start after it with its install and its notice; and the service's notification taken); from GLOS:
+  Notepad open, the start after it with its install and its notice; and the service's notification taken; since
+  2026-12-19 also the desk's DOS programs' pop-up with a machine's program running, the notice while Notepad asks,
+  and its refusal: GLOS's 681304a3 is needed for --update --check and --update --end-dos, until then the desk and the
+  Control Panel run --update alone, refused while a DOS program runs); from GLOS:
   `back: W` in FAILED.TXT (roll_back knows its own build), a record of the last check for "Last checked", the
   service's own Restart now (unused now: it can go, or stay), not staging again a release whose kernel was put back
   (it is said once; the service would download it again the next day), and a word if SERVICE's notification's title

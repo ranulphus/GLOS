@@ -1203,6 +1203,8 @@ static void settings(void)
     make_irc();
     if (shown)                          /* (hidden lines and colours: the tab drawn again) */
         show(shown);
+    refresh();                          /* (2026-12-19: the tree's rows are IRC's state, made anew: told now, not at
+                                           the next tick, which left the tree's rows as they were for a drawing) */
 }
 
 /* ---- the line typed */
@@ -1292,6 +1294,7 @@ static void command(struct gui_window *w, int id)
     switch (id) {
     case C_CONNECT:
         make_irc();
+        refresh();                      /* (the tree's rows: IRC's state made anew) */
         connect_now();
         break;
     case C_DISCONNECT:

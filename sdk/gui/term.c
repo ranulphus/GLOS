@@ -136,13 +136,18 @@ static void measure_grid(struct term *t)
 static void tm_layout(struct gui_widget *w)    /* the window's size is the screen's: the app's program told */
 {
     struct term *t = TM(w);
+    int cw = t->cw, ch = t->ch;
     measure_grid(t);
     if (t->cols != t->vt->cols || t->rows != t->vt->rows) {
         vt_resize(t->vt, t->cols, t->rows);
         if (t->cb.resize && !t->ended)
             t->cb.resize(w, t->cols, t->rows);
+        gui_damage(w);
+    } else if (cw != t->cw || ch != t->ch) {
+        gui_damage(w);
     }
-    gui_damage(w);
+    /* (2026-12-19) Damaged only if its grid changed: a layout damages it if it moves or changes its size, and any
+       layout of its window (a label's new text) drew all of the screen again. */
 }
 
 /* A cell's colour: the program's, or for the default the terminal's own if it has them, else the theme's (a
@@ -545,9 +550,29 @@ static void tm_destroy(struct gui_widget *w)
 static const struct gui_class tm_class = { "terminal", GUI_C_FOCUS, tm_draw, tm_event, tm_measure, tm_layout,
                                            tm_destroy };
 
+/* (2026-12-19, gui_active_changed) A window gained or lost the keyboard: its terminals' cursors, drawn while it is
+   active (tm_draw), damaged: their rows. Only its focus was damaged: a terminal in a window whose focus is elsewhere
+   (the Terminal's file pane, the Controls page) kept its cursor as it was until the window was drawn again. */
+static void cursor_rows(struct gui_widget *w)
+{
+    struct gui_widget *c;
+    if (w->cls == &tm_class) {
+        struct term *t = TM(w);
+        if (t->cursor_y >= 0 && t->ch > 0 && w->win) {
+            struct gfx_rect r = { w->r.x + 1, w->r.y + 2 + t->cursor_y * t->ch, w->r.w - GUI_SB - 1, t->ch };
+            gui_damage_rect(w->win, &r);
+        }
+    }
+    for (c = w->first; c; c = c->next)
+        cursor_rows(c);
+}
+
+static void term_active_damage(struct gui_window *win) { cursor_rows(win->root); }
+
 struct gui_widget *gui_terminal(struct gui_widget *parent, int lines_kept)
 {
     struct term *t = (struct term *)gui_new(parent, &tm_class, sizeof *t);
+    gui_active_damage_hook = term_active_damage;
     t->vt = calloc(1, sizeof *t->vt);
     t->room = lines_kept > 0 ? lines_kept : 0;
     t->kept = t->room ? calloc((size_t)t->room, sizeof *t->kept) : NULL;

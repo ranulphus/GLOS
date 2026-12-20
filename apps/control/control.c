@@ -1299,11 +1299,12 @@ static void cards_shown(void)
 }
 
 static void tabs_on(struct gui_widget *w, int what)    /* (another page: the saver runs small on its own alone; the
-                                                   cards read for its settings that name one) */
+                                                   cards read for its settings that name one; the clock told) */
 {
     (void)w;
     if (what == GUI_ON_SELECT) {
         status_settings_sync();
+        status_page_shown();
         cards_shown();
     }
 }
@@ -1482,7 +1483,7 @@ int main(int argc, char **argv)
         if (zone)
             status_add_zone(page, zone->w);     /* (the time zone chosen by place) */
         if (!strcmp(sec, "time"))
-            status_add_time(page);              /* (the clock now, set by hand, the server asked) */
+            status_add_time(tabs, p, page);     /* (the clock now, set by hand, the server asked) */
         if (run)
             status_add_services(win, page, run->w);     /* (its programs as a list, Add... and Remove) */
         if (devoff)
@@ -1490,7 +1491,7 @@ int main(int argc, char **argv)
         if (saver)
             status_add_saver(tabs, p, page, saver->w, saver->choice, argv[0]);  /* (the saver chosen, running small) */
         if (!strcmp(sec, "update") && form)
-            status_add_update(tabs, p, form->parent);   /* (the update staged, Restart...; or the last one's end) */
+            status_add_update(tabs, p, form->parent);   /* (the update staged, Restart now; or the last one's end) */
         if (!strcmp(sec, "report") && form)
             status_add_report(form->parent);    /* (Send a Report..., in the Crash reports group: REPORTS.EXE) */
     }

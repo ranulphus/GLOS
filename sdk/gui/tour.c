@@ -65,30 +65,11 @@ static void step_at(int i, struct gui_tour_step2 *o)
     }
 }
 
-/* The text in lines no wider than width (drawn when s is given); the height it takes. */
+/* The text in lines no wider than width (drawn when s is given); the height it takes: draw.c's gui_wrap_text (perf11's
+   wrap, a line's length to measure it, shared with the wizard's text since). */
 static int wrap(struct gfx_surface *s, int x, int y, int width, const char *text, unsigned rgb)
 {
-    const char *p = text;
-    int h = 0;
-    while (p && *p) {
-        int n = 0, cut = -1;
-        while (p[n] && p[n] != '\n') {
-            if (p[n] == ' ')
-                cut = n;
-            if (gfx_text_width(gui_font, p, n + 1) > width && cut > 0)
-                break;
-            n++;
-        }
-        if (p[n] && p[n] != '\n' && cut > 0)
-            n = cut;
-        if (s)
-            gfx_text(s, x, y + h, gui_font, p, n, rgb);
-        h += gui_font->height + 2;
-        p += n;
-        while (*p == ' ' || *p == '\n')
-            p++;
-    }
-    return h;
+    return gui_wrap_text(s, x, y, width, text, rgb);
 }
 
 /* ---- the bubble's own drawing: its frame, the tab, the text and the picture (the heading and the buttons are

@@ -36,7 +36,8 @@
  *                              or calls that off: "SHIM END ask=N answer=A" for each CORE END (shim_end_cmd)
  *   nowindow "TITLE"           (host-only) no window so titled is shown now (a question closed)
  *   power asks NAME HOW, power answer NAME HOW, power dos job|machine X, power old|new   (2.40, host-only) the made-up
- *                              glos reboot, restart and exit (--check, --force) find: fake_power_run
+ *                              glos reboot, restart and exit (--check, --force, --end-dos, reboot's --update) find:
+ *                              fake_power_run
  *   fswatch PATH               the app's watches on PATH (FS's WATCH) told it changed (GLOS_EV_FS), as GLOS tells
  *                              them when something writes there (Loop A: nothing; GLOS's own watches fire)
  * When the script is done and the app waits for an event for ever, the run
@@ -121,6 +122,10 @@ static struct {
                                            events go elsewhere) */
     unsigned buttons;
 } H;
+
+int glosshim_line(void);
+int glosshim_line(void) { return H.line; }     /* (the toolkit's damage checks say where: GUI_DAMAGE_CHECK) */
+void gui_damage_check_shown(void) __attribute__((weak));       /* (and are made as each shot is taken) */
 
 static void fail(const char *fmt, ...)
 {
@@ -1688,10 +1693,12 @@ static glos_handle fake_report_run(const char *args)
 static char *word(char **p, char *buf, size_t room);
 
 /* (2.40: docs/v1/end-session.md, GLOS's; its sshd.c on GLOS's endglue) glos reboot, glos restart and glos exit, lines
-   of the shell (the Start menu's Power in FILES, the Control Panel's Restart...), made up as 2.40's sshd.c answers
-   them, with --check and --force (and glos reboot --update, as the line alone): "SHIM GLOS reboot ARGS" on stdout for
-   each, the script's to wait for. Their output comes on its two streams as GLOS's does; nothing ends here (the script
-   goes on), "SHIM GLOS reboot ends" said where GLOS would end.
+   of the shell (the Start menu's Power in FILES, the Control Panel's Restart now), made up as 2.40's sshd.c answers
+   them, with --check and --force (and glos reboot --update, before --check, --end-dos or alone: the asking's why
+   GLOS_END_UPDATE, the rest the same): "SHIM GLOS reboot ARGS" on stdout for each, the script's to wait for, and
+   "SHIM GLOS reboot asks why=restart|update" (exit for glos exit) when the apps are asked. Their output comes on its
+   two streams as GLOS's does; nothing ends here (the script goes on), "SHIM GLOS reboot ends" said where GLOS would
+   end.
    - --check: the script's DOS programs, a line each, exit 1 (none, 0; 0.3 s on): `power dos job PATH` (or `power dos
      PATH`), the system VM's job, "glos reboot: running: PATH (job N)"; `power dos machine NAME`, a machine's program,
      "glos reboot: running: NAME in machine N".
@@ -1707,7 +1714,8 @@ static char *word(char **p, char *buf, size_t room);
      else GLOS ends. The job closed while it asks (Files' Cancel, End anyway): "SHIM GLOS reboot dropped".
    - glos reboot --end-dos: no refusal for DOS programs, the apps asked as by the line alone (a NO refuses, exit 2),
      then GLOS ends (the DOS programs with it); after `power enddos no` (an early 2.40 build, with --check but not
-     this) "glos: no such command (...)" on stderr, exit 127 (`power enddos yes`: GLOS's again).
+     this, nor glos reboot --update --check) "glos: no such command (...)" on stderr, exit 127 (`power enddos yes`:
+     GLOS's again).
    - after `power old` (a GLOS before 2.40): --check is no command ("glos: no such command (...)" on stderr, exit 127),
      and the line alone says nothing while it ends (glos reboot refused as before, the job's line alone, while a DOS
      program runs or after `reboot busy`). `power new`: 2.40's again.
@@ -1812,10 +1820,13 @@ static int fake_power_close(glos_handle h)
     return 1;
 }
 
-/* what: 0 reboot, 1 restart, 2 exit; args: "", "--check", "--force", "--update" */
+/* what: 0 reboot, 1 restart, 2 exit; args: "", "--check", "--force", "--end-dos", and reboot's "--update" alone or
+   before --check or --end-dos (Desktop 12-19: the update's Restart as the Start menu's) */
 static glos_handle fake_power_run(int what, const char *args)
 {
-    int check = !strcmp(args, "--check"), force = !strcmp(args, "--force"), enddos = !strcmp(args, "--end-dos");
+    int update = !strncmp(args, "--update", 8);
+    const char *rest = update ? args + 8 + (args[8] == ' ') : args;
+    int check = !strcmp(rest, "--check"), force = !strcmp(rest, "--force"), enddos = !strcmp(rest, "--end-dos");
     int refused = 0, k, i, other;
     const char *c = fake_power_cmd[what];
     for (k = 0; k < FAKE_POWERS && fake_power[k].used; k++)
@@ -1835,7 +1846,8 @@ static glos_handle fake_power_run(int what, const char *args)
     for (other = 0; other < FAKE_POWERS && !(other != k && fake_power[other].used && fake_power[other].asking
                                                && !fake_power[other].done); other++)
         ;
-    if ((check && shim_power_old) || (enddos && (shim_power_old || !shim_enddos))) {
+    if ((check && (shim_power_old || (update && !shim_enddos))) || (enddos && (shim_power_old || !shim_enddos))) {
+                                                /* (an early 2.40 build: no --end-dos, nor --update --check) */
         POWER_SAY(k, err, "glos: no such command (glos ver, echo, run, ... exit, restart, reboot)\n");
         fake_power[k].code = 127;
     } else if (check) {
@@ -1863,6 +1875,8 @@ static glos_handle fake_power_run(int what, const char *args)
         fake_power[k].ends = 1;
     }
     printf("SHIM GLOS %s%s%s%s\n", c + 5, args[0] ? " " : "", args, refused ? " refused" : "");
+    if (fake_power[k].asking)                   /* (the asking's why, as its apps' questions word it) */
+        printf("SHIM GLOS %s asks why=%s\n", c + 5, what == 2 ? "exit" : update ? "update" : "restart");
     last_error = 0;
     return FAKE_POWER_H + k;
 }
@@ -2103,7 +2117,10 @@ glos_handle glos_job_run(const char *command, const char *dir, const char *env, 
             if (!strncmp(a, cmds[k], n) && (!a[n] || (a[n] == ' ' && (!strcmp(a + n + 1, "--check")
                                                                       || !strcmp(a + n + 1, "--force")
                                                                       || (!k && !strcmp(a + n + 1, "--update"))
-                                                                      || (!k && !strcmp(a + n + 1, "--end-dos"))))))
+                                                                      || (!k && !strcmp(a + n + 1, "--end-dos"))
+                                                                      || (!k && !strcmp(a + n + 1, "--update --check"))
+                                                                      || (!k && !strcmp(a + n + 1,
+                                                                                        "--update --end-dos"))))))
                 return fake_power_run(k, a[n] ? a + n + 1 : "");
         }
     }
@@ -4342,6 +4359,8 @@ static int step(void)
             char title[64];
             if (!word(&p, a, sizeof a) || !word(&p, title, sizeof title) || !(w = by_title(title)))
                 fail("shot: no window \"%s\"", title);
+            if (gui_damage_check_shown)
+                gui_damage_check_shown();
             for (nmask = 0; nmask < 8 && word(&p, b, sizeof b); nmask++) {
                 if (!nmask && !strcmp(b, "pointer") && !word(&p, b, sizeof b))
                     break;                      /* (shot_pointer's: not parked) */

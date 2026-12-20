@@ -35,40 +35,16 @@ struct wizard {
 
 #define WZ(w) ((struct wizard *)(w))
 
-/* The text in lines no wider than width, at spaces: drawn from y on (draw 0: only counted); the height taken. */
-static int wrap(struct gfx_surface *s, int x, int y, int width, const char *text, unsigned rgb)
-{
-    const char *p = text;
-    int h = 0;
-    while (*p) {
-        int n = 0, cut = -1;
-        while (p[n] && p[n] != '\n') {
-            if (p[n] == ' ')
-                cut = n;
-            if (gfx_text_width(gui_font, p, n + 1) > width && cut > 0)
-                break;
-            n++;
-        }
-        if (p[n] && p[n] != '\n' && cut > 0)
-            n = cut;
-        if (s)
-            gfx_text(s, x, y + h, gui_font, p, n, rgb);
-        h += gui_font->height + 2;
-        p += n;
-        while (*p == ' ' || *p == '\n')
-            p++;
-    }
-    return h;
-}
-
 static int left_w(struct wizard *z) { return z->flags & GUI_WIZ_STEPS ? STEPS_W : 0; }
 
 static int head_h(struct wizard *z)            /* the title and the text of the page shown */
 {
     int h = gui_bold->height + 2 + PAD * 2, i;
     for (i = 0; i < z->n; i++) {                /* (as tall as the tallest page's, so that pages don't jump) */
-        int t = gui_bold->height + 2 + PAD * 2
-                + (z->page[i].text[0] ? 4 + wrap(NULL, 0, 0, z->w.r.w - left_w(z) - 2 * PAD, z->page[i].text, 0) : 0);
+        int t = gui_bold->height + 2 + PAD * 2       /* (the text wrapped as the tour's: gui_wrap_text, 2026-12-19;
+                                                   measured from each line's start again at each byte before) */
+                + (z->page[i].text[0] ? 4 + gui_wrap_text(NULL, 0, 0, z->w.r.w - left_w(z) - 2 * PAD, z->page[i].text,
+                                                          0) : 0);
         h = t > h ? t : h;
     }
     return h;
@@ -117,8 +93,8 @@ static void wz_draw(struct gui_widget *w, struct gfx_surface *s)
     if (p) {
         gfx_text(s, x + PAD, w->r.y + PAD, gui_bold, p->title, -1, GUI_FIELD_TEXT);
         if (p->text[0])
-            wrap(s, x + PAD + 8, w->r.y + PAD + gui_bold->height + 6, w->r.w - left_w(z) - 2 * PAD - 8, p->text,
-                 GUI_FIELD_TEXT);
+            gui_wrap_text(s, x + PAD + 8, w->r.y + PAD + gui_bold->height + 6, w->r.w - left_w(z) - 2 * PAD - 8,
+                          p->text, GUI_FIELD_TEXT);
     }
     if (z->flags & GUI_WIZ_STEPS) {             /* the steps: the pages not skipped, the one shown in bold */
         gfx_fill(s, w->r.x, w->r.y, STEPS_W, w->r.h - buttons_h(), GUI_SHADE);

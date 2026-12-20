@@ -446,6 +446,24 @@ static void place(struct code *c)
     c->left = c->hsb.pos;
 }
 
+/* (2026-12-19) The widest of the lines shown, all of them, whatever of them is drawn: the bar across has its range from
+   it. ce_draw measured the lines it drew as it drew them, after the bar's range was set: the bar was a drawing late
+   (a text with a line wider than the view showed its bar as if it had none), and its range followed what had been
+   damaged. 1 if it grew. */
+static int shown_widest(struct code *c)
+{
+    char t[LINE_MAX];
+    int row, grew = 0;
+    if (c->style & GUI_CODE_WRAP)
+        return 0;
+    for (row = 0; row <= rows_fit(c) && c->top + row < nrows(c); row++) {
+        int c0, c1, line = row_line(c, c->top + row, &c0, &c1), w = col_of(c, t, line_text(c, line, t)) * c->cw;
+        if (w > c->widest)
+            c->widest = w, grew = 1;
+    }
+    return grew;
+}
+
 static void show_caret(struct code *c)
 {
     int line, col, row, x;
@@ -564,6 +582,8 @@ static void ce_draw(struct gui_widget *w, struct gfx_surface *s)
     size_t sa, sb, ba = 0, bb = 0;
     int have_brace;
     place(c);
+    if (shown_widest(c))                        /* (the bar across as wide as the widest line shown) */
+        place(c);
     r = text_r(c);
     mw = margin_w(c);
     sel_range(c, &sa, &sb);
@@ -573,6 +593,8 @@ static void ce_draw(struct gui_widget *w, struct gfx_surface *s)
     gfx_frame(s, w->r.x, w->r.y, w->r.w - GUI_SB + 1, w->r.h - (c->style & GUI_CODE_WRAP ? 0 : GUI_SB - 1), GUI_LINE);
     mr.x = w->r.x + 1, mr.y = r.y, mr.w = mw - 1, mr.h = r.h;
     gfx_fill(s, mr.x, mr.y, mr.w, mr.h, GUI_FACE);
+    gfx_rect_cut(&mr, &clip);                   /* (2026-12-19: the margin's numbers inside what is drawn now, not
+                                                   drawn again over themselves in each piece of the damage) */
     for (row = 0; row <= rows_fit(c) && c->top + row < nrows(c); row++) {
         int c0, c1, line = row_line(c, c->top + row, &c0, &c1), y = r.y + row * c->ch, n, i, x, col, st;
         int last = c1 == NOEND;                 /* (wrapped: the row shows columns c0 to c1 of its line) */
@@ -638,8 +660,6 @@ text:
         }
         if (last && !c->col_mode && sa < sb && ls + (size_t)n >= sa && ls + (size_t)n < sb)    /* (its end chosen) */
             gfx_fill(s, r.x + (col - c0) * c->cw - c->left, y, c->cw / 2, c->ch, focus ? GUI_CHOSEN : GUI_SHADE);
-        if (col * c->cw > c->widest)
-            c->widest = col * c->cw;
         if (last && line < c->froom && c->folded[line] && foldable(c, line)) {    /* what is folded: a mark after it */
             int fx = r.x + (col - c0) * c->cw - c->left + c->cw;
             gfx_frame(s, fx, y + 1, 3 * c->cw, c->ch - 2, GUI_DIM);

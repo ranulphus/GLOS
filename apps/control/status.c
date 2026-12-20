@@ -43,6 +43,7 @@
 
 #include "control.h"
 #include "mode/edid.h"
+#include "../shared/endflow.h"
 
 #define LINES 4
 
@@ -364,8 +365,9 @@ void status_add_zone(struct gui_widget *page, struct gui_widget *field)
 
 /* ---- the clock */
 
-static struct gui_widget *clock_now, *clock_date, *clock_time, *clock_says;
+static struct gui_widget *clock_now, *clock_date, *clock_time, *clock_says, *clock_tabs;
 static unsigned clock_seen;
+static int clock_page;
 
 /* Seconds since 1970 as a date (yyyymmdd) and a time (hhmmss). */
 static void civil(unsigned t, int *date, int *hms)
@@ -397,7 +399,10 @@ static void clock_poll(void)
     char text[96], day[24];
     unsigned how = 0, now;
     int date, hms;
-    if (!clock_now || (now = local_now(&how)) == clock_seen)
+    /* (2026-12-19) Only while its page is shown (status_page_shown: at once as it is): a label's new text lays the
+       window out again, which draws all of it, so the clock hidden on another page drew the whole Control Panel
+       again every second, ~0.5 s of each second on the 486. */
+    if (!clock_now || gui_tabs_get(clock_tabs) != clock_page || (now = local_now(&how)) == clock_seen)
         return;
     clock_seen = now;
     civil(now, &date, &hms);
@@ -455,16 +460,18 @@ void status_add_report(struct gui_widget *group)
 
 /* ---- the Updates page's Updates group: the state (docs/v1/update-plan.md 3). UPDATE's own files in GLOS's UPDATE
    folder, read as the desktop reads them (kernel/wm/updwords.c): PENDING.TXT (an update staged, installed at the next
-   start: Restart...), else the last one's end, FAILED.TXT (put back; old once INSTALLED.TXT is there) or INSTALLED.TXT.
+   start: Restart now), else the last one's end, FAILED.TXT (put back; old once INSTALLED.TXT is there) or INSTALLED.TXT.
    A few hundred bytes read every three seconds while the page is shown, never a program run (UPDATE STATUS names no
-   version for PENDING.TXT, and lists the installed releases' folders as staged). Restart... asks, then runs glos
-   reboot as the Start menu's Restart the PC does (a shell's line, its refusal said in GLOS's words). */
+   version for PENDING.TXT, and lists the installed releases' folders as staged). Restart now asks GLOS to end as the
+   Start menu's Restart the PC does (apps/shared/endflow.c, 2026-12-19): glos reboot --update --check, the DOS
+   programs it would end asked about ("... Restart to install GLOS V anyway?"), then glos reboot --update (or
+   --update --end-dos), whose asking the apps' questions word as an update's restart; "Restarting..." while GLOS asks,
+   End anyway, Cancel; a refusal said ("Notepad cancelled the restart."). */
 
 static struct gui_widget *upd_tabs, *upd_line, *upd_why, *upd_restart;
 static int upd_page;
 static unsigned upd_last;
 static char upd_seen[340], upd_ver[32];
-static glos_handle upd_job;
 
 static int upd_read(const char *name, char *buf, size_t room)  /* UPDATE\name's first bytes: 1 if it is there */
 {
@@ -551,51 +558,27 @@ static void update_poll(int now)
     fflush(stdout);
 }
 
-static void upd_tick(void *arg)                 /* glos reboot's end: its refusal said (0: the PC restarts) */
-{
-    struct glos_job_status st;
-    char why[300];
-    int n = 0;
-    (void)arg;
-    memset(&st, 0, sizeof st);
-    if (glos_job_status(upd_job, &st) == 0 && st.state != GLOS_JS_DONE)
-        return;
-    if (st.state == GLOS_JS_DONE && st.code) {
-        if ((n = glos_job_read(upd_job, GLOS_JOB_ERR, why, sizeof why - 1)) <= 0)
-            n = glos_job_read(upd_job, GLOS_JOB_OUT, why, sizeof why - 1);
-        if (n < 0)
-            n = 0;
-        while (n && (why[n - 1] == '\n' || why[n - 1] == '\r' || why[n - 1] == ' '))
-            n--;
-        why[n] = 0;
-    }
-    glos_close(upd_job);
-    upd_job = 0;
-    gui_idle(upd_tick, NULL, 0);
-    if (st.state == GLOS_JS_DONE && st.code) {
-        printf("CONTROL update restart refused: %s\n", why);
-        fflush(stdout);
-        gui_message(upd_line->win, GUI_T("Restart"), n ? why : GUI_T("GLOS refused it."), GUI_MB_OK);
-    }
-}
-
+/* Restart now: GLOS asked to end as the Start menu asks it, an update's restart (endflow.c) */
 static void upd_restart_go(struct gui_widget *b, int ev)
 {
-    char q[200];
+    struct endf_how h;
+    char q[120];
     (void)ev;
-    if (!upd_ver[0] || upd_job)
+    if (!upd_ver[0])
         return;
-    snprintf(q, sizeof q, GUI_T("Restart the PC now to install GLOS %s? The programs that are open are closed first."),
-             upd_ver);
-    if (gui_message(b->win, GUI_T("Restart"), q, GUI_MB_YESNO) != GUI_YES)
-        return;
-    printf("CONTROL update restart %s\n", upd_ver);
-    fflush(stdout);
-    if (!(upd_job = glos_job_run("glos reboot", NULL, NULL, GLOS_RUN_SHELL, 0, NULL))) {
-        gui_message(b->win, GUI_T("Restart"), GUI_T("GLOS couldn't do it."), GUI_MB_OK);
-        return;
+    snprintf(q, sizeof q, GUI_T("Restart to install GLOS %s anyway?"), upd_ver);
+    memset(&h, 0, sizeof h);
+    h.what = ENDF_REBOOT;
+    h.update = 1;                               /* (the apps' questions: "restart to install an update") */
+    h.log = "CONTROL";
+    h.title = GUI_T("Restart");
+    h.anyway = q;
+    h.owner = b->win;
+    h.plain = 1;                                /* (programs by a profile's title, else "Notepad" for NOTEPAD.EXE) */
+    if (endf_start(&h) == 0) {
+        printf("CONTROL update restart %s\n", upd_ver);
+        fflush(stdout);
     }
-    gui_idle(upd_tick, NULL, 250);
 }
 
 void status_add_update(struct gui_widget *tabs, int page_n, struct gui_widget *group)
@@ -604,7 +587,7 @@ void status_add_update(struct gui_widget *tabs, int page_n, struct gui_widget *g
     upd_tabs = tabs, upd_page = page_n;
     upd_line = gui_label(row, "");
     gui_grow(upd_line, 1);
-    upd_restart = gui_button(row, GUI_T("Res&tart..."), upd_restart_go, 0);
+    upd_restart = gui_button(row, GUI_T("Res&tart now"), upd_restart_go, 0);
     gui_visible(upd_restart, 0);
     upd_why = gui_label(box, "");               /* (put back: FAILED.TXT's why, a line of its own) */
     gui_visible(upd_why, 0);
@@ -612,10 +595,11 @@ void status_add_update(struct gui_widget *tabs, int page_n, struct gui_widget *g
 }
 
 /* The Date and Time page's clock, under its settings. */
-void status_add_time(struct gui_widget *page)
+void status_add_time(struct gui_widget *tabs, int page_n, struct gui_widget *page)
 {
     struct gui_widget *row;
     int date = 0, hms = 0;
+    clock_tabs = tabs, clock_page = page_n;
     row = gui_hbox(page, 8, 0);
     gui_label(row, GUI_T("Now:"));
     clock_now = gui_label(row, "");
@@ -1113,6 +1097,11 @@ void status_settings_sync(void)
     zone_sync();
     sl_sync();
     saver_sync();
+}
+
+void status_page_shown(void)
+{
+    clock_poll();                               /* (the clock, told only while its page is shown) */
 }
 
 /* (2.38, SYS STAT's NETIFS link) The card's driver reads its PHY and finds no link: its cable is out. NET's state

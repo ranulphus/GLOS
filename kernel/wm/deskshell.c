@@ -38,6 +38,7 @@ static struct {                         /* GLOS's own notices with a button (des
     u32 arg;
 } own_acts[4];
 static u32 note_win;                    /* the window of the one shown */
+static u8 note_again;                   /* ... said anew (deskshell_note_put): drawn again */
 static u8 quiet, show_now;              /* [desktop] quiet: held back, counted on the bar; the count pressed: shown */
 static u32 more_win;                    /* the tray's icons behind its ^, in a pop-up of their own (0: not up) */
 static u32 more_ids[WM_TRAY], more_n;
@@ -439,9 +440,10 @@ u32 deskshell_turn(struct wm *m, int screen)
     if (!notes.n)
         show_now = 0;
     wm_bar_held(m, quiet && !show_now ? notes.n - (notes_shown(&notes) != 0) : 0);
-    if (notes_turn(&notes, now, screen && !full && (!quiet || show_now), over, &news)
+    if (notes_turn(&notes, now, screen && !full && (!quiet || show_now), over, &news) || note_again
         || (notes_shown(&notes) != 0) != (note_win != 0)
         || (notes_shown(&notes) && w && !(w->flags & WF_SHOWN))) {
+        note_again = 0;
         note_hide(m);
         if (notes_shown(&notes))
             note_draw(m, notes_shown(&notes));
@@ -587,6 +589,19 @@ u32 deskshell_note_act(const char *title, const char *text, const char *action, 
         own_acts[k].act = act;
         own_acts[k].arg = arg;
     }
+    return id;
+}
+
+/* (Desktop 12-19) One of GLOS's own notices said anew (id: deskshell_note's; 0, or one gone: a new one), a notice kept
+   up to date as something goes on (the update's restart while GLOS asks its apps): its title and text replaced, and
+   if it is shown, drawn again with its time from now (life in seconds; 0 the usual). Its id (0: no room). With the
+   manager locked. */
+u32 deskshell_note_put(u32 id, const char *title, const char *text, u32 life)
+{
+    int r = notes_put(&notes, 0, id, title, text, life, timer_ticks());
+    if (r < 0)
+        return deskshell_note_act(title, text, 0, 0, 0, life);
+    note_again |= (u8)r;
     return id;
 }
 

@@ -374,9 +374,15 @@ void gui_text_latin1(struct gfx_surface *s, int x, int y, const struct gfx_font 
                      unsigned rgb);     /* bytes as Latin-1 code points (a file's text) */
 int gui_latin1_w(const struct gfx_font *f, const char *bytes, int n);
 void gui_draw_arrow(struct gfx_surface *s, int cx, int cy, int dir, unsigned rgb);    /* 0 up 1 down 2 left 3 right */
+/* text in lines no wider than width at its spaces, in gui_font, drawn from x, y on if s is given: the height it takes
+   (the tour's text, the wizard's pages) */
+int gui_wrap_text(struct gfx_surface *s, int x, int y, int width, const char *text, unsigned rgb);
+int gui_utf8_bytes(const unsigned char *p);     /* the bytes p's character takes, as gfx reads UTF-8 (its wrap's) */
 void gui_draw_check(struct gfx_surface *s, int x, int y, int on, int enabled);
 void gui_draw_radio(struct gfx_surface *s, int x, int y, int on, int enabled);
 void gui_strip_amp(char *out, const char *in, int room);       /* "&File" -> "File" */
+/* (2026-12-19) w's own scroll bar laid out again, was as it was: drawn again where it was and is if it changed */
+void gui_sb_relaid(struct gui_widget *w, const struct gui_sb *was, const struct gui_sb *b);
 
 /* ---- icons.c, glyphs.c */
 struct gui_glyph_def {
@@ -406,6 +412,18 @@ extern const struct gui_class gui_toolbar_class;
    menu's, shortcut's, toolbar's and resource button's command goes through it. */
 void gui_do_command(struct gui_window *w, int id);
 extern int (*gui_help_hook)(struct gui_window *w, int id);
+/* (2026-12-19) win gained or lost the keyboard (core.c's GLOS_EV_FOCUS and gui_show, an MDI child made active or not):
+   its focus's look damaged (gui_damage_focus), and what else is drawn by whether win is active
+   (gui_active_damage_hook, term.c's once a terminal is made: its cursor). */
+void gui_active_changed(struct gui_window *win);
+extern void (*gui_active_damage_hook)(struct gui_window *win);
+/* (perf11) The focused widget's look as its window gains or loses the keyboard (core.c's GLOS_EV_FOCUS, an MDI child
+   made active or not), or as it gains or loses the focus (gui_focus, 2026-12-19): damaged (gui_damage_focus), or what
+   of it shows the focus, when its class says where that is (a hook given to gui_focus_damage_add: view.c's once a
+   picture view is made, its ring, so the picture isn't drawn again for a dotted line; rich.c's once a rich text view
+   is made, its link's ring. 1 if it damaged its widget's). */
+void gui_damage_focus(struct gui_widget *w);
+void gui_focus_damage_add(int (*hook)(struct gui_widget *w));
 void gui_menu_tail(struct gui_menu *m, int n);  /* (menu.c) m's last n items stay last: those added go before them */
 void gui_menubar_set_about(struct gui_menubar *b, const struct gui_about2 *a);  /* (menu.c) its Help menu's About */
 const struct gui_about2 *gui_menubar_about(struct gui_menubar *b);
@@ -435,6 +453,7 @@ extern const struct gui_class gui_combo_class;
 /* ---- basic.c */
 void gui_tabs_fix(struct gui_widget *tabs);     /* pages came or went other than by the tabs: the chosen one kept
                                                    among them */
+void gui_tabs_title_damage(struct gui_widget *page);    /* a page's title changed: its tabs' strip drawn again */
 
 /* ---- split.c */
 void gui_split_gone(struct gui_widget *split, int which);      /* pane 1 or 2 folded away with the bar (0: back) */
@@ -582,5 +601,16 @@ const char *gui_printer_words(const struct glos_sys_printer *p);
 /* rich.c */
 void gui_rdoc_drop_last(struct gui_rdoc *d);
 int gui_rdoc_last_empty(const struct gui_rdoc *d);
+
+#ifndef __DJGPP__
+/* (host, 2026-12-19: core.c's damage checks) win's back buffer, drawn where it was damaged, drawn whole again and the
+   two compared: 1 (said on stderr, counted in gui_damage_misses, the place added to win->dirty) if they differ;
+   gui_damage_area counts the pixels the damage drew. Each present does it with GUI_DAMAGE_CHECK=1 in the
+   environment, or gui_damage_checks 1 (tests/host/damagecheck.h; -1: as the environment says). */
+int gui_damage_check(struct gui_window *win);
+void gui_damage_check_shown(void);      /* (with the checks on) each shown window checked so (a script's shot) */
+extern int gui_damage_misses, gui_damage_checks;
+extern unsigned long gui_damage_area;
+#endif
 
 #endif

@@ -42,6 +42,10 @@ u32 notes_add(struct notes *s, const struct note *n, u32 owner);       /* its id
                                                                            for the usual) */
 /* The app closed it (or has ended: id 0, every one of the owner's): 1 if what is on the screen changed. */
 int notes_remove(struct notes *s, u32 owner, u32 id);
+/* (Desktop 12-19) One said anew, a notice kept up to date as something goes on (the update's restart asking): its title
+   and text replaced; shown, its time from now (secs as a note's life, 0 the usual). 1 if it is on the screen (to be
+   drawn again), 0 if it waits, -1 if it is gone (its time ran out, or it was closed) or id is 0. */
+int notes_put(struct notes *s, u32 owner, u32 id, const char *title, const char *text, u32 secs, u32 now);
 int notes_orphan(struct notes *s, u32 owner);   /* (2026-12-18) owner ended: its notes with no actions nobody's (they
                                                    run their time), the rest gone; 1 if the shown one went */
 /* Each turn of the desktop's: now, the tick; can: one may be on the screen (no full-screen program has it);

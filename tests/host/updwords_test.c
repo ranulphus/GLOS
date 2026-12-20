@@ -1,8 +1,9 @@
 /* Host test for the desktop's words for GLOS's updates (kernel/wm/updwords.c; docs/v1/update-plan.md 3, "As built:
    the desktop's side, updates"): UPDATE's files read as apps/update and kernel/core/update.c write them, TOLD.TXT
    read and made, what is news (each notice once; an install on its trial not yet; a failure an install has followed,
-   never), the words (the notices within a notice's 48 and 128 bytes, the menu's item within a pop-up's 48), the
-   service's notification known, glos reboot's refusal said, when to look. */
+   never), the words (the notices within a notice's 48 and 128 bytes, the menu's item within a pop-up's 48), glos
+   reboot's refusal said, its lines followed as the desk's restart follows them (Desktop 12-19: --check's DOS programs,
+   the apps asked, the notice as they answer), when to look. */
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -160,27 +161,138 @@ int main(void)
     updw_news_notice("0123456789012345678901234567890", "x", title, sizeof title, text, sizeof text);
     CHECK(strlen(title) < sizeof title);
 
-    /* the confirmation's lines */
-    updw_program_line("Notepad - README.TXT", pm, sizeof pm);
-    SAME(pm, "Notepad - README.TXT");
-    updw_program_line("Files - C:\\GAMES\\QUAKE\\ID1\\A VERY LONG FOLDER NAME INDEED", pm, sizeof pm);
-    CHECK(strlen(pm) == sizeof pm - 1 && !strcmp(pm + sizeof pm - 4, "..."));
-    updw_program_line("0123456789", pm, 11);
-    SAME(pm, "0123456789");
-    updw_program_line("0123456789A", pm, 11);
-    SAME(pm, "0123456...");
+    /* the DOS programs' question's lines (a pop-up's 48 bytes) */
+    updw_dos_head(1, pm, sizeof pm);
+    SAME(pm, "This DOS program will be ended:");
+    updw_dos_head(2, pm, sizeof pm);
+    SAME(pm, "These DOS programs will be ended:");
     updw_more_line(2, pm, sizeof pm);
     SAME(pm, "and 2 more");
+    updw_dos_ask("1.3.0", pm, sizeof pm);
+    SAME(pm, "Restart to install GLOS 1.3.0 anyway?");
+    updw_dos_ask("0123456789012345678901234567890", pm, sizeof pm);
+    CHECK(strlen(pm) == sizeof pm - 1);
 
-    /* glos reboot's refusal (sshd.c's words) */
-    updw_refused("glos reboot: a job is running or waiting (glos kill it, or glos reboot --force)\n", text, sizeof text);
+    /* glos reboot's refusal (sshd.c's words): its errors; the apps' "refused by" by their names as words */
+    updw_refused("glos reboot: a job is running or waiting (glos kill it, or glos reboot --end-dos or --force)\n", text,
+                 sizeof text);
     SAME(text, "A DOS program is running or waiting to run: end it, then restart.");
     updw_refused("glos reboot: not now.\r\n", text, sizeof text);
     SAME(text, "GLOS can't restart now: not now.");
+    updw_refused("glos reboot: already asking the apps (another restart or exit waits for their answers)\n", text,
+                 sizeof text);
+    SAME(text, "GLOS can't restart now: already asking the apps.");
     updw_refused("", text, sizeof text);
     SAME(text, "GLOS can't restart now.");
     updw_refused(0, text, sizeof text);
     SAME(text, "GLOS can't restart now.");
+    updw_refused("glos reboot: refused by NOTEPAD.EXE\n", text, sizeof text);
+    SAME(text, "Notepad cancelled the restart. The update is still ready.");
+    updw_refused("glos reboot: refused by NOTEPAD.EXE, PAINT.EXE\r\n", text, sizeof text);
+    SAME(text, "Notepad and Paint cancelled the restart. The update is still ready.");
+    updw_refused("glos reboot: refused by NOTEPAD.EXE, PAINT.EXE, CALC.EXE", text, sizeof text);
+    SAME(text, "Notepad, Paint and Calc cancelled the restart. The update is still ready.");
+    updw_refused("glos reboot: refused by A.EXE, B.EXE, C.EXE, D.EXE, EDITOR.EXE\n", text, sizeof text);
+    SAME(text, "A, B, C and 2 more cancelled the restart. The update is still ready.");
+    updw_refused("glos reboot: refused by LONGNAMEX.EXE, LONGNAMEY.EXE, LONGNAMEZ.EXE, LONGNAMEW.EXE, LONGNAMEV.EXE, "
+                 "LONGNAMEU.EXE\n", text, sizeof text);
+    CHECK(strlen(text) < sizeof text && strstr(text, " and 3 more cancelled the restart."));
+
+    /* a program as the desk says it */
+    updw_prog_name("NOTEPAD.EXE", pm, sizeof pm);
+    SAME(pm, "Notepad");
+    updw_prog_name("myapp.exe", pm, sizeof pm);
+    SAME(pm, "Myapp");
+    updw_prog_name("TERM", pm, sizeof pm);
+    SAME(pm, "Term");
+    updw_prog_name("NOTEPAD.EXE", pm, 4);
+    SAME(pm, "Not");
+
+    /* glos reboot's lines (API 2.40's endsess.c and sshd.c, word for word), each */
+    {
+        static const struct { const char *l; int kind; const char *name; unsigned n; } lines[] = {
+            { "glos reboot: running: C:\\WP\\WP.EXE /X (job 3)", UPDW_L_RUNNING, "WP.EXE", 0 },
+            { "glos reboot: running: WAITSEC.COM in machine 1", UPDW_L_RUNNING, "WAITSEC.COM", 0 },
+            { "glos reboot: running: C:\\GAMES\\DOOM\\DOOM.EXE (job 4)", UPDW_L_RUNNING, "DOOM.EXE", 0 },
+            { "glos reboot: running: A:GO.BAT (job 5)", UPDW_L_RUNNING, "GO.BAT", 0 },
+            { "glos reboot: asking 3 programs", UPDW_L_ASKING, "", 3 },
+            { "glos reboot: asking 1 program", UPDW_L_ASKING, "", 1 },
+            { "glos reboot: waiting for NOTEPAD.EXE (asking its user)", UPDW_L_WAITING, "NOTEPAD.EXE", 0 },
+            { "glos reboot: NOTEPAD.EXE said yes", UPDW_L_YES, "NOTEPAD.EXE", 0 },
+            { "glos reboot: PAINT.EXE said no", UPDW_L_NO, "PAINT.EXE", 0 },
+            { "glos reboot: CALC.EXE ended", UPDW_L_ENDED, "CALC.EXE", 0 },
+            { "glos reboot: MYAPP.EXE didn't answer: taken as yes", UPDW_L_SILENT, "MYAPP.EXE", 0 },
+            { "glos reboot: refused by NOTEPAD.EXE", UPDW_L_NONE, "", 0 },
+            { "glos reboot: asking the apps", UPDW_L_NONE, "", 0 },
+            { "glos reboot: NOTEPAD.EXE said maybe", UPDW_L_NONE, "", 0 },
+            { "glos reboot: running: ", UPDW_L_NONE, "", 0 },
+            { "WP.EXE said yes", UPDW_L_NONE, "", 0 },
+            { "", UPDW_L_NONE, "", 0 },
+        };
+        unsigned i;
+        u32 k;
+        for (i = 0; i < sizeof lines / sizeof lines[0]; i++) {
+            int kind = updw_line(lines[i].l, v, sizeof v, &k);
+            if (kind != lines[i].kind || strcmp(v, lines[i].name) || k != lines[i].n) {
+                printf("FAIL %s:%d updw_line(\"%s\"): %d \"%s\" %u\n", __FILE__, __LINE__, lines[i].l, kind, v, k);
+                fails++;
+            }
+        }
+    }
+
+    /* the restart followed as the desk follows it (deskupd.c): --check's lines (two DOS programs, a third, fourth:
+       counted), exit 1, the question; none (exit 0) or a GLOS without --check (127): glos reboot --update at once */
+    {
+        static const char check[] = "glos reboot: running: C:\\WP\\WP.EXE (job 3)\r\nglos reboot: running: "
+                                    "WAITSEC.COM in machine 1\nglos reboot: running: X.EXE (job 4)\n"
+                                    "glos reboot: running: Y.EXE (job 5)";
+        struct updw_ask a;
+        memset(&a, 0, sizeof a);
+        CHECK(updw_ask_feed(&a, check, 20, 0) == 0 && a.ndos == 0 && a.npart == 20);   /* (a line in two reads) */
+        CHECK(updw_ask_feed(&a, check + 20, sizeof check - 21, 0) == 0 && a.ndos == 3);
+        CHECK(updw_ask_feed(&a, "", 0, 1) == 0 && a.ndos == 4 && a.npart == 0);        /* (its end: the last line) */
+        SAME(a.dos[0], "WP.EXE");
+        SAME(a.dos[1], "WAITSEC.COM");
+        SAME(a.dos[2], "X.EXE");
+        CHECK(updw_check_asks(1, &a) && !updw_check_asks(0, &a) && !updw_check_asks(127, &a));
+        memset(&a, 0, sizeof a);
+        CHECK(!updw_check_asks(1, &a) && !updw_check_asks(0, &a));
+
+        /* then --update: the notice from its first line, as the programs answer */
+        memset(&a, 0, sizeof a);
+#define FEED(t) updw_ask_feed(&a, t, (u32)strlen(t), 0)
+        CHECK(FEED("glos reboot: asking 3 programs\n") == 1);
+        updw_ask_notice("1.3.0", &a, text, sizeof text);
+        SAME(text, "Restarting to install GLOS 1.3.0: asking 3 programs...");
+        CHECK(FEED("glos reboot: NOTES.EXE said yes\n") == 0);                         /* (at once: no change) */
+        CHECK(FEED("glos reboot: waiting for NOTEPAD.EXE (asking its user)\n") == 1);
+        updw_ask_notice("1.3.0", &a, text, sizeof text);
+        SAME(text, "Restarting to install GLOS 1.3.0: waiting for Notepad...");
+        CHECK(FEED("glos reboot: waiting for PAINT.EXE (asking its user)\n") == 0);   /* (Notepad still named) */
+        CHECK(FEED("glos reboot: waiting for NOTEPAD.EXE (asking its user)\n") == 0 && a.nwait == 2);
+        CHECK(FEED("glos reboot: PAINT.EXE said yes\n") == 0 && a.nwait == 1);
+        CHECK(FEED("glos reboot: waiting for PAINT.EXE (asking its user)\n") == 0);
+        CHECK(FEED("glos reboot: NOTEPAD.EXE said yes\n") == 1);
+        updw_ask_notice("1.3.0", &a, text, sizeof text);
+        SAME(text, "Restarting to install GLOS 1.3.0: waiting for Paint...");
+        CHECK(FEED("glos reboot: PAINT.EXE ended\n") == 1 && a.nwait == 0);
+        updw_ask_notice("1.3.0", &a, text, sizeof text);
+        SAME(text, "Restarting to install GLOS 1.3.0: asking 3 programs...");
+        CHECK(FEED("glos reboot: waiting for A.EXE (asking its user)\nglos reboot: waiting for B.EXE (asking its user)\n"
+                   "glos reboot: waiting for C.EXE (asking its user)\nglos reboot: waiting for D.EXE (asking its user)\n"
+                   "glos reboot: waiting for E.EXE (asking its user)\n") == 1 && a.nwait == UPDW_WAIT);
+        CHECK(FEED("glos reboot: A.EXE didn't answer: taken as yes\n") == 1);          /* (silent: modified, 5 min) */
+        updw_ask_notice("1.3.0", &a, text, sizeof text);
+        SAME(text, "Restarting to install GLOS 1.3.0: waiting for B...");
+        memset(&a, 0, sizeof a);
+        CHECK(FEED("glos reboot: asking 1 program\n") == 1);
+        updw_ask_notice("2026.12.17-rc1", &a, text, sizeof text);
+        SAME(text, "Restarting to install GLOS 2026.12.17-rc1: asking 1 program...");
+        memset(b, 'x', sizeof b);                                                       /* (a line too long: cut) */
+        b[sizeof b - 1] = 0;
+        CHECK(FEED(b) == 0 && a.npart == sizeof a.part - 1 && FEED("\n") == 0 && a.npart == 0);
+#undef FEED
+    }
 
     /* the update service's notification (apps/update's SERVICE), and no other */
 

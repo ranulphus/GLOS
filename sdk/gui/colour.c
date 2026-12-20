@@ -105,6 +105,9 @@ static void refresh(int from_rgb)
     gui_damage(C.sv);
     gui_damage(C.bar);
     gui_damage(C.now);
+    gui_damage(C.sw);                           /* (2026-12-19: the swatch of the colour framed, sw_draw, by the colour
+                                                   typed or spun too; the hex field's new text laid the window out,
+                                                   which damaged it all, and hid it) */
 }
 
 /* ---- the square: saturation across, value up */

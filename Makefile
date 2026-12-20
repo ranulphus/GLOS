@@ -241,6 +241,21 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	  -DGLOSSHIM_NO_MAIN \
 	  -o build/host/reveal_test tests/host/reveal_test.c tests/host/glosshim.c $(GUI_SRCS) \
 	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/reveal_test
+	@# (perf11: the tour's text wrapped in a line's length, as it wrapped before; the wizard's too, draw.c's gui_wrap_text)
+	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
+	  -DGLOSSHIM_NO_MAIN \
+	  -o build/host/tour_test tests/host/tour_test.c tests/host/glosshim.c $(filter-out sdk/gui/tour.c,$(GUI_SRCS)) \
+	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/tour_test
+	@# (perf11: a picture view's ring alone damaged as its window gains or loses the keyboard)
+	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
+	  -DGLOSSHIM_NO_MAIN \
+	  -o build/host/viewfocus_test tests/host/viewfocus_test.c tests/host/glosshim.c $(GUI_SRCS) \
+	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/viewfocus_test
+	@# (2026-12-19: what a change damages, drawn alone, is the window drawn whole: tests/host/damagecheck.h)
+	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
+	  -DGLOSSHIM_NO_MAIN \
+	  -o build/host/damage_test tests/host/damage_test.c tests/host/glosshim.c $(GUI_SRCS) \
+	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/damage_test
 	@# (checks and their marks: docs/v1/toolkit-parity-plan.md 3, step V3)
 	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
 	  -DGLOSSHIM_NO_MAIN \
@@ -521,9 +536,9 @@ ARC_SRCS := apps/shared/arc.c apps/shared/arc7z.c apps/shared/lzh.c apps/shared/
 # Pictures read and written: one code in the viewer and the editor (apps/shared/picfile.c).
 # (... and folders on other computers over SFTP, phase F: apps/shared/remote.c on the SSH client's library.)
 APP_HOST_LIBS_files := $(ARC_SRCS) apps/shared/picfile.c apps/shared/thumbs.c apps/shared/remote.c apps/shared/sessions.c \
-    build/host/libsshc32.a apps/shared/drives.c
+    build/host/libsshc32.a apps/shared/drives.c apps/shared/endflow.c
 APP_LIBS_files := $(ARC_SRCS) apps/shared/picfile.c apps/shared/thumbs.c apps/shared/remote.c apps/shared/sessions.c \
-    build/sdk/libsshc.a apps/shared/drives.c
+    build/sdk/libsshc.a apps/shared/drives.c apps/shared/endflow.c
 APP_HOST_LIBS_images := apps/shared/picfile.c apps/shared/thumbs.c
 APP_HOST_LIBS_paint := apps/shared/picfile.c $(ARC_SRCS)     # (its layered pictures: OpenRaster's ZIPs)
 APP_LIBS_images := apps/shared/picfile.c apps/shared/thumbs.c
@@ -634,10 +649,11 @@ APP_AFTER_pdf := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/PDF
 # (The Startup lists, the Control Panel's and the Task Manager's: [desktop] start and start_off as one list.)
 DEVNAME_SRCS := apps/shared/pciids.c apps/shared/devname.c loader/inflate.c apps/shared/drives.c \
                 apps/shared/usbtree.c   # (drives.c: U7's drives under their devices; usbtree.c: USB_LIST's tree, 2.36)
+# (The Updates page's Restart now: GLOS asked to end as the Start menu asks it, apps/shared/endflow.c, FILES' too.)
 APP_LIBS_control := $(DEVNAME_SRCS) $(RETROGPU)/hal/src/mode/edid.c $(RETROGPU)/hal/src/mode/timing.c \
-                    apps/shared/startup.c
+                    apps/shared/startup.c apps/shared/endflow.c
 APP_HOST_LIBS_control := $(DEVNAME_SRCS) $(RETROGPU)/hal/src/mode/edid.c \
-                         $(RETROGPU)/hal/src/mode/timing.c apps/shared/startup.c
+                         $(RETROGPU)/hal/src/mode/timing.c apps/shared/startup.c apps/shared/endflow.c
 APP_LIBS_monitor := apps/shared/startup.c $(DEVNAME_SRCS)
 APP_HOST_LIBS_monitor := apps/shared/startup.c $(DEVNAME_SRCS)
 APP_CFLAGS_control := -I$(RETROGPU)/hal/include
@@ -682,6 +698,7 @@ build/host/control build/apps/CONTROL.EXE: apps/files/wallmake.h
 build/host/files build/apps/FILES.EXE build/host/disks build/apps/DISKS.EXE build/host/control build/apps/CONTROL.EXE \
 build/host/monitor build/apps/MONITOR.EXE: apps/shared/drives.h
 build/host/control build/apps/CONTROL.EXE build/host/monitor build/apps/MONITOR.EXE: apps/shared/usbtree.h
+build/host/files build/apps/FILES.EXE build/host/control build/apps/CONTROL.EXE: apps/shared/endflow.h
 GUI_SCRIPTS := $(wildcard tests/gui/*.txt)
 # (A:, C:\HX, C:\OUT and C:\TEST are the Loop A machine's own, which the file manager's tree shows. A script's
 # `#fixture NAME` lines: tests/gui/mkNAME.py makes more on the drives' copy for its runs alone, mkbig.py's C:\BIG.)
@@ -1089,6 +1106,11 @@ build/kernel/ndos/dos21.c.o: KCFLAGS += -Os
 # The shared libraries' loader (docs/v1/shared-toolkit-plan.md 9: a page of the image at most): once a program's
 # start, its time DOS's reads.
 build/kernel/dpmi/shlib.c.o: KCFLAGS += -Os
+# The desktop's updates (deskupd.c) and its words for updates, crash reports and drives (updwords.c, crashwords.c,
+# drvwords.c: pure, the host's tests' too): a look a minute, a notice's or a restart's few lines, never a hot path;
+# built for size (2026-12-19, the update's restart as the Start menu's: 4.4 KB less, the image kept at 734 pages).
+build/kernel/wm/updwords.c.o build/kernel/wm/deskupd.c.o build/kernel/wm/crashwords.c.o \
+build/kernel/wm/drvwords.c.o: KCFLAGS += -Os
 build/kernel/%.o: kernel/% $(wildcard kernel/include/*.h include/glos/*.h)
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KCC     $<"

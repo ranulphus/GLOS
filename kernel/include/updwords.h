@@ -1,8 +1,8 @@
 /* The desktop's words for GLOS's updates (kernel/wm/updwords.c; docs/v1/update-plan.md 3, "As built: the desktop's
  * side, updates"): UPDATE's files read (PENDING.TXT, a release's MANIFEST.TXT, INSTALLED.TXT, FAILED.TXT), what the
- * desktop has told already (UPDATE\TOLD.TXT) and what is news, the tray icon's tooltip and menu, the notices, the
- * update service's notification known, glos reboot's refusal said, when to look. Pure: built for the host too
- * (tests/host/updwords_test.c). kernel/wm/deskupd.c does the work with them. */
+ * desktop has told already (UPDATE\TOLD.TXT) and what is news, the tray icon's tooltip and menu, the notices, glos
+ * reboot --update's lines followed (the DOS programs it would end, the apps it asks) and its refusal said, when to
+ * look. Pure: built for the host too (tests/host/updwords_test.c). kernel/wm/deskupd.c does the work with them. */
 #ifndef K_UPDWORDS_H
 #define K_UPDWORDS_H
 #include "types.h"
@@ -58,12 +58,45 @@ void updw_installed_notice(const char *ver, char *title, u32 troom, char *text, 
 void updw_failed_notice(const char *ver, const char *back, const char *why, char *title, u32 troom, char *text,
                         u32 room);
 void updw_news_notice(const char *ver, const char *notes, char *title, u32 troom, char *text, u32 room);
-/* The confirmation's line for a program open (a window's title, cut to fit room with "..."), and its last ("and N
-   more"). */
-void updw_program_line(const char *title, char *out, u32 room);
+/* The restart's DOS programs' question (a pop-up's lines, PM_TEXT's 48 bytes): "These DOS programs will be ended:"
+   ("This DOS program ..." for one), the programs, "and N more" after the first few, "Restart to install GLOS V
+   anyway?". */
+void updw_dos_head(u32 n, char *out, u32 room);
 void updw_more_line(u32 more, char *out, u32 room);
-/* glos reboot refused (its words, "glos reboot: WHY (HINT)"): the notice's text. */
+void updw_dos_ask(const char *ver, char *out, u32 room);
+/* glos reboot refused (its errors: "glos reboot: WHY (HINT)", or the apps' "glos reboot: refused by A.EXE, B.EXE"):
+   the notice's text ("Notepad and Paint cancelled the restart. The update is still ready."). */
 void updw_refused(const char *words, char *out, u32 room);
+
+/* (Desktop 12-19) The restart as the Start menu's (apps/shared/endflow.c): glos reboot --update --check, then glos
+   reboot --update or --update --end-dos, whose lines on stdout (API 2.40, docs/v1/end-session.md "Progress lines")
+   are followed here: "glos reboot: running: C:\WP\WP.EXE (job 3)" or "... running: WAITSEC.COM in machine 1" (a DOS
+   program it would end: --check's, or the refusal's), "asking 2 programs", "waiting for NOTEPAD.EXE (asking its
+   user)", "NOTEPAD.EXE said yes", "said no", "ended", "didn't answer: taken as yes". */
+enum { UPDW_L_NONE, UPDW_L_RUNNING, UPDW_L_ASKING, UPDW_L_WAITING, UPDW_L_YES, UPDW_L_NO, UPDW_L_ENDED, UPDW_L_SILENT };
+/* A line's kind (UPDW_L_), the program it names in name (RUNNING: the DOS program's file name, "WP.EXE"; cut to
+   room), and asking's count in *n. */
+int updw_line(const char *line, char *name, u32 room, u32 *n);
+#define UPDW_DOS  3                     /* DOS programs named by the question (the rest counted) */
+#define UPDW_WAIT 4                     /* programs asking their users kept */
+struct updw_ask {
+    char part[100];                     /* a line of its output being read */
+    u32 npart;
+    char dos[UPDW_DOS][16];             /* the DOS programs it named (the first UPDW_DOS) ... */
+    u32 ndos;                           /* ... of so many */
+    char wait[UPDW_WAIT][16];           /* those asking their users now, in the order they began */
+    u32 nwait, asked;                   /* ...; "asking N programs" */
+};
+/* Bytes of its output (last: it has ended, a last line without its end taken too): 1 if the notice's words change. */
+int updw_ask_feed(struct updw_ask *a, const char *b, u32 n, int last);
+/* The check's end (its exit code): 1 to ask about its DOS programs (exit 1, some named), 0 to run glos reboot --update
+   (none; or a GLOS that knows no --check: --update refuses for DOS programs itself, its words said). */
+int updw_check_asks(int code, const struct updw_ask *a);
+/* A program as the desk says it: GLOS's name ("NOTEPAD.EXE") as a word, "Notepad". */
+void updw_prog_name(const char *name, char *out, u32 room);
+/* The notice while GLOS asks: "Restarting to install GLOS V: waiting for Notepad..." (the first still asking its user;
+   none: "asking 2 programs...") */
+void updw_ask_notice(const char *ver, const struct updw_ask *a, char *text, u32 room);
 
 
 /* When the desktop looks at UPDATE (ticks: 1024 a second): the service's notification heard, at once; else the

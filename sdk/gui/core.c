@@ -300,6 +300,7 @@ void gui_adopt(struct gui_widget *w, struct gui_widget *parent)
         parent->first = w;
     parent->last = w;
     set_win(w, parent->win);
+    gui_damage(w);                              /* (in its new window: a layout damages it only if it moves) */
     if (parent->win)
         gui_relayout(parent->win);
 }
@@ -344,6 +345,27 @@ void gui_damage(struct gui_widget *w)
         gui_damage_rect(w->win, w->ext && w->ext->edged ? &w->ext->outer : &w->r);  /* (its border, padding too) */
 }
 
+static int (*focus_hooks[4])(struct gui_widget *w);   /* (view.c's, rich.c's: 2026-12-19, more than one) */
+
+void gui_focus_damage_add(int (*hook)(struct gui_widget *w))
+{
+    unsigned i;
+    for (i = 0; i < sizeof focus_hooks / sizeof focus_hooks[0]; i++)
+        if (focus_hooks[i] == hook || !focus_hooks[i]) {
+            focus_hooks[i] = hook;
+            return;
+        }
+}
+
+void gui_damage_focus(struct gui_widget *w)
+{
+    unsigned i;
+    for (i = 0; i < sizeof focus_hooks / sizeof focus_hooks[0] && focus_hooks[i]; i++)
+        if (focus_hooks[i](w))
+            return;
+    gui_damage(w);
+}
+
 void gui_damage_rect(struct gui_window *win, const struct gfx_rect *r)
 {
     struct gfx_rect c = *r, all = { 0, 0, win->w, win->h };
@@ -355,6 +377,22 @@ void gui_relayout(struct gui_window *w)
 {
     if (w)
         w->relayout = 1;
+}
+
+void (*gui_active_damage_hook)(struct gui_window *win);
+
+/* (2026-12-19) win gained or lost the keyboard (its `active` set): its focus's look damaged, and what else is drawn by
+   whether its window has it (gui_active_damage_hook, term.c's once a terminal is made: a terminal's cursor shows while
+   its window is active, whatever has its focus). A layout damaged the whole window soon after before, which hid it. */
+void gui_active_changed(struct gui_window *win)
+{
+    if (win->focus)
+        gui_damage_focus(win->focus);
+    if (gui_active_damage_hook && win->root)
+        gui_active_damage_hook(win);
+    if (win->mdi && !(win->flags & GUI_W_CHILD))       /* (parity plan M2: an MDI parent's active child, its frame,
+                                                   a maximised one's boxes in the menu bar) */
+        gui_mdi_ops->active(win);
 }
 
 void gui_enable(struct gui_widget *w, int on)
@@ -400,9 +438,21 @@ void gui_set_mnemonic(struct gui_widget *w, const char *text)
 
 void gui_set_text(struct gui_widget *w, const char *text)
 {
-    char *t = strdup(text ? text : "");
+    char *t;
+    if (w->text && !strcmp(w->text, text ? text : "") && w->cls != &gui_field_class && w->cls != &gui_combo_class) {
+        /* (2026-12-19) The text it has: nothing to lay out or draw again (its key from it as ever). The window's
+           layout damages all of it: the Control Panel's Eject, set as each key in a setting's field was taken, drew
+           the whole window again for every key, ~0.5 s a key on the 486 (gate10). A field's caret goes to the end
+           of the text it is given, so a field's and a combo box's text is set as before. */
+        gui_set_mnemonic(w, w->text);
+        return;
+    }
+    t = strdup(text ? text : "");
     if (!t)
         abort();
+    if (w->parent && w->parent->cls == &gui_tabs_class)
+        gui_tabs_title_damage(w);               /* (a page's title, drawn by its tabs; a new size moves the page, which
+                                                   the layout damages) */
     free(w->text);
     w->text = t;
     gui_set_mnemonic(w, t);
@@ -859,6 +909,29 @@ static void draw_tree(struct gui_widget *w, struct gfx_surface *s, struct gfx_re
         draw_tree(c, s, r);
 }
 
+/* win->dirty drawn into its back buffer: the widgets (in the scope sc entered, left after), the size grip last, over
+   what they drew. */
+static void draw_dirty(struct gui_window *win, struct gui_scope *sc)
+{
+    unsigned i;
+    gui_painting = win;
+    for (i = 0; i < win->dirty.n; i++)
+        draw_tree(win->root, &win->back, win->dirty.r[i]);
+    gui_painting = NULL;
+    gui_scope_leave(sc);
+    if (win->grip) {                            /* (last: over what the widgets drew) */
+        struct gfx_rect g = { win->w - GUI_SB, win->h - GUI_SB, GUI_SB, GUI_SB }, r;
+        for (i = 0; i < win->dirty.n; i++) {
+            r = g;
+            if (gfx_rect_cut(&r, &win->dirty.r[i])) {
+                gfx_clip(&win->back, &r);
+                grip_draw(win, &win->back);
+            }
+        }
+        gfx_clip(&win->back, NULL);
+    }
+}
+
 /* The window's pixels and back buffer, found again (an app's memory may have moved: glos_ptr). */
 static int surfaces(struct gui_window *win)
 {
@@ -886,12 +959,90 @@ static int surfaces(struct gui_window *win)
     return 0;
 }
 
+/* ---- (2026-12-19) A layout damages what it moved: each widget's place (its whole: its border too) before it, kept
+   for the time it takes, against its place after; one that moved or changed its size damaged where it was and where
+   it is, what is inside it with it (drawn inside it, clipped to it). What stayed where it was is left as it is: what
+   changed in it, its text, its value, its class's own state laid out (a scroll bar's range), damaged it already. The
+   whole window was damaged before at every layout, and any label's new text lays the window out: the Task Manager's
+   status line set each second, Notepad's at each key, the Control Panel's help line at each focus move drew all of
+   their windows again (a real cost on a 486). The whole as before if the tree changed while it was laid out (a class
+   that makes or takes widgets as it lays them out) or the layout is another's, inside it. */
+struct placed {
+    struct gui_widget *w;
+    struct gfx_rect r, whole;
+};
+
+static struct placed *places;
+static unsigned places_room, places_n;
+static int placing;
+
+static struct gfx_rect whole_of(const struct gui_widget *w)
+{
+    return w->ext && w->ext->edged ? w->ext->outer : w->r;
+}
+
+static int note_places(struct gui_widget *w)    /* w and what is in it, in order: 0, or -1 with no memory */
+{
+    struct gui_widget *c;
+    if (places_n == places_room) {
+        unsigned room = places_room ? places_room * 2 : 64;
+        struct placed *p = realloc(places, room * sizeof *p);
+        if (!p)
+            return -1;
+        places = p, places_room = room;
+    }
+    places[places_n].w = w, places[places_n].r = w->r, places[places_n].whole = whole_of(w);
+    places_n++;
+    for (c = w->first; c; c = c->next)
+        if (note_places(c) != 0)
+            return -1;
+    return 0;
+}
+
+static int same_rect(const struct gfx_rect *a, const struct gfx_rect *b)
+{
+    return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h;
+}
+
+/* w and what is in it against their places before (from *i on): what moved damaged (inside: in what moved, damaged
+   with it). -1 if the tree isn't the one that was. */
+static int damage_moved(struct gui_window *win, struct gui_widget *w, unsigned *i, int inside)
+{
+    struct gui_widget *c;
+    struct placed *p;
+    int moved = 0;
+    if (*i >= places_n || places[*i].w != w)
+        return -1;
+    p = &places[(*i)++];
+    if (!inside) {
+        struct gfx_rect now = whole_of(w);
+        if (!same_rect(&p->r, &w->r) || !same_rect(&p->whole, &now)) {
+            gui_damage_rect(win, &p->whole);
+            gui_damage_rect(win, &now);
+            moved = 1;
+        }
+    }
+    for (c = w->first; c; c = c->next)
+        if (damage_moved(win, c, i, inside || moved) != 0)
+            return -1;
+    return 0;
+}
+
 static void layout_window(struct gui_window *win)
 {
     struct gfx_rect all = { 0, 0, win->w, win->h };
+    unsigned i = 0;
+    int partial = 0;
     win->relayout = 0;
+    if (!placing) {
+        places_n = 0;
+        partial = note_places(win->root) == 0;
+    }
+    placing++;
     gui_place(win->root, 0, 0, win->w, win->h);
-    gfx_region_set(&win->dirty, &all);
+    placing--;
+    if (!partial || damage_moved(win, win->root, &i, 0) != 0 || i != places_n)
+        gfx_region_set(&win->dirty, &all);
 }
 
 /* What is damaged drawn into the window's back buffer, laid out first if it must be: 0 if nothing was. win->dirty
@@ -900,7 +1051,6 @@ static int paint(struct gui_window *win)
 {
     struct gfx_rect all = { 0, 0, win->w, win->h };
     struct gui_scope sc;
-    unsigned i;
     if (gui_style_epoch)                        /* (a style changed: its widgets damaged and laid out again) */
         gui_style_sweep(win);
     gui_scope_base(&sc);                        /* (a window drawn from a class's event, a pop-up's: from the theme) */
@@ -916,24 +1066,108 @@ static int paint(struct gui_window *win)
     if (win->dirty.rough) {                     /* (too many pieces: all of it, once) */
         gfx_region_set(&win->dirty, &all);
     }
-    gui_painting = win;
-    for (i = 0; i < win->dirty.n; i++)
-        draw_tree(win->root, &win->back, win->dirty.r[i]);
-    gui_painting = NULL;
-    gui_scope_leave(&sc);
-    if (win->grip) {                            /* (last: over what the widgets drew) */
-        struct gfx_rect g = { win->w - GUI_SB, win->h - GUI_SB, GUI_SB, GUI_SB }, r;
-        for (i = 0; i < win->dirty.n; i++) {
-            r = g;
-            if (gfx_rect_cut(&r, &win->dirty.r[i])) {
-                gfx_clip(&win->back, &r);
-                grip_draw(win, &win->back);
-            }
-        }
-        gfx_clip(&win->back, NULL);
-    }
+    draw_dirty(win, &sc);
     return 1;
 }
+
+#ifndef __DJGPP__
+/* ---- (host, 2026-12-19) GUI_DAMAGE_CHECK=1 in the environment: each window drawn where it is damaged, then whole
+   again, and the two compared (gui_damage_check). A place drawn otherwise than it is drawn whole is one whose change
+   damaged too little: what the window showed there was old. Said on stderr (with the script's line, on the host's
+   player) and counted; the window then shows what it is drawn whole, so that each such place is said once, where it
+   happened. With GUI_DAMAGE_DUMP=DIR too, at 32 bits, its two pictures are written there (dmgNNN-part.ppm, as the
+   damage drew it, and dmgNNN-whole.ppm). */
+int gui_damage_misses;
+unsigned long gui_damage_area;
+int glosshim_line(void) __attribute__((weak));
+
+int gui_damage_check(struct gui_window *win)
+{
+    struct gfx_rect all = { 0, 0, win->w, win->h }, bad;
+    struct gfx_region was = win->dirty;
+    struct gui_scope sc;
+    int bpp = win->back.fmt.bpp / 8, x0 = win->w, y0 = win->h, x1 = -1, y1 = -1, y;
+    size_t row = (size_t)win->w * (size_t)bpp, size = (size_t)win->back.pitch * (size_t)win->h;
+    unsigned char *part, *px = win->back_mem;
+    unsigned i;
+    for (i = 0; i < win->dirty.n; i++)          /* (the pixels the damage drew) */
+        gui_damage_area += (unsigned long)win->dirty.r[i].w * (unsigned long)win->dirty.r[i].h;
+    if (!px || win->w <= 0 || win->h <= 0 || win->back.w != win->w || win->back.h != win->h || !(part = malloc(size)))
+        return 0;
+    memcpy(part, px, size);
+    gfx_region_set(&win->dirty, &all);
+    gui_scope_base(&sc);
+    draw_dirty(win, &sc);
+    win->dirty = was;
+    for (y = 0; y < win->h; y++) {
+        const unsigned char *a = part + (size_t)y * win->back.pitch, *b = px + (size_t)y * win->back.pitch;
+        size_t i, j;
+        if (!memcmp(a, b, row))
+            continue;
+        for (i = 0; i < row && a[i] == b[i]; i++)
+            ;
+        for (j = row; j > i && a[j - 1] == b[j - 1]; j--)
+            ;
+        if ((int)(i / (size_t)bpp) < x0)
+            x0 = (int)(i / (size_t)bpp);
+        if ((int)((j - 1) / (size_t)bpp) > x1)
+            x1 = (int)((j - 1) / (size_t)bpp);
+        if (y < y0)
+            y0 = y;
+        y1 = y;
+    }
+    if (y1 >= 0 && bpp == 4 && getenv("GUI_DAMAGE_DUMP")) {    /* (the place's two pictures, at 32 bits) */
+        static int k;
+        char fn[256];
+        int pass, xx, yy;
+        for (pass = 0; pass < 2; pass++) {
+            FILE *f;
+            snprintf(fn, sizeof fn, "%s/dmg%03d-%s.ppm", getenv("GUI_DAMAGE_DUMP"), k, pass ? "whole" : "part");
+            if (!(f = fopen(fn, "wb")))
+                break;
+            fprintf(f, "P6\n%d %d\n255\n", x1 - x0 + 1, y1 - y0 + 1);
+            for (yy = y0; yy <= y1; yy++)
+                for (xx = x0; xx <= x1; xx++) {
+                    const unsigned char *q = (pass ? px : part) + (size_t)yy * win->back.pitch + (size_t)xx * 4;
+                    fputc(q[2], f), fputc(q[1], f), fputc(q[0], f);
+                }
+            fclose(f);
+        }
+        k++;
+    }
+    free(part);
+    if (y1 < 0)
+        return 0;
+    bad.x = x0, bad.y = y0, bad.w = x1 - x0 + 1, bad.h = y1 - y0 + 1;
+    gfx_region_add(&win->dirty, &bad);          /* (shown as drawn whole) */
+    gui_damage_misses++;
+    fprintf(stderr, "GUI-DAMAGE line %d: window \"%s\" %dx%d: %d,%d %dx%d drawn otherwise than whole\n",
+            glosshim_line ? glosshim_line() : 0, win->gw.title, win->w, win->h, bad.x, bad.y, bad.w, bad.h);
+    return 1;
+}
+
+int gui_damage_checks = -1;
+
+/* (the host's player, as a script's shot is taken) Each shown window as it is against it drawn whole: a change that
+   damaged nothing at all is drawn by no present, which leaves it for a later one to find, or none. */
+void gui_damage_check_shown(void)
+{
+    struct gui_window *w;
+    if (gui_damage_checks > 0)
+        for (w = G.wins; w; w = w->next)
+            if (w->id && w->shown && !w->closing && w->back_mem)
+                gui_damage_check(w);
+}
+
+static int damage_checking(void)
+{
+    if (gui_damage_checks < 0) {
+        const char *e = getenv("GUI_DAMAGE_CHECK");
+        gui_damage_checks = e && e[0] && strcmp(e, "0");
+    }
+    return gui_damage_checks;
+}
+#endif
 
 static void redraw(struct gui_window *win)
 {
@@ -944,6 +1178,10 @@ static void redraw(struct gui_window *win)
         return;
     if (!paint(win))
         return;
+#ifndef __DJGPP__
+    if (damage_checking())
+        gui_damage_check(win);
+#endif
     gfx_clip(&win->s, NULL);
     for (i = 0; i < win->dirty.n; i++) {
         const struct gfx_rect *r = &win->dirty.r[i];
@@ -976,6 +1214,10 @@ int gui_win_paint(struct gui_window *win, const struct gfx_fmt *fmt, struct gfx_
     }
     if (!paint(win))
         return 0;
+#ifndef __DJGPP__
+    if (damage_checking())
+        gui_damage_check(win);
+#endif
     gfx_region_bounds(&win->dirty, b);
     gfx_region_set(&win->dirty, NULL);
     return 1;
@@ -1285,8 +1527,14 @@ void gui_show(struct gui_window *w, int on)
     w->shown = on;
     if (on) {
         grip_state(w, GLOS_WS_NORMAL);          /* (as it is about to be shown) */
+        if (!w->active) {                       /* (2026-12-19: drawn as it will be, with the keyboard; it was drawn
+                                                   without it and made active after, which damaged nothing: its
+                                                   focus's look, Paint's MDI boxes and a terminal's cursor waited for
+                                                   GLOS's focus event or a layout's whole damage) */
+            w->active = 1;
+            gui_active_changed(w);
+        }
         redraw(w);                              /* (drawn before it is seen) */
-        w->active = 1;
         if (gui_tracing && w->focus)            /* (the first focus's place: laid out now) */
             trace_focus(w->focus);
     }
@@ -1467,12 +1715,13 @@ void gui_focus(struct gui_widget *w)
     if (old) {
         e.type = GUI_EV_BLUR;
         gui_event_to(old, &e);
-        gui_damage(old);
+        gui_damage_focus(old);                  /* (its look by the focus: 2026-12-19, its ring alone where its class
+                                                   says so, gui_focus_damage_add) */
     }
     gui_check_left(old, w);                     /* (V3: what it left checked; the status bar as w's mark has it) */
     e.type = GUI_EV_FOCUS;
     gui_event_to(w, &e);
-    gui_damage(w);
+    gui_damage_focus(w);
     gui_scroll_reveal(w);                       /* (inside a scrolling area: into view) */
     if (gui_tracing)
         trace_focus(w);
@@ -1990,10 +2239,7 @@ static void dispatch(const struct os_event *ev)
         break;
     case OS_FOCUS:
         w->active = ev->down != 0;
-        if (w->focus)
-            gui_damage(w->focus);
-        if (w->mdi)                             /* (parity plan M2: an MDI parent's active child, and its frame) */
-            gui_mdi_ops->active(w);
+        gui_active_changed(w);
         if (!ev->down && w->flags & GUI_W_POPUP && w->on_popdown)
             w->on_popdown(w);
         if (ev->down && deaf(w) && G.modal->id)
