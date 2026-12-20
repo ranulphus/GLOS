@@ -3954,6 +3954,43 @@ def termalt_case(profile, vcard, card):
                                   "; ".join(notes)), not bad
 
 
+def childfull_case(profile, vcard, card):
+    """(2026-12-20, the owner's choice: a child's profile applies) A program a machine's own COMMAND.COM starts gets
+    its [program] screen = full as the machine's first program does: a batch run in a machine by an SSH exec (as
+    run.py's RUN.BAT on a bench), with the desktop on, starts SCRDRAW.EXE, whose profile says screen = full; it takes
+    the PC's card from its start (GLOS-NDOS full ... by its profile), ends, and the desktop's mode is back."""
+    tag = "%s-%s" % (profile, vcard)
+    name = "childfull-" + tag
+    bat = batfile("childfull-%s/RUN.BAT" % tag, ["C:\\TEST\\SCRDRAW.EXE wait 5"])
+    cfg = batfile("childfull-%s/GLOS.CFG" % tag, ["[program RUN.BAT]", "machine = 1", "",
+                                                   "[program SCRDRAW.EXE]", "screen = full"])
+    agent = Agent(name, profile, card, ["--card", vcard, "--file", bat + "=/TEST/RUN.BAT",
+                                        "--file", "build/ow/dos/SCRDRAW.EXE=/TEST/SCRDRAW.EXE",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "SERSAY HX-START childfull", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks = {"listen": agent.listening()}
+    try:
+        agent.ssh("glos display on")
+        t0 = time.time()
+        while time.time() - t0 < 60 and " 800x600x16 " not in agent.ssh("glos display")[1]:
+            time.sleep(0.5)
+        checks["ran"] = agent.ssh("C:\\TEST\\RUN.BAT", timeout=400)[0] == 0
+        time.sleep(4)
+        checks["desk-back"] = " 800x600x16 " in agent.ssh("glos display")[1]
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["by-profile"] = bool(re.search(r"GLOS-NDOS full prog=SCRDRAW\.EXE id=\d+ by its profile", text))
+    checks["taken"] = bool(re.search(r"GLOS-NDOS screen id=\d+ taken desk=1", text))
+    checks["given"] = bool(re.search(r"GLOS-NDOS screen id=\d+ given back", text))
+    checks["ended"] = bool(re.search(r"GLOS-NDOS end prog=\S+ code=0 ", text))
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-26s %s%s" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
 def termfull_case(profile, vcard, card):
     """N6f.5 (docs/v1/native-dos.md, N6f): a program whose profile says machine = 1 and screen = full, started from the
     Terminal's shell (SCRDRAW, a text program), has its machine put on the PC's card full-screen from its start (as
@@ -24831,7 +24868,7 @@ def main():
     if a.suite == "desk":
         cases = [c for c in DESK_CASES if not a.profile or c[0] in a.profile]
         res = [] if os.environ.get("DESK_ONLY") in ("hover", "hoverpair", "tour", "saver", "termrom", "termmach",
-                                                    "termgfx", "termalt", "termfull", "vgastat", "s3lfb", "termsnap", "bench") \
+                                                    "termgfx", "termalt", "termfull", "childfull", "vgastat", "s3lfb", "termsnap", "bench") \
             else matrix(desk_case, cases, a.jobs)
         # (the G100 since RetroGPU d51210f, 2026-11-18: its window's first lock divided by nothing, and on the real
         # card the memory's size was misread)
@@ -24859,6 +24896,8 @@ def main():
             return 0 if all(r[1] for r in matrix(termalt_case, roms, a.jobs)) else 1
         if os.environ.get("DESK_ONLY") == "termfull":   # (DESK_ONLY=termfull: screen = full from its start, N6f.5)
             return 0 if all(r[1] for r in matrix(termfull_case, roms, a.jobs)) else 1
+        if os.environ.get("DESK_ONLY") == "childfull":  # (DESK_ONLY=childfull: a machine's child's profile, 12-20)
+            return 0 if all(r[1] for r in matrix(childfull_case, roms[:1], a.jobs)) else 1
         vgas = roms + [c for c in [("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
         if os.environ.get("DESK_ONLY") == "vgastat":    # (DESK_ONLY=vgastat: a full-screen machine's 3DAh not trapped)
             return 0 if all(r[1] for r in matrix(vgastat_case, vgas, a.jobs)) else 1
@@ -24879,6 +24918,7 @@ def main():
         res += matrix(termgfx_case, roms, a.jobs)       # ... and a machine's graphics in it, natively (N6e)
         res += matrix(termalt_case, roms, a.jobs)       # ... and Alt+Enter to the card and back (N6f.3)
         res += matrix(termfull_case, roms, a.jobs)      # ... and screen = full from a program's start (N6f.5)
+        res += matrix(childfull_case, roms[:1], a.jobs)     # ... and a machine's child's profile (12-20)
         res += matrix(vgastat_case, vgas, a.jobs)       # ... and its VGA status port not trapped (3DAh)
         res += matrix(s3lfb_case, s3, a.jobs)           # ... and an S3 card's framebuffer found by PCI
         res += matrix(termsnap_case, roms, a.jobs)      # ... and sized in whole characters (API 2.18)

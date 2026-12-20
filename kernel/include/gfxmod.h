@@ -62,5 +62,8 @@ int rgdesk_park(void);                          /* a mode set's BIOS calls next:
 void rgdesk_unpark(void);                       /* ... no mode after all: attached again to the screen kept */
 u32 rgdesk_stat(char *buf, u32 max);            /* glos display's accel line for it; 0: no graphics module linked */
 int rgdesk_takes(u32 bpp);                      /* the linked family's engine draws a desktop at bpp (gfx_mod.depths) */
+void rgdesk_cursor_image(const u8 *and_mask, const u8 *xor_mask);  /* (2026-12-20) the pointer by its cursor */
+int rgdesk_cursor(int on, s32 x, s32 y);        /* ... 1: shown or hidden by it; 0: the desk thread draws it */
+int rgdesk_cursor_state(s32 *x, s32 *y, const u8 **and_mask, const u8 **xor_mask);   /* (for shots, VNC) */
 
 #endif

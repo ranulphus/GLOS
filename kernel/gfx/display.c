@@ -2270,7 +2270,9 @@ static int mode_set(void)
     pitch = le16(m + 0x10);
     if (le16(m + 0x32) >= (u32)d.w * (f.bpp / 8u)) {    /* VBE 3: the linear framebuffer's own layout */
         pitch = le16(m + 0x32);
-        if (f.bpp != 8)
+        if (f.bpp != 8 && (m[0x36] | m[0x38] | m[0x3A]))   /* (2026-12-20, DOS-GL's VSCAN: a VBE 1.2 BIOS has no
+                                                   36h-3Bh, 86Box's ViRGE's, whose row own_lfb_fix fills in: all its
+                                                   15- and 16-bit desktops were drawn with every channel 0, black) */
             f.rsize = m[0x36], f.rpos = m[0x37], f.gsize = m[0x38], f.gpos = m[0x39], f.bsize = m[0x3A], f.bpos = m[0x3B];
     }
     d.phys = le32(m + 0x28);
@@ -2395,7 +2397,11 @@ void display_sync(void)
         rgdesk_dev.sync(&d.fb);
 }
 
-void display_cursor_image(const u8 *and_mask, const u8 *xor_mask) { mga_cursor_image(and_mask, xor_mask); }
+void display_cursor_image(const u8 *and_mask, const u8 *xor_mask)
+{
+    mga_cursor_image(and_mask, xor_mask);
+    rgdesk_cursor_image(and_mask, xor_mask);
+}
 
 void display_evicter(void (*evict)(void)) { d.evict = evict; }
 
@@ -2410,7 +2416,16 @@ int display_vram_free(void *p) { return mga_store_free(p); }
 const struct gfx_dev *display_vram_dev(const void *p) { return mga_store_dev(p); }
 void display_vram_limit(u32 bytes) { mga_store_limit(bytes); }
 
-int display_cursor(int on, s32 x, s32 y) { return d.on && !d.held && !d.drawn && mga_cursor(on, x, y); }
+int display_cursor(int on, s32 x, s32 y)
+{
+    return d.on && !d.held && !d.drawn && (mga_cursor(on, x, y) || rgdesk_cursor(on, x, y));
+}
+
+/* (2026-12-20) The card's cursor as shown, for shots and VNC: the Matrox's or a family module's. */
+int display_cursor_state(s32 *x, s32 *y, const u8 **and_mask, const u8 **xor_mask)
+{
+    return mga_cursor_state(x, y, and_mask, xor_mask) || rgdesk_cursor_state(x, y, and_mask, xor_mask);
+}
 
 /* (M6) What the desktop drew, doubled onto the screen: each pixel of the half (src) two by two of the whole (dst). */
 static void present_rect(const struct gfx_surface *src, const struct gfx_surface *dst, s32 x, s32 y, s32 w, s32 h)

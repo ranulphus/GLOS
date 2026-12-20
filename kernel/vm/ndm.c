@@ -1028,6 +1028,21 @@ static void exec_cap(struct ndm *m, const struct dos_regs86 *r)
         xms_cap(m->xms, cap);
         kprintf("GLOS-NDOS memory prog=%s cap_kb=%u kind=%d id=%u\n", path, cap, kind, m->id);
     }
+    {
+        /* (2026-12-20, the owner's choice: a child's profile applies) A program the machine's own COMMAND.COM starts
+           (a batch file's game, run.py's RUN.BAT on the P3) gets its [program] screen = full as the machine's first
+           program does (shsess.c): on the card from its start, at the machine's next safe point. In a window
+           DOS-GL's games had no card and drew by its software renderer, slowly. */
+        const char *b = path;
+        char v[8];
+        for (i = 0; path[i]; i++)
+            if (path[i] == '\\' || path[i] == '/' || path[i] == ':')
+                b = path + i + 1;
+        if (!m->full && kcfg_profile_key(b, "screen", v, sizeof v) == 1 && !strcmp(v, "full")) {
+            kprintf("GLOS-NDOS full prog=%s id=%u by its profile (a program the machine started)\n", b, m->id);
+            m->sw_req = 2;                      /* (as ndm_full: full_enter at its next safe point) */
+        }
+    }
 }
 
 void ndm_int(struct trapframe *tf, u8 n, u32 next)
@@ -1159,12 +1174,20 @@ u32 ndm_list(char *buf, u32 room)
                                                    state at a glance) */
     {
         const struct trapframe *t = m->t ? (const struct trapframe *)(m->t->esp0 - sizeof *t) : 0;
+        /* (2026-12-20) A protected-mode client's frame from ring 3 has no V86 segments: 16 bytes higher. Its
+           whole EIP said ("pm"): QDOSDGL's spin in a windowed machine read at=00b7:00b7 from the wrong place. */
+        int pm = t && !(t->eflags & 0x20000);
+        if (pm)
+            t = (const struct trapframe *)(m->t->esp0 - sizeof *t + 16);
 
-        n += (u32)ksnprintf(buf + n, room - n, "%u %s %s ticks=%u full=%u away=%u irr=%02x isr=%02x imr=%02x "
-                            "owed=%u at=%04x:%04x fl=%05x sw=%u\n", m->id, m->name, m->stop ? "ending" : "running",
+        n += (u32)ksnprintf(buf + n, room - n, pm ? "%u %s %s ticks=%u full=%u away=%u irr=%02x isr=%02x imr=%02x "
+                            "owed=%u at=%04x:%08x pm fl=%05x sw=%u\n" : "%u %s %s ticks=%u full=%u away=%u irr=%02x "
+                            "isr=%02x imr=%02x owed=%u at=%04x:%04x fl=%05x sw=%u\n", m->id, m->name,
+                            m->stop ? "ending" : "running",
                             m->mem ? (u32)(m->mem[0x46C] | m->mem[0x46D] << 8 | m->mem[0x46E] << 16) : 0, m->full,
                             m->away, m->pic.p[0].irr, m->pic.p[0].isr, m->pic.p[0].imr, m->owed,
-                            t ? t->cs & 0xFFFF : 0, t ? t->eip & 0xFFFF : 0, t ? t->eflags & 0xFFFFF : 0, m->sw_req);
+                            t ? t->cs & 0xFFFF : 0, t ? (pm ? t->eip : t->eip & 0xFFFF) : 0,
+                            t ? t->eflags & 0xFFFFF : 0, m->sw_req);
     }
     irq_restore(f);
     return n;
