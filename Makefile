@@ -1692,7 +1692,8 @@ dos-tests: build/dj/SSETEST.EXE
 # (2026-12-20) Then libglos.a and the C library as a group: the library's own files call wrappers (doprnt's
 # __wrap_putc), and with each wrapper an object of its own (sdk/libglos/gwone.c) those are found only by scanning
 # libglos.a again after the C library's files that need them.
-build/sdk/gloswrap.opt: sdk/libglos/wrap.list
+build/sdk/gloswrap.opt: sdk/libglos/wrap.list Makefile     # (Makefile: the group's line is here; 12-20's gate1220
+                                                # ran with every tree's old file, without it, and linked nothing)
 	@mkdir -p build/sdk
 	$(Q)grep -v '^#' $< | sed 's/^/-Wl,--wrap=/' > $@
 	$(Q)printf '%s\n' -Wl,--start-group build/sdk/libglos.a -lc -Wl,--end-group >> $@
