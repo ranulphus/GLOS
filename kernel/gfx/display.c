@@ -1293,9 +1293,11 @@ static void power_set(int state)
 
 static int radeon_settle(int surfaces);
 
+static void sis_desk_forget(void);
 static void text_mode(void)
 {
     struct rmregs r;
+    sis_desk_forget();                          /* (W5: the desktop gone: its SiS register note with it) */
     d.power = DISPLAY_POWER_ON;                 /* (a mode set turns the screen on) */
     if (radeon_settle(0) == RADEON_DEAD)
         return;                                 /* (the BIOS's writes would hold the bus: the screen as it is) */
@@ -1577,11 +1579,32 @@ static void savage_settle(void)
    back as found (21h locked). Only SR0B's bits 5-6 are the guard's. DOS-GL's choice of registers and order
    (SISPROBE, read-only, matched on the P3). */
 static u8 card_dirty;                           /* a guard put something back: the caller's mode set is not to be skipped */
-static struct { u8 taken, sr[5], sr0b, sr07; } sis;
+static struct { u8 taken, sr[5], sr0b, sr07; u8 desk_ok, desk[5], desk0b, desk07; } sis;
 static const u8 sis_regs[5] = { 0x20, 0x21, 0x27, 0x2C, 0x39 };
 
 static u8 sr_get(u8 i) { outb(0x3C4, i); return inb(0x3C5); }
 static void sr_set(u8 i, u8 v) { outb(0x3C4, i); outb(0x3C5, v); }
+
+/* (2026-12-21, DOS-GL's W5 run on the P3) The guard's registers as GLOS's own desktop has them (its mode set, the sis
+   module attached; then each windowed GL claim's sequencer writes, display_sis_seq): a session that leaves them so
+   changed nothing, and sis_settle puts no text-mode value back (each windowed program's stub session re-moded the
+   desktop, 2.3 s: SR20/21 were the desktop mode's e0/9b, not the text snapshot's). desk_ok 0 once the desktop is
+   gone (text_mode). */
+static void sis_desk_forget(void) { sis.desk_ok = 0; }
+
+static void sis_desk_note(void)
+{
+    u8 lock, i;
+    if (!sis.taken)
+        return;
+    lock = sr_get(0x05);
+    sr_set(0x05, 0x86);
+    for (i = 0; i < sizeof sis_regs; i++)
+        sis.desk[i] = sr_get(sis_regs[i]);
+    sis.desk0b = sr_get(0x0B), sis.desk07 = sr_get(0x07);
+    sr_set(0x05, lock);
+    sis.desk_ok = 1;
+}
 
 /* (W5, RetroGPU's docs/glwin-w5.md section 4) The SiS 6326's sequencer for windowed GL's claimant, which reaches no
    port: claim 1 at the claim and each give-back after a take (SR0B D[6:5] = 11, the registers' window at BAR 1;
@@ -1600,6 +1623,8 @@ void display_sis_seq(int claim)
         sr_set(0x39, (u8)(sr_get(0x39) & ~0x04));
     }
     sr_set(0x05, lock);
+    if (sis.desk_ok)
+        sis_desk_note();                        /* (the desktop's values from here: a session after it sees no change) */
     irq_restore(f);
 }
 
@@ -1631,6 +1656,17 @@ static void sis_settle(void)
     u8 lock, got[5], b, g, i, diff = 0;
     if (!sis.taken)
         return;
+    if (sis.desk_ok) {                          /* (the desktop's own values, untouched: nothing to put back) */
+        int same = 1;
+        lock = sr_get(0x05);
+        sr_set(0x05, 0x86);
+        for (i = 0; i < sizeof sis_regs && same; i++)
+            same = sr_get(sis_regs[i]) == sis.desk[i];
+        same = same && sr_get(0x0B) == sis.desk0b && sr_get(0x07) == sis.desk07;
+        sr_set(0x05, lock);
+        if (same)
+            return;
+    }
     lock = sr_get(0x05);
     sr_set(0x05, 0x86);
     for (i = 0; i < sizeof sis_regs; i++) {
@@ -2466,6 +2502,7 @@ static int mode_set(void)
         if (w5_desc(&rd, d.phys))
             radeon_gpu_up(&rd, d.phys, pitch, f.bpp, d.h);
     }
+    sis_desk_note();                            /* (W5: the guard's registers as this desktop has them) */
     d.on = 1;
     mm_vga_hide(hidden());
     vkbc_desk(!d.held);
