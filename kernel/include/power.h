@@ -1,0 +1,40 @@
+/* The CPU's power management as GLOS finds it (kernel/drv/power.c): the survey before C1E and ACPI's C-states. */
+#ifndef K_POWER_H
+#define K_POWER_H
+#include "types.h"
+
+#define POWER_OTHER 0
+#define POWER_INTEL 1
+#define POWER_AMD   2
+
+#define POWER_C1E_NONE   0              /* the CPU has none */
+#define POWER_C1E_ON     1
+#define POWER_C1E_OFF    2
+#define POWER_C1E_BIOS   3              /* the BIOS's to set, nothing GLOS can read (Prescott, Pentium D) */
+#define POWER_C1E_UNREAD 4              /* its MSR wouldn't read (#GP) */
+
+#define POWER_TABLES 24
+
+struct power_info {
+    /* the CPU */
+    u8 cpu_known, vendor, mwait, tsc_invariant, c1e, c1e_smi;
+    u32 family, model, stepping, mwait_states, c1e_msr;
+    /* ACPI */
+    u32 rsdp, rsdt;
+    u8 acpi_rev, fadt, sci_en, pm_tmr_ticks, s5, slp_typ_a, slp_typ_b;
+    char oem[7];
+    char tables[POWER_TABLES][4];
+    u32 ntables;
+    u32 sci, smi_cmd, acpi_enable, pm1a_evt, pm1a_cnt, pm2_cnt, pm_tmr, flags;
+    u32 p_lvl2_lat, p_lvl3_lat;
+    u32 p_blk, p_blk_len, cpus_aml, madt_cpus;
+};
+
+void power_survey(void);                        /* once, at the start: a GLOS-POWER line */
+const struct power_info *power_get(void);
+u32 power_text(char *b, u32 room);              /* glos power */
+const char *power_c1e_word(int c);
+const char *power_c2_word(const struct power_info *p);
+const char *power_c3_word(const struct power_info *p);
+
+#endif

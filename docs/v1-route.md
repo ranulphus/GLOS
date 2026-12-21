@@ -768,7 +768,10 @@ RetroGPU) and the sharing of it GLOS's, as windowed GL is today.
      plus the Device Manager and the Control Panel. Built on branch glostemp (2026-12-13; docs/devices.md): the
      command, `glos stat`'s `temp`, the Devices page's chips; the Control Panel's page still to do.
   2. **C1E and the halt's own savings** where the CPU has them (MSR bits a BIOS may leave off without an ACPI
-     system).
+     system). First the survey (the owner, 2026-12-21: "Survey first, then ACPI"): `glos power`, read-only
+     (docs/devices.md), on each bench before anything is written. What the sources say: C1E is a documented bit on
+     Core 2 and later (MSR 1FCh) and the BIOS's on the Athlon 64 (C001_0055h, where it stops the TSC) and the
+     Pentium 4 and D (nothing to read); the Pentium M, the Pentium III and older have none, their savings ACPI's.
   3. **Minimal ACPI:** the tables (RSDP, FADT, MADT), C2/C3 by the FADT's registers, the PM timer, and soft
      power-off (`\_S5` found in the DSDT without a full AML interpreter): SHUTDOWN turns the PC off.
   4. **Clock and voltage stepping** (SpeedStep, PowerNow!, Cool'n'Quiet), with values only from ACPI's `_PSS` or the

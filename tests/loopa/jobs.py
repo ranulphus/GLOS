@@ -2660,6 +2660,49 @@ def cpurate_case(profile, card):
                                       + (" machine=%r" % envm[-300:] if "env-machine" in bad else "")), not bad
 
 
+def power_case(profile, card):
+    """glos power (kernel/drv/power.c; CPU power management's survey before C1E and ACPI, the owner's "Survey first,
+    then ACPI", 2026-12-21): the CPU's idle states and ACPI's tables, read-only. The bf6 (86Box's Pentium II on the
+    440BX: no C1E, its BIOS's ACPI tables with the PIIX4's PM timer ticking at 4008h, C2 and C3 by the P_BLK at
+    4010h, \\_S5 found) and the 486 (the HOT-433A: no CPUID, no ACPI): glos power exits 0 with its lines,
+    GLOS-POWER says the same as GLOS starts, no warning, no panic."""
+    tag = "%s-%s" % (profile, card)
+    name = "power-" + tag
+    agent = Agent(name, profile, card, ["--cmd", "SERSAY HX-START power", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=600)
+    rc, out = -1, ""
+    try:
+        if agent.listening():
+            rc, out, _ = agent.ssh("glos power")
+            out = out.replace("\r", "")
+        agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    log = agent.wait().replace("\r", "")
+    line = re.search(r"GLOS-POWER cpu=(\S+) c1e=(\S+) tsc=(\S+) mwait=(\d) acpi=(\S+) pm_tmr=(\S+) c2=(\S+) c3=(\S+) "
+                     r"s5=(\S+)", log)
+    checks = {
+        "power": rc == 0 and out.startswith("cpu: ") and "\nacpi: " in out,
+        "line": line is not None,
+        "agree": line is not None and (("acpi: none" in out) == (line.group(5) == "no")),
+        "clean": "GLOS-PANIC" not in log and "GLOS-WARN" not in log,
+    }
+    if profile == "bf6":                        # (86Box's 440BX: the PIIX4's ACPI block at 4000h, its BIOS's tables
+        checks["found"] = (out.startswith("cpu: Intel family 6 model 5 ")      # FACP and BOOT; the DSDT's one
+                           and "rsdt " in out and " FACP" in out                 # Processor with P_BLK 4010h)
+                           and "pm timer: port 4008, 24 bits, ticking\n" in out
+                           and "c-states: c2 yes (latency 90 us) c3 yes (latency 900 us); p_blk 4010/6" in out
+                           and "power off: \\_S5 SLP_TYP " in out
+                           and line is not None and line.group(5) == "yes" and line.group(7) == "yes")
+    else:                                       # (the HOT-433A's 486: no CPUID, no ACPI)
+        checks["found"] = (out.startswith("cpu: no CPUID ") and "acpi: none " in out
+                           and line is not None and line.group(1) == "none" and line.group(5) == "no")
+    if any(not v for v in checks.values()):
+        print("    %s: %r" % (name, out[:600]))
+    bad = [k for k, v in checks.items() if not v]
+    return ("%-22s %s" % (name, "PASS" if not bad else "FAIL failed: " + " ".join(bad))), not bad
+
+
 def temp_case(profile, card):
     """glos temp (kernel/drv/hwmon.c; CPU power management's first step, the owner's "Temps first, then ACPI",
     2026-12-13): the CPU's and the board's temperatures, read when asked. Loop A's PCs have nothing to read: 86Box's
@@ -25778,6 +25821,9 @@ def main():
                             + matrix(netrescue_case, [("bf6", "ne2kpci")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "cpurate":     # (SSH_ONLY=cpurate: the CPU's rating, 2026-12-10)
             return 0 if all(r[1] for r in matrix(cpurate_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "power":       # (SSH_ONLY=power: glos power, the survey before C1E and ACPI)
+            return 0 if all(r[1] for r in matrix(power_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
+                                                              if not a.profile or c[0] in a.profile], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "temp":        # (SSH_ONLY=temp: glos temp, CPU power management's first step)
             return 0 if all(r[1] for r in matrix(temp_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
                                                              if not a.profile or c[0] in a.profile], a.jobs)) else 1

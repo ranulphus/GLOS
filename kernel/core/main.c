@@ -9,6 +9,7 @@
 #include "clock.h"
 #include "cpurate.h"
 #include "hwmon.h"
+#include "power.h"
 #include "desk.h"
 #include "display.h"
 #include "gdb.h"
@@ -144,6 +145,7 @@ void kmain(struct bootinfo *loader_bi)
         starts_start();                         /* (the native rescue's start count: starts.c) */
         cpurate_start();                        /* (the CPU's rating: DOS-GL's CPURATE at the first start; cpurate.c) */
         hwmon_start();                          /* (the CPU's and the board's temperature sensors: hwmon.c) */
+        power_survey();                         /* (the CPU's idle states and ACPI's tables, read-only: power.c) */
         sshd_start(bi);                         /* (with no network too: GLOS's own commands are run on its
                                                    thread for every shell session; before the net thread, which
                                                    listens for it) */

@@ -1,0 +1,391 @@
+/* The CPU's power management as GLOS finds it (docs/v1-route.md, CPU power management, step 2's survey before
+ * steps 2 and 3: the owner's "Survey first, then ACPI", 2026-12-21). Read-only throughout: nothing here writes an
+ * MSR, an ACPI register or the tables; `glos power` and a GLOS-POWER line at the start say what there is.
+ *
+ * The CPU (CPUID; MSRs through try_rdmsr, a #GP a failed read):
+ *   - its halt: HLT is C1 everywhere; MONITOR/MWAIT (leaf 1's ECX bit 3) and leaf 5's sub-states per C-state;
+ *   - C1E, the enhanced halt (a lower clock and voltage when the cores halt), where it can be read: Intel's Core 2
+ *     and later in MSR_POWER_CTL (1FCh) bit 1 (the SDM's model-specific tables); AMD's family 0Fh (revision F on)
+ *     and later in the Interrupt Pending MSR (C001_0055h), bit 28 C1eOnCmpHalt, bit 27 SmiOnCmpHalt (the BIOS's to
+ *     set; while in it the TSC and the local APIC timer stop: GLOS's clocks by the TSC would stand still). Intel's
+ *     Pentium 4 (Prescott) and Pentium D have it only by the BIOS, nothing GLOS can read: "bios";
+ *   - the TSC: invariant (8000_0007h EDX bit 8: runs on in every C-state), else it may stop or slow when idle.
+ * ACPI (the tables the BIOS left, found as ACPI 1.0's specification says, without an AML interpreter):
+ *   - the RSDP in the EBDA's first KB or E0000h-FFFFFh (16-byte steps, its checksum), the RSDT's tables listed;
+ *   - the FADT's: SCI, SMI_CMD and ACPI_ENABLE, SCI_EN now (PM1a_CNT bit 0: 1, ACPI's mode; 0, the BIOS's legacy
+ *     mode), the PM1, PM2 and PM timer blocks, the timer's width (TMR_VAL_EXT) and whether it ticks (two reads),
+ *     C2's and C3's latencies (over 100 and 1000 microseconds: not to be used, as the specification says);
+ *   - the MADT's processors (local APICs enabled);
+ *   - each processor's P_BLK (the DSDT's and SSDTs' Processor() objects, found by their opcode): P_LVL2 at +4,
+ *     P_LVL3 at +5, the ports a read of which enters C2 and C3 (step 3's);
+ *   - \_S5's SLP_TYP values (the package after "_S5_"): what PM1_CNT takes to turn the PC off (step 3's). */
+#include <string.h>
+
+#include "arch.h"
+#include "io.h"
+#include "kprintf.h"
+#include "mm.h"
+#include "power.h"
+#include "sched.h"
+
+static struct power_info pw;
+static int surveyed;
+
+static void cpuid(u32 leaf, u32 r[4])
+{
+    __asm__ volatile("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3]) : "a"(leaf), "c"(0));
+}
+
+static int has_cpuid(void)                      /* (EFLAGS.ID can be toggled: a 486 without it has none) */
+{
+    u32 a, b;
+    __asm__ volatile("pushfl; pushfl; popl %0; movl %0, %1; xorl $0x200000, %0; pushl %0; popfl; pushfl; popl %0;"
+                     " popfl" : "=&r"(a), "=&r"(b));
+    return ((a ^ b) & 0x200000) != 0;
+}
+
+static int msr(u32 n, u32 v[2])
+{
+    u32 f = irq_save(), r = try_rdmsr(n, v);
+    irq_restore(f);
+    return r == 0;
+}
+
+static void survey_cpu(void)
+{
+    u32 r[4], max, max_ext = 0, fam, mod, v[2];
+    char vend[13];
+    pw.c1e = POWER_C1E_NONE;
+    if (!has_cpuid()) {
+        pw.cpu_known = 0;
+        return;
+    }
+    cpuid(0, r);
+    max = r[0];
+    memcpy(vend, &r[1], 4), memcpy(vend + 4, &r[3], 4), memcpy(vend + 8, &r[2], 4), vend[12] = 0;
+    pw.vendor = !strcmp(vend, "GenuineIntel") ? POWER_INTEL : !strcmp(vend, "AuthenticAMD") ? POWER_AMD : POWER_OTHER;
+    cpuid(1, r);
+    fam = (r[0] >> 8) & 0xF, mod = (r[0] >> 4) & 0xF;
+    pw.family = fam == 15 ? fam + ((r[0] >> 20) & 0xFF) : fam;
+    pw.model = fam == 15 || (fam == 6 && pw.vendor == POWER_INTEL) ? mod | ((r[0] >> 12) & 0xF0) : mod;
+    pw.stepping = r[0] & 0xF;
+    pw.cpu_known = 1;
+    pw.mwait = (r[2] >> 3) & 1;
+    if (pw.mwait && max >= 5) {
+        cpuid(5, r);
+        pw.mwait_states = r[3];                 /* (sub-states of C0 to C7, a nibble each) */
+    }
+    cpuid(0x80000000u, r);
+    if (r[0] >= 0x80000000u && r[0] < 0x8000FFFFu)
+        max_ext = r[0];
+    if (max_ext >= 0x80000007u) {
+        cpuid(0x80000007u, r);
+        pw.tsc_invariant = (r[3] >> 8) & 1;
+    }
+    if (pw.vendor == POWER_INTEL && pw.family == 6 && pw.model >= 0x0F) {     /* Core 2 and later */
+        pw.c1e = msr(0x1FC, v) ? (v[0] & 2 ? POWER_C1E_ON : POWER_C1E_OFF) : POWER_C1E_UNREAD;
+        pw.c1e_msr = 0x1FC;
+    } else if (pw.vendor == POWER_INTEL && pw.family == 15 && pw.model >= 3) {
+        pw.c1e = POWER_C1E_BIOS;                /* (Prescott, Pentium D: the BIOS's alone) */
+    } else if (pw.vendor == POWER_AMD && pw.family >= 15) {
+        pw.c1e_msr = 0xC0010055u;
+        if (msr(0xC0010055u, v)) {
+            pw.c1e = v[0] & (1u << 28) ? POWER_C1E_ON : POWER_C1E_OFF;
+            pw.c1e_smi = (v[0] >> 27) & 1;
+        } else
+            pw.c1e = POWER_C1E_UNREAD;
+    }
+}
+
+/* ---- ACPI's tables, read a page at a time (kmap) */
+
+static int phys_read(u32 phys, void *out, u32 n)
+{
+    u8 *o = out;
+    while (n) {
+        u32 off = phys & 0xFFF, k = 4096 - off < n ? 4096 - off : n;
+        u8 *p = kmap(phys & ~0xFFFu);
+        if (!p)
+            return -1;
+        memcpy(o, p + off, k);
+        kunmap(p);
+        phys += k, o += k, n -= k;
+    }
+    return 0;
+}
+
+static u32 rd32(const u8 *p) { return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
+
+static int sum_ok(u32 phys, u32 len)            /* a table's bytes add up to 0 */
+{
+    u8 b[256], s = 0;
+    u32 i, k;
+    while (len) {
+        k = len < sizeof b ? len : sizeof b;
+        if (phys_read(phys, b, k))
+            return 0;
+        for (i = 0; i < k; i++)
+            s = (u8)(s + b[i]);
+        phys += k, len -= k;
+    }
+    return s == 0;
+}
+
+static u32 find_rsdp_in(u32 from, u32 len)
+{
+    static u8 b[4096];                          /* (once, at the start: not on a thread's stack) */
+    u32 at, i;
+    for (at = from; at < from + len; at += sizeof b) {
+        u32 k = from + len - at < sizeof b ? from + len - at : sizeof b;
+        if (phys_read(at, b, k))
+            return 0;
+        for (i = 0; i + 20 <= k; i += 16)
+            if (!memcmp(b + i, "RSD PTR ", 8) && sum_ok(at + i, 20))
+                return at + i;
+    }
+    return 0;
+}
+
+static int name_char(u8 c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
+
+/* One AML Processor() object at p (ExtOpPrefix 5Bh, ProcessorOp 83h; at least 48 bytes there): its P_BLK. */
+static int processor_at(const u8 *p, u32 *pblk, u32 *len)
+{
+    u32 i = 2, k;
+    i += 1 + (p[i] >> 6);                       /* (PkgLength: its lead byte, and 0 to 3 more) */
+    if (p[i] == '\\')
+        i++;
+    while (p[i] == '^')
+        i++;
+    if (p[i] == 0x2E)                           /* (DualNamePrefix: two segments; MultiNamePrefix: its count) */
+        k = 2, i++;
+    else if (p[i] == 0x2F)
+        k = p[i + 1], i += 2;
+    else
+        k = 1;
+    if (k == 0 || k > 4)
+        return 0;
+    for (; k; k--, i += 4)
+        if (!name_char(p[i]) || !name_char(p[i + 1]) || !name_char(p[i + 2]) || !name_char(p[i + 3]))
+            return 0;
+    *pblk = rd32(p + i + 1);                    /* (ProcID, then PblkAddr, then PblkLen) */
+    *len = p[i + 5];
+    return *len == 0 || *len == 6;
+}
+
+/* \_S5's package: SLP_TYPa and SLP_TYPb (BytePrefix 0Ah and a byte, or Zero, One). At p, "_S5_". */
+static int s5_at(const u8 *p, u32 *a, u32 *b)
+{
+    u32 i = 4, v[2], n;
+    if (p[i] != 0x12)                           /* PackageOp */
+        return 0;
+    i++;
+    i += 1 + (p[i] >> 6);
+    i++;                                        /* (NumElements) */
+    for (n = 0; n < 2; n++) {
+        if (p[i] == 0x0A)
+            v[n] = p[i + 1], i += 2;
+        else if (p[i] <= 1)
+            v[n] = p[i], i++;
+        else
+            return 0;
+        if (v[n] > 7)
+            return 0;
+    }
+    *a = v[0], *b = v[1];
+    return 1;
+}
+
+/* An AML table's body (the DSDT, an SSDT) read in pieces, each with 64 bytes more for what a match needs. */
+static void scan_aml(u32 phys, u32 len)
+{
+    static u8 b[4096 + 64];
+    u32 at, i, k, pb, pl, sa, sb;
+    if (len > 0x100000)
+        len = 0x100000;
+    for (at = 36; at < len; at += 4096) {
+        k = len - at < 4096 + 64 ? len - at : 4096 + 64;
+        if (phys_read(phys + at, b, k))
+            return;
+        for (i = 0; i + 1 < k && i < 4096; i++) {
+            if (b[i] == 0x5B && b[i + 1] == 0x83 && i + 48 <= k && processor_at(b + i, &pb, &pl)) {
+                if (!pw.cpus_aml++)
+                    pw.p_blk = pb, pw.p_blk_len = pl;
+            } else if (b[i] == '_' && i + 16 <= k && !memcmp(b + i, "_S5_", 4) && !pw.s5 && s5_at(b + i, &sa, &sb))
+                pw.s5 = 1, pw.slp_typ_a = (u8)sa, pw.slp_typ_b = (u8)sb;
+        }
+    }
+}
+
+static void survey_fadt(u32 phys, u32 len)
+{
+    u8 f[116];
+    u32 dsdt;
+    memset(f, 0, sizeof f);
+    if (phys_read(phys, f, len < sizeof f ? len : sizeof f))
+        return;
+    pw.fadt = 1;
+    dsdt = rd32(f + 40);
+    pw.sci = f[46] | f[47] << 8;
+    pw.smi_cmd = rd32(f + 48), pw.acpi_enable = f[52];
+    pw.pm1a_evt = rd32(f + 56), pw.pm1a_cnt = rd32(f + 64), pw.pm2_cnt = rd32(f + 72);
+    pw.pm_tmr = rd32(f + 76);
+    pw.p_lvl2_lat = f[96] | f[97] << 8, pw.p_lvl3_lat = f[98] | f[99] << 8;
+    pw.flags = len >= 116 ? rd32(f + 112) : 0;
+    if (pw.pm1a_cnt && pw.pm1a_cnt < 0x10000)
+        pw.sci_en = inw((u16)pw.pm1a_cnt) & 1;
+    if (pw.pm_tmr && pw.pm_tmr < 0x10000) {    /* (two reads some 2 ms apart, by port 80h's microsecond reads:
+                                                   the kernel's tick may not run yet) */
+        u32 t0 = inl((u16)pw.pm_tmr), t1, w;
+        for (w = 0; w < 2000; w++)
+            inb(0x80);
+        t1 = inl((u16)pw.pm_tmr);
+        pw.pm_tmr_ticks = t1 != t0;
+    }
+    if (dsdt) {
+        u8 h[8];
+        if (!phys_read(dsdt, h, 8) && !memcmp(h, "DSDT", 4))
+            scan_aml(dsdt, rd32(h + 4));
+    }
+}
+
+static void survey_madt(u32 phys, u32 len)
+{
+    u8 b[256];
+    u32 at = 44, k;
+    if (len > 4096)
+        len = 4096;
+    while (at + 2 <= len) {
+        if (phys_read(phys + at, b, 2) || b[1] < 2)
+            return;
+        k = b[1];
+        if (b[0] == 0 && k >= 8 && !phys_read(phys + at, b, 8) && (b[4] & 1))
+            pw.madt_cpus++;
+        at += k;
+    }
+}
+
+static void survey_acpi(void)
+{
+    u8 r[36], h[8];
+    u32 ebda = 0, rsdt, len, i, n;
+    if (phys_read(0x40E, h, 2) == 0)
+        ebda = ((u32)h[0] | (u32)h[1] << 8) << 4;
+    pw.rsdp = ebda >= 0x80000 && ebda < 0xA0000 ? find_rsdp_in(ebda, 1024) : 0;
+    if (!pw.rsdp)
+        pw.rsdp = find_rsdp_in(0xE0000, 0x20000);
+    if (!pw.rsdp || phys_read(pw.rsdp, r, 20))
+        return;
+    pw.acpi_rev = r[15];
+    memcpy(pw.oem, r + 9, 6);
+    pw.oem[6] = 0;
+    rsdt = rd32(r + 16);
+    if (!rsdt || phys_read(rsdt, h, 8) || memcmp(h, "RSDT", 4) || (len = rd32(h + 4)) < 36 || len > 4096
+        || !sum_ok(rsdt, len))
+        return;
+    pw.rsdt = rsdt;
+    n = (len - 36) / 4;
+    for (i = 0; i < n && i < POWER_TABLES; i++) {
+        u8 e[4];
+        u32 t;
+        if (phys_read(rsdt + 36 + i * 4, e, 4) || !(t = rd32(e)) || phys_read(t, h, 8))
+            continue;
+        memcpy(pw.tables[pw.ntables++], h, 4);
+        len = rd32(h + 4);
+        if (!memcmp(h, "FACP", 4))
+            survey_fadt(t, len);
+        else if (!memcmp(h, "APIC", 4))
+            survey_madt(t, len);
+        else if (!memcmp(h, "SSDT", 4))
+            scan_aml(t, len);
+    }
+}
+
+void power_survey(void)
+{
+    if (surveyed)
+        return;
+    memset(&pw, 0, sizeof pw);
+    survey_cpu();
+    survey_acpi();
+    surveyed = 1;
+    kprintf("GLOS-POWER cpu=%s c1e=%s tsc=%s mwait=%u acpi=%s pm_tmr=%x/%s c2=%s c3=%s s5=%s\n",
+            !pw.cpu_known ? "none" : pw.vendor == POWER_INTEL ? "intel" : pw.vendor == POWER_AMD ? "amd" : "other",
+            power_c1e_word(pw.c1e), pw.tsc_invariant ? "invariant" : "varies", pw.mwait,
+            pw.rsdp ? (pw.fadt ? "yes" : "no-fadt") : "no", pw.pm_tmr, pw.pm_tmr_ticks ? "ticks" : "still",
+            power_c2_word(&pw), power_c3_word(&pw), pw.s5 ? "found" : "none");
+}
+
+const struct power_info *power_get(void)
+{
+    power_survey();
+    return &pw;
+}
+
+const char *power_c1e_word(int c)
+{
+    static const char *const w[] = { "none", "on", "off", "bios", "unread" };
+    return c >= 0 && c < 5 ? w[c] : "?";
+}
+
+/* C2 and C3 by the processor's P_LVL ports: there (a P_BLK), and the FADT's latency under the limit. */
+const char *power_c2_word(const struct power_info *p)
+{
+    return !p->fadt || !p->p_blk || p->p_blk_len != 6 ? "none" : p->p_lvl2_lat > 100 ? "off" : "yes";
+}
+
+const char *power_c3_word(const struct power_info *p)
+{
+    return !p->fadt || !p->p_blk || p->p_blk_len != 6 ? "none" : p->p_lvl3_lat > 1000 ? "off" : "yes";
+}
+
+/* glos power: the survey in lines (kernel/ssh/sshd.c). */
+u32 power_text(char *b, u32 room)
+{
+    const struct power_info *p = power_get();
+    u32 n = 0, i;
+#define PUT(...) (n += (u32)ksnprintf(b + n, room > n ? room - n : 0, __VA_ARGS__))
+    if (!p->cpu_known)
+        PUT("cpu: no CPUID (a 486 or older): halt only (HLT, C1)\n");
+    else
+        PUT("cpu: %s family %u model %u stepping %u: HLT (C1); mwait %s; c1e %s%s; tsc %s\n",
+            p->vendor == POWER_INTEL ? "Intel" : p->vendor == POWER_AMD ? "AMD" : "other", p->family, p->model,
+            p->stepping, p->mwait ? "yes" : "no", power_c1e_word(p->c1e),
+            p->c1e == POWER_C1E_ON && p->c1e_smi ? " (and SMI on halt)" : "",
+            p->tsc_invariant ? "invariant (runs on in every C-state)" : "may stop or slow when idle");
+    if (p->mwait && p->mwait_states) {
+        PUT("mwait sub-states:");
+        for (i = 0; i < 8; i++)
+            if ((p->mwait_states >> (i * 4)) & 0xF)
+                PUT(" C%u=%u", i, (p->mwait_states >> (i * 4)) & 0xF);
+        PUT("\n");
+    }
+    if (!p->rsdp) {
+        PUT("acpi: none (no RSDP in the EBDA or at E0000h-FFFFFh)\n");
+        return n < room ? n : room;
+    }
+    PUT("acpi: rsdp %x revision %u oem \"%s\" rsdt %x tables", p->rsdp, p->acpi_rev, p->oem, p->rsdt);
+    for (i = 0; i < p->ntables; i++) {         /* (its 4 bytes: ksnprintf has no %.4s) */
+        char sig[5];
+        memcpy(sig, p->tables[i], 4);
+        sig[4] = 0;
+        PUT(" %s", sig);
+    }
+    PUT("\n");
+    if (p->fadt) {
+        PUT("fadt: sci %u smi_cmd %x enable %x mode %s; pm1a_evt %x pm1a_cnt %x pm2_cnt %x\n", p->sci, p->smi_cmd,
+            p->acpi_enable, p->sci_en ? "acpi" : "legacy", p->pm1a_evt, p->pm1a_cnt, p->pm2_cnt);
+        PUT("pm timer: port %x, %u bits, %s\n", p->pm_tmr, p->flags & 0x100 ? 32 : 24,
+            p->pm_tmr_ticks ? "ticking" : "not ticking");
+        PUT("c-states: c2 %s (latency %u us) c3 %s (latency %u us); p_blk %x/%u%s\n", power_c2_word(p),
+            p->p_lvl2_lat, power_c3_word(p), p->p_lvl3_lat, p->p_blk, p->p_blk_len,
+            p->flags & 4 ? "; C1 by HLT" : "");
+    }
+    PUT("processors: %u in the tables (Processor objects), %u in the MADT\n", p->cpus_aml, p->madt_cpus);
+    if (p->s5)
+        PUT("power off: \\_S5 SLP_TYP %u/%u\n", p->slp_typ_a, p->slp_typ_b);
+    else
+        PUT("power off: no \\_S5 found\n");
+#undef PUT
+    return n < room ? n : room;
+}

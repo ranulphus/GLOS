@@ -359,3 +359,25 @@ and its six addresses go unanswered, that no Super-I/O key is written and no uni
 that nothing warns. 86Box's boards with monitors (an AS99127F or W83781D on Asus, Abit and Supermicro Slot 1
 boards, the GL518SM on the AX6BC; a VT82C686's own sensors, which GLOS doesn't read yet) would need a profile of
 RetroGPU's harness.
+
+## The CPU's power management as found: `glos power` (the survey, 2026-12-21)
+
+The owner's choice for power management's next steps (docs/v1-route.md) was "Survey first, then ACPI": before any
+C1E bit or ACPI register is written, `glos power` (kernel/drv/power.c) says what the PC has, read-only, and a
+`GLOS-POWER` line says it as GLOS starts:
+
+- **The CPU:** HLT is C1 everywhere; MONITOR/MWAIT and leaf 5's sub-states; C1E where it can be read: Intel's Core 2
+  and later in MSR_POWER_CTL (1FCh) bit 1, AMD's family 0Fh (revision F on) in the Interrupt Pending MSR
+  (C001_0055h: bit 28 C1E on halt, bit 27 SMI on halt), each read through try_rdmsr (a #GP is "unread"); the
+  Pentium 4 (Prescott) and Pentium D have C1E by the BIOS alone ("bios": nothing to read). On the Athlon 64 C1E
+  stops the TSC and the local APIC timer while in it: GLOS's clocks by the TSC (uclock, machines' PIT) would stand
+  still, so C1E there is a clock's question before a power one. The TSC: invariant (8000_0007h EDX bit 8) or not.
+- **ACPI, without an AML interpreter:** the RSDP (the EBDA's first KB, E0000h-FFFFFh), the RSDT's tables; the FADT's
+  SCI, SMI_CMD and ACPI_ENABLE, the mode now (SCI_EN), the PM1, PM2 and PM timer blocks, the timer's width and
+  whether it ticks, C2's and C3's latencies; the MADT's processors; each processor's P_BLK from the DSDT's and
+  SSDTs' Processor() objects (by opcode; P_LVL2 at +4, P_LVL3 at +5); `\_S5`'s SLP_TYP values.
+
+In Loop A (ssh suite, SSH_ONLY=power): the bf6 (Pentium II, 440BX) has ACPI with the PIIX4's PM timer at 4008h, C2
+(90 us) and C3 (900 us) by the P_BLK at 4010h and `\_S5`; the 486 no CPUID and no ACPI. QEMU (SeaBIOS) has ACPI,
+the PM timer at 608h and a Processor without a P_BLK.
+

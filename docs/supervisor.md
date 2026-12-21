@@ -1807,7 +1807,7 @@ place where nothing else is in DOS by construction.
   the connection idle longest with no channel (30 s at least) gives way (docs/v1/cli.md).
 - **Limits:** 60 s to log in; 20 authentication attempts per connection.
 - **Built-in commands:** `glos ver`, `glos echo …`, `glos run …` (M4e, §17.3), `glos shot`, `glos key`,
-  `glos type`, `glos mouse`, `glos log`, `glos stat`, `glos ps`, `glos mem`, `glos net`, `glos temp`, `glos tick` (M4e:
+  `glos type`, `glos mouse`, `glos log`, `glos stat`, `glos ps`, `glos mem`, `glos net`, `glos temp`, `glos power`, `glos tick` (M4e:
   `ticks=N hz=1024`, the kernel's clock, for the gate's probe), `glos kill`, `glos gdb`, `glos exit`,
   `glos restart`, `glos reboot`;
   anything else starting `glos` gives status 127.
@@ -1970,6 +1970,8 @@ and GLOS's:
 - `glos mem`: total and free memory, the kernel's image and heap, and the DPMI client's as above.
 - `glos net`: the card (name, I/O base, IRQ, MAC), the address DHCP gave, and the frame counters.
 - `glos temp`: the CPU's and the board's temperatures, read now, a line a sensor saying where from (docs/devices.md).
+- `glos power`: the CPU's idle states (HLT, MWAIT, C1E, the TSC) and ACPI's tables (the FADT's blocks, the PM timer,
+  C2 and C3 by each processor's P_BLK, `\_S5`), read-only (docs/devices.md).
 
 ### 17.10 Programs started by apps, and console jobs (M9)
 

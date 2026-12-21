@@ -45,6 +45,7 @@
 #include "io.h"
 #include "idle.h"
 #include "hwmon.h"
+#include "power.h"
 #include "joy.h"
 #include "pnpbus.h"
 #include "usb.h"
@@ -4620,6 +4621,16 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             say(ch, 1, "glos temp: no memory\n");
         kfree(b);
         ssh_chan_exit(ch, b ? 0 : 1);
+    } else if (!strcmp(cmd, "glos power")) {
+        /* glos power: the CPU's idle states (HLT, MWAIT, C1E, the TSC) and ACPI's tables (the PM timer, C2 and C3,
+           \_S5), read-only (kernel/drv/power.c: CPU power management's survey before C1E and ACPI) */
+        char *b = kmalloc(2048);
+        if (b)
+            ssh_chan_write(ch, 0, (const uint8_t *)b, power_text(b, 2048));
+        else
+            say(ch, 1, "glos power: no memory\n");
+        kfree(b);
+        ssh_chan_exit(ch, b ? 0 : 1);
     } else if (!strcmp(cmd, "glos usb")) {
         /* glos usb: GLOS's USB controllers and the devices on them (kernel/drv/uhci.c, docs/gamepad.md) */
         char b[1024];
@@ -4965,7 +4976,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         }
     } else {
         say(ch, 1, "glos: no such command (glos ver, echo, run, shot, key, type, mouse, log, stat, ps, mem, net, tick, "
-                   "joy, usb, pci, pnp, devices, temp, mtrr, services, kill, ssh, crypto, gdb, exit, restart, reboot)\n");
+                   "joy, usb, pci, pnp, devices, temp, power, mtrr, services, kill, ssh, crypto, gdb, exit, restart, reboot)\n");
         ssh_chan_exit(ch, 127);
     }
     return 0;
