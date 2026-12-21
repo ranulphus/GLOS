@@ -336,9 +336,12 @@ static void g_release(u32 id, int was_owner, int final)
     int mine = (was_owner || (id && id == r.claimant)) && r.c.regs, at_exit = settled_for == id && id;
     if (mine && !at_exit) {
         volatile u32 *R = r.c.regs;
-        rel_rbbm = R[0x0E40 / 4], rel_rptr = R[0x0710 / 4], rel_wptr = R[0x0714 / 4], rel_csq = R[0x07FC / 4];
+        int radeon = r.c.vendor == 0x1002;      /* (W5: a Radeon's registers alone; other families' offsets are other
+                                                   registers, and a read may not be harmless: 0 said for them) */
+        rel_rbbm = radeon ? R[0x0E40 / 4] : 0, rel_rptr = radeon ? R[0x0710 / 4] : 0;
+        rel_wptr = radeon ? R[0x0714 / 4] : 0, rel_csq = radeon ? R[0x07FC / 4] : 0;
         settled_how = take_from_claimant();
-        rel_after = R[0x0E40 / 4], rel_drains = drains;
+        rel_after = radeon ? R[0x0E40 / 4] : 0, rel_drains = drains;
         settled_for = id;
         if (settled_how == RG_SETTLE_DEAD && final)
             say_settle("release", settled_how, 0);
