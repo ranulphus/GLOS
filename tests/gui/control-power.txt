@@ -1,0 +1,24 @@
+# The Control Panel's [power] idle (2026-12-21, power management's step 3): on the Memory page, a group of its own
+# (Power) under [memory]'s (Memory), one page of two sections as Updates' is; CONTROL POWER shows it (the second
+# section's page is the first's). The search finds it by "idle" (its name) and by "C2" (its description: Ctrl+F,
+# Enter); Alt+I and the list's second choice, c2; Apply writes it, at GLOS's next start (as the line under the pages
+# says while it has the keyboard). Esc: nothing more is set. (The letter is I: U and E are [memory]'s, P Apply's, H
+# the Help menu's.)
+run CONTROL.EXE power
+wait "Control Panel"
+shot page "Control Panel"
+key ctrl+f
+type idle\n
+shot found "Control Panel"
+key ctrl+f
+type C2\n
+shot found-c2 "Control Panel"
+key alt+i home down
+shot chosen "Control Panel"
+key alt+p
+shot applied "Control Panel"
+key esc
+gone "Control Panel"
+expect CONTROL start
+expect CONTROL set [power] idle = c2
+expect CONTROL end

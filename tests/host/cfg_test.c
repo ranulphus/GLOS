@@ -54,6 +54,7 @@ u32 mix_from_percent(u32 percent) { return percent * 256 / 100; }
 void mixer_late(void) { }                  /* (a Crystal chip: none on the host) */
 void joy_config(void) { snprintf(applied, sizeof applied, "joystick"); }
 void usb_late(void) { }
+void power_config(void) { snprintf(applied, sizeof applied, "power"); }        /* ([power] idle, as GLOS.CFG is read) */
 void mga_clocks_config(void) { }            /* (a G400's clocks: no card on the host) */
 u32 pci_lfb_range(u32 *base, const struct pci_dev **card) { (void)base; (void)card; return 0; }  /* (no video card on the host) */
 int mtrr_wc(u32 base, u32 bytes, int on) { (void)base; (void)bytes; (void)on; return -1; }
@@ -212,6 +213,9 @@ static const struct { const char *sec, *key, *val; int ok; } values[] = {
     { "update", "channel", "a.b", 0 }, { "update", "channel", "a_b", 0 }, { "update", "channel", "../x", 0 },
     { "report", "send", "ask", 1 }, { "report", "send", "always", 1 }, { "report", "send", "Never", 1 },
     { "report", "send", "sometimes", 0 }, { "report", "send", "on", 0 }, { "report", "send", "", 0 },
+    /* [power] idle (2026-12-21) */
+    { "power", "idle", "hlt", 1 }, { "power", "idle", "c2", 1 }, { "power", "idle", "C2", 1 }, { "power", "idle", "c3", 0 },
+    { "power", "idle", "c1", 0 }, { "power", "idle", "", 0 }, { "power", "idle", "on", 0 },
 };
 
 static const char *const before[] = {
@@ -396,6 +400,30 @@ int main(void)
         CHECK(kcfg_get("update", "check", v, sizeof v) == 1 && !strcmp(v, "on"), "update check: %s", v);
         CHECK(kcfg_get("update", "channel", v, sizeof v) == 1 && !strcmp(v, "testing"), "channel kept: %s", v);
         CHECK(kcfg_get("report", "send", v, sizeof v) == 1 && !strcmp(v, "always"), "report send: %s", v);
+    }
+    {                                           /* [power] idle (2026-12-21, power management's step 3): hlt or c2,
+                                                   at the next start; written to the file and read back from it */
+        char *t;
+        CHECK(cfg_section_ok("power") && cfg_find("power", "idle") && !cfg_find("power", "c2"), "[power]'s key");
+        CHECK(kcfg_get("power", "idle", v, sizeof v) == 0 && !strcmp(v, "hlt"), "power idle's default: %s", v);
+        why[0] = 0;
+        CHECK(kcfg_set("power", "idle", "c3", why, sizeof why) < 0 && strstr(why, "hlt|c2"),
+              "c3 refused, the words in its refusal: %s", why);
+        CHECK(kcfg_set("power", "idle", "hlt", why, sizeof why) == CFG_RESTART, "set power idle (at the next start)");
+        CHECK(kcfg_get("power", "idle", v, sizeof v) == 1 && !strcmp(v, "hlt"), "power idle: %s", v);
+        CHECK(kcfg_set("power", "idle", "c2", why, sizeof why) == CFG_RESTART, "set power idle again, in place");
+        CHECK(save() == 0, "written with [power]");
+        t = file_text(path);
+        CHECK(strstr(t, "\r\n[power]\r\nidle = c2\r\n") && strstr(strstr(t, "idle = ") + 1, "idle = ") == NULL,
+              "[power] in the file, the key once: %s", t);
+        free(t);
+        for (i = 0; i < c.n; i++)               /* (the file read again, as GLOS's next start reads it) */
+            kfree(c.line[i]);
+        c.n = 0, c.loaded = 0;
+        load();
+        CHECK(c.loaded && kcfg_get("power", "idle", v, sizeof v) == 1 && !strcmp(v, "c2"), "read back: %s", v);
+        CHECK(kcfg_set("power", "idle", 0, why, sizeof why) == CFG_RESTART && kcfg_get("power", "idle", v, sizeof v) == 0
+              && !strcmp(v, "hlt"), "unset: the default again: %s", v);
     }
     {                                           /* (parity plan V1) a class's check alone, as a form's field has it */
         static const struct { const char *cls, *val; int ok; } C[] = {

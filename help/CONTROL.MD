@@ -19,7 +19,7 @@ mode or refresh rate is tried for fifteen seconds and kept only if you say so, i
 | Date and Time | The time zone, the clock set from the network, or by hand |
 | Region | How dates and numbers are written, the code page, the keyboard's layout |
 | Disk Cache | Memory used to make disks faster |
-| Memory | Upper memory |
+| Memory | Upper memory, expanded memory; under Power, how the processor rests when nothing runs |
 | Remote Desktop | Whether the screen can be seen from another computer |
 | Desktop | The theme, the text's size, the wallpaper, the task bar, the Recycle folder, what starts with the desktop |
 | Saver | The screen saver, its wait, and when the screen is turned off |

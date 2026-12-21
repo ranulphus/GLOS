@@ -2,12 +2,13 @@
  *
  * GLOS.CFG's settings, drawn from the schema (include/glos/config.h): a page
  * for each of its sections (or for several, each in a group under its heading:
- * Updates' [update] and [report]), with a widget for each setting by its kind (a
- * check box for on and off, a list to choose from, a field, the screen's
- * modes (the ones the card has), lines for a program's environment, a card's
- * address typed or chosen from the PC's cards: cards.c); the programs' profiles (a list
- * of the [program NAME.EXT] sections, a form for the one chosen, New and
- * Remove); the kinds of file and what opens them ([open]). The pages' names
+ * Updates' [update] and [report], Memory's [memory] and [power]), with a
+ * widget for each setting by its kind (a check box for on and off, a list to
+ * choose from, a field, the screen's modes (the ones the card has), lines for
+ * a program's environment, a card's address typed or chosen from the PC's
+ * cards: cards.c); the programs' profiles (a list of the [program NAME.EXT]
+ * sections, a form for the one chosen, New and Remove); the kinds of file and
+ * what opens them ([open]). The pages' names
  * are a list down the left (phase D); over it a field that finds a setting
  * by a word of its name or description (Ctrl+F; Enter or F3: the next one).
  * Beside the Desktop page's settings, the desktop's look (look.c). Under the pages,
@@ -170,27 +171,31 @@ static void modes_items(struct gui_widget *w)
 
 static const char *const titles[] = { GUI_N("Display"), GUI_N("Input"), GUI_N("Joystick"), GUI_N("USB"),
     GUI_N("Sound"), GUI_N("Network"), GUI_N("Devices"), GUI_N("Date and Time"), GUI_N("Region"), GUI_N("Disk Cache"), GUI_N("Memory"),
-    GUI_N("Remote Desktop"), GUI_N("Desktop"), GUI_N("Saver"), GUI_N("Services"), GUI_N("Shell"), GUI_N("File Types"),
+    NULL, GUI_N("Remote Desktop"), GUI_N("Desktop"), GUI_N("Saver"), GUI_N("Services"), GUI_N("Shell"), GUI_N("File Types"),
     GUI_N("Programs"), GUI_N("Start-up"), GUI_N("Editor"), GUI_N("SSH"), GUI_N("DOS"), GUI_N("Updates"), NULL };
                                                 /* (cfg_sections' order: one for each, or a page's title is read
                                                    past the end, as [boot]'s was: the search crashed, 2026-11-25.
                                                    NULL: the section is on the page before's, each section of a
                                                    page of several in a group under its heading (section_heads[]):
-                                                   [update] and [report] on one page, 2026-12-17. A title no wider
+                                                   [update] and [report] on one page, 2026-12-17; [memory] and
+                                                   [power], 2026-12-21: GLOS's own use of the PC, as it starts, and
+                                                   room for a group, which the Saver page hasn't. A title no wider
                                                    than Remote Desktop's: a wider one widens the list and narrows
                                                    every page, which cut off Joystick's By pressing..., Shell's
                                                    fields and Date and Time's Ask the server now at 640x480) */
-_Static_assert(sizeof titles / sizeof titles[0] == 24, "a title for each of cfg_sections");
+_Static_assert(sizeof titles / sizeof titles[0] == 25, "a title for each of cfg_sections");
 static const char *const page_icons[] = { "display", "keyboard", "joystick", "computer", "sound", "network",
-    "computer", "app-clock", "app-calendar", "drive", "computer", "desktop", "desktop", "display", "settings",
+    "computer", "app-clock", "app-calendar", "drive", "computer", NULL, "desktop", "desktop", "display", "settings",
     "app-terminal", "file", "file-program", "settings", "app-notepad", "key", "app-terminal", "app-pkg", NULL };
                                                 /* (2026-12-11) each page's icon in the list (the toolkit's colour
                                                    icons: sdk/gui/icons/colour.list), in cfg_sections' order (NULL:
                                                    the page before's, as its title) */
-_Static_assert(sizeof page_icons / sizeof page_icons[0] == 24, "an icon for each of cfg_sections");
+_Static_assert(sizeof page_icons / sizeof page_icons[0] == 25, "an icon for each of cfg_sections");
 /* A section's heading on a page of several: its group's title. */
 static const struct { const char *section, *head; } section_heads[] = { { "update", GUI_N("Updates") },
-                                                                        { "report", GUI_N("Crash reports") } };
+                                                                        { "report", GUI_N("Crash reports") },
+                                                                        { "memory", GUI_N("Memory") },
+                                                                        { "power", GUI_N("Power") } };
 #define MAXPAGE 32
 static const char *page_title[MAXPAGE];         /* each page's title as listed (titles[]'s that aren't NULL) */
 static int npages;

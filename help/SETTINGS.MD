@@ -43,6 +43,7 @@ theme = slate
 | sound virtual | on, off | The Sound Blaster that DOS programs find |
 | net hostname | a name | The PC's name on the network |
 | memory ems | auto, off, or KB (64 to 32768) | Expanded memory for DOS programs. auto is up to 8 MB |
+| power idle | hlt, c2 | How the processor rests when nothing runs. c2 saves more power, on a PC whose ACPI offers it (`glos power` says) |
 | saver wait | minutes, or off | When the screen saver starts |
 | saver saver | blank, stars, pipes, text, objects, maze | Which one |
 | boot default | glos, dos, partition 1 to 8 | What the start-up menu starts when nobody chooses |
