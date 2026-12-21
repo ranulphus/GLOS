@@ -330,25 +330,23 @@ check:
 /* The payload into s's frames (the code's, then the initialised data's), its CRC checked: 0, or why not. */
 static const char *load(struct rd *f, struct shlib *s)
 {
-    u32 total = s->h.code + s->h.data, off, k, crc = 0, at, i, j, last = timer_ticks(), e;
+    u32 total = s->h.code + s->h.data, off, k, crc = 0, at, i, j;
     const u8 *p;
     u8 *q;
 
     for (off = 0; off < total; off += k) {
         k = total - off < 4096 ? total - off : 4096;
-        if (off) {                              /* (12-20: an API call's trap path has interrupts off; read from the
+        if (off && !(off & 0x3FFF)) {           /* (12-20: an API call's trap path has interrupts off; read from the
                                                    disk cache, the fsv path never naps: loads said ms=0 in Loop A,
-                                                   no clock tick in all 660 KB. Interrupts in between pieces, as
-                                                   api2clip.c's breathe; the other threads a turn every 4 ticks) */
-            preempt_disable();
-            e = irq_save();
-            sti();
-            irq_restore(e);
-            preempt_enable();
-            if (timer_ticks() - last >= 4) {
-                thread_yield();
-                last = timer_ticks();
-            }
+                                                   no clock tick in all 660 KB. Every 16 KB a nap to the next tick,
+                                                   as a disk wait's: the interrupts and the other threads have their
+                                                   turn while this thread is blocked. 12-21: not interrupts let in on
+                                                   this thread itself (sti, as api2clip.c's breathe on an app's
+                                                   thread): on the system VM's, inside a program's trap, gate16b's
+                                                   backup-486 died once returning to DISKS with a real-mode GS in its
+                                                   frame (#GP 00C0 at trap_exit), an IRQ's work on the VM thread
+                                                   mid-trap the likeliest way; never seen again in four runs) */
+            thread_sleep_until(timer_ticks() + 1);
         }
         if (current == vm.thread && app_vm_pending() && !(vm.indos && vm_rd8(vm.indos))) {
             app_vm_idle_turn(0);                /* (12-20: the apps' calls, between pieces: above) */
