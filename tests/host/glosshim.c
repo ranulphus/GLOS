@@ -212,6 +212,15 @@ static void refocus(void)
 
 /* ---- libglos */
 
+/* (2026-12-21) VERSION's DRAW functions: GLOS_HOST_DRAW=MASK in the environment (as C writes a number: 0x3FFF is
+   2.42's, PIXELS to PRESENT_END, with no PRESENT_RECTS), else this tree's GLOS's (PIXELS to PRESENT_RECTS, 0x7FFF):
+   the toolkit presents both ways (core.c's present_list). The other areas say none, as the host always has. */
+static unsigned host_draw_bits(void)
+{
+    const char *e = getenv("GLOS_HOST_DRAW");
+    return e && e[0] ? (unsigned)strtoul(e, NULL, 0) : (2u << (GLOS_DRAW_PRESENT_RECTS & 0xFF)) - 1;
+}
+
 int glos_version(struct glos_version *v)
 {
     unsigned size = v->size;
@@ -219,6 +228,7 @@ int glos_version(struct glos_version *v)
     v->size = size;
     v->major = GLOS_MAJOR, v->minor = GLOS_MINOR;
     strcpy(v->build, "host");
+    v->functions[GLOS_AREA_DRAW][0] = host_draw_bits();
     return 0;
 }
 int glos_running(void) { return 1; }
@@ -841,8 +851,24 @@ int glos_pixels(glos_handle id, struct glos_pixels *g)
 /* (2026-12-20) What the program presented, counted: GLOS_DRAW_PRESENT's calls and the pixels of their rectangles (in
    the client area; w 0: all of it), and the toolkit's own count of the pixels its damage drew (core.c's
    gui_drawn_area, in its pieces). GUI_PRESENT_STATS=FILE in the environment appends a line for the run to FILE at
-   its end ("-": stderr): "PRESENTS SCRIPT BPP calls N pixels N drawn N pieces N". */
-static unsigned long present_calls, present_pixels;
+   its end ("-": stderr): "PRESENTS SCRIPT BPP calls N pixels N drawn N pieces N rects N lists N". (2.43) calls and
+   pixels count PRESENT_RECTS's too (a call each; the pixels of its rectangles' union, in the client area, composed
+   in one turn), rects the rectangles of both (PRESENT's one a call; PRESENT_RECTS's but those with a w or h of 0),
+   lists the calls that were PRESENT_RECTS's. A host test asks what was presented with glosshim_presented. */
+static unsigned long present_calls, present_pixels, present_nrects, present_lists;
+#define PRESENT_LOG 64
+static struct glos_rect_xywh present_log[PRESENT_LOG];  /* (glosshim_presented's: the rectangles since it was asked) */
+static unsigned present_logged, present_log_calls, present_log_lists;
+
+static void present_note(int x, int y, int w, int h)
+{
+    if (present_logged < PRESENT_LOG) {
+        struct glos_rect_xywh *r = &present_log[present_logged];
+        r->x = x, r->y = y, r->w = w, r->h = h;
+    }
+    present_logged++;
+    present_nrects++;
+}
 
 int glos_present(glos_handle id, int x, int y, int cw, int ch)
 {
@@ -852,6 +878,8 @@ int glos_present(glos_handle id, int x, int y, int cw, int ch)
         return GLOS_E_HANDLE;
     if (!cw || !ch)
         x = y = 0, cw = w->w, ch = w->h;
+    present_note(x, y, cw, ch);
+    present_log_calls++;
     x1 = x + cw < w->w ? x + cw : w->w, y1 = y + ch < w->h ? y + ch : w->h;
     x = x < 0 ? 0 : x, y = y < 0 ? 0 : y;
     present_calls++;
@@ -859,15 +887,70 @@ int glos_present(glos_handle id, int x, int y, int cw, int ch)
         present_pixels += (unsigned long)(x1 - x) * (unsigned long)(y1 - y);
     return 0;
 }
+
+static void edge_add(int *e, unsigned *n, int v)        /* v into e's sorted edges, once */
+{
+    unsigned i = 0, j;
+    while (i < *n && e[i] < v)
+        i++;
+    if (i < *n && e[i] == v)
+        return;
+    for (j = (*n)++; j > i; j--)
+        e[j] = e[j - 1];
+    e[i] = v;
+}
+
 int glos_present_rects(glos_handle id, const struct glos_rect_xywh *rects, unsigned n)   /* (2.43) as the kernel's */
 {
-    unsigned i;
+    struct glos_rect_xywh c[GLOS_PRESENT_RECTS_MAX];
+    int xs[2 * GLOS_PRESENT_RECTS_MAX], ys[2 * GLOS_PRESENT_RECTS_MAX];
+    unsigned i, a, b, k, nc = 0, nx = 0, ny = 0;
+    struct hwin *w;
     if (!n || n > GLOS_PRESENT_RECTS_MAX)
         return GLOS_E_ARGUMENT;
     for (i = 0; i < n; i++)
         if (rects[i].w < 0 || rects[i].h < 0)
             return GLOS_E_ARGUMENT;
-    return find(id) ? 0 : GLOS_E_HANDLE;
+    if (!(w = find(id)))
+        return GLOS_E_HANDLE;
+    present_calls++, present_lists++;
+    present_log_calls++, present_log_lists++;
+    for (i = 0; i < n; i++) {                   /* (each in the client area; the pixels of their union) */
+        int x0 = rects[i].x, y0 = rects[i].y, x1 = rects[i].x + rects[i].w, y1 = rects[i].y + rects[i].h;
+        if (!rects[i].w || !rects[i].h)
+            continue;
+        present_note(rects[i].x, rects[i].y, rects[i].w, rects[i].h);
+        x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0, x1 = x1 < w->w ? x1 : w->w, y1 = y1 < w->h ? y1 : w->h;
+        if (x1 <= x0 || y1 <= y0)
+            continue;
+        c[nc].x = x0, c[nc].y = y0, c[nc].w = x1 - x0, c[nc].h = y1 - y0, nc++;
+        edge_add(xs, &nx, x0), edge_add(xs, &nx, x1), edge_add(ys, &ny, y0), edge_add(ys, &ny, y1);
+    }
+    for (a = 0; a + 1 < nx; a++)
+        for (b = 0; b + 1 < ny; b++)
+            for (k = 0; k < nc; k++)
+                if (xs[a] >= c[k].x && xs[a] < c[k].x + c[k].w && ys[b] >= c[k].y && ys[b] < c[k].y + c[k].h) {
+                    present_pixels += (unsigned long)(xs[a + 1] - xs[a]) * (unsigned long)(ys[b + 1] - ys[b]);
+                    break;
+                }
+    return 0;
+}
+
+/* (host tests) What was presented since this was last asked: the calls (PRESENT's and PRESENT_RECTS's) in *calls,
+   how many of them were PRESENT_RECTS's in *lists, and their rectangles as given (up to room of them, into out; a
+   PRESENT with w 0: the client area): how many rectangles. */
+unsigned glosshim_presented(struct glos_rect_xywh *out, unsigned room, unsigned *calls, unsigned *lists);
+unsigned glosshim_presented(struct glos_rect_xywh *out, unsigned room, unsigned *calls, unsigned *lists)
+{
+    unsigned i, n = present_logged;
+    for (i = 0; i < n && i < room && i < PRESENT_LOG; i++)
+        out[i] = present_log[i];
+    if (calls)
+        *calls = present_log_calls;
+    if (lists)
+        *lists = present_log_lists;
+    present_logged = present_log_calls = present_log_lists = 0;
+    return n;
 }
 int glos_focus(glos_handle id) { if (!find(id)) return GLOS_E_HANDLE; set_focus(id); return 0; }
 int glos_focus_id(unsigned id) { (void)id; return GLOS_E_HANDLE; }      /* (another program's window: none here) */
@@ -4965,7 +5048,7 @@ int glos_event(void *buf, unsigned room, unsigned wait_ms, unsigned areas)
 extern unsigned long gui_drawn_area __attribute__((weak)), gui_drawn_pieces __attribute__((weak));
 static const char *present_script;
 
-static void present_stats(void)         /* (GUI_PRESENT_STATS: glos_present's) */
+static void present_stats(void)         /* (GUI_PRESENT_STATS: glos_present's and glos_present_rects') */
 {
     const char *to = getenv("GUI_PRESENT_STATS"), *s = present_script ? strrchr(present_script, '/') : NULL;
     FILE *f;
@@ -4973,9 +5056,10 @@ static void present_stats(void)         /* (GUI_PRESENT_STATS: glos_present's) *
         return;
     if (!(f = strcmp(to, "-") ? fopen(to, "a") : stderr))
         return;
-    fprintf(f, "PRESENTS %s %d calls %lu pixels %lu drawn %lu pieces %lu\n", s ? s + 1 : present_script ? present_script : "-",
-            H.bpp, present_calls, present_pixels, &gui_drawn_area ? gui_drawn_area : 0ul,
-            &gui_drawn_pieces ? gui_drawn_pieces : 0ul);
+    fprintf(f, "PRESENTS %s %d calls %lu pixels %lu drawn %lu pieces %lu rects %lu lists %lu\n",
+            s ? s + 1 : present_script ? present_script : "-", H.bpp, present_calls, present_pixels,
+            &gui_drawn_area ? gui_drawn_area : 0ul, &gui_drawn_pieces ? gui_drawn_pieces : 0ul, present_nrects,
+            present_lists);
     if (f != stderr)
         fclose(f);
 }
