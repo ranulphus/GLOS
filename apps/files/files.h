@@ -23,8 +23,9 @@ void files_run_typed(const char *typed);        /* what was typed to run: a fold
 struct gui_window *files_desktop(void);        /* the desktop's window (NULL: Files isn't the shell) */
 
 /* power.c: the Start menu's Power, GLOS asked to end (API 2.40's asking shown: "Restarting...", End anyway) */
-enum { FILES_EXIT, FILES_RESTART, FILES_REBOOT };
-void files_power(int what);             /* glos exit, glos restart or glos reboot; refused: a message says why */
+enum { FILES_EXIT, FILES_RESTART, FILES_REBOOT, FILES_POWEROFF };
+void files_power(int what);             /* glos exit, glos restart, glos reboot or glos poweroff; refused: a message
+                                           says why */
 
 /* diskwarn.c: a disk nearly full is said (phase D) */
 void diskwarn_start(void);

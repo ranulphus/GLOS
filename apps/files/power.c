@@ -1,5 +1,6 @@
-/* FILES: the Start menu's Power (start.c): Exit GLOS, Restart GLOS, Restart the PC; GLOS's asking before it ends,
- * as the desk shows it (API 2.40: docs/v1/end-session.md, GLOS's).
+/* FILES: the Start menu's Power (start.c): Exit GLOS, Restart GLOS, Restart the PC, Shut down the PC (glos poweroff,
+ * power management's step 3, 2026-12-21); GLOS's asking before it ends, as the desk shows it (API 2.40:
+ * docs/v1/end-session.md, GLOS's).
  *
  * The flow is apps/shared/endflow.c's since 2026-12-19 (the Control Panel's update restart is the same): `glos COMMAND
  * --check` first, the DOS programs it would end asked about ("This DOS program will be ended: WP.EXE (C:\WP). Restart
@@ -31,7 +32,8 @@ void files_power(int what)
 {
     struct endf_how h;
     memset(&h, 0, sizeof h);
-    h.what = what == FILES_EXIT ? ENDF_EXIT : what == FILES_RESTART ? ENDF_RESTART : ENDF_REBOOT;
+    h.what = what == FILES_EXIT ? ENDF_EXIT : what == FILES_RESTART ? ENDF_RESTART
+           : what == FILES_POWEROFF ? ENDF_POWEROFF : ENDF_REBOOT;
     h.log = "FILES";
     h.owner = files_desktop();
     h.own_name = own_name;

@@ -1,0 +1,176 @@
+#host-only (glos poweroff, and GLOS's asking before it ends, are the shim's: `power ...`, fake_power_run; a real one turns the PC off)
+# The Start menu's Shut down the PC (apps/files/start.c, power.c; apps/shared/endflow.c; power management's step 3,
+# 2026-12-21: glos poweroff, ROSS's): the fourth of Power's rows, after Restart the PC, and Restart the PC's flow:
+# `glos poweroff --check` first, then the line alone, watched as GLOS asks its apps (its why poweroff). A clean
+# shutdown: no window, GLOS's own line as it ends said ("GLOS ends and turns the PC off (ACPI's S5)."). Notepad asking
+# its user: "Shutting down..." half a second on; Cancel: the asking dropped, nothing more. Notepad saying no once the
+# window is up: the window gone and "Notepad cancelled the shutdown." under "Shut down the PC". A DOS program running:
+# "This DOS program will be ended: WP.EXE (C:\WP). Shut down anyway?", Cancel ends nothing; again, Shut down anyway
+# runs glos poweroff --end-dos (the apps asked still), and End anyway in "Shutting down..." glos poweroff --force, on a
+# PC without ACPI's S5: GLOS's line that it stops for you to switch it off, said. A GLOS before glos poweroff (no
+# such command): its refusal in the shell's words, as any refusal.
+run FILES.EXE
+wait "Desktop"
+# a clean shutdown: nobody to ask, no window; GLOS's line as it ends
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key down
+key down
+key enter
+gone "Start"
+said FILES start power poweroff
+said SHIM GLOS poweroff --check
+pause 400
+said SHIM GLOS poweroff
+pause 400
+said SHIM GLOS poweroff ends
+said FILES power-line GLOS ends and turns the PC off (ACPI's S5).
+nowindow "Shutting down..."
+# Notepad asks its user: "Shutting down..." half a second on; Cancel drops the asking
+power asks NOTEPAD asking
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key down
+key down
+key enter
+gone "Start"
+said SHIM GLOS poweroff --check
+pause 400
+said SHIM GLOS poweroff
+said SHIM GLOS poweroff asks why=poweroff
+pause 600
+said FILES power-window Shutting down...
+shot asking "Shutting down..."
+key esc
+said SHIM GLOS poweroff dropped
+said FILES power-cancelled poweroff
+nowindow "Shutting down..."
+pause 400
+# Notepad says no once the window is up: the window gone, who cancelled said
+power asks none
+power asks NOTEPAD asking
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key down
+key down
+key enter
+gone "Start"
+said SHIM GLOS poweroff --check
+pause 400
+said SHIM GLOS poweroff
+pause 600
+said FILES power-window Shutting down...
+power answer NOTEPAD no
+pause 200
+said SHIM GLOS poweroff refused by NOTEPAD.EXE
+said FILES power-line Notepad said no
+nowindow "Shutting down..."
+wait "Shut down the PC"
+said FILES power-refused Notepad cancelled the shutdown.
+shot refused "Shut down the PC"
+key enter
+nowindow "Shut down the PC"
+# a DOS program running: asked about first; Cancel ends nothing
+power asks none
+power asks NOTEPAD asking
+power dos job C:\WP\WP.EXE
+power s5 no
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key down
+key down
+key enter
+gone "Start"
+said SHIM GLOS poweroff --check
+pause 400
+said FILES power-dos WP.EXE (C:\WP)
+wait "Shut down the PC"
+shot dos "Shut down the PC"
+key esc
+said FILES power-cancelled poweroff
+nowindow "Shut down the PC"
+# again: Shut down anyway runs glos poweroff --end-dos, which asks the apps still; End anyway runs --force, on a PC
+# without ACPI's S5
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key down
+key down
+key enter
+gone "Start"
+said SHIM GLOS poweroff --check
+pause 400
+said FILES power-dos WP.EXE (C:\WP)
+wait "Shut down the PC"
+key alt+s
+said FILES power-anyway poweroff
+said SHIM GLOS poweroff --end-dos
+nowindow "Shut down the PC"
+pause 600
+said FILES power-window Shutting down...
+key alt+e
+said SHIM GLOS poweroff dropped
+said FILES power-force poweroff
+said SHIM GLOS poweroff --force
+nowindow "Shutting down..."
+pause 400
+said SHIM GLOS poweroff ends
+said FILES power-line GLOS ends; this PC can't be turned off by GLOS (no ACPI \_S5): it stops for you to switch it off.
+# a GLOS before glos poweroff: no such command, said in the shell's words
+power dos none
+power asks none
+power s5 yes
+power poweroff no
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key down
+key down
+key enter
+gone "Start"
+said SHIM GLOS poweroff --check
+pause 400
+said SHIM GLOS poweroff
+pause 400
+wait "Shut down the PC"
+said FILES power-refused glos: no such command (glos ver, echo, run, ... exit, restart, reboot)
+shot old "Shut down the PC"
+key enter
+nowindow "Shut down the PC"
+power poweroff yes
+key alt+f4
+gone "Desktop"
+expect FILES start power poweroff
+expect FILES shell glos poweroff --check
+expect FILES shell glos poweroff
+expect FILES power-line GLOS ends and turns the PC off (ACPI's S5).
+expect FILES power-window Shutting down...
+expect FILES power-line Asking 1 program whether GLOS may end.
+expect FILES power-line Waiting for Notepad: it's asking you about unsaved work
+expect FILES power-cancelled poweroff
+expect FILES power-line Notepad said no
+expect FILES power-refused Notepad cancelled the shutdown.
+expect FILES power-dos WP.EXE (C:\WP)
+expect FILES power-anyway poweroff
+expect FILES shell glos poweroff --end-dos
+expect FILES power-force poweroff
+expect FILES shell glos poweroff --force
+expect FILES power-line GLOS ends; this PC can't be turned off by GLOS (no ACPI \_S5): it stops for you to switch it off.
+expect FILES power-refused glos: no such command (glos ver, echo, run, ... exit, restart, reboot)
+expect FILES end 

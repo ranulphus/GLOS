@@ -8,7 +8,7 @@
  * or medium (2026-12-11). Under them: Settings, Files, More (the current row's or tile's own page: open, pin or
  * unpin, its tile's size, its place in its group, a new group for it, its group's name (typed in the search field:
  * a page of its own, as a dialog would take the menu away), its tasks, its recent documents) and Power (exit GLOS,
- * restart GLOS, restart the PC). A tile dragged moves before another, to a group's end, or below the last group (a
+ * restart GLOS, restart the PC, shut it down). A tile dragged moves before another, to a group's end, or below the last group (a
  * new one, "Group N"); a group left empty goes.
  *
  * The entries are SHELL's ENTRY list (the programs whose profiles ask to be listed) and GLOS's own apps beside
@@ -44,7 +44,7 @@ struct ent {
 
 enum { R_HEAD, R_ENT, R_PAGE, R_DOC, R_RUN, R_ACT, R_TASK, R_FILE };
 enum { A_OPEN = 1, A_PIN, A_EARLIER, A_LATER, A_BACK, A_EXIT, A_RESTART, A_REBOOT, A_SMALL, A_MEDIUM, A_NEWGROUP,
-       A_NAMEGROUP };
+       A_NAMEGROUP, A_POWEROFF };
 #define P_MAIN  -1                      /* the list's page: the entries (or what the search found) ... */
 #define P_POWER -2                      /* ... Power's ... (0 and up: that entry's own page) */
 #define P_NAME  -3                      /* ... a group's name typed in the search field (its entry: name_ent) */
@@ -510,6 +510,8 @@ static void fill(void)
         add(R_ACT, A_EXIT, GUI_T("Exit GLOS"));
         add(R_ACT, A_RESTART, GUI_T("Restart GLOS"));
         add(R_ACT, A_REBOOT, GUI_T("Restart the PC"));
+        add(R_ACT, A_POWEROFF, GUI_T("Shut down the PC"));  /* (glos poweroff, 2026-12-21: after the others, so
+                                                   that each of theirs is where it was, Home and Downs) */
         add(R_ACT, A_BACK, GUI_T("Back"));
     } else if (page == P_NAME) {                /* a group's name: typed in the search field, Enter keeps it */
         add(R_HEAD, 0, GUI_T("Type its name above, then Enter"));
@@ -802,9 +804,12 @@ static void act(int r)
         case A_EXIT:
         case A_RESTART:
         case A_REBOOT:
-            say("power", w->idx == A_EXIT ? "exit" : w->idx == A_RESTART ? "restart" : "reboot");
+        case A_POWEROFF:
+            say("power", w->idx == A_EXIT ? "exit" : w->idx == A_RESTART ? "restart" : w->idx == A_POWEROFF
+                ? "poweroff" : "reboot");
             hide();
-            files_power(w->idx == A_EXIT ? FILES_EXIT : w->idx == A_RESTART ? FILES_RESTART : FILES_REBOOT);
+            files_power(w->idx == A_EXIT ? FILES_EXIT : w->idx == A_RESTART ? FILES_RESTART : w->idx == A_POWEROFF
+                        ? FILES_POWEROFF : FILES_REBOOT);
             return;
         }
         state_save();

@@ -39,8 +39,8 @@
  *                              or calls that off: "SHIM END ask=N answer=A" for each CORE END (shim_end_cmd)
  *   nowindow "TITLE"           (host-only) no window so titled is shown now (a question closed)
  *   power asks NAME HOW, power answer NAME HOW, power dos job|machine X, power old|new   (2.40, host-only) the made-up
- *                              glos reboot, restart and exit (--check, --force, --end-dos, reboot's --update) find:
- *                              fake_power_run
+ *                              glos reboot, restart, exit and poweroff (--check, --force, --end-dos, reboot's
+ *                              --update) find: fake_power_run
  *   fswatch PATH               the app's watches on PATH (FS's WATCH) told it changed (GLOS_EV_FS), as GLOS tells
  *                              them when something writes there (Loop A: nothing; GLOS's own watches fire)
  * When the script is done and the app waits for an event for ever, the run
@@ -1809,9 +1809,14 @@ static char *word(char **p, char *buf, size_t room);
    of the shell (the Start menu's Power in FILES, the Control Panel's Restart now), made up as 2.40's sshd.c answers
    them, with --check and --force (and glos reboot --update, before --check, --end-dos or alone: the asking's why
    GLOS_END_UPDATE, the rest the same): "SHIM GLOS reboot ARGS" on stdout for each, the script's to wait for, and
-   "SHIM GLOS reboot asks why=restart|update" (exit for glos exit) when the apps are asked. Their output comes on its
-   two streams as GLOS's does; nothing ends here (the script goes on), "SHIM GLOS reboot ends" said where GLOS would
-   end.
+   "SHIM GLOS reboot asks why=restart|update" (exit for glos exit) when the apps are asked. glos poweroff (power
+   management's step 3, 2026-12-21: ROSS's rossacpi) as glos reboot (--check, --end-dos, --force; refused while a DOS
+   program runs), its why poweroff, and GLOS's own line as it ends on its output: "GLOS ends and turns the PC off
+   (ACPI's S5).", or after `power s5 no` "GLOS ends; this PC can't be turned off by GLOS (no ACPI \_S5): it stops for
+   you to switch it off." (`power s5 yes`: the first again); after `power poweroff no` (a GLOS before it) every glos
+   poweroff line "glos: no such command (...)" on stderr, exit 127 (`power poweroff yes`: known again). Their output
+   comes on its two streams as GLOS's does; nothing ends here (the script goes on), "SHIM GLOS reboot ends" said where
+   GLOS would end.
    - --check: the script's DOS programs, a line each, exit 1 (none, 0; 0.3 s on): `power dos job PATH` (or `power dos
      PATH`), the system VM's job, "glos reboot: running: PATH (job N)"; `power dos machine NAME`, a machine's program,
      "glos reboot: running: NAME in machine N".
@@ -1840,18 +1845,20 @@ enum { PT_NONE, PT_YES, PT_NO, PT_ASKING, PT_ENDED, PT_SILENT };        /* what 
 #define SHIM_ASKS 8
 static struct { char name[16]; int how, answer; } shim_asks[SHIM_ASKS];        /* answer: PT_ (`power answer`) */
 static int shim_nasks, shim_ndos, shim_power_old, shim_reboot_busy, shim_enddos = 1;
+static int shim_poweroff = 1, shim_s5 = 1;      /* (`power poweroff yes|no`, `power s5 yes|no`) */
 static char shim_dos[6][100];
 static int shim_dos_machine[6];                 /* (`power dos machine NAME`: "in machine N", not "(job N)") */
 
 static struct {
-    int used, what, asking, done, ends;         /* what: 0 reboot, 1 restart, 2 exit; asking: the apps' answers awaited;
+    int used, what, asking, done, ends;         /* what: 0 reboot, 1 restart, 2 exit, 3 poweroff; asking: the apps'
+                                                   answers awaited;
                                                    ends: GLOS would end when it is done with 0 */
     unsigned start, done_at, code;
     char out[2048], err[400];
     unsigned nout, nerr, atout, aterr;
     int told[SHIM_ASKS];
 } fake_power[FAKE_POWERS];
-static const char *const fake_power_cmd[] = { "glos reboot", "glos restart", "glos exit" };
+static const char *const fake_power_cmd[] = { "glos reboot", "glos restart", "glos exit", "glos poweroff" };
 
 static int fake_power_of(glos_handle h)
 {
@@ -1861,6 +1868,14 @@ static int fake_power_of(glos_handle h)
 
 #define POWER_SAY(k, s, ...) (fake_power[k].n##s += (unsigned)snprintf(fake_power[k].s + fake_power[k].n##s, \
                                   sizeof fake_power[k].s - fake_power[k].n##s, __VA_ARGS__))
+
+/* GLOS's own line as it ends, glos poweroff's (sshd.c's end_go): the PC off by ACPI's S5, or stopped */
+static void fake_power_end_line(int k)
+{
+    if (fake_power[k].what == 3)
+        POWER_SAY(k, out, "%s\n", shim_s5 ? "GLOS ends and turns the PC off (ACPI's S5)."
+                  : "GLOS ends; this PC can't be turned off by GLOS (no ACPI \\_S5): it stops for you to switch it off.");
+}
 
 /* The script's DOS programs as --check and reboot's refusal list them */
 static void shim_dos_lines(int k, const char *c)
@@ -1885,8 +1900,10 @@ static void fake_power_turn(int k)
         if ((int)(H.clock - fake_power[k].done_at) < 0)
             return;
         fake_power[k].done = 1;
-        if (fake_power[k].ends && !fake_power[k].code)
+        if (fake_power[k].ends && !fake_power[k].code) {
+            fake_power_end_line(k);
             printf("SHIM GLOS %s ends\n", fake_power_cmd[fake_power[k].what] + 5);
+        }
         return;
     }
     for (i = 0; i < (unsigned)shim_nasks; i++) {
@@ -1917,6 +1934,7 @@ static void fake_power_turn(int k)
         fake_power[k].code = 2;
         printf("SHIM GLOS %s refused by %s\n", fake_power_cmd[fake_power[k].what] + 5, names);
     } else {
+        fake_power_end_line(k);
         printf("SHIM GLOS %s ends\n", fake_power_cmd[fake_power[k].what] + 5);
     }
 }
@@ -1933,8 +1951,9 @@ static int fake_power_close(glos_handle h)
     return 1;
 }
 
-/* what: 0 reboot, 1 restart, 2 exit; args: "", "--check", "--force", "--end-dos", and reboot's "--update" alone or
-   before --check or --end-dos (Desktop 12-19: the update's Restart as the Start menu's) */
+/* what: 0 reboot, 1 restart, 2 exit, 3 poweroff; args: "", "--check", "--force", "--end-dos" (reboot's and
+   poweroff's), and reboot's "--update" alone or before --check or --end-dos (Desktop 12-19: the update's Restart as the
+   Start menu's) */
 static glos_handle fake_power_run(int what, const char *args)
 {
     int update = !strncmp(args, "--update", 8);
@@ -1959,8 +1978,10 @@ static glos_handle fake_power_run(int what, const char *args)
     for (other = 0; other < FAKE_POWERS && !(other != k && fake_power[other].used && fake_power[other].asking
                                                && !fake_power[other].done); other++)
         ;
-    if ((check && (shim_power_old || (update && !shim_enddos))) || (enddos && (shim_power_old || !shim_enddos))) {
-                                                /* (an early 2.40 build: no --end-dos, nor --update --check) */
+    if ((what == 3 && !shim_poweroff) || (check && (shim_power_old || (update && !shim_enddos)))
+        || (enddos && (shim_power_old || (what == 0 && !shim_enddos)))) {
+                                                /* (an early 2.40 build: no --end-dos, nor --update --check; a GLOS
+                                                   before glos poweroff: none of its lines) */
         POWER_SAY(k, err, "glos: no such command (glos ver, echo, run, ... exit, restart, reboot)\n");
         fake_power[k].code = 127;
     } else if (check) {
@@ -1968,12 +1989,11 @@ static glos_handle fake_power_run(int what, const char *args)
         fake_power[k].code = shim_ndos ? 1 : 0;
     } else if (force) {
         fake_power[k].ends = 1;
-    } else if (what == 0 && !enddos && (shim_reboot_busy || shim_ndos)) {
+    } else if ((what == 0 || what == 3) && !enddos && (shim_reboot_busy || shim_ndos)) {
         if (!shim_power_old)
             shim_dos_lines(k, c);
-        POWER_SAY(k, err, shim_power_old ? "glos reboot: a job is running or waiting (glos kill it, or glos reboot "
-                  "--force)\n" : "glos reboot: a job is running or waiting (glos kill it, or glos reboot --end-dos or "
-                  "--force)\n");
+        POWER_SAY(k, err, shim_power_old ? "%s: a job is running or waiting (glos kill it, or %s --force)\n"
+                  : "%s: a job is running or waiting (glos kill it, or %s --end-dos or --force)\n", c, c);
         fake_power[k].code = 1;
         refused = 1;
     } else if (!shim_power_old && other < FAKE_POWERS) {
@@ -1989,7 +2009,8 @@ static glos_handle fake_power_run(int what, const char *args)
     }
     printf("SHIM GLOS %s%s%s%s\n", c + 5, args[0] ? " " : "", args, refused ? " refused" : "");
     if (fake_power[k].asking)                   /* (the asking's why, as its apps' questions word it) */
-        printf("SHIM GLOS %s asks why=%s\n", c + 5, what == 2 ? "exit" : update ? "update" : "restart");
+        printf("SHIM GLOS %s asks why=%s\n", c + 5, what == 2 ? "exit" : what == 3 ? "poweroff" : update ? "update"
+               : "restart");
     last_error = 0;
     return FAKE_POWER_H + k;
 }
@@ -2026,9 +2047,15 @@ static void shim_power_cmd(char **p)
     char what[16], name[100], how[16];
     int i;
     if (!word(p, what, sizeof what))
-        fail("power asks NAME HOW | answer NAME HOW | dos PATH | enddos yes|no | window TITLE | old | new");
+        fail("power asks NAME HOW | answer NAME HOW | dos PATH | enddos yes|no | poweroff yes|no | s5 yes|no | window "
+             "TITLE | old | new");
     if (!strcmp(what, "old") || !strcmp(what, "new")) {
         shim_power_old = what[0] == 'o';
+    } else if (!strcmp(what, "poweroff") || !strcmp(what, "s5")) {    /* poweroff yes|no: glos poweroff known (at
+                                                   first), or not; s5 yes|no: the PC turned off as it ends, or not */
+        if (!word(p, how, sizeof how) || (strcmp(how, "yes") && strcmp(how, "no")))
+            fail("power %s yes|no", what);
+        *(what[0] == 'p' ? &shim_poweroff : &shim_s5) = how[0] == 'y';
     } else if (!strcmp(what, "enddos")) {     /* enddos yes|no: glos reboot --end-dos known (at first), or not */
         if (!word(p, how, sizeof how) || (strcmp(how, "yes") && strcmp(how, "no")))
             fail("power enddos yes|no");
@@ -2087,7 +2114,8 @@ static void shim_power_cmd(char **p)
             shim_asks[i].answer = a;
         }
     } else {
-        fail("power asks NAME HOW | answer NAME HOW | dos PATH | enddos yes|no | window TITLE | old | new");
+        fail("power asks NAME HOW | answer NAME HOW | dos PATH | enddos yes|no | poweroff yes|no | s5 yes|no | window "
+             "TITLE | old | new");
     }
     printf("SHIM power %s\n", what);
 }
@@ -2234,16 +2262,17 @@ glos_handle glos_job_run(const char *command, const char *dir, const char *env, 
         && ((n == 6 && !strncasecmp(base, "REPORT", 6)) || (n == 10 && !strncasecmp(base, "REPORT.EXE", 10))))
         return fake_report_run(*end ? end + 1 : end);
     if (how == GLOS_RUN_SHELL && !(flags & GLOS_RUNF_DETACH) && !strncmp(command, "glos ", 5)) {     /* (2.40's
-                                                   glos reboot, restart, exit: fake_power_run) */
-        static const char *const cmds[] = { "reboot", "restart", "exit" };
+                                                   glos reboot, restart, exit, poweroff: fake_power_run) */
+        static const char *const cmds[] = { "reboot", "restart", "exit", "poweroff" };
         const char *a = command + 5;
         int k;
-        for (k = 0; k < 3; k++) {
+        for (k = 0; k < 4; k++) {
             size_t n = strlen(cmds[k]);
             if (!strncmp(a, cmds[k], n) && (!a[n] || (a[n] == ' ' && (!strcmp(a + n + 1, "--check")
                                                                       || !strcmp(a + n + 1, "--force")
                                                                       || (!k && !strcmp(a + n + 1, "--update"))
-                                                                      || (!k && !strcmp(a + n + 1, "--end-dos"))
+                                                                      || ((!k || k == 3)
+                                                                          && !strcmp(a + n + 1, "--end-dos"))
                                                                       || (!k && !strcmp(a + n + 1, "--update --check"))
                                                                       || (!k && !strcmp(a + n + 1,
                                                                                         "--update --end-dos"))))))

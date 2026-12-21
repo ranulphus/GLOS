@@ -24,7 +24,8 @@ Open it with the GLOS mark at the end of the task bar, with **Ctrl+Esc**, or wit
 - **The buttons at the bottom:** Settings, Files, More and Power.
   - *More* is for the program chosen: open it, pin it to Start or unpin it, move its tile, its recent
     documents.
-  - *Power:* Exit GLOS (then the PC can be switched off), Restart GLOS, Restart the PC. Restart GLOS needs GLOS's
+  - *Power:* Exit GLOS (then the PC can be switched off), Restart GLOS, Restart the PC, Shut down the PC (it
+    turns itself off where its ACPI can; otherwise GLOS stops for you to switch it off). Restart GLOS needs GLOS's
     own start on the disk: where another boot manager starts GLOS, a message says it isn't possible, and GLOS
     runs on.
 - Keys: Down goes into the list, Tab to the tiles, Enter opens, Esc goes back and then away.

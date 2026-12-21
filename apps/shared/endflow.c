@@ -1,21 +1,28 @@
 /* GLOS asked to end as the Start menu asks it (endflow.h; API 2.40: docs/v1/end-session.md, GLOS's): the Start menu's
- * Power (FILES, apps/files/power.c: Exit GLOS, Restart GLOS, Restart the PC) and the Control Panel's update restart
- * (apps/control/status.c: glos reboot --update). The Start menu's own until 2026-12-19, shared then (Desktop: an
- * update's Restart as the Start menu's).
+ * Power (FILES, apps/files/power.c: Exit GLOS, Restart GLOS, Restart the PC, Shut down the PC) and the Control Panel's
+ * update restart (apps/control/status.c: glos reboot --update). The Start menu's own until 2026-12-19, shared then
+ * (Desktop: an update's Restart as the Start menu's).
  *
- * Each is a line of GLOS's own shell (API 2.1's GLOS_RUN_SHELL: glos exit, glos restart, glos reboot; an update's
- * glos reboot --update), run as a job and watched to its end, never waited for: the program goes on meanwhile.
+ * Each is a line of GLOS's own shell (API 2.1's GLOS_RUN_SHELL: glos exit, glos restart, glos reboot, glos poweroff;
+ * an update's glos reboot --update), run as a job and watched to its end, never waited for: the program goes on
+ * meanwhile. glos poweroff (power management's step 3, 2026-12-21) is glos reboot's flow (--check, --end-dos, --force)
+ * with the PC turned off at its end (ACPI's S5; a PC without one stopped as glos exit stops it): its asking's why
+ * GLOS_END_POWEROFF, "Shutting down...", "Shut down anyway?", "Notepad cancelled the shutdown."; GLOS's own line as it
+ * ends ("GLOS ends and turns the PC off (ACPI's S5).", "GLOS ends; this PC can't be turned off by GLOS ...") said as
+ * the asking's lines are. A GLOS without it ("glos: no such command") is refused in the shell's words, as any refusal
+ * is.
  *
  *   1. `glos COMMAND --check` first (`glos reboot --update --check`): the DOS programs that would be ended unasked, a
  *      line each (exit 1; 0: none): "glos reboot: running: WAITSEC.COM in machine 1" (a machine's program: its name
  *      alone) or "glos reboot: running: C:\WP\WP.EXE (job 3)" (the system VM's job). Some: "These DOS programs will
  *      be ended: WAITSEC.COM, WP.EXE (C:\WP). Restart anyway?" (an update's: "Restart to install GLOS V anyway?")
  *      [Restart anyway] [Cancel]. Restart anyway: glos exit and glos restart run as in 2 (they end DOS programs
- *      unasked, the apps still asked); glos reboot refuses while they run, so `glos reboot --end-dos` (`glos reboot
- *      --update --end-dos`: no refusal, the apps asked as in 2, the DOS programs ended after). A GLOS whose reboot
- *      rejects --end-dos (an early 2.40 build: "no such command", exit 127, or "unknown option"): `glos reboot
- *      --force`, asked about again first, "Unsaved work in open programs will be lost.", while another program has a
- *      window (nobody is asked then). --check lists only DOS programs that can't answer (GLOS skips its apps).
+ *      unasked, the apps still asked); glos reboot (and glos poweroff) refuses while they run, so `glos reboot
+ *      --end-dos` (`glos reboot --update --end-dos`, `glos poweroff --end-dos`: no refusal, the apps asked as in 2, the
+ *      DOS programs ended after). A GLOS whose reboot rejects --end-dos (an early 2.40 build: "no such command",
+ *      exit 127, or "unknown option"): `glos reboot --force`, asked about again first, "Unsaved work in open
+ *      programs will be lost.", while another program has a window (nobody is asked then). --check lists only DOS
+ *      programs that can't answer (GLOS skips its apps).
  *   2. Then `glos COMMAND` (`glos reboot --update`): GLOS asks its apps whether it may end, saying how that goes on
  *      the job's output as it goes ("glos reboot: asking 3 programs", "waiting for NOTEPAD.EXE (asking its user)",
  *      "NOTEPAD.EXE said yes" ...). Still asking half a second on: a small window, "Restarting...", lists it live,
@@ -44,8 +51,8 @@ enum { PS_ASKING = 1, PS_YES, PS_NO, PS_ENDED, PS_SILENT };     /* an asked prog
 #define PROGS 8
 #define DOS_PROGS 6
 
-static const char *const command[] = { "glos exit", "glos restart", "glos reboot" };   /* ENDF_EXIT ... */
-static const char *const word[] = { "exit", "restart", "reboot" };
+static const char *const command[] = { "glos exit", "glos restart", "glos reboot", "glos poweroff" };  /* ENDF_ */
+static const char *const word[] = { "exit", "restart", "reboot", "poweroff" };
 
 static struct {
     struct endf_how how;                /* the one under way's (its words copied below) */
@@ -78,8 +85,13 @@ static void say(const char *what, const char *a)
 static const char *title_of(void)
 {
     return P.title[0] ? P.title : P.how.what == ENDF_EXIT ? GUI_T("Exit GLOS")
-                                : P.how.what == ENDF_RESTART ? GUI_T("Restart GLOS") : GUI_T("Restart the PC");
+                                : P.how.what == ENDF_RESTART ? GUI_T("Restart GLOS")
+                                : P.how.what == ENDF_POWEROFF ? GUI_T("Shut down the PC") : GUI_T("Restart the PC");
 }
+
+/* glos reboot and glos poweroff refuse while DOS programs run (--end-dos: ended after the asking); glos exit and glos
+   restart end them unasked */
+static int refuses_dos(void) { return P.how.what == ENDF_REBOOT || P.how.what == ENDF_POWEROFF; }
 
 /* A program as the user knows it: the program's own words (Files: GLOS's own apps' titles), a profile's title
    ([program NAME] title), else its name as GLOS gives it ("NOTEPAD.EXE"), or as a word ("Notepad": how.plain). */
@@ -219,14 +231,20 @@ static unsigned keyboard_elsewhere(void)
     return all[i].id;
 }
 
+/* The window's title while GLOS asks (as the suites read it: GUI_T'd where it is shown) */
+static const char *asking_title(void)
+{
+    return P.how.what == ENDF_EXIT ? GUI_N("Exiting GLOS...") : P.how.what == ENDF_POWEROFF ? GUI_N("Shutting down...")
+                                                               : GUI_N("Restarting...");
+}
+
 static void window_show(void)
 {
     struct gui_widget *box, *row, *c;
     char t[160];
     unsigned other = keyboard_elsewhere();
     int i;
-    P.win = gui_window(P.how.what == ENDF_EXIT ? GUI_T("Exiting GLOS...") : GUI_T("Restarting..."), 0, 0,
-                       GUI_W_DIALOG);
+    P.win = gui_window(GUI_T(asking_title()), 0, 0, GUI_W_DIALOG);
     P.win->owner = P.how.owner;
     P.win->on_close = win_closed;
     box = gui_vbox(P.win->root, 6, 12);
@@ -246,7 +264,7 @@ static void window_show(void)
     gui_show(P.win, 1);
     if (other)
         glos_focus_id(other);
-    say("power-window", P.how.what == ENDF_EXIT ? "Exiting GLOS..." : "Restarting...");
+    say("power-window", asking_title());
 }
 
 /* ---- the job's lines */
@@ -307,6 +325,14 @@ static void line_said(const char *l)
 {
     const char *p = strstr(l, ": "), *sp;
     unsigned n;
+    if (!strncmp(l, "GLOS ", 5)) {              /* (GLOS's own words as it ends, the asking over: "GLOS ends and turns
+                                                   the PC off (ACPI's S5).", "GLOS ends; this PC can't be turned off by
+                                                   GLOS (no ACPI \_S5): it stops for you to switch it off.") */
+        if (P.win)
+            line_set(P.head, l);
+        say("power-line", l);
+        return;
+    }
     if (strncmp(l, "glos ", 5) || !p)
         return;
     p += 2;
@@ -398,8 +424,9 @@ static int refused_text(char *t, size_t room)
         while (*p == ',' || *p == ' ')
             p++;
     }
-    snprintf(t, room, P.how.what == ENDF_EXIT ? GUI_T("%s cancelled the exit.") : GUI_T("%s cancelled the restart."),
-             names);
+    snprintf(t, room, P.how.what == ENDF_EXIT ? GUI_T("%s cancelled the exit.")
+                      : P.how.what == ENDF_POWEROFF ? GUI_T("%s cancelled the shutdown.")
+                      : GUI_T("%s cancelled the restart."), names);
     return 1;
 }
 
@@ -508,7 +535,7 @@ static void box_answer(struct gui_widget *b, int what)
     P.state = PW_IDLE;
     if (b && b->id) {                           /* (Restart anyway: the apps asked still, as far as GLOS can) */
         say("power-anyway", word[P.how.what]);
-        run(P.how.what != ENDF_REBOOT ? "" : P.enddos_no ? "--force" : "--end-dos");
+        run(!refuses_dos() ? "" : P.enddos_no ? "--force" : "--end-dos");
     } else {
         say("power-cancelled", word[P.how.what]);
     }
@@ -574,14 +601,16 @@ static void dos_box(void)
     struct gui_widget *box, *row, *c;
     char list[600], t[900];
     size_t at = 0;
-    int i, lost = P.how.what == ENDF_REBOOT && P.enddos_no && other_windows();     /* (--force: nobody asked) */
+    int i, lost = refuses_dos() && P.enddos_no && other_windows();     /* (--force: nobody asked) */
     list[0] = 0;
     for (i = 0; i < P.ndos && at < sizeof list; i++)
         at += (size_t)snprintf(list + at, sizeof list - at, "%s%s", i ? ", " : "", P.dos[i]);
     snprintf(t, sizeof t, P.ndos == 1 ? GUI_T("This DOS program will be ended: %s. %s%s")
                                       : GUI_T("These DOS programs will be ended: %s. %s%s"), list,
              lost ? GUI_T("Unsaved work in open programs will be lost. ") : "",
-             P.anyway[0] ? P.anyway : P.how.what == ENDF_EXIT ? GUI_T("Exit GLOS anyway?") : GUI_T("Restart anyway?"));
+             P.anyway[0] ? P.anyway : P.how.what == ENDF_EXIT ? GUI_T("Exit GLOS anyway?")
+                                    : P.how.what == ENDF_POWEROFF ? GUI_T("Shut down anyway?")
+                                    : GUI_T("Restart anyway?"));
     P.state = PW_DOS;
     P.box = gui_window(title_of(), 0, 0, GUI_W_DIALOG);
     P.box->owner = P.how.owner;
@@ -591,7 +620,8 @@ static void dos_box(void)
     gui_space(box, 0, 4);
     row = gui_hbox(box, 6, 0);
     gui_space(row, 0, 0);
-    gui_button(row, P.how.what == ENDF_EXIT ? GUI_T("&Exit anyway") : GUI_T("&Restart anyway"), box_answer, 1);
+    gui_button(row, P.how.what == ENDF_EXIT ? GUI_T("&Exit anyway") : P.how.what == ENDF_POWEROFF
+                    ? GUI_T("&Shut down anyway") : GUI_T("&Restart anyway"), box_answer, 1);
     c = gui_button(row, GUI_T("Cancel"), box_answer, 0);
     c->flags |= GUI_DEFAULT | GUI_CANCEL;       /* (Enter ends nothing) */
     P.box->focus = c;
@@ -611,7 +641,7 @@ int endf_start(const struct endf_how *how)
         return 1;
     }
     P.how = *how;
-    if (P.how.what < ENDF_EXIT || P.how.what > ENDF_REBOOT)
+    if (P.how.what < ENDF_EXIT || P.how.what > ENDF_POWEROFF)
         P.how.what = ENDF_REBOOT;
     P.how.update = P.how.update && P.how.what == ENDF_REBOOT;
     snprintf(P.log, sizeof P.log, "%s", how->log ? how->log : "APP");
