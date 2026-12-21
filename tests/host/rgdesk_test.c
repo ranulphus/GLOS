@@ -24,13 +24,13 @@ static int cx0, cy0, cx1, cy1, synced = 1;
 static unsigned long calls[6], declines;
 static unsigned rnd = 12345;
 #define LIM_COORD 150                           /* (inside the screen's 203: the right of it the CPU's) */
-static const struct gfx_mod vlim = { sizeof vlim, 0, 0, 8, 8, 4088, LIM_COORD, 0, 0, 0, 0, 0, 0, 0, 0 };
+static const struct gfx_mod vlim = { sizeof vlim, 0, 0, 8, 8, 4088, LIM_COORD, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 static int limited;                             /* vlim given to rgdesk_use */
 /* (2026-12-18) A module's own pitch rule (the Permedia 2's TI widths): here it refuses one pitch, the off-screen
    surface's, whose drawing is then all the CPU's */
 static unsigned pok_refuse;
 static int pok(uint32_t pitch_bytes, uint32_t bpp) { (void)bpp; return pitch_bytes != pok_refuse; }
-static const struct gfx_mod vpok = { sizeof vpok, 0, 0, 0, 0, 0, 0, pok, 0, 0, 0, 0, 0, 0, 0 };
+static const struct gfx_mod vpok = { sizeof vpok, 0, 0, 0, 0, 0, 0, pok, 0, 0, 0, 0, 0, 0, 0, 0 };
 static unsigned long past_limits;               /* the fake handed a surface or a coordinate past them */
 
 static void lim_xy(int x, int y, int w, int h)

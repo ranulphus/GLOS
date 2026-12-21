@@ -326,6 +326,7 @@ static int edid_override(u32 seg)
    parsed whole (RetroGPU's mode/edid.c), or an override's in its place. Asked once, at the first mode set (a
    monitor plugged in later is seen at GLOS's next start). */
 static void list_modes(void);
+#define MODE_NOBASE 0x7FFFu    /* (12-21) d.mode for GLOS's own mode with no BIOS mode beneath (own_nobase: the Permedia 2) */
 static void own_list(void);
 static void drawn_list(void);
 static void edid_take(u32 seg);
@@ -1314,6 +1315,8 @@ static void text_mode(void)
     d.power = DISPLAY_POWER_ON;                 /* (a mode set turns the screen on) */
     if (radeon_settle(0) == RADEON_DEAD)
         return;                                 /* (the BIOS's writes would hold the bus: the screen as it is) */
+    if (d.own_live && own_nobase(0))
+        own_text();                             /* (12-21, the Permedia 2: its own mode undone first, its VGA on) */
     memset(&r, 0, sizeof r);
     r.eax = 0x0003;
     vbe(&r);
@@ -1603,7 +1606,8 @@ static void sr_set(u8 i, u8 v) { outb(0x3C4, i); outb(0x3C5, v); }
    changed nothing, and sis_settle puts no text-mode value back (each windowed program's stub session re-moded the
    desktop, 2.3 s: SR20/21 were the desktop mode's e0/9b, not the text snapshot's). desk_ok 0 once the desktop is
    gone (text_mode). */
-static void sis_desk_forget(void) { sis.desk_ok = 0; }
+static void pm2_desk_note(int on);
+static void sis_desk_forget(void) { sis.desk_ok = 0; pm2_desk_note(0); }
 
 static void sis_desk_note(void)
 {
@@ -1728,6 +1732,8 @@ static void sis_settle(void)
    DOS-GL's order. A stuck engine's exit had left it raised (bench E, 2026-12-13). */
 static struct {
     u8 taken, unblank, d1e, d18, d19, d06, sr05, gr09;
+    u8 desk_ok;                         /* (12-21) the desktop own mode's values noted: desk_cc .. desk_mem */
+    u32 desk_cc, desk_vc, desk_vclk, desk_mem;
     u32 cc, vclk, ap1, ap2, bypass, vc, memcfg;
     u8 bus, dev, fn, bm_was;                    /* (its PCI address: the engine's settle turns bus mastering off) */
     u16 vendor, device;
@@ -1906,6 +1912,18 @@ static int pm2_mclk_back(u32 memcfg)
     return 0;
 }
 
+/* (12-21) The Permedia 2's registers as GLOS's own desktop mode has them (after mode_set), so that a session's end
+   that leaves them so isn't taken for a program's leftovers (each windowed start's stub session, as the SiS's) */
+static void pm2_desk_note(int on)
+{
+    if (!pm2_r0 || !pm2.taken)
+        return;
+    pm2.desk_ok = (u8)on;
+    if (on)
+        pm2.desk_cc = pm2_rd(0x0070), pm2.desk_vc = pm2_rd(0x3058), pm2.desk_vclk = pm2_rd(0x0040),
+        pm2.desk_mem = pm2_rd(0x10C0);
+}
+
 /* (W5, docs/glwin-w5.md "The Permedia 2") After a windowed GL claimant's settle reset the chip (a kill, a take):
    MemConfig, BootAddress and the memory clock as at power-on again (the snapshot's), the desktop shown meanwhile, as
    pm2_settle does after its own reset. 0, or -1 (the memory controller doesn't hold it). */
@@ -2059,6 +2077,9 @@ static int pm2_settle(void)
     }
     /* The engine next, after that read-only look (a chip answering nonsense gets no writes, the engine's included) */
     how = pm2_engine();
+    if (how != RG_SETTLE_DEAD && how != RG_SETTLE_RESET && pm2.desk_ok && cc == pm2.desk_cc && vc == pm2.desk_vc
+        && vclk == pm2.desk_vclk && memcfg == pm2.desk_mem)
+        return 0;                               /* (12-21: still the desktop's own mode, untouched: nothing put back) */
     if (how == RG_SETTLE_DEAD) {
         kprintf("GLOS-WARN 3dlabs engine dead: nothing more written, bus mastering off (a power cycle)\n");
         return -1;
@@ -2375,6 +2396,14 @@ static int mode_set(void)
                 d.own_i = oi;
         }
     }
+    {
+        /* (2026-12-21, the Tualatin's Permedia 2: a BIOS with no linear mode) GLOS's own mode with no BIOS mode beneath:
+           set whole by the family's code from text mode (own_nobase: pm2_own_set), the mode's description made here */
+        u32 nb_phys = 0;
+        if ((!d.mode || d.mode == MODE_NOBASE) && own_nobase(&nb_phys) && own_find(d.w, d.h) >= 0
+            && d.own[own_find(d.w, d.h)].zoom <= 1 && !d.own[own_find(d.w, d.h)].centred)
+            d.own_i = own_find(d.w, d.h), d.mode = MODE_NOBASE;
+    }
     if (!d.mode) {
         kprintf("GLOS-DISPLAY error=no-mode want=%ux%ux%u\n", d.w, d.h, d.bpp);
         if (parked)
@@ -2395,6 +2424,34 @@ static int mode_set(void)
        quick). */
     if (d.own_live)
         text_mode();
+    if (d.mode == MODE_NOBASE) {                /* (no BIOS call: the own mode set from text, its description made) */
+        const struct own_mode *o = &d.own[d.own_i];
+        u32 px = own_pitch_px(d.w, d.bpp), bytes = d.bpp / 8u, nb_phys = 0;
+        own_nobase(&nb_phys);
+        d.own_live = 1;
+        if (own_set(&o->t, d.bpp, px, 1, &d.own_pclk) != 0 || !own_rate_ok(&o->t)) {
+            text_mode();
+            kprintf("GLOS-DISPLAY error=own-mode %ux%ux%u pclk=%u (no BIOS mode beneath)\n", d.w, d.h, d.bpp,
+                    o->t.pclk_khz);
+            d.mode = 0, d.own_i = -1;
+            return -1;
+        }
+        memset(m, 0, sizeof m);
+        m[0x00] = 0x9B;                         /* (supported, colour, graphics, linear) */
+        m[0x10] = (u8)(px * bytes), m[0x11] = (u8)((px * bytes) >> 8);
+        m[0x32] = m[0x10], m[0x33] = m[0x11];
+        m[0x12] = (u8)d.w, m[0x13] = (u8)(d.w >> 8), m[0x14] = (u8)d.h, m[0x15] = (u8)(d.h >> 8);
+        m[0x18] = 1, m[0x19] = (u8)d.bpp, m[0x1B] = 6;
+        if (d.bpp == 16)
+            m[0x1F] = 5, m[0x20] = 11, m[0x21] = 6, m[0x22] = 5, m[0x23] = 5, m[0x24] = 0;
+        else
+            m[0x1F] = 8, m[0x20] = 16, m[0x21] = 8, m[0x22] = 8, m[0x23] = 8, m[0x24] = 0;
+        memcpy(m + 0x36, m + 0x1F, 6);
+        m[0x28] = (u8)nb_phys, m[0x29] = (u8)(nb_phys >> 8), m[0x2A] = (u8)(nb_phys >> 16), m[0x2B] = (u8)(nb_phys >> 24);
+        kprintf("GLOS-DISPLAY own %ux%ux%u pclk=%u pitch=%u fb=%08x: no BIOS mode beneath (%s)\n", d.w, d.h, d.bpp,
+                d.own_pclk, px * bytes, nb_phys, own_family() ? own_family() : "?");
+        goto described;
+    }
     if (!describe(d.mode, m))
         return -1;
     if (radeon_settle(1) == RADEON_DEAD) {
@@ -2424,6 +2481,7 @@ static int mode_set(void)
             return -1;
         }
     }
+described:
     f.bpp = (u8)(d.bpp == 8 ? 8 : d.bpp == 16 ? 16 : d.bpp == 24 ? 24 : 32);    /* (24: packed, an own mode's) */
     if (f.bpp != 8)
         sis_dac_identity();                     /* (a killed Glide program's gamma ramp: not on the desktop) */
@@ -2519,6 +2577,7 @@ static int mode_set(void)
             radeon_gpu_up(&rd, d.phys, pitch, f.bpp, d.h);
     }
     sis_desk_note();                            /* (W5: the guard's registers as this desktop has them) */
+    pm2_desk_note(1);
     d.on = 1;
     mm_vga_hide(hidden());
     vkbc_desk(!d.held);

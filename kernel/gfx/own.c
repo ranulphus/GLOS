@@ -527,6 +527,13 @@ void own_start(u32 off)
 
 /* (2026-12-21) The Permedia 2's own mode needs no BIOS mode beneath it (pm2_own_set sets it whole, from text mode): 1
    for it, with its screen's physical address (BAR 2, offset 0) */
+void own_text(void)
+{
+    const struct gfx_mod *m = family() == F_PM2 ? pm2_mod() : 0;
+    if (m && m->size >= __builtin_offsetof(struct gfx_mod, own_text) + sizeof m->own_text && m->own_text)
+        m->own_text();
+}
+
 int own_nobase(u32 *fb_phys)
 {
     if (family() != F_PM2 || !pm2_mod())

@@ -54,6 +54,7 @@ struct gfx_mod {
     u32 (*own_fb)(void);
     void (*own_start)(u32 off);
     u32 own_max_khz;
+    void (*own_text)(void);                     /* back to text before the BIOS's mode 3 (pm2_text_mode_ex(0)) */
 };
 
 /* The adapter (rgdesk.c): struct gfx_dev over an attached rg_device. */

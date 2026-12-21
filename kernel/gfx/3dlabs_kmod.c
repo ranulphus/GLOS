@@ -97,7 +97,9 @@ static u32 own_fb(void) { return pm2.fb_phys; }
 
 static void own_start(u32 off) { pm2_set_start(off); }
 
+static void own_text(void) { pm2_text_mode_ex(0); }     /* (its restore list; the BIOS's mode 3 after, its fonts) */
+
 static const struct gfx_mod ops = { sizeof ops, attach, detach, 8, 0, 0, 2048, pitch_ok, 0,
-                                    own_check, own_set, own_width, own_fb, own_start, 230000 };
+                                    own_check, own_set, own_width, own_fb, own_start, 230000, own_text };
 
 const struct kmod glos_kmod = { KMOD_MAGIC, KMOD_ABI, KMOD_GFX, 2, 0, "3dlabs", start, &ops };

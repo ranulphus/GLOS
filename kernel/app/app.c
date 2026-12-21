@@ -1543,6 +1543,7 @@ void app_kill(struct app *a, const char *why)
     }
     thread_wake(&a->wq);
     thread_wake(&pauseq);
+    gpu_app_killed(a);                          /* (12-21: one waiting in the GPU lock for its card sees it too) */
     irq_restore(f);
 }
 

@@ -310,6 +310,16 @@ void gpu_take(void) { take(0); }
 u32 gpu_kernel_waiting(void) { return g.kwaiting; }
 void gpu_take_force(void) { take(1); }
 
+/* (12-21, DOS-GL's P3: `glos kill` of an app parked in gpu_app_lock, waiting for a desktop on its card, never ended)
+   The app is being killed: the lock's waiters woken to see it (app_kill; interrupts off or on) */
+void gpu_app_killed(struct app *a)
+{
+    u32 f = irq_save();
+    (void)a;
+    thread_wake(&g.q);
+    irq_restore(f);
+}
+
 void gpu_give(void)
 {
     u32 f = irq_save();
@@ -387,7 +397,7 @@ int gpu_app_lock(struct app *a)
     }
     for (;;) {
         while (!C->info() && !a->kill)          /* no desktop on the card now: until there is (gpu_give wakes) */
-            thread_wait(waitq_named(&g.q, "gpu"), 0);
+            thread_wait(waitq_named(&g.q, "gpu"), timer_ticks() + 256);   /* (12-21: a kill seen within 1/4 s too) */
         wait_turn(0, a);
         if ((!g.kt && !g.app && C->info() && app_may_have(a)) || a->kill)
             break;
@@ -601,7 +611,7 @@ int gpu_fault(struct app *a, u32 lin)
     while (!C->info() && !a->kill) {            /* the card is a session's now: until the next desktop */
         u32 f = irq_save();
         if (!C->info())
-            thread_wait(waitq_named(&g.q, "gpu"), 0);
+            thread_wait(waitq_named(&g.q, "gpu"), timer_ticks() + 256);   /* (12-21: a kill seen within 1/4 s too) */
         irq_restore(f);
     }
     if (!a->kill && (C->block(a->id, lin - a->gpu.view, 1, &start, &bytes)

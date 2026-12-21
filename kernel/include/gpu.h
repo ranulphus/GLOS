@@ -45,7 +45,8 @@ void gpu_safe_begin(struct app *a);             /* it entered a GLOS or DOS call
 void gpu_safe_end(struct app *a);
 int gpu_fault(struct app *a, u32 lin);          /* its page fault at lin: 1 if on its registers (now its own) or
                                                    its blocks of VRAM (mapped again) */
-int gpu_vram_alloc(struct app *a, u32 min, u32 max, u32 align, int screen, u32 *off, u32 *bytes);  /* GLOS_FN_VRAM: 0, GLOS_E_ */
+int gpu_vram_alloc(struct app *a, u32 min, u32 max, u32 align, int screen, u32 *off, u32 *bytes);
+void gpu_app_killed(struct app *a);     /* (12-21) app_kill's: the GPU lock's waiters woken to see the kill */  /* GLOS_FN_VRAM: 0, GLOS_E_ */
 int gpu_vram_free(struct app *a, u32 off);
 void gpu_app_ending(struct app *a);
 u32 gpu_kernel_waiting(void);
