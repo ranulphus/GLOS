@@ -27,7 +27,9 @@ down, clipped to the rectangle and to its parents. Nothing else is drawn. The wi
 pixels (M6), so nothing has to be drawn because another window moved or a menu closed over it.
 
 **Drawing goes into a back buffer** of the window's size and format, then each damaged rectangle is copied into
-the window's pixels and presented (`GLOS_FN_PRESENT`). The composer copies a window's pixels whenever it runs
+the window's pixels and presented (`GLOS_FN_PRESENT`, a rectangle a call, four at most, merged where a call costs
+more; on a GLOS with API 2.43's `GLOS_DRAW_PRESENT_RECTS`, all of them in one call, up to eight, merged only where
+that adds almost nothing: core.c's present_rects). The composer copies a window's pixels whenever it runs
 (graphics.md §5.2), so an app that cleared a widget and then drew its text in the window's own pixels could be
 caught between the two; from a back buffer it never is. A window's pixels are found again before each use
 (`glos_ptr`: an app's memory may have moved since).

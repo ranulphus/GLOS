@@ -5,7 +5,8 @@
  * widgets want if it is a dialog or was given none. Drawing: what is damaged
  * is drawn into the window's back buffer, widget by widget from the root
  * down, each clipped to its rectangle (and to its parents'), then copied
- * into the window's pixels and presented, a rectangle at a time. */
+ * into the window's pixels and presented, a rectangle at a time (with API 2.43's PRESENT_RECTS, up to eight in one
+ * call: present_rects). */
 #include <stdio.h>
 
 #include "guiint.h"
@@ -38,6 +39,8 @@ struct os_event {
 enum { OS_KEY = 1, OS_MOUSE, OS_WHEEL, OS_FOCUS, OS_RESIZE, OS_CLOSE, OS_LEAVE };
 
 static unsigned dblclick = GUI_DBLCLICK;       /* [input] double_click (M9) */
+static int present_list;                        /* (2.43) the GLOS has PRESENT_RECTS: a present's rectangles in one
+                                                   call (gui_init; present_rects, redraw) */
 
 unsigned gui_dblclick_ms(void) { return dblclick; }
 
@@ -110,6 +113,12 @@ int gui_init(int argc, char **argv)
     }
     if (glos_init(name, "", "") != 0)
         return -1;
+    {                                           /* (2.43) PRESENT_RECTS: a present's rectangles in one call */
+        struct glos_version gv;
+        memset(&gv, 0, sizeof gv);
+        gv.size = sizeof gv;
+        present_list = glos_version(&gv) == 0 && GLOS_HAS(&gv, GLOS_DRAW_PRESENT_RECTS);
+    }
     if (glos_setting_get("input", "double_click", v, sizeof v, 0) == 0 && atoi(v) >= 200 && atoi(v) <= 1000)
         dblclick = (unsigned)atoi(v);
     {
@@ -1248,12 +1257,34 @@ static int damage_checking(void)
    So two rectangles are merged while their bounds cost no more than 1.3 times what they cost apart, plus
    PRESENT_CALL pixels for the call saved; while more than PRESENT_MAX are left, the pair whose bounds add the fewest
    pixels is merged. More than PRESENT_PIECES pieces (a window drawn whole in many, a rough region): their bounds, as
-   before (the search is a pair at a time). */
+   before (the search is a pair at a time).
+   (2.43) A GLOS with PRESENT_RECTS (VERSION's DRAW bit 14, asked at gui_init: present_list) takes up to
+   GLOS_PRESENT_RECTS_MAX rectangles in one call, damaged under one lock of the desktop's, so one composer turn for
+   them all: there is no call to save. So two are merged only where their bounds add no more than LIST_SPARE pixels
+   to what they cover (pieces that touch or overlap, or that the region cut from one rectangle as it grew: often
+   none); a rectangle inside the new bounds is dropped; while more than LIST_MAX are left, the pair whose bounds add
+   the fewest pixels. All of them in one call. Chosen by the host's counts (GUI_PRESENT_STATS, the gui goldens at 16
+   bits, 2026-12-21): only those that add nothing 18,954 rectangles; LIST_SPARE 256, 18,801 for 19,852 pixels more
+   (130 a rectangle saved); 1,024, 18,531 (438 a rectangle); a twentieth of theirs as well, 17,752 (2,490 a
+   rectangle). Without bit 14, as above. */
 #define PRESENT_MAX 4
 #define PRESENT_PIECES GUI_PAINT_RECTS
 #define PRESENT_CALL 4096L
+#define LIST_MAX GLOS_PRESENT_RECTS_MAX
+#define LIST_SPARE 256L
 
 static long rect_area(const struct gfx_rect *r) { return (long)r->w * r->h; }
+
+static long rect_both(const struct gfx_rect *a, const struct gfx_rect *b)      /* the pixels a and b share */
+{
+    struct gfx_rect c = *a;
+    return gfx_rect_cut(&c, b) ? rect_area(&c) : 0;
+}
+
+static int rect_in(const struct gfx_rect *a, const struct gfx_rect *b)         /* a is inside b */
+{
+    return a->x >= b->x && a->y >= b->y && a->x + a->w <= b->x + b->w && a->y + a->h <= b->y + b->h;
+}
 
 static void rect_join(struct gfx_rect *a, const struct gfx_rect *b)    /* a becomes a's and b's bounds */
 {
@@ -1262,10 +1293,11 @@ static void rect_join(struct gfx_rect *a, const struct gfx_rect *b)    /* a beco
     a->w = x1 - a->x, a->h = y1 - a->y;
 }
 
-/* g's rectangles to present, into out (room for PRESENT_PIECES): how many. */
+/* g's rectangles to present, into out (room for PRESENT_PIECES): how many (PRESENT_MAX at most; with PRESENT_RECTS,
+   LIST_MAX). */
 static unsigned present_rects(const struct gfx_region *g, struct gfx_rect *out)
 {
-    unsigned n = g->n, i, j;
+    unsigned n = g->n, i, j, most = present_list ? LIST_MAX : PRESENT_MAX;
     if (n > PRESENT_PIECES) {
         gfx_region_bounds(g, out);
         return out->w > 0 && out->h > 0;
@@ -1281,18 +1313,31 @@ static unsigned present_rects(const struct gfx_region *g, struct gfx_rect *out)
                 long apart = rect_area(&out[i]) + rect_area(&out[j]), add, over;
                 rect_join(&b, &out[j]);
                 add = rect_area(&b) - apart;            /* (the pixels merging adds) */
-                over = add * 10 - apart * 3;            /* (... past 1.3 times apart: tenths) */
+                if (present_list) {                     /* (2.43: ... to what the two cover; no call to save) */
+                    add += rect_both(&out[i], &out[j]);
+                    over = add;
+                } else {
+                    over = add * 10 - apart * 3;        /* (... past 1.3 times apart: tenths) */
+                }
                 if (j == 1 || over < best_over)
                     best_over = over, oi = i, oj = j;
                 if (j == 1 || add < best_add)
                     best_add = add, ai = i, aj = j;
             }
-        if (n > PRESENT_MAX)
+        if (n > most)
             oi = ai, oj = aj;
-        else if (best_over > PRESENT_CALL * 10)
+        else if (best_over > (present_list ? LIST_SPARE : PRESENT_CALL * 10))
             break;
         rect_join(&out[oi], &out[oj]);
         out[oj] = out[--n];
+        if (present_list) {                     /* (what the new bounds took in: gone) */
+            struct gfx_rect m = out[oi];
+            unsigned k = 0;
+            for (i = 0; i < n; i++)
+                if (i == oi || !rect_in(&out[i], &m))
+                    out[k++] = out[i];
+            n = k;
+        }
     }
     return n;
 }
@@ -1317,8 +1362,15 @@ static void redraw(struct gui_window *win)
         gfx_blit(&win->s, r->x, r->y, &win->back, r->x, r->y, r->w, r->h);
     }
     n = present_rects(&win->dirty, p);
-    for (i = 0; i < n; i++)
-        glos_present(win->id, p[i].x, p[i].y, p[i].w, p[i].h);
+    if (present_list && n) {                    /* (2.43: all in one call) */
+        struct glos_rect_xywh q[LIST_MAX];
+        for (i = 0; i < n; i++)
+            q[i].x = p[i].x, q[i].y = p[i].y, q[i].w = p[i].w, q[i].h = p[i].h;
+        glos_present_rects(win->id, q, n);
+    } else {
+        for (i = 0; i < n; i++)
+            glos_present(win->id, p[i].x, p[i].y, p[i].w, p[i].h);
+    }
     gfx_region_set(&win->dirty, NULL);
 }
 

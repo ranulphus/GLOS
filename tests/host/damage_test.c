@@ -17,7 +17,12 @@
  * gains the keyboard and as the focus leaves it and comes back. (2026-12-20) A widget on a hidden page told new text:
  * nothing drawn. A list filled again the same, nothing; one figure changed, its cell; a row chosen, its row; a grid's
  * cell, that cell; an icon's pixels changed in place, its cells. A code view's text set again the same, nothing; a line
- * changed, its row; a key typed, its row. */
+ * changed, its row; a key typed, its row. (2026-12-21) What a present gives GLOS, both ways (the shim's VERSION by
+ * GLOS_HOST_DRAW, gui_init asking it again): a GLOS without PRESENT_RECTS (2.42's) a PRESENT a rectangle, four at most
+ * (six far apart: four calls; twelve: four at most), two near each other merged (one); one with it (2.43's) one
+ * PRESENT_RECTS for them all: six far apart six rectangles, the two near each other two, two touching one, twelve far
+ * apart eight, twenty (more than 16 pieces) their bounds; an MDI child's two far apart in its parent's present, two
+ * PRESENTs or one PRESENT_RECTS. Each time every damaged rectangle inside what was presented. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +32,7 @@
 #include "damagecheck.h"
 
 void glosshim_unit(int bpp);
+unsigned glosshim_presented(struct glos_rect_xywh *out, unsigned room, unsigned *calls, unsigned *lists);
 
 static int fails;
 
@@ -486,6 +492,129 @@ static void code_finer(void)
     done(win);
 }
 
+/* ---- (2026-12-21) what a present gives GLOS (core.c's present_rects and redraw), with and without PRESENT_RECTS */
+struct presented {
+    unsigned calls, lists, n;                   /* (calls: PRESENT's and PRESENT_RECTS's; lists: the latter's) */
+    struct glos_rect_xywh r[64];
+};
+
+static int presented_has(const struct presented *p, int x, int y)
+{
+    unsigned i;
+    for (i = 0; i < p->n && i < 64; i++)
+        if (x >= p->r[i].x && y >= p->r[i].y && x < p->r[i].x + p->r[i].w && y < p->r[i].y + p->r[i].h)
+            return 1;
+    return 0;
+}
+
+/* rs's n rectangles damaged in win, and drawn (by top's present: win's, or its MDI parent's): what was presented, in
+   p, each of them checked inside it (dx, dy: where win's client area is in top's) */
+static void present_these(struct gui_window *win, struct gui_window *top, int dx, int dy, const struct gfx_rect *rs,
+                          unsigned n, struct presented *p, const char *what)
+{
+    unsigned i;
+    int x, y, in;
+    glosshim_presented(p->r, 64, NULL, NULL);   /* (what came before, forgotten) */
+    for (i = 0; i < n; i++)
+        gui_damage_rect(win, &rs[i]);
+    settled(top, what);
+    p->n = glosshim_presented(p->r, 64, &p->calls, &p->lists);
+    for (i = 0; i < n; i++) {
+        for (y = rs[i].y, in = 1; in && y < rs[i].y + rs[i].h; y++)
+            for (x = rs[i].x; in && x < rs[i].x + rs[i].w; x++)
+                in = presented_has(p, x + dx, y + dy);
+        CHECK(in, "%s: %d,%d %dx%d damaged, not all of it presented", what, rs[i].x, rs[i].y, rs[i].w, rs[i].h);
+    }
+}
+
+static unsigned grid(struct gfx_rect *rs, int cols, int rows, int sx, int sy)  /* 20 by 20 squares, sx and sy apart */
+{
+    int c, r;
+    unsigned n = 0;
+    for (r = 0; r < rows; r++)
+        for (c = 0; c < cols; c++)
+            rs[n].x = c * sx, rs[n].y = r * sy, rs[n].w = rs[n].h = 20, n++;
+    return n;
+}
+
+static void present_way(const char *draw)       /* the shim's VERSION's DRAW bits, and the toolkit told */
+{
+    char *argv[] = { "C:\\GLOS\\DAMAGE.EXE", NULL };
+    setenv("GLOS_HOST_DRAW", draw, 1);
+    CHECK(gui_init(1, argv) == 0, "gui_init with GLOS_HOST_DRAW=%s", draw);
+}
+
+static void presents(void)
+{
+    /* six far apart: corners, the middle, and between (no two merged by the 4,096 pixels a PRESENT costs) */
+    static const struct gfx_rect six[6] = { { 0, 0, 20, 20 }, { 380, 0, 20, 20 }, { 0, 280, 20, 20 },
+                                            { 380, 280, 20, 20 }, { 190, 140, 20, 20 }, { 95, 70, 20, 20 } };
+    static const struct gfx_rect near[2] = { { 10, 10, 20, 20 }, { 90, 10, 20, 20 } };
+    static const struct gfx_rect touch[2] = { { 200, 200, 20, 20 }, { 220, 200, 20, 20 } };
+    struct gfx_rect rs[GFX_REGION_MAX];
+    struct presented p;
+    struct gui_window *win, *par, *kid;
+    struct gui_widget *area;
+    unsigned n, pass;
+    int kx = 0, ky = 0;
+    for (pass = 0; pass < 2; pass++) {
+        const char *how = pass ? "with PRESENT_RECTS" : "without PRESENT_RECTS";
+        present_way(pass ? "0x7FFF" : "0x3FFF");
+        win = gui_window("presents", 400, 300, 0);
+        gui_show(win, 1);
+        settled(win, "a window shown");
+        present_these(win, win, 0, 0, six, 6, &p, "six far apart");
+        if (!pass)
+            CHECK(p.calls == 4 && !p.lists && p.n == 4, "%s, six far apart: %u calls (%u lists), %u rectangles; "
+                  "4, 0, 4 wanted", how, p.calls, p.lists, p.n);
+        else
+            CHECK(p.calls == 1 && p.lists == 1 && p.n == 6, "%s, six far apart: %u calls (%u lists), %u rectangles; "
+                  "1, 1, 6 wanted", how, p.calls, p.lists, p.n);
+        present_these(win, win, 0, 0, near, 2, &p, "two near each other");
+        CHECK(p.calls == 1 && p.lists == pass && p.n == (pass ? 2u : 1u), "%s, two near each other: %u calls "
+              "(%u lists), %u rectangles; 1, %u, %u wanted", how, p.calls, p.lists, p.n, pass, pass ? 2 : 1);
+        present_these(win, win, 0, 0, touch, 2, &p, "two touching");
+        CHECK(p.calls == 1 && p.lists == pass && p.n == 1, "%s, two touching: %u calls (%u lists), %u rectangles; "
+              "1, %u, 1 wanted", how, p.calls, p.lists, p.n, pass);
+        n = grid(rs, 4, 3, 120, 130);
+        present_these(win, win, 0, 0, rs, n, &p, "twelve far apart");
+        if (!pass)                              /* (4,096 pixels a call: some near enough to merge) */
+            CHECK(p.calls >= 1 && p.calls <= 4 && !p.lists && p.n == p.calls, "%s, twelve far apart: %u calls "
+                  "(%u lists), %u rectangles; 4 at most, a PRESENT each, wanted", how, p.calls, p.lists, p.n);
+        else
+            CHECK(p.calls == 1 && p.lists == 1 && p.n == 8, "%s, twelve far apart: %u calls (%u lists), %u rectangles; "
+                  "1, 1, 8 wanted", how, p.calls, p.lists, p.n);
+        n = grid(rs, 5, 4, 90, 90);
+        present_these(win, win, 0, 0, rs, n, &p, "twenty, more than 16 pieces");
+        CHECK(p.calls == 1 && p.lists == pass && p.n == 1 && p.r[0].x == 0 && p.r[0].y == 0 && p.r[0].w == 380
+              && p.r[0].h == 290, "%s, twenty: %u calls (%u lists), %u rectangles (%d,%d %dx%d); their bounds wanted",
+              how, p.calls, p.lists, p.n, p.r[0].x, p.r[0].y, p.r[0].w, p.r[0].h);
+        done(win);
+
+        /* an MDI child's damage: the parent presents it */
+        par = gui_window("mdi presents", 460, 300, 0);
+        area = gui_mdi(par->root);
+        gui_grow(area, 1);
+        kid = gui_mdi_child(area, "Child", 200, 150);
+        gui_show(par, 1);
+        gui_show(kid, 1);
+        settled(par, "an MDI child shown");
+        {
+            int px = 0, py = 0;
+            CHECK(gui_origin(kid, &kx, &ky) == 0 && gui_origin(par, &px, &py) == 0, "%s: the child's place not known",
+                  how);
+            kx -= px, ky -= py;                 /* (its client area's in the parent's) */
+        }
+        {
+            static const struct gfx_rect two[2] = { { 0, 0, 20, 20 }, { 170, 120, 20, 20 } };
+            present_these(kid, par, kx, ky, two, 2, &p, "an MDI child's two far apart");
+        }
+        CHECK(p.calls == (pass ? 1u : 2u) && p.lists == pass && p.n == 2, "%s, an MDI child's two far apart: %u calls "
+              "(%u lists), %u rectangles; %u, %u, 2 wanted", how, p.calls, p.lists, p.n, pass ? 1 : 2, pass);
+        done(par);
+    }
+}
+
 int main(void)
 {
     char *argv[] = { "C:\\GLOS\\DAMAGE.EXE", NULL };
@@ -505,6 +634,7 @@ int main(void)
     hidden_page();
     list_finer();
     code_finer();
+    presents();
     printf("damage_test: %s\n", fails ? "FAILED" : "each change's damage drawn alone is the window drawn whole");
     return fails != 0;
 }
