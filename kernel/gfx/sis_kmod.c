@@ -54,6 +54,6 @@ static int pitch_ok(u32 pitch_bytes, u32 bpp) { return rg_sis_pitch_ok(pitch_byt
 /* (align 1: its addresses are bytes; pitch a multiple of 8 up to 4088; coordinates below 4096; 8, 16 and 24 bits: the
    BIOS's 24-bit modes listed for the desktop, its engine having no 32-bit pixels) */
 static const struct gfx_mod ops = { sizeof ops, attach, detach, 1, 8, 4088, 4096, pitch_ok,
-                                    1u << 1 | 1u << 2 | 1u << 3 };
+                                    1u << 1 | 1u << 2 | 1u << 3 , 0, 0, 0, 0, 0, 0 };
 
 const struct kmod glos_kmod = { KMOD_MAGIC, KMOD_ABI, KMOD_GFX, 4, 0, "sis", start, &ops };

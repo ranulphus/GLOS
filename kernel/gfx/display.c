@@ -1052,9 +1052,19 @@ static void own_list(void)
 {
     u32 max = own_max_khz(), i, k, b, nw = 0, nh = 0, depths = 0;
     struct hal_timing t;
+    int nobase = own_nobase(0);                 /* (12-21: the Permedia 2's: no BIOS mode beneath, nor its depths) */
     d.nown = 0;
-    if (!max || !d.edid_src)
+    if (!max || (!d.edid_src && !nobase))
         return;
+    if (!d.edid_src) {
+        /* (2026-12-21, the Tualatin's CT6610 and its monitor: no DDC answer, and a BIOS with no linear mode, so the
+           desktop has only GLOS's own modes) VESA's DMT timings at 60 Hz for the sizes every monitor of the time
+           takes, nothing larger guessed */
+        static const u16 safe[][2] = { { 640, 480 }, { 800, 600 }, { 1024, 768 } };
+        for (i = 0; i < ARRAY_SIZE(safe); i++)
+            if (hal_timing_dmt(safe[i][0], safe[i][1], 60, 0, &t) == 0 && own_fits(&t, 1))
+                own_add(safe[i][0], safe[i][1], 1, DISPLAY_KIND_STANDARD, &t);
+    } else {
     if (d.mon.preferred >= 0)
         nw = d.mon.modes[d.mon.preferred].w, nh = d.mon.modes[d.mon.preferred].h;
     for (i = 0; i < d.mon.nmodes; i++) {        /* (the monitor's own, at their exact timings) */
@@ -1101,8 +1111,11 @@ static void own_list(void)
                 own_centre(&d.mon.modes[d.mon.preferred].t, w, h);
         }
     }
+    }
     for (k = 0; k < d.nmodes; k++)
         depths |= 1u << (d.modes[k].bits / 8);
+    if (nobase)
+        depths = 1u << 2 | 1u << 4;             /* (its own depths, 16 and 32: none from a BIOS mode) */
     for (i = 0; i < d.nown; i++)
         for (b = 8; b <= 32; b *= 2) {
             struct display_mode v, tmp;
@@ -2497,7 +2510,10 @@ static int mode_set(void)
         rd.regs_phys = radeon_pd->bar[2] & ~15u, rd.regs_bytes = ati_regs_len, rd.regs = radeon_regs;
         rd.vram = vram_measured, rd.res = vram_res, rd.nres = vram_nres, rd.bus_master = radeon_bm;
         radeon_gpu_up(&rd, d.phys, pitch, f.bpp, d.h);
-    } else if (d.fb.dev == &rgdesk_dev) {      /* (W5: the SiS 6326's or the Permedia 2's, as a Radeon's) */
+    } else if (d.fb.dev != &mga_dev) {         /* (W5: the SiS 6326's or the Permedia 2's, as a Radeon's; 12-21: also
+                                                   with the module lent to a claim, the CPU drawing (rgdesk_up 0): a
+                                                   session's end under a claim left the card down and its claimant
+                                                   waiting at BEGIN for good, the P3) */
         struct radeon_gpu_desc rd;
         if (w5_desc(&rd, d.phys))
             radeon_gpu_up(&rd, d.phys, pitch, f.bpp, d.h);

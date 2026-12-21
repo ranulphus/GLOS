@@ -1244,7 +1244,8 @@ $(foreach k,$(SND_KMODS),$(eval $(call SND_KMOD,$(word 1,$(subst :, ,$(k))),$(wo
 GFX_KMODS := s3:1 3dlabs:2 radeon:3 sis:4
 KMOD_S3_SRCS := hal/src/rg/s3_attach.c hal/src/s3/chip.c hal/src/s3/cursor.c hal/src/s3/engine2d.c
 KMOD_3DLABS_SRCS := hal/src/rg/3dlabs_attach.c hal/src/3dlabs/chip.c hal/src/3dlabs/wait.c hal/src/3dlabs/fifo.c \
-                    hal/src/3dlabs/dma.c hal/src/3dlabs/width.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c
+                    hal/src/3dlabs/dma.c hal/src/3dlabs/width.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c \
+                    hal/src/3dlabs/mode.c hal/src/3dlabs/mclk.c     # (12-21: GLOS's own modes, RetroGPU's kmod-3dlabs-modes)
 KMOD_RADEON_SRCS := hal/src/rg/radeon_attach.c hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/nocp.c
 KMOD_SIS_SRCS := hal/src/rg/sis_attach.c hal/src/sis/chip.c hal/src/sis/queue.c hal/src/sis/engine2d.c \
                  hal/src/sis/cursor.c hal/src/sis/recover.c hal/src/sis/no3d.c

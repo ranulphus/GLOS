@@ -1,6 +1,8 @@
 /* GLOS's own mode setter, whichever family the card is (own.h; display modes M8, docs/v1/display-modes.md). */
 #include "own.h"
 #include "arch.h"
+#include "gfxmod.h"
+#include "kmod.h"
 #include "io.h"
 #include "kprintf.h"
 #include "mgadisp.h"
@@ -13,7 +15,7 @@
 #include "nvidia/mode.h"
 #include "s3/mode.h"
 
-enum { F_UNKNOWN, F_NONE, F_MATROX, F_VIRGE, F_NV, F_RADEON, F_R128 };
+enum { F_UNKNOWN, F_NONE, F_MATROX, F_VIRGE, F_NV, F_RADEON, F_R128, F_PM2 };
 
 static u8 fam;
 static u16 virge_device;
@@ -156,8 +158,31 @@ static int radeon_found(struct pci_dev *p)
 /* The family, found once: a Matrox card the kernel drives (gfx/mga.c, the G100-G400), an S3 ViRGE (5631h) or
    ViRGE/DX/GX (8A01h), an NVIDIA TNT, TNT2 or FX 5200, or an R100-family Radeon on the PCI bus (the first display
    controller of them). */
+/* (2026-12-21, K5's first own modes) The Permedia 2's: its 3dlabs module's own_set (DOS-GL's pm2_own_set), the module
+   linked with those fields, else 0 */
+static const struct gfx_mod *pm2_mod(void)
+{
+    const struct gfx_mod *m = kmod_ops(KMOD_GFX);
+    if (!m || m->size < __builtin_offsetof(struct gfx_mod, own_max_khz) + sizeof m->own_max_khz || !m->own_set
+        || !m->own_width || !m->own_fb)
+        return 0;
+    return m;
+}
+
+static int pm2_here(void)
+{
+    struct pci_dev *p;
+    int i;
+    for (i = 0; (p = pci_at(i)) != 0; i++)
+        if (p->class == 0x03 && ((p->vendor == 0x104C && p->device == 0x3D07) || (p->vendor == 0x3D3D && p->device == 0x0007)))
+            return 1;
+    return 0;
+}
+
 static int family(void)
 {
+    if (fam == F_NONE && pm2_here() && pm2_mod())
+        fam = F_PM2;                            /* (found before the drivers' pack's graphics turn: the module now) */
     if (fam == F_UNKNOWN) {
         struct pci_dev *p;
         int i;
@@ -181,6 +206,9 @@ static int family(void)
                 else if (p->vendor == 0x1002 && r128_found(p))
                     fam = F_R128;
             }
+            if (fam == F_NONE && pm2_here() && pm2_mod())
+                fam = F_PM2;                    /* (the Permedia 2, whose BIOS has no linear mode: its module's own
+                                                   modes, from text mode; 2026-12-21) */
         }
     }
     return fam;
@@ -208,6 +236,7 @@ const char *own_family(void)
     case F_NV: return "nvidia";
     case F_RADEON: return "radeon";
     case F_R128: return "rage";
+    case F_PM2: return "3dlabs";
     }
     return 0;
 }
@@ -228,6 +257,7 @@ u32 own_max_khz(void)
     case F_NV: return tnt2_vclk_max(nv_arch, nv_device);
     case F_RADEON: return radeon_max_khz();
     case F_R128: return r128_max_khz();
+    case F_PM2: return pm2_mod() ? pm2_mod()->own_max_khz : 0;
     }
     return 0;
 }
@@ -240,6 +270,7 @@ int own_depth_ok(u32 bpp)
     case F_NV:
     case F_RADEON:
     case F_R128: return bpp == 8 || bpp == 16 || bpp == 32;
+    case F_PM2: return bpp == 16 || bpp == 32;  /* (DOS-GL: its desktop's, and windowed GL's, depths) */
     }
     return 0;
 }
@@ -272,6 +303,8 @@ int own_clock_ok(u32 pclk_khz, u32 bpp, u32 zoom)
         u32 k = pclk_khz / (zoom ? zoom : 1u), a, b;
         return k <= r128_max_khz() && r128_dda_compute(r128_pi.mclk, (k + 5) / 10, bpp, &r128_ramt, &a, &b) == 0;
     }
+    case F_PM2:                                 /* (no zoom: pm2_own_set sets a whole mode) */
+        return zoom <= 1 && pm2_mod() && pclk_khz <= pm2_mod()->own_max_khz;
     }
     return 0;
 }
@@ -280,6 +313,8 @@ u32 own_pitch_px(u32 w, u32 bpp)
 {
     /* Matrox: the CRTC's offset counts 128 bits (16, 8, 4 pixels at 8, 16, 32 bits); the ViRGE's 8 bytes; NV and
        the Radeon 64 bytes (their CRTCs take 8, their engines' surfaces 64). */
+    if (family() == F_PM2 && pm2_mod())         /* (TI's widths: sums of three of 0, 32, 64 ... 1024) */
+        return pm2_mod()->own_width(w);
     u32 per = family() == F_VIRGE ? (bpp == 8 || bpp == 24 ? 8 : 4)    /* (24: the streams' stride, 8 pixels) */
               : family() == F_NV || family() == F_RADEON || family() == F_R128 ? 64u / (bpp / 8u ? bpp / 8u : 1u)
               : (bpp == 8 ? 16 : bpp == 16 ? 8 : 4);
@@ -436,6 +471,17 @@ int own_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pc
     case F_NV: return nv_set(t, bpp, pitch_px, zoom, pclk_khz);
     case F_RADEON: return radeon_set(t, bpp, pitch_px, zoom, pclk_khz);
     case F_R128: return r128_set(t, bpp, pitch_px, zoom, pclk_khz);
+    case F_PM2: {
+        const char *why = "";
+        if (zoom > 1 || !pm2_mod())
+            return -1;
+        if (pm2_mod()->own_set(t, bpp, pitch_px, pclk_khz, &why) != 0) {
+            kprintf("GLOS-OWN 3dlabs refused %ux%u bpp=%u pitch=%u pclk=%u why=%s\n", t->h_active, t->v_active, bpp,
+                    pitch_px, t->pclk_khz, why ? why : "?");
+            return -1;
+        }
+        return 0;
+    }
     }
     return -1;
 }
@@ -472,7 +518,22 @@ void own_start(u32 off)
     case F_R128:                                /* (CRTC_OFFSET, as the Radeon's) */
         *(volatile u32 *)(r128_mmio + 0x224) = off & ~7u;
         break;
+    case F_PM2:
+        if (pm2_mod() && pm2_mod()->own_start)
+            pm2_mod()->own_start(off);
+        break;
     }
+}
+
+/* (2026-12-21) The Permedia 2's own mode needs no BIOS mode beneath it (pm2_own_set sets it whole, from text mode): 1
+   for it, with its screen's physical address (BAR 2, offset 0) */
+int own_nobase(u32 *fb_phys)
+{
+    if (family() != F_PM2 || !pm2_mod())
+        return 0;
+    if (fb_phys)
+        *fb_phys = pm2_mod()->own_fb();
+    return 1;
 }
 
 /* (m7-lvds, read only) A Radeon GLOS doesn't drive yet whose registers are wanted: the Mobility M6 and M7

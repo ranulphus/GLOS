@@ -25,6 +25,7 @@ struct gfx_attach {
 
 /* A KMOD_GFX module's ops (struct kmod's ops): its start, in kmod's thread at the start, says by PCI ids alone
    whether its family's card is the PC's (0) and stays linked; attach then puts its 2D on the screen. */
+struct hal_timing;
 struct gfx_mod {
     u32 size;                                   /* sizeof (struct gfx_mod) */
     const rg_device *(*attach)(const struct gfx_attach *screen);   /* the family's device set up there, or 0 */
@@ -42,6 +43,17 @@ struct gfx_mod {
        lists a BIOS's 24-bit modes for the desktop only where the linked family's has 24 (rgdesk_takes). 0, or a
        module built before this field (its size says so): 8, 16 and 32. */
     u32 depths;
+    /* (2026-12-21, K5's first own modes: the Permedia 2, whose BIOS has no linear mode) GLOS's own mode set by the
+       family's code from text mode, no BIOS call (own.c's F_PM2): own_check t at bpp with lines pitch_px wide (0, or
+       -1 with *why); own_set the same, *pclk_khz the clock it gave; own_width the CRTC's line width for px pixels;
+       own_fb the screen's physical address after a set (offset 0 there); own_start the display start, in bytes;
+       own_max_khz its largest pixel clock. 0 (or a module built before these fields: its size says so): none. */
+    int (*own_check)(const struct hal_timing *t, u32 bpp, u32 pitch_px, const char **why);
+    int (*own_set)(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 *pclk_khz, const char **why);
+    u32 (*own_width)(u32 px);
+    u32 (*own_fb)(void);
+    void (*own_start)(u32 off);
+    u32 own_max_khz;
 };
 
 /* The adapter (rgdesk.c): struct gfx_dev over an attached rg_device. */

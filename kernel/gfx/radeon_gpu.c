@@ -223,6 +223,9 @@ static int g_handover(int kernel, int reset, int from_app)
         say_settle("handover", s, reset);
     if (!kernel && r.c.vendor == 0x1039 && s != RG_SETTLE_DEAD)
         display_sis_seq(1);                     /* (W5: an app's after another app's: set again after the settle) */
+    if (kernel && r.c.vendor == 0x1039 && s != RG_SETTLE_DEAD)
+        display_sis_seq(0);                     /* (W5, 12-21: taken for a session or a mode set: its 3D off, as at the
+                                                   claim's end; set again at the give-back) */
     return s == RG_SETTLE_DEAD ? -1 : 0;
 }
 

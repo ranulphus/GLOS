@@ -14,6 +14,7 @@
 #include "kprintf.h"
 #include "pci.h"
 #include "rg/3dlabs_dev.h"
+#include "3dlabs/pm2.h"
 
 static int start(void)
 {
@@ -49,6 +50,54 @@ static void detach(void)
 
 static int pitch_ok(u32 pitch_bytes, u32 bpp) { return rg_3dlabs_pitch_ok(pitch_bytes, bpp); }
 
-static const struct gfx_mod ops = { sizeof ops, attach, detach, 8, 0, 0, 2048, pitch_ok, 0 };
+/* (2026-12-21) GLOS's own modes on DOS-GL's pm2_own_set (hal/src/3dlabs/mode.c and mclk.c, linked here as RetroGPU's
+   kmod-3dlabs-modes does): the card found and mapped once (pm2_find, pm2_map: reads only), then the checks or the set,
+   from the kernel's own path alone (never a machine's: its VGA ports would be virtual ones). The set turns the
+   RAMDAC's cursor off: rgdesk's attach after the mode set loads it again. */
+static int own_ready(const char **why)
+{
+    static int ready;
+    if (ready)
+        return 0;
+    if (pm2_find() != 0) {
+        *why = "no Permedia 2 (pm2_find)";
+        return -1;
+    }
+    if (pm2_map() != 0) {
+        *why = pm2_map_why();
+        return -1;
+    }
+    ready = 1;
+    return 0;
+}
+
+static int own_check(const struct hal_timing *t, u32 bpp, u32 pitch_px, const char **why)
+{
+    return own_ready(why) != 0 ? -1 : pm2_own_check(t, bpp, pitch_px, why);
+}
+
+static int own_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 *pclk_khz, const char **why)
+{
+    uint32_t k = 0;
+    int r;
+    if (own_ready(why) != 0)
+        return -1;
+    r = pm2_own_set(t, bpp, pitch_px, &k, why);
+    *pclk_khz = k;
+    return r;
+}
+
+static u32 own_width(u32 px)
+{
+    uint32_t pp;
+    return pm2_width_pp(px, &pp);
+}
+
+static u32 own_fb(void) { return pm2.fb_phys; }
+
+static void own_start(u32 off) { pm2_set_start(off); }
+
+static const struct gfx_mod ops = { sizeof ops, attach, detach, 8, 0, 0, 2048, pitch_ok, 0,
+                                    own_check, own_set, own_width, own_fb, own_start, 230000 };
 
 const struct kmod glos_kmod = { KMOD_MAGIC, KMOD_ABI, KMOD_GFX, 2, 0, "3dlabs", start, &ops };
