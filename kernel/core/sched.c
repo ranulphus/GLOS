@@ -19,6 +19,7 @@
 #include "dpmi.h"
 #include "io.h"
 #include "kprintf.h"
+#include "power.h"
 #include "mm.h"
 #include "sched.h"
 #include "glos/api.h"
@@ -426,7 +427,10 @@ void sched_idle(void)
             schedule();
         if (kprintf_pump(1))                    /* a log line to COM1 while there is nothing else to do, then a */
             continue;                           /* look at the queues again */
-        __asm__ volatile("sti; hlt" ::: "memory");
+        if (power_c2_port)                      /* ([power] idle = c2: ACPI's C2 by P_LVL2, then the halt) */
+            power_idle_c2();
+        else
+            __asm__ volatile("sti; hlt" ::: "memory");
     }
 }
 

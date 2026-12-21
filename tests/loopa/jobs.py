@@ -2703,6 +2703,64 @@ def power_case(profile, card):
     return ("%-22s %s" % (name, "PASS" if not bad else "FAIL failed: " + " ".join(bad))), not bad
 
 
+def poweroff_case(profile, card):
+    """[power] idle = c2 and glos poweroff (kernel/drv/power.c; power management step 3, the owner's 2026-12-21: in
+    the BIOS's own mode, C2 off by default and a setting for it). The bf6 (86Box's 440BX, the PIIX4's P_BLK at
+    4010h): GLOS-POWER says idle=c2, glos power counts C2's entries (more a few seconds later), then glos poweroff
+    flushes the disks and writes \\_S5's SLP_TYP and SLP_EN to PM1a_CNT (4040h, as the BF6's FADT gives it), and
+    86Box's PIIX4 powers off: its unix build stops the CPU and leaves the window, so the run ends by its (short) idle
+    limit, the S5 line the last of the log (no off=failed a second later, no reset into the BIOS again). The
+    486 (no ACPI): c2 asked for and refused (idle=hlt why=no-c2), glos poweroff says it can't, GLOS stops as glos
+    exit's (off=none why=no-acpi). No panic, no warning."""
+    tag = "%s-%s" % (profile, card)
+    name = "poweroff-" + tag
+    work = os.path.join(ROOT, "out", "native-img", name + "-cfg")
+    os.makedirs(work, exist_ok=True)
+    cfg = os.path.join(work, "GLOS.CFG")
+    with open(cfg, "w", newline="") as f:
+        f.write("[power]\r\nidle = c2\r\n")
+    agent = Agent(name, profile, card, ["--file", cfg + "=/TEST/GLOS.CFG", "--cmd", "SERSAY HX-START power",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=600,
+                  idle=45)
+    rc1, out1, rc2, out2, rc3, out3 = -1, "", -1, "", -1, ""
+    try:
+        if agent.listening():
+            rc1, out1, _ = agent.ssh("glos power")
+            time.sleep(5)
+            rc2, out2, _ = agent.ssh("glos power")
+            rc3, out3, _ = agent.ssh("glos poweroff")
+    except subprocess.TimeoutExpired:
+        pass
+    t0 = time.time()
+    log = agent.wait().replace("\r", "")
+    took = time.time() - t0
+    out1, out2, out3 = (o.replace("\r", "") for o in (out1, out2, out3))
+    try:
+        with open(os.path.join(ROOT, "out", name, "power.txt"), "w") as f:
+            f.write(out1 + "\n----\n" + out2 + "\n----\n" + out3)
+    except OSError:
+        pass
+    n = [int(m.group(1)) if m else -1 for m in (re.search(r"entered (\d+) times", o) for o in (out1, out2))]
+    checks = {"power": rc1 == 0 and rc2 == 0, "poweroff": rc3 == 0,
+              "clean": "GLOS-PANIC" not in log and "GLOS-WARN" not in log}
+    if profile == "bf6":
+        checks["idle-c2"] = "GLOS-POWER idle=c2 port=4014 latency=90\n" in log    # (P_LVL2: P_BLK 4010h + 4)
+        checks["c2-counted"] = "idle: C2 by port 4014 ([power] idle = c2)" in out1 and 0 < n[0] < n[1]
+        checks["said-off"] = "turns the PC off" in out3
+        checks["s5"] = "GLOS-POWER off s5=0/0 pm1a_cnt=4040 pm1b_cnt=0 flushed=0/1\n" in log
+        checks["box-off"] = (log.rstrip("\n").endswith("flushed=0/1") and "off=failed" not in log and took < 150
+                             and log.count("GLOS-NATIVE step=kernel") == 1)
+    else:
+        checks["idle-hlt"] = "GLOS-POWER idle=hlt asked=c2 why=no-c2\n" in log and "idle: HLT (C1)" in out1
+        checks["said-cant"] = "can't be turned off" in out3
+        checks["stopped"] = "GLOS-POWER off=none why=no-acpi" in log
+    if any(not v for v in checks.values()):
+        print("    %s: n=%r took=%.0f %r %r" % (name, n, took, out1[-300:], out3[:200]))
+        print("    " + "\n    ".join(l for l in log.split("\n") if "GLOS-POWER" in l or "GLOS-VM leave" in l)[:900])
+    bad = [k for k, v in checks.items() if not v]
+    return ("%-22s %s" % (name, "PASS" if not bad else "FAIL failed: " + " ".join(bad))), not bad
+
+
 def temp_case(profile, card):
     """glos temp (kernel/drv/hwmon.c; CPU power management's first step, the owner's "Temps first, then ACPI",
     2026-12-13): the CPU's and the board's temperatures, read when asked. Loop A's PCs have nothing to read: 86Box's
@@ -25824,6 +25882,9 @@ def main():
         if os.environ.get("SSH_ONLY") == "power":       # (SSH_ONLY=power: glos power, the survey before C1E and ACPI)
             return 0 if all(r[1] for r in matrix(power_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
                                                               if not a.profile or c[0] in a.profile], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "poweroff":    # (SSH_ONLY=poweroff: [power] idle = c2, glos poweroff)
+            return 0 if all(r[1] for r in matrix(poweroff_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
+                                                                 if not a.profile or c[0] in a.profile], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "temp":        # (SSH_ONLY=temp: glos temp, CPU power management's first step)
             return 0 if all(r[1] for r in matrix(temp_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
                                                              if not a.profile or c[0] in a.profile], a.jobs)) else 1
@@ -25858,6 +25919,8 @@ def main():
             res += matrix(reboot_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k"), ("bf6", "rtl8139c+:cplus")], a.jobs)
             res += matrix(cpurate_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(temp_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (glos temp, 2026-12-13)
+            res += matrix(power_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (glos power, 12-21)
+            res += matrix(poweroff_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (C2, glos poweroff)
             res += matrix(longline_case, [("bf6", "ne2kpci")], a.jobs)    # (a batch file's 240-character line)
             res += matrix(shotturn_case, [("486dx2", "ne2k", "vbe", "1024x768x16")], a.jobs)  # (a shot holds no turn)
             res += matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

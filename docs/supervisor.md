@@ -1971,7 +1971,11 @@ and GLOS's:
 - `glos net`: the card (name, I/O base, IRQ, MAC), the address DHCP gave, and the frame counters.
 - `glos temp`: the CPU's and the board's temperatures, read now, a line a sensor saying where from (docs/devices.md).
 - `glos power`: the CPU's idle states (HLT, MWAIT, C1E, the TSC) and ACPI's tables (the FADT's blocks, the PM timer,
-  C2 and C3 by each processor's P_BLK, `\_S5`), read-only (docs/devices.md).
+  C2 and C3 by each processor's P_BLK, `\_S5`), read-only, and the idle's state (`[power] idle = c2`: C2's
+  entries) (docs/devices.md).
+- `glos poweroff` (the shell's `SHUTDOWN`; `--check`, `--end-dos`, `--force` as `glos reboot`'s): GLOS ends as
+  `glos exit` does and turns the PC off by ACPI's `\_S5`, the disks flushed first; without `\_S5` it stops for the
+  PC to be switched off (docs/devices.md).
 
 ### 17.10 Programs started by apps, and console jobs (M9)
 

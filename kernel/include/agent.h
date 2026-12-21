@@ -20,6 +20,8 @@ void agent_drop(void *owner);                   /* the channel has gone */
 void agent_service(u32 (*write)(void *owner, int stream, const u8 *d, u32 n),
                    void (*done)(void *owner, u32 code));       /* code: the exit status */
 #define AGENT_RESTART 200                       /* glos restart's exit code: the stub's soft restart (native_end) */
+#define AGENT_POWEROFF 201                      /* glos poweroff's: ACPI's S5 at vm_leave's end (power.c), else the
+                                                   stub's stop as glos exit's (the loader is given 0) */
 void agent_exit(u32 delay_ticks, u8 code);      /* glos exit (code 0), glos restart (AGENT_RESTART): leave once
                                                    idle, this many ticks on, with the code */
 u8 agent_exit_code(void);

@@ -25,7 +25,7 @@ struct power_info {
     char oem[7];
     char tables[POWER_TABLES][4];
     u32 ntables;
-    u32 sci, smi_cmd, acpi_enable, pm1a_evt, pm1a_cnt, pm2_cnt, pm_tmr, flags;
+    u32 sci, smi_cmd, acpi_enable, pm1a_evt, pm1a_cnt, pm1b_cnt, pm2_cnt, pm_tmr, flags;
     u32 p_lvl2_lat, p_lvl3_lat;
     u32 p_blk, p_blk_len, cpus_aml, madt_cpus;
 };
@@ -36,5 +36,15 @@ u32 power_text(char *b, u32 room);              /* glos power */
 const char *power_c1e_word(int c);
 const char *power_c2_word(const struct power_info *p);
 const char *power_c3_word(const struct power_info *p);
+
+/* (step 3, the owner's 2026-12-21: in the BIOS's own mode, SCI_EN as it found it) */
+int power_can_off(void);                        /* \_S5 found, and a PM1a_CNT to write it to */
+void power_off_prepare(void);                   /* vm_leave's start: the volumes' writes and the disks' caches out */
+void power_off(void);                           /* vm_leave's end: S5, interrupts off; returns only if the PC is
+                                                   still on a second later */
+extern u16 power_c2_port;                       /* [power] idle = c2 and C2 there: P_LVL2's port, else 0 */
+extern u32 power_c2_entries;
+void power_idle_c2(void);
+void power_config(void);                        /* [power] idle, once GLOS.CFG is read (config.c) */                       /* the idle thread's, interrupts off: C2, then HLT */
 
 #endif

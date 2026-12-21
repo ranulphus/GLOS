@@ -181,6 +181,11 @@ const struct cfg_key cfg_schema[] = {
     { "memory", "ems", CFG_TEXT, CFG_RESTART, 2, 5, "ems", "auto", "&Expanded memory (EMS)",
       "DOS programs' expanded memory, with GLOS started by itself: auto (up to 8 MB), off, or the KB (64 to 32768). "
       "Its 64 KB window is the first free one above 640 KB" },
+    /* [power]: the processor's idle (power management step 3, the owner's 2026-12-21: C2 off by default;
+       kernel/drv/power.c. ROSS's place for the row until Desktop's, with its page, label and goldens) */
+    { "power", "idle", CFG_CHOICE, CFG_RESTART, 0, 0, "hlt|c2", "hlt", "&Idle state",
+      "How the processor rests when nothing runs: hlt, the halt (C1, every PC); c2, ACPI's C2 where the PC's tables "
+      "offer it (a lower power state, woken a little more slowly: see glos power)" },
     /* [vnc] (M10 step F) */
     { "vnc", "enable", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "off", "&Viewers through SSH",
       "A VNC viewer may see and use the desktop, through an SSH tunnel to port 5900 (ssh -L): whoever may log in" },

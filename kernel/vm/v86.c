@@ -28,6 +28,7 @@
 #include "kcfg.h"
 #include "lcon.h"
 #include "kprintf.h"
+#include "power.h"
 #include "mgadisp.h"
 #include "mixer.h"
 #include "mm.h"
@@ -1053,6 +1054,9 @@ static void int2f_unhook(void);
 static void vm_leave(u32 code) __attribute__((noreturn));
 static void vm_leave(u32 code)
 {
+    if (code == AGENT_POWEROFF)                 /* (glos poweroff: the volumes' writes and the disks' caches out
+                                                   while GLOS's interrupts are still its own: power.c) */
+        power_off_prepare();
     kprintf_direct();                           /* (no more traps to write the log from) */
     vsbdev_leave();                             /* (the virtual Sound Blaster off: the mixer stops the real card below) */
     display_leave();
@@ -1086,6 +1090,11 @@ static void vm_leave(u32 code)
     kill_stack_say();
     kprintf("GLOS-VM leave code=%u ticks=%u gp=%u int=%u irq=%u spurious=%u%s\n", code, timer_ticks(), vm.n_gp,
             vm.n_int, vm.n_irq, timer_spurious(), code == 200 ? " soft=1" : "");
+    if (code == AGENT_POWEROFF) {               /* (glos poweroff: S5, every device left; if the PC is still on,
+                                                   the stub's stop as glos exit's) */
+        power_off();
+        code = 0;
+    }
     vm.bi->result = code;
     if (code == 200) {                          /* (a soft restart: the BIOS's own again for the stub,
                                                    which reads GLOS's boot sector by INT 13h and starts it) */

@@ -46,6 +46,7 @@
 #include "keymap.h"
 #include "kfile.h"
 #include "kprintf.h"
+#include "power.h"
 #include "mgadisp.h"
 #include "mm.h"
 #include "sched.h"
@@ -788,6 +789,7 @@ static void apply_read(void)
     mixer_late();                               /* a Crystal chip, with no SB16 ([sound] crystal) */
     joy_config();                               /* [joystick] port and range */
     usb_late();                                 /* [usb] enabled: GLOS's USB controllers */
+    power_config();                             /* [power] idle: C2 or the halt (power.c) */
     wc_config();                                /* [display] write_combining */
     mga_clocks_config();                        /* [display] clocks: a G400 on Matrox's own (gfx/mga.c) */
     refresh_config();                           /* [display] refresh */

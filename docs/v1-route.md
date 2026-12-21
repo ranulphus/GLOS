@@ -773,7 +773,11 @@ RetroGPU) and the sharing of it GLOS's, as windowed GL is today.
      Core 2 and later (MSR 1FCh) and the BIOS's on the Athlon 64 (C001_0055h, where it stops the TSC) and the
      Pentium 4 and D (nothing to read); the Pentium M, the Pentium III and older have none, their savings ACPI's.
   3. **Minimal ACPI:** the tables (RSDP, FADT, MADT), C2/C3 by the FADT's registers, the PM timer, and soft
-     power-off (`\_S5` found in the DSDT without a full AML interpreter): SHUTDOWN turns the PC off.
+     power-off (`\_S5` found in the DSDT without a full AML interpreter): SHUTDOWN turns the PC off. The owner's
+     choices (2026-12-21): "Stay in the BIOS's mode" (no ACPI_ENABLE, no SCI: the BIOS's SMM keeps the buttons
+     and fans) and C2 "Off by default, a setting turns it on". Built: `glos poweroff` (SHUTDOWN) by `\_S5`, and
+     `[power] idle = c2` (docs/devices.md); C2's proof on the benches with `glos temp` next, then C3 (the PM timer
+     as the clock where the TSC stops).
   4. **Clock and voltage stepping** (SpeedStep, PowerNow!, Cool'n'Quiet), with values only from ACPI's `_PSS` or the
      BIOS's own tables: its own plan, after 3.
 

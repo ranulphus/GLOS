@@ -2308,7 +2308,7 @@ static const struct {
     { "DISPLAY", "display" }, { "DESK", "desk" }, { "SHOT", "shot" }, { "REC", "rec" }, { "SECRETS", "secrets" },
     { "USB", "usb" }, { "JOY", "joy" }, { "CLIP", "clip" }, { "AUDIO", "audio" }, { "CACHE", "cache" },
     { "IDLE", "idle" }, { "RESTART", "restart" }, { "REBOOT", "reboot" },
-    { "SENDTEXT", "type" }, { "SENDKEYS", "key" }, { "SENDMOUSE", "mouse" }, { "SHUTDOWN", "exit" },
+    { "SENDTEXT", "type" }, { "SENDKEYS", "key" }, { "SENDMOUSE", "mouse" }, { "SHUTDOWN", "poweroff" },
     { "CLOCK", "time" }, { "SYSMEM", "mem" }, { "NETWORK", "net" }, { "DISK", "disk" }, { "DD", "dd" }, { "PCI", "pci" },
     { "MTRR", "mtrr" }, { "SERVICES", "services" }, { "DEVICES", "devices" }, { "NDOS", "ndos" },
     { "CDROM", "cdrom" }, { "IPCONFIG", "ipconfig" }, { "IP", "ip" }, { "IFCONFIG", "ifconfig" },
@@ -2346,7 +2346,7 @@ static const char *const own_help[] = {
     "DEFRAG d: [/F | /U] [/H] [/Q]                   a drive's files each made one run (natively; Esc stops)",
     "SHOT, REC                                       the screen as a picture, a recording",
     "DATE [YYYY-MM-DD], TIME [HH:MM[:SS]], CHCP      GLOS's clock, shown or set (local time); the code page",
-    "SHUTDOWN, RESTART, REBOOT                       GLOS left, started again; the PC restarted",
+    "SHUTDOWN, RESTART, REBOOT                       the PC off (ACPI) or GLOS stopped; GLOS again; the PC restarted",
     "GLOS name ...       any of those by GLOS's own old name (GLOS TYPE, GLOS EXIT ...)",
     0 };
 

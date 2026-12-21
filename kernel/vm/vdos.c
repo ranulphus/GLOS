@@ -976,7 +976,7 @@ static u32 dirty_at[DOS_DRIVES];                /* each drive's volume: when it 
                                                    unwritten (0: nothing) */
 static struct trapframe *call_tf;               /* the caller's frame while a call is at work */
 
-static void flush_due(void);
+static void flush_due(int now);
 static u32 win;                                 /* the three bytes (seg << 16 | off) */
 static u8 in_window;
 static u32 reentered;
@@ -1268,7 +1268,7 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl)
                     res == DOS21_END ? "end" : "switch");
         }
     }
-    flush_due();
+    flush_due(0);
     cli();
     vm_wr8(vm.indos, (u8)(vm_rd8(vm.indos) - 1));
     ide_patient(0);
@@ -1747,7 +1747,7 @@ static void xd_sweep(struct xdisk *x)
    call but at the VM's idle too (vdos_idle_flush): a stick pulled a second after its last write, without EJECT, is
    whole and says clean at its next mount; before, its clean bit stayed cleared until EJECT, UNMOUNT or another
    DOS call. A stick's volume is pinned meanwhile (pins: xd_sweep and UNMOUNT leave it be). The VM's thread. */
-static void flush_due(void)
+static void flush_due(int now)
 {
     int d;
 
@@ -1772,7 +1772,7 @@ static void flush_due(void)
             dirty_at[d] = timer_ticks() ? timer_ticks() : 1;   /* (not "| 1": a tick ahead, the unsigned difference
                                                                wrapped and the volume was flushed at the next call,
                                                                at every other write of a copy: QEMU, 2026-12-15) */
-        else if ((s32)(timer_ticks() - dirty_at[d]) >= (removable ? 1024 : 2048)) {
+        else if (now || (s32)(timer_ticks() - dirty_at[d]) >= (removable ? 1024 : 2048)) {
             fsv_flush(fv);
             dirty_at[d] = 0;
         }
@@ -1791,7 +1791,15 @@ static void flush_due(void)
 void vdos_idle_flush(void)
 {
     if (ready && !call_tf && current == vm.thread && !cache_busy())
-        flush_due();
+        flush_due(0);
+}
+
+/* (power management step 3: glos poweroff, vm_leave's start) Every volume's held writes out now, whatever they have
+   waited: the power goes next. The VM's thread, between DOS calls, as vdos_idle_flush. */
+void vdos_flush_all(void)
+{
+    if (ready && !call_tf && current == vm.thread && !cache_busy())
+        flush_due(1);
 }
 
 static struct fsv_vol *xd_media(int drive, unsigned *err)

@@ -175,8 +175,8 @@ S2 gives it a host in the kernel and takes the Terminal app's away.
   gone the screen is **taken over as it stands**: the program's last output stays, the cursor is where the BIOS
   has it, and the session goes on below. After another session's program the prompt and whatever was being
   typed are drawn again on a fresh row.
-- **EXIT** there begins a new session (there is nowhere to go back to). `SHUTDOWN` leaves GLOS, `REBOOT` restarts
-  the PC, and Ctrl-Alt-Del at the prompt with nothing running restarts the PC, as it did at the idle screen.
+- **EXIT** there begins a new session (there is nowhere to go back to). `SHUTDOWN` leaves GLOS and turns the PC off (ACPI's
+  `\_S5`; where the PC has none, it stops for the PC to be switched off), `REBOOT` restarts the PC, and Ctrl-Alt-Del at the prompt with nothing running restarts the PC, as it did at the idle screen.
 - **Start-up lines:** `GLOS is running on this PC: NAME.local, ADDRESS.`, a `Not used: ...` line for each thing GLOS
   refused as it started (the log's `refuse` lines), then the shell's own first line and the prompt, in the
   root of the drive DOS started from. The prompt waits up to four seconds for a network card's address so
@@ -521,8 +521,9 @@ As designed above, with these particulars:
   [native-dos.md](native-dos.md#a-soft-restart-2026-12-10)): nothing `AUTOEXEC.BAT` loaded is loaded twice, as
   the start is a new one. It needs GLOS's own boot code in its volume's first sector: where another boot manager
   starts GLOS (GRUB's), `glos restart` and RESTART are refused, exit code 1, and GLOS runs on ("a soft restart
-  isn't possible on this PC ..."; `glos reboot` restarts the PC instead). `glos exit` (SHUTDOWN) stops the PC:
-  there is no DOS to go back to.
+  isn't possible on this PC ..."; `glos reboot` restarts the PC instead). `glos exit` stops the PC: there is
+  no DOS to go back to; `glos poweroff` (SHUTDOWN, 2026-12-21) turns it off where ACPI's `\_S5` is found, and
+  stops it as `glos exit` does where not (docs/devices.md).
 - **If GLOS cannot start:** the loader says why (`GLOS-REFUSE reason=`) and the PC stops; after two starts that
   never came up it starts the kept GLOSK.PRV ([native-dos.md](native-dos.md), the native rescue).
 - **The setup floppy and `install.py --new-disk`:** no DOS on them since #67: GLOS's boot sector starts
@@ -566,7 +567,7 @@ As designed above, with these particulars:
    | Today | Built-in | Why renamed |
    |---|---|---|
    | `glos type TEXT`, `glos key CODES`, `glos mouse ...` | `SENDTEXT`, `SENDKEYS`, `SENDMOUSE` | DOS's `TYPE` shows a file; `MOUSE.COM` is the mouse driver |
-   | `glos exit` | `SHUTDOWN` | `EXIT` leaves the shell |
+   | `glos exit` | `SHUTDOWN` (since 2026-12-21 `glos poweroff`: the PC off by ACPI) | `EXIT` leaves the shell |
    | `glos time` | `CLOCK` | DOS's `TIME` and `DATE` (which the shell has too, setting GLOS's clock) |
    | `glos mem` | `SYSMEM` | `MEM.EXE` shows DOS's memory |
    | `glos net` | `NETWORK` | `NET.EXE` is a network client's |

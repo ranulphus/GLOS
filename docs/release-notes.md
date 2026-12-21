@@ -4,6 +4,16 @@ What each milestone added. Everything here is built and tested in 86Box (Loop A,
 (real PCs and Matrox cards) re-verifies before a release (PRD §19). Each milestone's plan, status and evidence is
 in its `docs/milestones-*.md`.
 
+## Turning the PC off, and C2 (2026-12-21)
+
+- **SHUTDOWN turns the PC off:** `glos poweroff` (the shell's `SHUTDOWN`) asks the apps and refuses beside a DOS job
+  as `glos reboot` does, writes every disk's held data and the drives' own caches out, then turns the PC off by
+  ACPI's `\_S5` (found in the BIOS's tables without an AML interpreter). GLOS stays in the mode the BIOS left: the
+  BIOS keeps the power button and the fans. A PC without ACPI (a 486) stops as before, for its switch.
+- **C2 when idle, by a setting:** `[power] idle = c2` (off by default) rests the processor in ACPI's C2 where the
+  PC's tables offer it, instead of the halt alone; `glos power` counts its entries. To be proven on the benches with
+  `glos temp` before it becomes anyone's default.
+
 ## The shared toolkit (2026-12-20, API 2.32 and 2.42)
 
 - **One toolkit for every app:** GLOS's apps no longer each carry their own copy of the toolkit. It is a library,

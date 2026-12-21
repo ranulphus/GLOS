@@ -22,14 +22,21 @@
 #include <string.h>
 
 #include "arch.h"
+#include "ata.h"
+#include "ide.h"
 #include "io.h"
+#include "kcfg.h"
 #include "kprintf.h"
 #include "mm.h"
 #include "power.h"
 #include "sched.h"
+#include "vdos.h"
+#include "vm.h"
 
 static struct power_info pw;
 static int surveyed;
+u16 power_c2_port;
+u32 power_c2_entries;
 
 static void cpuid(u32 leaf, u32 r[4])
 {
@@ -228,8 +235,11 @@ static void survey_fadt(u32 phys, u32 len)
     dsdt = rd32(f + 40);
     pw.sci = f[46] | f[47] << 8;
     pw.smi_cmd = rd32(f + 48), pw.acpi_enable = f[52];
-    pw.pm1a_evt = rd32(f + 56), pw.pm1a_cnt = rd32(f + 64), pw.pm2_cnt = rd32(f + 72);
+    pw.pm1a_evt = rd32(f + 56), pw.pm1a_cnt = rd32(f + 64), pw.pm1b_cnt = rd32(f + 68), pw.pm2_cnt = rd32(f + 72);
     pw.pm_tmr = rd32(f + 76);
+    kprintf("GLOS-POWER fadt len=%u evt=%x/%x cnt=%x/%x pm2=%x tmr=%x gpe=%x/%x lens=%u/%u/%u/%u\n", len,
+            rd32(f + 56), rd32(f + 60), rd32(f + 64), rd32(f + 68), rd32(f + 72), rd32(f + 76), rd32(f + 80),
+            rd32(f + 84), f[88], f[89], f[90], f[91]);
     pw.p_lvl2_lat = f[96] | f[97] << 8, pw.p_lvl3_lat = f[98] | f[99] << 8;
     pw.flags = len >= 116 ? rd32(f + 112) : 0;
     if (pw.pm1a_cnt && pw.pm1a_cnt < 0x10000)
@@ -316,6 +326,119 @@ void power_survey(void)
             power_c2_word(&pw), power_c3_word(&pw), pw.s5 ? "found" : "none");
 }
 
+/* [power] idle, once GLOS.CFG is read (kernel/core/config.c's apply_read: the file comes after the survey, which
+   runs as GLOS starts). C2 when asked for and the PC has it: off by default, the owner's 2026-12-21. Once a
+   start (CFG_RESTART). */
+void power_config(void)
+{
+    static int done;
+    char v[8] = "";
+    if (done || !surveyed)
+        return;
+    done = 1;
+    kcfg_get("power", "idle", v, sizeof v);
+    if (!strcmp(v, "c2") && !strcmp(power_c2_word(&pw), "yes") && pw.p_blk + 4 < 0x10000) {
+        power_c2_port = (u16)(pw.p_blk + 4);
+        kprintf("GLOS-POWER idle=c2 port=%x latency=%u\n", power_c2_port, pw.p_lvl2_lat);
+    } else if (v[0] && strcmp(v, "hlt")) {
+        kprintf("GLOS-POWER idle=hlt asked=%s why=%s\n", v, strcmp(v, "c2") ? "unknown" : "no-c2");
+    }
+}
+
+/* C2 by the processor's P_LVL2 (ACPI's C2: a read of it stops the clock until an interrupt comes, the chipset's
+   break event, interrupts off at the CPU as ACPI's idle does), a PM timer read after it (ACPI's: the chipset's
+   own wait), then HLT as ever (sti; hlt: the interrupt that woke it is taken at once; where the read stopped
+   nothing, the halt waits as before). */
+void power_idle_c2(void)
+{
+    power_c2_entries++;
+    inb(power_c2_port);
+    if (pw.pm_tmr && pw.pm_tmr < 0x10000)
+        inl((u16)pw.pm_tmr);
+    __asm__ volatile("sti; hlt" ::: "memory");
+}
+
+int power_can_off(void)
+{
+    const struct power_info *p = power_get();
+    return p->s5 && p->pm1a_cnt && p->pm1a_cnt < 0x10000;
+}
+
+/* About ms milliseconds, interrupts off: by the PM timer (3.579545 MHz, 24 or 32 bits) where it ticks, else by
+   port 80h's reads (a microsecond each on a PC's ISA bus) */
+static void pause_ms(u32 ms)
+{
+    const struct power_info *p = power_get();
+    u32 k;
+    if (p->pm_tmr && p->pm_tmr < 0x10000 && p->pm_tmr_ticks) {
+        u32 mask = p->flags & 0x100 ? 0xFFFFFFFFu : 0xFFFFFFu, want = ms * 3580, got = 0;
+        u32 last = inl((u16)p->pm_tmr) & mask, now;
+        for (k = 0; got < want && k < ms * 20000; k++) {
+            now = inl((u16)p->pm_tmr) & mask;
+            got += (now - last) & mask;
+            last = now;
+        }
+        return;
+    }
+    for (k = 0; k < ms * 1000; k++)
+        inb(0x80);
+}
+
+static void s5_write(u32 port, u32 typ)         /* SLP_TYP (bits 10-12) first, then SLP_EN (13) with it, as ACPI's
+                                                   OSes write them */
+{
+    u16 v;
+    if (!port || port >= 0x10000)
+        return;
+    v = (u16)(inw((u16)port) & ~0x3C00u);
+    outw((u16)port, (u16)(v | typ << 10));
+    outw((u16)port, (u16)(v | typ << 10 | 0x2000));
+}
+
+/* glos poweroff, vm_leave's start (every app and machine ended, GLOS's interrupts and PICs still its own): every
+   volume's held writes out (vdos_flush_all), then each IDE disk's own cache (FLUSH CACHE: its waits take
+   interrupts, so not at vm_leave's end, where the PICs are DOS's again and an IRQ is GLOS's double fault). */
+static int disks_flushed = -1, disks;
+
+void power_off_prepare(void)
+{
+    struct ata_dev *d;
+    int i;
+    if (!power_can_off())
+        return;
+    vdos_flush_all();
+    disks_flushed = 0;
+    for (i = 0; (d = ide_dev(i)) != 0; i++)
+        if (d->present && !d->atapi) {          /* (a drive without FLUSH CACHE aborts it: ATA-3's and older, and
+                                                   86Box's, which keep no write cache) */
+            disks++;
+            if (ata_flush(d) == 0)
+                disks_flushed++;
+        }
+}
+
+/* ... and its end (every device left, the disk cache ended): a tenth of a second for the disks and the log, then S5
+   by PM1a_CNT (and PM1b_CNT), interrupts off. In the BIOS's mode as GLOS found it (SCI_EN untouched): Intel's and
+   VIA's PM1_CNT take SLP_EN either way. */
+void power_off(void)
+{
+    const struct power_info *p = power_get();
+    u32 f;
+    if (!power_can_off()) {
+        kprintf("GLOS-POWER off=none why=%s\n", !p->rsdp ? "no-acpi" : !p->s5 ? "no-s5" : "no-pm1-cnt");
+        return;
+    }
+    kprintf("GLOS-POWER off s5=%u/%u pm1a_cnt=%x pm1b_cnt=%x flushed=%d/%d\n", p->slp_typ_a, p->slp_typ_b,
+            p->pm1a_cnt, p->pm1b_cnt, disks_flushed, disks);
+    f = irq_save();
+    pause_ms(100);
+    s5_write(p->pm1a_cnt, p->slp_typ_a);
+    s5_write(p->pm1b_cnt, p->slp_typ_b);
+    pause_ms(1000);
+    irq_restore(f);
+    kprintf("GLOS-POWER off=failed: the PC is still on a second later (it stops: switch it off)\n");
+}
+
 const struct power_info *power_get(void)
 {
     power_survey();
@@ -362,6 +485,7 @@ u32 power_text(char *b, u32 room)
     }
     if (!p->rsdp) {
         PUT("acpi: none (no RSDP in the EBDA or at E0000h-FFFFFh)\n");
+        PUT("idle: HLT (C1)\npower off: none (glos poweroff stops GLOS for the PC to be switched off)\n");
         return n < room ? n : room;
     }
     PUT("acpi: rsdp %x revision %u oem \"%s\" rsdt %x tables", p->rsdp, p->acpi_rev, p->oem, p->rsdt);
@@ -382,10 +506,14 @@ u32 power_text(char *b, u32 room)
             p->flags & 4 ? "; C1 by HLT" : "");
     }
     PUT("processors: %u in the tables (Processor objects), %u in the MADT\n", p->cpus_aml, p->madt_cpus);
-    if (p->s5)
-        PUT("power off: \\_S5 SLP_TYP %u/%u\n", p->slp_typ_a, p->slp_typ_b);
+    if (power_c2_port)
+        PUT("idle: C2 by port %x ([power] idle = c2), entered %u times\n", power_c2_port, power_c2_entries);
     else
-        PUT("power off: no \\_S5 found\n");
+        PUT("idle: HLT (C1)%s\n", !strcmp(power_c2_word(p), "yes") ? "; [power] idle = c2 would use C2" : "");
+    if (power_can_off())
+        PUT("power off: \\_S5 SLP_TYP %u/%u (glos poweroff, SHUTDOWN)\n", p->slp_typ_a, p->slp_typ_b);
+    else
+        PUT("power off: no \\_S5 found (glos poweroff stops GLOS for the PC to be switched off)\n");
 #undef PUT
     return n < room ? n : room;
 }

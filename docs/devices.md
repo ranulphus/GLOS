@@ -381,3 +381,30 @@ In Loop A (ssh suite, SSH_ONLY=power): the bf6 (Pentium II, 440BX) has ACPI with
 (90 us) and C3 (900 us) by the P_BLK at 4010h and `\_S5`; the 486 no CPUID and no ACPI. QEMU (SeaBIOS) has ACPI,
 the PM timer at 608h and a Processor without a P_BLK.
 
+### Turning the PC off, and C2 (step 3, 2026-12-21)
+
+The owner's choices: GLOS stays in the mode the BIOS left the PC in (nothing is written to SMI_CMD, SCI_EN is left
+as found: no SCI handler, the BIOS's SMM keeps the power button, the lid and the fans); C2 is off by default, a
+setting turns it on, to be proven on the benches with `glos temp` before any default changes.
+
+- **`glos poweroff`** (and the shell's `SHUTDOWN`): as `glos reboot`, a DOS job running refuses it (`--end-dos`
+  ends them, `--check` lists them) and the apps are asked first (2.40's "May we end?", why `GLOS_END_POWEROFF`;
+  `--force` asks nobody). Then GLOS leaves as `glos exit` does, but at vm_leave's start every volume's held writes
+  go out (vdos_flush_all) and each IDE disk's own cache (FLUSH CACHE), while GLOS's interrupts are still its own;
+  at its end, every device left and the PICs DOS's again, a tenth of a second, then `\_S5`'s SLP_TYP and SLP_EN
+  to PM1a_CNT (and PM1b_CNT), interrupts off. Intel's and VIA's PM1_CNT take SLP_EN in the BIOS's mode too. If
+  the PC is still on a second later (`GLOS-POWER off=failed`), or there is no `\_S5` (`off=none why=no-acpi`,
+  `no-s5`), GLOS stops as `glos exit` does: "It is safe to switch this PC off".
+- **`[power] idle = c2`** (at GLOS's next start): where the survey says C2 "yes" (a 6-byte P_BLK, a latency of
+  100 us or less), the idle thread reads P_LVL2 (P_BLK+4) with interrupts off at the CPU, as ACPI's idle does: the
+  chipset stops the clock until an interrupt, the break event, comes; then a PM timer read (ACPI's own wait) and
+  HLT as ever, which takes the interrupt at once (and waits as before wherever the read stopped nothing). `glos
+  power` counts the entries; `GLOS-POWER idle=c2 port=...` says it once GLOS.CFG is read, and `GLOS-POWER
+  idle=hlt asked=c2 why=no-c2` where the PC has none. C2 keeps the TSC and the local APIC timer running (C3 is where they may stop:
+  its own step, with the PM timer as the clock).
+
+In Loop A (ssh suite, SSH_ONLY=poweroff): on the bf6 C2 is entered (the count grows over five seconds) and `glos
+poweroff` turns 86Box's PIIX4 off (SLP_TYP 0, PM1a_CNT 4040h as the BF6's FADT gives it; 86Box's IDE disk has no
+FLUSH CACHE: flushed=0/1); on the 486 C2 is refused and GLOS stops. QEMU's SeaBIOS PC turns off too (PM1a_CNT
+604h, flushed=1/1). `GLOS-POWER fadt ...` gives the FADT's blocks as found, for the benches' surveys.
+

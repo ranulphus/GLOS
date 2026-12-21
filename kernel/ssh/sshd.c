@@ -3432,8 +3432,8 @@ static void reboot_ask(void)
 /* (2.40) "May we end?" (docs/v1/end-session.md, kernel/app/endsess.c): glos reboot, glos restart and glos exit ask
    the apps first; the command's channel waits for their answers (a stream: end_turn), then ends GLOS as before, or
    says who refused and exits 2. --force skips the asking. Ctrl+C or the channel's close drops it: nothing ends. */
-enum { ENDGO_REBOOT, ENDGO_RESTART, ENDGO_EXIT };
-static const char *const end_cmd[] = { "glos reboot", "glos restart", "glos exit" };
+enum { ENDGO_REBOOT, ENDGO_RESTART, ENDGO_EXIT, ENDGO_POWEROFF };     /* (two bits of end_turn's arg) */
+static const char *const end_cmd[] = { "glos reboot", "glos restart", "glos exit", "glos poweroff" };
 
 static void end_go(struct ssh_chan *ch, u32 what)
 {
@@ -3449,6 +3449,14 @@ static void end_go(struct ssh_chan *ch, u32 what)
         ssh_chan_exit(ch, 0);
         agent_exit(1024, AGENT_RESTART);        /* (a second for the reply: p4cuda's, 2026-12-10, never came in
                                                    half of one, the network stopped first) */
+    } else if (what == ENDGO_POWEROFF) {        /* (glos poweroff: GLOS leaves as glos exit does, then ACPI's S5
+                                                   at vm_leave's end, every device left and the disks' caches
+                                                   flushed: power.c; without \_S5 the stub's stop) */
+        say(ch, 0, power_can_off() ? "GLOS ends and turns the PC off (ACPI's S5).\n"
+                                   : "GLOS ends; this PC can't be turned off by GLOS (no ACPI \\_S5): it stops "
+                                     "for you to switch it off.\n");
+        ssh_chan_exit(ch, 0);
+        agent_exit(512, AGENT_POWEROFF);
     } else {                                    /* (glos exit: GLOS leaves with 0, and the stub stops the PC:
                                                    native_end) */
         ssh_chan_exit(ch, 0);
@@ -4884,10 +4892,12 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         say(ch, 0, t);
         ssh_chan_exit(ch, 0);
     } else if (!strcmp(cmd, "glos reboot --check") || !strcmp(cmd, "glos restart --check")
-               || !strcmp(cmd, "glos exit --check") || !strcmp(cmd, "glos reboot --update --check")) {
+               || !strcmp(cmd, "glos exit --check") || !strcmp(cmd, "glos reboot --update --check")
+               || !strcmp(cmd, "glos poweroff --check")) {
         /* (2.40) what would be ended without asking: the jobs and machines' programs running ("running: LINE (job
            N)"), for the Start menu to ask its user first. Exit 1 if any, 0 if none; nothing ends */
-        u32 what = cmd[5] == 'r' && cmd[7] == 'b' ? ENDGO_REBOOT : cmd[5] == 'r' ? ENDGO_RESTART : ENDGO_EXIT;
+        u32 what = cmd[5] == 'p' ? ENDGO_POWEROFF : cmd[5] == 'r' && cmd[7] == 'b' ? ENDGO_REBOOT
+                   : cmd[5] == 'r' ? ENDGO_RESTART : ENDGO_EXIT;
         ssh_chan_exit(ch, end_running(ch, what) ? 1 : 0);
     } else if (!strcmp(cmd, "glos reboot") || !strcmp(cmd, "glos reboot --force")
                || !strcmp(cmd, "glos reboot --update") || !strcmp(cmd, "glos reboot --end-dos")
@@ -4957,6 +4967,22 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             ssh_chan_exit(ch, 0);
             agent_exit(1024, AGENT_RESTART);
         }
+    } else if (!strcmp(cmd, "glos poweroff") || !strcmp(cmd, "glos poweroff --force")
+               || !strcmp(cmd, "glos poweroff --end-dos")) {
+        /* glos poweroff (the shell's SHUTDOWN; power management step 3, the owner's 2026-12-21), as glos reboot:
+           a DOS job running refuses it (--end-dos: they end; --check above lists them), the apps asked first
+           (2.40's "May we end?", why GLOS_END_POWEROFF), --force asks nobody; then as glos exit, and the PC off */
+        int force = !strcmp(cmd + 13, " --force"), end_dos = strstr(cmd + 13, "--end-dos") != 0;
+        if (!force && !end_dos && end_running(0, ENDGO_POWEROFF)) {
+            end_running(ch, ENDGO_POWEROFF);
+            say(ch, 1, "glos poweroff: a job is running or waiting (glos kill it, or glos poweroff --end-dos or "
+                       "--force)\n");
+            ssh_chan_exit(ch, 1);
+        } else if (force) {
+            end_go(ch, ENDGO_POWEROFF);
+        } else {
+            end_begin(ch, GLOS_END_POWEROFF, ENDGO_POWEROFF);
+        }
     } else if (!strcmp(cmd, "glos exit") || !strcmp(cmd, "glos restart") || !strcmp(cmd, "glos exit --force")
                || !strcmp(cmd, "glos restart --force")) {
         int restart = cmd[5] == 'r', force = strstr(cmd, " --force") != 0;
@@ -4976,7 +5002,8 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         }
     } else {
         say(ch, 1, "glos: no such command (glos ver, echo, run, shot, key, type, mouse, log, stat, ps, mem, net, tick, "
-                   "joy, usb, pci, pnp, devices, temp, power, mtrr, services, kill, ssh, crypto, gdb, exit, restart, reboot)\n");
+                   "joy, usb, pci, pnp, devices, temp, power, mtrr, services, kill, ssh, crypto, gdb, exit, restart, reboot, "
+                   "poweroff)\n");
         ssh_chan_exit(ch, 127);
     }
     return 0;
