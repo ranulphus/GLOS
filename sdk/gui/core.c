@@ -503,7 +503,7 @@ void gui_set_mnemonic(struct gui_widget *w, const char *text)
 
 void gui_set_text(struct gui_widget *w, const char *text)
 {
-    char *t;
+    char *t, *was;
     if (w->text && !strcmp(w->text, text ? text : "") && w->cls != &gui_field_class && w->cls != &gui_combo_class) {
         /* (2026-12-19) The text it has: nothing to lay out or draw again (its key from it as ever). The window's
            layout damages all of it: the Control Panel's Eject, set as each key in a setting's field was taken, drew
@@ -518,10 +518,13 @@ void gui_set_text(struct gui_widget *w, const char *text)
     if (w->parent && w->parent->cls == &gui_tabs_class)
         gui_tabs_title_damage(w);               /* (a page's title, drawn by its tabs; a new size moves the page, which
                                                    the layout damages) */
-    free(w->text);
+    was = w->text;
     w->text = t;
     gui_set_mnemonic(w, t);
-    gui_damage(w);
+    if (!was || !gui_text_damage(w, was, t))    /* (2026-12-21: a label's or a status line's, what of its line can
+                                                   differ; a new size moves it, which the layout damages) */
+        gui_damage(w);
+    free(was);
     if (w->win)
         gui_relayout(w->win);
     if (w->cls == &gui_field_class || w->cls == &gui_combo_class)      /* (a field keeps its caret in its text) */

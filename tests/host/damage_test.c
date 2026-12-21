@@ -22,7 +22,10 @@
  * (six far apart: four calls; twelve: four at most), two near each other merged (one); one with it (2.43's) one
  * PRESENT_RECTS for them all: six far apart six rectangles, the two near each other two, two touching one, twelve far
  * apart eight, twenty (more than 16 pieces) their bounds; an MDI child's two far apart in its parent's present, two
- * PRESENTs or one PRESENT_RECTS. Each time every damaged rectangle inside what was presented. */
+ * PRESENTs or one PRESENT_RECTS. Each time every damaged rectangle inside what was presented. (2026-12-21) A line's new
+ * text, what of it can differ: a label aligned left with the same start, its end (a figure as wide as it was, that
+ * figure); one aligned right with the same end, its start; a mnemonic's mark kept, after it; moved, from the start; a
+ * status line's, its end; a centred label, all of it; a label fitted to its width, all of it. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -363,6 +366,64 @@ static void hidden_page(void)
     done(win);
 }
 
+/* (2026-12-21) A line's new text damages what of it can differ: w told `now`, the damage's bounds before it is drawn
+   (the change's own: the window's damage drawn before) inside x0 .. x1 of w's window, or (WHOLE) all of w, then drawn
+   alone and compared with the window drawn whole. */
+#define WHOLE -9999, 0
+static void line_told(struct gui_window *win, struct gui_widget *w, const char *now, int x0, int x1, const char *what)
+{
+    struct gfx_rect b;
+    gui_set_text(w, now);
+    gfx_region_bounds(&win->dirty, &b);
+    if (x0 == -9999)
+        CHECK(win->dirty.n && b.x == w->r.x && b.y == w->r.y && b.w == w->r.w && b.h == w->r.h,
+              "%s: damaged %d,%d %dx%d, the whole label %d,%d %dx%d wanted", what, b.x, b.y, b.w, b.h, w->r.x, w->r.y,
+              w->r.w, w->r.h);
+    else
+        CHECK(win->dirty.n && b.x >= x0 && b.x + b.w <= x1 && b.y >= w->r.y && b.y + b.h <= w->r.y + w->r.h,
+              "%s: damaged %d,%d %dx%d, inside %d .. %d of the line %d,%d %dx%d wanted", what, b.x, b.y, b.w, b.h, x0,
+              x1, w->r.x, w->r.y, w->r.w, w->r.h);
+    settled(win, what);
+}
+
+/* A label aligned left told a text with the same start: its end from the first character that differs (to the end of
+   the wider text; where what differs is as wide as it was, to the last that differs); one aligned right, its start to
+   the last character that differs; a status line's text, its end; "&" a mnemonic's mark in it, as it is drawn. A
+   centred label, all of it; a label fitted to its width (gui_label_fit), all of it, fitted or not. */
+static void line_damage(void)
+{
+    struct gui_window *win = gui_window("lines", 400, 220, 0);
+    struct gui_widget *left = gui_label(win->root, "Copied 3 files"), *right = gui_label(win->root, "12 files");
+    struct gui_widget *amp = gui_label(win->root, "&Name: Alpha"), *mid = gui_label(win->root, "Centred 1");
+    struct gui_widget *fit = gui_label(win->root, "Fitted 1"), *st = gui_status(win);
+    int edge = 4;                               /* (the font's reach past a glyph's advance, and a pixel more) */
+    gui_label_style(right, NULL, GFX_NONE, 1);
+    gui_label_style(mid, NULL, GFX_NONE, 0);
+    gui_label_fit(fit, 9);
+    gui_set_text(st, "Ready 1");
+    gui_show(win, 1);
+    settled(win, "labels of each kind and a status line shown");
+    line_told(win, left, "Copied 12 files", left->r.x + gui_text_w(gui_font, "Copied ") - edge,
+              left->r.x + gui_text_w(gui_font, "Copied 12 files") + edge, "a label aligned left, its start the same");
+    line_told(win, left, "Copied 13 files", left->r.x + gui_text_w(gui_font, "Copied 1") - edge,
+              left->r.x + gui_text_w(gui_font, "Copied 13") + edge, "a label aligned left, a figure as wide as it was");
+    line_told(win, left, "Copied 13 files and folders", left->r.x + gui_text_w(gui_font, "Copied 13 files") - edge,
+              left->r.x + gui_text_w(gui_font, "Copied 13 files and folders") + edge, "a label aligned left, grown");
+    line_told(win, right, "123 files", right->r.x + right->r.w - gui_text_w(gui_font, "123 files") - edge,
+              right->r.x + right->r.w - gui_text_w(gui_font, " files") + edge, "a label aligned right, its end the same");
+    line_told(win, amp, "&Name: Beta", amp->r.x + gui_text_w(gui_font, "&Name: ") - edge,
+              amp->r.x + gui_text_w(gui_font, "&Name: Alpha") + edge, "a label with a mnemonic, its start the same");
+    line_told(win, amp, "N&ame: Beta", amp->r.x - edge, amp->r.x + gui_text_w(gui_font, "Name: Beta") + edge,
+              "a label's mnemonic moved");
+    line_told(win, st, "Ready 2", st->r.x + 6 + gui_text_w(gui_font, "Ready ") - edge,
+              st->r.x + 6 + gui_text_w(gui_font, "Ready 2") + edge, "a status line, its start the same");
+    line_told(win, mid, "Centred 2", WHOLE, "a centred label");
+    line_told(win, fit, "Fitted 2", WHOLE, "a label fitted to its width, its text fitting");
+    line_told(win, fit, "Fitted to its width, a text far too long for a label 400 pixels wide, so drawn smaller", WHOLE,
+              "a label fitted to its width, its text too wide for it");
+    done(win);
+}
+
 /* (2026-12-20) Finer damage in lists: a list filled again (gui_list_clear, gui_list_add) with the same rows draws
    nothing, with one figure changed that cell alone (the Task Manager's lists, each second); a row chosen, its row, and
    another, the two; a grid's cell changed, that cell; an icon's pixels changed in place, the cells that show it. */
@@ -632,6 +693,7 @@ int main(void)
     relayout();
     rich_focus();
     hidden_page();
+    line_damage();
     list_finer();
     code_finer();
     presents();

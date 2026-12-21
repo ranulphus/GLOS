@@ -56,6 +56,8 @@ const struct gui_scaled_ops *gui_scaled_ops;    /* (R1) scaled.c's, once a progr
 
 int gui_fonts_smoothing(void) { return smoothing; }
 
+const struct gfx_aa *gui_fonts_aa(void) { return aa_on; }
+
 static unsigned le32(const unsigned char *p)
 {
     return p[0] | (unsigned)p[1] << 8 | (unsigned)p[2] << 16 | (unsigned)p[3] << 24;

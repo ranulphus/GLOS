@@ -148,6 +148,8 @@ void gui_scope_children(struct gui_widget *w, struct gui_scope *f);    /* (draw_
 void gui_scope_base(struct gui_scope *f);       /* the theme's look (gui_send, gui_step, gui_modal, redraw) */
 void gui_scope_leave(struct gui_scope *f);
 int gui_scope_depth(void);                      /* scopes' entries in force (0: none) */
+int gui_scope_is_base(void);                    /* (2026-12-21) the theme's own look in force: no scope, or a base
+                                                   entry on top (the fonts' slots hold the theme's) */
 void gui_style_rebase(void);                    /* (core.c) gui_theme read again: the base kept anew */
 void gui_style_sweep(struct gui_window *win);   /* (redraw's) widgets whose style changed: damaged, laid out again */
 void gui_style_drop(struct gui_widget *w);      /* (destroy's) its style let go of */
@@ -262,6 +264,8 @@ extern const struct gui_scaled_ops *gui_scaled_ops;     /* (fonts.c) NULL until 
 extern struct gfx_aa gui_aa_scaled;             /* (fonts.c) every smoothing list's end; the scaled fonts' coverage after
                                                    it */
 int gui_fonts_smoothing(void);                  /* (fonts.c) [display] font_smoothing as last read */
+const struct gfx_aa *gui_fonts_aa(void);        /* (fonts.c, 2026-12-21) the smoothing list the 2D library has now
+                                                   (NULL: none) */
 int gui_style_font_set(struct gui_style *s, int face, int step, int px);   /* (style.c) stylefont.c's, checked */
 /* (S6) What resource files and the property grid read of a style (style.c): its parts as they are (gui_style_parts:
    a NULL style overrides nothing), its name (a resource's style section: NULL none) and its counts. */
@@ -385,6 +389,13 @@ int gui_utf8_bytes(const unsigned char *p);     /* the bytes p's character takes
 void gui_draw_check(struct gfx_surface *s, int x, int y, int on, int enabled);
 void gui_draw_radio(struct gfx_surface *s, int x, int y, int on, int enabled);
 void gui_strip_amp(char *out, const char *in, int room);       /* "&File" -> "File" */
+/* (2026-12-21) The pen's advance as gui_draw_text draws text's first `upto` bytes (-1: all of it; else the start of
+   a character as it draws them): each piece's own advances, as it draws them a piece at a time. */
+int gui_text_pen(const struct gfx_font *f, const char *text, int upto);
+/* (2026-12-21) The most any glyph's ink of f reaches before its pen (*before) and past its advance (*after), its
+   bitmap's and, if the 2D library smooths f now, its coverage's: 0, or -1 if that isn't known (a font whose glyphs
+   are made as they are drawn: a scaled font's). */
+int gui_font_overhang(const struct gfx_font *f, int *before, int *after);
 /* (2026-12-19) w's own scroll bar laid out again, was as it was: drawn again where it was and is if it changed */
 void gui_sb_relaid(struct gui_widget *w, const struct gui_sb *was, const struct gui_sb *b);
 
@@ -464,6 +475,9 @@ void gui_tabs_fix(struct gui_widget *tabs);     /* pages came or went other than
 void gui_tabs_title_damage(struct gui_widget *page);    /* a page's title changed: its tabs' strip drawn again */
 const struct gfx_font *gui_label_font_now(struct gui_widget *w, int *cut);     /* (gui_label_fit) the font a label's
                                                    text is drawn in at its width now; *cut 1: cut with "..." too */
+/* (2026-12-21, core.c's gui_set_text) w's text changed from was to now: what of a label's or a status bar's line can
+   differ damaged (1), or 0: nothing done, the caller damages it whole. */
+int gui_text_damage(struct gui_widget *w, const char *was, const char *now);
 
 /* ---- split.c */
 void gui_split_gone(struct gui_widget *split, int which);      /* pane 1 or 2 folded away with the bar (0: back) */

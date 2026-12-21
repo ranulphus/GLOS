@@ -134,6 +134,117 @@ void gui_label_fit(struct gui_widget *w, int min_px)
     gui_damage(w);
 }
 
+/* ---- (2026-12-21) A line of text changed in place: what of it can differ (gui_text_damage: a label's, a status
+   bar's own text). The Task Manager's status line, told each second, drew all of its 620 by 19 pixels for a figure or
+   two; Notepad's at each key, Paint's as the pointer moves. */
+
+struct line {
+    const struct gfx_font *f;
+    int amp;                            /* drawn by gui_draw_text ("&": a mnemonic's mark); else by gfx_text as it is */
+    int right;                          /* aligned right: x is where it ends (gui_text_w's width before it); else
+                                           where it starts */
+    int x, y;
+    struct gfx_rect in;                 /* what it is drawn in (clipped to) */
+};
+
+/* Places in a text where its drawing can be cut whatever is on either side: the end of a part before (its last byte
+   ASCII, so never a part of another character's UTF-8, gfx_text's or gui_draw_text's, and with amp not a "&", which
+   takes what follows it), and the start of a part after (its first byte ASCII, with amp neither a "&" nor after one). */
+static int cut_after(const char *t, int i, int amp)
+{
+    unsigned char c = i > 0 ? (unsigned char)t[i - 1] : 0;
+    return i == 0 || (c < 0x80 && !(amp && c == '&'));
+}
+
+static int cut_before(const char *t, int i, int len, int amp)
+{
+    unsigned char c = (unsigned char)t[i];
+    return i == len || (c < 0x80 && !(amp && (c == '&' || (i > 0 && t[i - 1] == '&'))));
+}
+
+/* The change of a line's text from was to now damaged (in w's window) where it can differ: from the first character
+   that differs to the last, where the text before them and after them stays where it was (aligned left, the part
+   before them; the part after them where what differs is as wide as it was); else from the start of the text that
+   moves, or to its end. Each end widened by the most a glyph's ink reaches past its pen and advance in the font (and a
+   pixel more), down the rows its glyphs take. Measured as it is drawn (gui_text_pen: gui_draw_text's pieces; gfx_text
+   whole). 0, nothing done, if the font's reach isn't known (a scaled font), the text ends in a lone "&" (which
+   gui_draw_text reads past), or a text aligned right isn't drawn as wide as it is measured to place it. */
+static int line_damage(struct gui_widget *w, const struct line *l, const char *was, const char *now)
+{
+    int lw = (int)strlen(was), ln = (int)strlen(now), k = 0, b, e, s = 0, most, before, after;
+    int p, qw, qn, dw, dn, xw, xn, x0, x1, h;
+    struct gfx_rect r;
+    if (gui_font_overhang(l->f, &before, &after) != 0)
+        return 0;
+    if (l->amp && ((lw && was[lw - 1] == '&') || (ln && now[ln - 1] == '&')))
+        return 0;
+    while (k < lw && k < ln && was[k] == now[k])        /* (the same from the start: to b) */
+        k++;
+    for (b = k; !cut_after(was, b, l->amp); b--)
+        ;
+    most = (lw < ln ? lw : ln) - b;                     /* (the same to the end: e bytes, not into the start's) */
+    while (s < most && was[lw - 1 - s] == now[ln - 1 - s])
+        s++;
+    for (e = s; e > 0 && !(cut_before(was, lw - e, lw, l->amp) && cut_before(now, ln - e, ln, l->amp)); e--)
+        ;
+    if (l->amp) {
+        p = gui_text_pen(l->f, was, b);
+        qw = gui_text_pen(l->f, was, lw - e), qn = gui_text_pen(l->f, now, ln - e);
+        dw = gui_text_pen(l->f, was, -1), dn = gui_text_pen(l->f, now, -1);
+    } else {
+        p = gfx_text_width(l->f, was, b);
+        qw = gfx_text_width(l->f, was, lw - e), qn = gfx_text_width(l->f, now, ln - e);
+        dw = gfx_text_width(l->f, was, lw), dn = gfx_text_width(l->f, now, ln);
+    }
+    if (l->right) {                             /* (placed by its measured width: drawn so wide, or not known) */
+        if (dw != (l->amp ? gui_text_w(l->f, was) : dw) || dn != (l->amp ? gui_text_w(l->f, now) : dn))
+            return 0;
+        xw = l->x - dw, xn = l->x - dn;
+    } else {
+        xw = xn = l->x;
+    }
+    x0 = (xw == xn ? xw + p : xw < xn ? xw : xn) - before - 1;
+    x1 = (xw + qw == xn + qn ? xw + qw : xw + dw > xn + dn ? xw + dw : xn + dn) + after + 1;
+    h = l->f->height > l->f->ascent + 2 ? l->f->height : l->f->ascent + 2;     /* (a mnemonic's line too) */
+    r.x = x0, r.y = l->y, r.w = x1 - x0, r.h = h;
+    if (gfx_rect_cut(&r, &l->in))
+        gui_damage_rect(w->win, &r);
+    return 1;
+}
+
+/* Drawn in the theme's look, as it is now: no style of its own (a border, padding, picture, colours or fonts), none
+   in force round it (a styled parent's scope, whose fonts it would be drawn in), no mark (V3). */
+static int plain_look(struct gui_widget *w)
+{
+    struct gui_widget *p;
+    if (w->ext && (w->ext->style || w->ext->edged || w->ext->why))
+        return 0;
+    if (!gui_style_live)
+        return 1;
+    if (!gui_scope_is_base())
+        return 0;
+    for (p = w->parent; p; p = p->parent)
+        if (p->ext && p->ext->style)
+            return 0;
+    return 1;
+}
+
+/* A label's line, aligned left or right in the theme's look; not one centred, or fitted to its width (gui_label_fit:
+   its font a step smaller, or cut with "...", by its text). */
+static int label_text_damage(struct gui_widget *w, const char *was, const char *now)
+{
+    struct label *l = (struct label *)w;
+    struct line ln;
+    int pad = l->boxed ? 6 : 0;
+    if (l->fit || l->align == 0 || !plain_look(w))
+        return 0;
+    ln.f = l->font, ln.amp = 1, ln.right = l->align > 0;
+    ln.x = l->align > 0 ? w->r.x + w->r.w - pad : w->r.x + pad;
+    ln.y = w->r.y + (w->r.h - l->font->height) / 2;     /* (label_draw's) */
+    ln.in = w->r;
+    return line_damage(w, &ln, was, now);
+}
+
 /* ---- buttons */
 
 struct button {
@@ -728,6 +839,44 @@ static void status_destroy(struct gui_widget *w)
 }
 
 const struct gui_class gui_status_class = { "status", 0, status_draw, NULL, status_measure, NULL, status_destroy };
+
+/* (2026-12-21) A status bar's own text (section 0) in the theme's look, as status_draw draws it: from 6 pixels in, in
+   what the sections that fit leave; not when either text is cut there with "..." (gui_text_fit's). */
+static int status_text_damage(struct gui_widget *w, const char *was, const char *now)
+{
+    struct status *t = (struct status *)w;
+    struct gfx_rect room = w->r;
+    struct line ln;
+    int right, i, fit;
+    if (!plain_look(w))
+        return 0;
+    gui_grip_cut(w->win, &room);
+    right = room.x + room.w;
+    for (i = t->n; i >= 1; i--) {
+        int x = right - t->sec[i].width;
+        if (x < w->r.x + 40)
+            break;
+        right = x;
+    }
+    fit = right - w->r.x - 12;
+    if (gfx_text_width(gui_font, was, -1) > fit || gfx_text_width(gui_font, now, -1) > fit)
+        return 0;
+    ln.f = gui_font, ln.amp = 0, ln.right = 0, ln.x = w->r.x + 6;
+    ln.y = t->n ? w->r.y + 1 + (w->r.h - 1 - gui_font->height) / 2 : w->r.y + 3;
+    ln.in = w->r;
+    return line_damage(w, &ln, was, now);
+}
+
+int gui_text_damage(struct gui_widget *w, const char *was, const char *now)
+{
+    if (!w->win || !gui_visible_in(w))
+        return 0;
+    if (w->cls == &gui_label_class)
+        return label_text_damage(w, was, now);
+    if (w->cls == &gui_status_class)
+        return status_text_damage(w, was, now);
+    return 0;
+}
 
 struct gui_widget *gui_status(struct gui_window *win)
 {

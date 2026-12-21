@@ -91,6 +91,86 @@ void gui_draw_text(struct gfx_surface *s, int x, int y, const struct gfx_font *f
     }
 }
 
+int gui_text_pen(const struct gfx_font *f, const char *text, int upto)
+{
+    const char *p = text;
+    int pen = 0, len;
+    while (*p && (upto < 0 || p - text < upto)) {      /* (gui_draw_text's pieces, measured as gfx_text moves) */
+        if (*p == '&' && p[1] && p[1] != '&') {
+            utf8(p + 1, &len);
+            pen += gfx_text_width(f, p + 1, len);
+            p += 1 + len;
+            continue;
+        }
+        if (*p == '&')
+            p++;
+        utf8(p, &len);
+        pen += gfx_text_width(f, p, len);
+        p += len;
+    }
+    return pen;
+}
+
+/* (gui_font_overhang's: the last fonts asked, as they were then, with the coverage they had. Their glyph tables, and
+   SMOOTH.DAT's coverage, are kept for the program's life; a scaled font's, made and dropped as drawn, aren't asked.) */
+static struct overhang {
+    const struct gfx_glyph *glyph;
+    const struct gfx_aa_glyph *aa;
+    const unsigned char *bits;
+    unsigned count, missing, nmore, height;
+    int before, after;
+} overhangs[4];
+static unsigned overhang_next;
+
+int gui_font_overhang(const struct gfx_font *f, int *before, int *after)
+{
+    const struct gfx_aa *a;
+    const struct gfx_aa_glyph *ag = NULL;
+    struct overhang *o;
+    unsigned n, i;
+    int b = 0, e = 0;
+    *before = *after = 0;
+    if (!f || f->need || !f->glyph)
+        return -1;
+    for (a = gui_fonts_aa(); a; a = a->next)   /* (the coverage gfx_text blends for f: matched as it matches it) */
+        if (a->font == f) {
+            ag = a->glyph;
+            break;
+        }
+    for (i = 0; i < sizeof overhangs / sizeof overhangs[0]; i++) {
+        o = &overhangs[i];
+        if (o->glyph == f->glyph && o->aa == ag && o->bits == f->bits && o->count == f->count
+            && o->missing == f->missing && o->nmore == f->nmore && o->height == f->height) {
+            *before = o->before, *after = o->after;
+            return 0;
+        }
+    }
+    n = f->count > f->missing + 1u ? f->count : f->missing + 1u;      /* (all its glyphs: its ranges' too) */
+    for (i = 0; i < f->nmore; i++)
+        if (f->more[i].at + (unsigned)f->more[i].count > n)
+            n = f->more[i].at + (unsigned)f->more[i].count;
+    for (i = 0; i < n; i++) {
+        const struct gfx_glyph *g = &f->glyph[i];
+        if (g->width) {
+            if (-g->left > b)
+                b = -g->left;
+            if (g->left + g->width - g->advance > e)
+                e = g->left + g->width - g->advance;
+        }
+        if (ag && i <= f->missing && ag[i].width) {     /* (SMOOTH.DAT's: one for each glyph, the box the last) */
+            if (-ag[i].left > b)
+                b = -ag[i].left;
+            if (ag[i].left + ag[i].width - g->advance > e)
+                e = ag[i].left + ag[i].width - g->advance;
+        }
+    }
+    o = &overhangs[overhang_next++ % (sizeof overhangs / sizeof overhangs[0])];
+    o->glyph = f->glyph, o->aa = ag, o->bits = f->bits, o->count = f->count, o->missing = f->missing;
+    o->nmore = f->nmore, o->height = f->height, o->before = b, o->after = e;
+    *before = b, *after = e;
+    return 0;
+}
+
 /* Bytes as Latin-1 (a file's text, M9: one byte, one character), in UTF-8 pieces. */
 void gui_text_latin1(struct gfx_surface *s, int x, int y, const struct gfx_font *f, const char *bytes, int n,
                      unsigned rgb)

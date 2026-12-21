@@ -23,8 +23,12 @@ wants, and is told of what the user did through each widget's `on` function (`GU
 
 A change to a widget marks its rectangle damaged (`gui_damage`). Before the app next waits for an event
 (`gui_step`), each window's damaged rectangles are drawn: every widget that meets one draws itself, from the root
-down, clipped to the rectangle and to its parents. Nothing else is drawn. The window manager keeps a window's
-pixels (M6), so nothing has to be drawn because another window moved or a menu closed over it.
+down, clipped to the rectangle and to its parents. Nothing else is drawn. Some changes damage less than the whole
+widget: a list's or a grid's the cells that changed, a code view's its rows, and a label's or a status line's new
+text the part of its line that can differ (from the first character that differs to the last, where the text before
+and after them stays put; a centred label, one fitted to its width or one with a style, all of it). The window
+manager keeps a window's pixels (M6), so nothing has to be drawn because another window moved or a menu closed over
+it.
 
 **Drawing goes into a back buffer** of the window's size and format, then each damaged rectangle is copied into
 the window's pixels and presented (`GLOS_FN_PRESENT`, a rectangle a call, four at most, merged where a call costs

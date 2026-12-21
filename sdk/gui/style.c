@@ -229,6 +229,8 @@ static void pop(void)
 
 static int base_on_top(void) { return !S.n || S.e[S.n - 1].kind == E_BASE; }
 
+int gui_scope_is_base(void) { return base_on_top(); }
+
 /* The base look written over every field the entries below wrote (gui_theme.colour's, the fonts, the bevel). */
 static void push_base(void)
 {
