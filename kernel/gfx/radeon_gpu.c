@@ -194,11 +194,15 @@ static void say_settle(const char *when, int s, int reset)
    first (rg_engine_drain, nothing written, ~1 s at most), the CP settled only if it's still busy after. */
 static int take_from_claimant(void)
 {
-    int i;
+    int i, s;
     for (i = 0; i < 10 && rg_engine_drain(r.c.vendor, r.c.device, r.c.regs) == RG_SETTLE_DEAD; i++)
         ;
     drains = i;                                       /* (drained: the settle below finds it idle and only stops its CP) */
-    return rg_engine_settle(r.c.vendor, r.c.device, r.c.regs, r.c.bus_master);
+    s = rg_engine_settle(r.c.vendor, r.c.device, r.c.regs, r.c.bus_master);
+    if (s == RG_SETTLE_RESET && (r.c.vendor == 0x104C || r.c.vendor == 0x3D3D) && display_pm2_reset_back() < 0)
+        s = RG_SETTLE_DEAD;                     /* (W5: a Permedia 2's reset leaves MemConfig, BootAddress and the memory
+                                                   clock at the chip's values: put back, or it is dead to us) */
+    return s;
 }
 
 static int g_handover(int kernel, int reset, int from_app)

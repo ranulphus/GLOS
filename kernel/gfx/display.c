@@ -1857,6 +1857,18 @@ static int pm2_mclk_back(u32 memcfg)
     return 0;
 }
 
+/* (W5, docs/glwin-w5.md "The Permedia 2") After a windowed GL claimant's settle reset the chip (a kill, a take):
+   MemConfig, BootAddress and the memory clock as at power-on again (the snapshot's), the desktop shown meanwhile, as
+   pm2_settle does after its own reset. 0, or -1 (the memory controller doesn't hold it). */
+int display_pm2_reset_back(void)
+{
+    u32 m;
+    if (!pm2_r0 || !pm2.taken)
+        return 0;                               /* (no snapshot: nothing known to put back) */
+    m = pm2_rd(0x10C0);
+    return m != pm2.memcfg ? pm2_mclk_back(m) : 0;
+}
+
 /* (pm2-settle, DOS-GL's settle.c) The engine's settle turns bus mastering off during its reset and back as found
    after: byte 04h alone (a 32-bit write would clear the status register's bits it read as set), as mga.c's. */
 static void pm2_bus_master(int on)
@@ -1944,8 +1956,9 @@ static int w5_desc(struct radeon_gpu_desc *rd, u32 phys)
     rd->vram = vram, rd->res = w5_res, rd->nres = n < 0 ? 0 : n, rd->bus_master = bm;
     if (said != ((u32)pd->vendor << 16 | pd->device)) {
         said = (u32)pd->vendor << 16 | pd->device;
-        kprintf("GLOS-DISPLAY w5 %04x:%04x mem=%08x+%xh regs=%08x+%xh vram=%uKB%s reserved=%d\n", pd->vendor,
-                pd->device, rd->bar0, rd->bar0_bytes, rb, rlen, vram / 1024,
+        for (i = 0; i < 6 && (pd->bar[i] & ~15u) != rd->bar0; i++) ;
+        kprintf("GLOS-DISPLAY w5 %04x:%04x mem=bar%u %08x+%xh regs=%08x+%xh vram=%uKB%s reserved=%d\n", pd->vendor,
+                pd->device, i, rd->bar0, rd->bar0_bytes, rb, rlen, vram / 1024,
                 rg_vram_measure(pd->vendor, pd->device, regs, 0, 0) ? "" : " (the BIOS's)", n);
     }
     return 1;
