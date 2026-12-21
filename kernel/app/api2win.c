@@ -735,14 +735,14 @@ static int vram(struct app *a, struct trapframe *tf)
     struct glos_vram q;
     u32 size, off, bytes;
     int r;
-    if (a2_rd(tf, &q, sizeof q, &size) != 0 || q.op > 1)
+    if (a2_rd(tf, &q, sizeof q, &size) != 0 || q.op > GLOS_VRAM_OP_SCREEN)
         return a2_fail(tf, GLOS_E_ARGUMENT);
-    if (q.op == 1) {
+    if (q.op == GLOS_VRAM_OP_FREE) {
         if (mga_app_block(app_id(a), q.offset, 1, &off, &bytes) && off == q.offset)
             desk_app_vram_gone(a, off, bytes);  /* (no window may show it after) */
         return (r = gpu_vram_free(a, q.offset)) != 0 ? a2_fail(tf, (u32)r) : a2_ok(tf, 0);
     }
-    if ((r = gpu_vram_alloc(a, q.least, q.most, q.align, &off, &bytes)) != 0)
+    if ((r = gpu_vram_alloc(a, q.least, q.most, q.align, q.op == GLOS_VRAM_OP_SCREEN, &off, &bytes)) != 0)
         return a2_fail(tf, (u32)r);
     q.offset = off, q.bytes = bytes;
     if (a2_wr(tf, &q, sizeof q, size) != 0) {

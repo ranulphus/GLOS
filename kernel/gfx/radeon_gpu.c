@@ -212,9 +212,34 @@ static int g_handover(int kernel, int reset, int from_app)
     return s == RG_SETTLE_DEAD ? -1 : 0;
 }
 
-static int g_vram(u32 id, u32 min, u32 max, u32 align, u32 *off, u32 *bytes)
+/* (W5, 2.44's DRAW_VRAM op 2) n bytes, aligned, ending by `below`, as high as fits there: the heap's free blocks
+   searched (RetroGPU's vram.c has no bound of its own) and the place taken by vram_reserve. 0, or -1. */
+static int alloc_below(u32 n, u32 align, u32 below, u32 owner, u32 *off)
+{
+    u32 lo, hi, top, at, best = 0;
+    int k, found = 0;
+    for (k = 0; k < r.heap.n; k++) {
+        if (r.heap.b[k].owner)
+            continue;
+        lo = r.heap.b[k].off, hi = lo + r.heap.b[k].size;
+        top = hi < below ? hi : below;
+        if (top < lo + n)
+            continue;
+        at = (top - n) & ~(align - 1);
+        if (at >= lo && (!found || at > best))
+            best = at, found = 1;
+    }
+    if (!found || vram_reserve(&r.heap, best, n, owner) != 0)
+        return -1;
+    *off = best;
+    return 0;
+}
+
+static int g_vram(u32 id, u32 min, u32 max, u32 align, int screen, u32 *off, u32 *bytes)
 {
     u32 f, largest, n, i;
+    u32 below = screen && r.c.vendor == 0x1039 ? 0x400000u : 0;   /* (W5: the SiS 6326's 2D engine and display
+                                                   wrap at 4 MB, DOS-GL's sis_attach.c; its 3D reaches all 8) */
     int res = -1;
     min = (min + 4095) & ~4095u;
     max = max < min ? min : (max + 4095) & ~4095u;
@@ -227,7 +252,8 @@ static int g_vram(u32 id, u32 min, u32 max, u32 align, u32 *off, u32 *bytes)
     if (r.up && i < RG_BLOCKS) {
         vram_free_bytes(&r.heap, &largest);
         for (n = max < (largest & ~4095u) ? max : largest & ~4095u; n >= min; n -= 4096)
-            if (vram_alloc(&r.heap, n, align, MGA_VRAM_TOP, OWN_APP + id, off) == 0) {
+            if ((below ? alloc_below(n, align, below, OWN_APP + id, off)
+                 : vram_alloc(&r.heap, n, align, MGA_VRAM_TOP, OWN_APP + id, off)) == 0) {
                 ab[i].id = id;
                 ab[i].off = *off;
                 ab[i].bytes = *bytes = n;

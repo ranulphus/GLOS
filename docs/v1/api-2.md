@@ -739,6 +739,16 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   following one kind isn't woken for every line). libglos: `glos_sys_log_with()`. Tests: APITEST's sys-device-list
   (the new fields; the keyboard's two port ranges) and sys-log-kinds (the kinds; the busiest GLOS kind's lines alone;
   "other" has none of GLOS's).
+- **2.44 (2026-12-21): DRAW_VRAM's op 2 (GLOS_VRAM_OP_SCREEN); windowed GL on the SiS 6326 and the Permedia 2**
+  (RetroGPU's windowed-GL plan, W5; the owner's choice of 12-21). `struct glos_vram`'s op gets names:
+  GLOS_VRAM_OP_BLOCK (0), GLOS_VRAM_OP_FREE (1), and the new GLOS_VRAM_OP_SCREEN (2): a block the card's 2D engine
+  and display reach, for what a present copies from or the screen shows. On the SiS 6326 that is its low 4 MB (its
+  2D engine, display and cursor wrap at 22 bits; its 3D reaches all of an 8 MB card: textures as op 0); on every
+  other card op 2 is op 0. Before 2.44, op 2 is GLOS_E_ARGUMENT. The GPU lock's card (kernel/gfx/radeon_gpu.c, a
+  Radeon's in W2) serves any RetroGPU family now, by vendor: display.c describes a SiS 6326 (its 64 KB register
+  window at BAR 1) or a Permedia 2 (region 0) desktop for it (GLOS-DISPLAY w5 line), its memory as RetroGPU measures
+  it, else the BIOS's VBE total; GPUWIN on a SiS at 16 bits only (its 3D's), on a Permedia 2 at 16 and 32. Takes at
+  BEGIN, END and safe points as on the Radeon.
 - **2.43 (2026-12-20): DRAW's PRESENT_RECTS** (Desktop's ask: the toolkit presents each damaged rectangle apart,
   21% fewer pixels for 12% more calls, each a system call, two thread switches and a turn of the desktop's).
   `GLOS_DRAW_PRESENT_RECTS` (DRAW function 14), `struct glos_present_rects { size, handle, count, rect[8] }` with

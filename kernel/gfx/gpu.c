@@ -530,11 +530,11 @@ void gpu_views_out(void)
     }
 }
 
-int gpu_vram_alloc(struct app *a, u32 min, u32 max, u32 align, u32 *off, u32 *bytes)
+int gpu_vram_alloc(struct app *a, u32 min, u32 max, u32 align, int screen, u32 *off, u32 *bytes)
 {
     if (!a->gpu.share || !C->info())
         return GLOS_E_NO_GPU;
-    if (C->vram(a->id, min, max, align, off, bytes) != 0)
+    if (C->vram(a->id, min, max, align, screen, off, bytes) != 0)
         return GLOS_E_MEMORY;
     view_map(a, *off, *bytes);
     return 0;

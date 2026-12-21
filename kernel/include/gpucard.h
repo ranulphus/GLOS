@@ -20,7 +20,9 @@ struct gpu_card {
     const struct gpu_card_info *(*info)(void);  /* while its engine draws the desktop (the lock's), else 0 */
     int (*desktop)(void);                       /* the desktop's last mode was on it (a session may have it now) */
     int (*handover)(int kernel, int reset, int from_app);  /* the engine changes hands: settled; -1 if it had hung */
-    int (*vram)(u32 id, u32 min, u32 max, u32 align, u32 *off, u32 *bytes);    /* an app's block: 0, or -1 */
+    int (*vram)(u32 id, u32 min, u32 max, u32 align, int screen, u32 *off, u32 *bytes);    /* an app's block: 0, or
+                                                   -1; screen (2.44's DRAW_VRAM op 2): one the card's 2D engine and
+                                                   display reach (the SiS 6326's low 4 MB; any block elsewhere) */
     u32 (*vram_free)(u32 id, u32 off);          /* its size, or 0 if it was no block of the app's */
     int (*block)(u32 id, u32 off, u32 len, u32 *start, u32 *bytes);   /* [off, off + len) in one block: 1, or 0 */
     int (*next)(u32 id, u32 from, u32 *start, u32 *bytes);  /* the app's first block at or after from: 1, or 0 */

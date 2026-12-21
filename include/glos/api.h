@@ -56,7 +56,10 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 43           /* (2.43: DRAW's PRESENT_RECTS, several rectangles to the screen in one call and one
+#define GLOS_MINOR 44           /* (2.44: DRAW_VRAM's op 2, GLOS_VRAM_OP_SCREEN: a block the card's 2D engine and display
+                                   reach (W5: the SiS 6326's low 4 MB), and windowed GL on the SiS 6326 and the
+                                   Permedia 2.
+                                   2.43: DRAW's PRESENT_RECTS, several rectangles to the screen in one call and one
                                    turn of the desktop's (the toolkit's damaged rectangles each presented alone).
                                    2.42: MODULES' MAP falls back to NAME.PRV, the copy an update kept, when NAME.SHL
                                    is missing or damaged (glos_mod_map's flags, GLOS_MODF_PREVIOUS), and says a damaged
@@ -833,9 +836,14 @@ struct glos_gpu_share {
     volatile unsigned want;     /* someone waits for the engine while the app has it */
     volatile unsigned quiet;    /* (the app's) 1: it isn't using the engine now; its turn may end at any moment */
 };
+#define GLOS_VRAM_OP_BLOCK  0   /* a block */
+#define GLOS_VRAM_OP_FREE   1   /* the block at `offset` freed */
+#define GLOS_VRAM_OP_SCREEN 2   /* (2.44) a block the card's 2D engine and display reach, for what a present copies or
+                                   the screen shows (the SiS 6326's: its low 4 MB; any other card's: as OP_BLOCK);
+                                   before 2.44, GLOS_E_ARGUMENT */
 struct glos_vram {
     unsigned size;
-    unsigned op;                /* 0: a block; 1: the block at `offset` freed */
+    unsigned op;                /* GLOS_VRAM_OP_: 0 a block; 1 the block at `offset` freed; (2.44) 2 a screen block */
     unsigned least, most;       /* bytes at least and at most (0: `least`) */
     unsigned align;             /* a power of two, at least 4096 */
     unsigned offset;            /* -> the block's offset in the card's memory, mapped at that offset from
