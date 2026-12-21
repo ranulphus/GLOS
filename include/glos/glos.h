@@ -91,6 +91,7 @@ int glos_gpu_lock(void);
 int glos_gpu_unlock(void);
 int glos_gpu_release(void);                             /* (2.28) the card let go for good (GLOS_GPU_RELEASE) */
 int glos_vram(unsigned least, unsigned most, unsigned align, unsigned *offset, unsigned *bytes);
+int glos_vram_screen(unsigned least, unsigned most, unsigned align, unsigned *offset, unsigned *bytes);   /* (2.44) */
 int glos_vram_free(unsigned offset);
 int glos_winvram(glos_handle w, unsigned offset, unsigned pitch);
 int glos_winvram_shown(glos_handle w, unsigned offset, unsigned pitch, int *shown);     /* 2.7: ... and whether the

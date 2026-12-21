@@ -1506,6 +1506,15 @@ static int present_mode(void)
     r3 = glos_vram(pitch * 100, 0, 4096, &off[1], &bytes);
     r = glos_gpu_lock();
     check("present-lock", r == 0 && r2 == 0 && r3 == 0 && off[0] != off[1], "r=%d,%d,%d off=%x,%x", r, r2, r3, off[0], off[1]);
+    {                                           /* (2.44) DRAW_VRAM op 2, a screen block (a Matrox's: any block);
+                                                   op 3 refused */
+        unsigned so = 0, sb = 0;
+        struct glos_vram q3 = { sizeof q3, 3, 4096, 0, 4096, 0, 0 };
+        int s1 = glos_vram_screen(8192, 0, 4096, &so, &sb), s2 = s1 == 0 ? glos_vram_free(so) : -1;
+        int s3 = glos_call(GLOS_DRAW_VRAM, &q3);
+        check("vram-screen", s1 == 0 && sb >= 8192 && s2 == 0 && s3 == GLOS_E_ARGUMENT, "r=%d,%d,%d bytes=%u", s1, s2,
+              s3, sb);
+    }
 
     /* BEGIN for a window nothing covers: its content, one rectangle; the first: AGAIN. Inside it every GLOS call
        but END is refused; END with another generation, or a block not the app's, is refused too, and the present

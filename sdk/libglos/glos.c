@@ -452,6 +452,18 @@ int glos_vram(unsigned least, unsigned most, unsigned align, unsigned *offset, u
     return r;
 }
 
+/* (2.44) A block the card's 2D engine and display reach (DRAW_VRAM op 2: the SiS 6326's low 4 MB; elsewhere any) */
+int glos_vram_screen(unsigned least, unsigned most, unsigned align, unsigned *offset, unsigned *bytes)
+{
+    struct glos_vram q = { sizeof q, GLOS_VRAM_OP_SCREEN, least, most, align, 0, 0 };
+    int r = raw(GLOS_DRAW_VRAM, &q, 0);
+    if (!r && offset)
+        *offset = q.offset;
+    if (!r && bytes)
+        *bytes = q.bytes;
+    return r;
+}
+
 int glos_vram_free(unsigned offset)
 {
     struct glos_vram q = { sizeof q, 1, 0, 0, 0, offset, 0 };
