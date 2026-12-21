@@ -1072,7 +1072,7 @@ KOBJS := $(patsubst kernel/%,build/kernel/%.o,$(KSRCS)) build/kernel/kexports.o 
          build/kernel/sdk_vgapix.o build/kernel/loader_inflate.o
 # (kpackz, 2026-12-18) The loader's inflater, for the drivers' pack stored deflated (kernel/lib/kmodlink.c
 # kpack_unpack): inflate_stream_r alone (INFL_R_ONLY: its 4 KB state kmalloc'd, not in the image).
-build/kernel/loader_inflate.o: loader/inflate.c loader/inflate.h
+build/kernel/loader_inflate.o: loader/inflate.c loader/inflate.h build/kflags
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KCC     $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -DINFL_R_ONLY -MMD -MP -c -o $@ $<
@@ -1081,25 +1081,25 @@ build/kernel/loader_inflate.o: loader/inflate.c loader/inflate.h
 # starts).
 KCFLAGS += -DVT_COLS_MAX=132 -DVT_ROWS_MAX=60
 # (gui_vt.o, not term_vt.o as when it was apps/term/vt.c: an old build's term_vt.d names that file, and is not read)
-build/kernel/gui_vt.o: sdk/gui/vt.c sdk/gui/vt.h
+build/kernel/gui_vt.o: sdk/gui/vt.c sdk/gui/vt.h build/kflags
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KCC     $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -MMD -MP -c -o $@ $<
 # A machine's picture from its video memory (sdk/vga/vgapix.c; N6e): the same code the Terminal draws it with.
-build/kernel/sdk_vgapix.o: sdk/vga/vgapix.c include/glos/vgapix.h
+build/kernel/sdk_vgapix.o: sdk/vga/vgapix.c include/glos/vgapix.h build/kflags
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KCC     $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -MMD -MP -c -o $@ $<
 # GLOS's shell and its line editor (sdk/shell; docs/v1/shell.md): the same code the Terminal app and the host's
 # tests have.
 build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/sdk_shell_digest.o: build/kernel/sdk_shell_%.o: sdk/shell/%.c \
-    sdk/shell/shell.h sdk/shell/edit.h sdk/shell/digest.h
+    sdk/shell/shell.h sdk/shell/edit.h sdk/shell/digest.h build/kflags
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KCC     $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -MMD -MP -c -o $@ $<
 # GLOS.CFG's schema (sdk/config/cfg.c, include/glos/config.h; M9) and time zones (sdk/config/tz.c; M10): shared
 # with the loader and the Control Panel.
-build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/kernel/sdk_cp.o build/kernel/sdk_cp_tables.o build/kernel/sdk_assoc.o build/kernel/sdk_sched.o: build/kernel/sdk_%.o: sdk/config/%.c include/glos/config.h include/glos/tz.h include/glos/region.h include/glos/cp.h
+build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/kernel/sdk_cp.o build/kernel/sdk_cp_tables.o build/kernel/sdk_assoc.o build/kernel/sdk_sched.o: build/kernel/sdk_%.o: sdk/config/%.c include/glos/config.h include/glos/tz.h include/glos/region.h include/glos/cp.h build/kflags
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KCC     $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -MMD -MP -c -o $@ $<
@@ -1114,7 +1114,7 @@ build/mgahal/%.o: $(MGAHAL)/%.c $(wildcard $(MGAHAL)/include/mga/*.h $(MGAHAL)/i
                                  $(MGAHAL)/include/s3/*.h $(MGAHAL)/include/nvidia/mode.h \
                                  $(MGAHAL)/include/radeon/mode.h $(MGAHAL)/include/rage/mode.h kernel/include/*.h \
                                  $(MGAHAL)/include/rg/*.h $(MGAHAL)/include/savage/*.h $(MGAHAL)/include/nvidia/*.h \
-                                 $(MGAHAL)/include/radeon/*.h $(MGAHAL)/include/rage/*.h)
+                                 $(MGAHAL)/include/radeon/*.h $(MGAHAL)/include/rage/*.h) build/kflags
 	@mkdir -p $(dir $@)
 	$(Q)echo "  HAL     $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -DMGA_GLOS=1 -MMD -MP -c -o $@ $<
@@ -1124,7 +1124,7 @@ LWIP_SRCS := $(wildcard third_party/lwip/src/core/*.c third_party/lwip/src/core/
                third_party/lwip/src/apps/mdns/*.c third_party/lwip/src/apps/sntp/*.c) \
              third_party/lwip/src/netif/ethernet.c
 LWIP_OBJS := $(patsubst third_party/lwip/src/%.c,build/lwip/%.o,$(LWIP_SRCS))
-build/lwip/%.o: third_party/lwip/src/%.c $(wildcard kernel/net/port/*.h kernel/net/port/arch/*.h)
+build/lwip/%.o: third_party/lwip/src/%.c $(wildcard kernel/net/port/*.h kernel/net/port/arch/*.h) build/kflags
 	@mkdir -p $(dir $@)
 	$(Q)echo "  LWIP    $<"
 	$(Q)$(HOST_CC) $(filter-out -Werror -Wextra,$(KCFLAGS)) -c -o $@ $<
@@ -1154,7 +1154,7 @@ build/kernel/wm/deskpop.c.o build/kernel/wm/desk.c.o build/kernel/wm/notes.c.o: 
 # (shsess.c), the disk tools' commands (diskcmd.c) and the settings (config.c): a person's typing, a command's few
 # lines, a setting changed; never a hot path. Built for size.
 build/kernel/shell/shsess.c.o build/kernel/disk/diskcmd.c.o build/kernel/core/config.c.o: KCFLAGS += -Os
-build/kernel/%.o: kernel/% $(wildcard kernel/include/*.h include/glos/*.h)
+build/kernel/%.o: kernel/% $(wildcard kernel/include/*.h include/glos/*.h) build/kflags
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KCC     $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -MMD -MP -c -o $@ $<
@@ -1168,18 +1168,18 @@ $(foreach d,$(shell grep -rlE 'third_party/mgahal/|/hal/(include|src)/' build --
   | xargs -r grep -L '$(MGAHAL)/' 2>/dev/null),$(shell rm -f $(d) $(d:.d=.o)))
 -include $(KOBJS:.o=.d) $(HAL_OBJS:.o=.d)
 TINYSSH_OBJS := $(patsubst third_party/tinyssh/%.c,build/tinyssh/%.o,$(TINYSSH_SRCS))
-build/tinyssh/%.o: third_party/tinyssh/%.c
+build/tinyssh/%.o: third_party/tinyssh/%.c build/kflags
 	@mkdir -p $(dir $@)
 	$(Q)echo "  TINYSSH $<"
 	$(Q)$(HOST_CC) $(filter-out -Werror -Wextra,$(KCFLAGS)) -c -o $@ $<
 # (ML-KEM-768 for the SSH key exchange: indcpa_enc's 12 KB of locals static, README.GLOS)
 MLKEM_OBJS := $(patsubst third_party/mlkem/%.c,build/mlkem/%.o,$(MLKEM_SRCS))
 $(MLKEM_OBJS): $(wildcard third_party/mlkem/*.h) third_party/tinyssh/randombytes.h
-build/mlkem/%.o: third_party/mlkem/%.c
+build/mlkem/%.o: third_party/mlkem/%.c build/kflags
 	@mkdir -p $(dir $@)
 	$(Q)echo "  MLKEM   $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -DMLKEM_STATIC_ENC -Ithird_party/mlkem -c -o $@ $<
-build/kernel/glosk.elf: $(KOBJS) $(LWIP_OBJS) $(TINYSSH_OBJS) $(MLKEM_OBJS) $(HAL_OBJS) kernel/kernel.ld
+build/kernel/glosk.elf: $(KOBJS) $(LWIP_OBJS) $(TINYSSH_OBJS) $(MLKEM_OBJS) $(HAL_OBJS) kernel/kernel.ld build/kflags
 	$(Q)echo "  KLD     $@"
 	$(Q)$(HOST_CC) $(KCFLAGS) -nostdlib -no-pie -Wl,-T,kernel/kernel.ld -Wl,--build-id=none \
 	  -Wl,--no-warn-rwx-segments -o $@ $(KOBJS) $(LWIP_OBJS) $(TINYSSH_OBJS) $(MLKEM_OBJS) $(HAL_OBJS)
@@ -1201,10 +1201,10 @@ build/kernel/GLOSK.PAK: build/kernel/GLOSK.IMG build/kernel/kpack-net.bin tools/
 build/kernel/kexports.c: kernel/kexports.list tools/mkexports.py
 	@mkdir -p $(dir $@)
 	$(Q)python3 tools/mkexports.py $< $@
-build/kernel/kexports.o: build/kernel/kexports.c kernel/include/kmod.h
+build/kernel/kexports.o: build/kernel/kexports.c kernel/include/kmod.h build/kflags
 	$(Q)echo "  KCC     $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -c -o $@ $<
-build/kmod/obj/%.o: kernel/% $(wildcard kernel/include/*.h include/glos/*.h)
+build/kmod/obj/%.o: kernel/% $(wildcard kernel/include/*.h include/glos/*.h) build/kflags
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KMODCC  $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -fno-common -MMD -MP -c -o $@ $<
@@ -1214,7 +1214,7 @@ build/kmod/obj/%.o: kernel/% $(wildcard kernel/include/*.h include/glos/*.h)
 # kernel/drv/NAME.c with its probe NAME_probe, and its descriptor kernel/drv/net_kmod.c built for it.
 NET_KMODS := e1000:1 igb:2 rtl8169:3 rtl8139:4 e100:5 rhine:6 pcnet:7 tulip:8 bge:9 ne2k:10
 define NET_KMOD
-build/kmod/obj/drv/$(1)_kmod.o: kernel/drv/net_kmod.c kernel/include/kmod.h kernel/include/nic.h
+build/kmod/obj/drv/$(1)_kmod.o: kernel/drv/net_kmod.c kernel/include/kmod.h kernel/include/nic.h build/kflags
 	@mkdir -p $$(dir $$@)
 	$$(Q)echo "  KMODCC  $$@"
 	$$(Q)$$(HOST_CC) $$(KCFLAGS) -fno-common -DKMOD_NAME='"$(1)"' -DKMOD_PROBE=$(1)_probe -DKMOD_ORDER=$(2) -c -o $$@ $$<
@@ -1228,7 +1228,7 @@ $(foreach k,$(NET_KMODS),$(eval $(call NET_KMOD,$(word 1,$(subst :, ,$(k))),$(wo
 # chain) and the Sound Blaster 16 stay built in: BLASTER's ISA cards, and the PnP look last of all.
 SND_KMODS := crystal:1:crystal+opti cmi8738:3:cmi8738 es1371:4:es1371 ich97:5:ich97 via686:6:via686 hda:7:hda
 define SND_KMOD
-build/kmod/obj/drv/snd_$(1)_kmod.o: kernel/drv/snd_kmod.c kernel/include/kmod.h kernel/include/mixer.h
+build/kmod/obj/drv/snd_$(1)_kmod.o: kernel/drv/snd_kmod.c kernel/include/kmod.h kernel/include/mixer.h build/kflags
 	@mkdir -p $$(dir $$@)
 	$$(Q)echo "  KMODCC  $$@"
 	$$(Q)$$(HOST_CC) $$(KCFLAGS) -fno-common -DSND_$(4) -DKMOD_NAME='"$(1)"' -DKMOD_ORDER=$(2) -c -o $$@ $$<
@@ -1248,7 +1248,7 @@ KMOD_3DLABS_SRCS := hal/src/rg/3dlabs_attach.c hal/src/3dlabs/chip.c hal/src/3dl
 KMOD_RADEON_SRCS := hal/src/rg/radeon_attach.c hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/nocp.c
 KMOD_SIS_SRCS := hal/src/rg/sis_attach.c hal/src/sis/chip.c hal/src/sis/queue.c hal/src/sis/engine2d.c \
                  hal/src/sis/cursor.c hal/src/sis/recover.c hal/src/sis/no3d.c
-build/kmod/obj/rgpu/%.c.o: $(RETROGPU)/%.c
+build/kmod/obj/rgpu/%.c.o: $(RETROGPU)/%.c build/kflags
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KMODCC  $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -DMGA_GLOS=1 -fno-common -MMD -MP -c -o $@ $<
@@ -1287,6 +1287,18 @@ build/kernel/kpack-net.bin: $(KMOD_OBJS) tools/mkpack.py kernel/kexports.list
 build/build_id: FORCE
 	@mkdir -p build
 	@echo '$(BUILD_ID)' | cmp -s - $@ || echo '$(BUILD_ID)' > $@
+# Every object built with KCFLAGS depends on build/kflags (2026-12-21): the flags as expanded, then every line of the
+# makefiles that names KCFLAGS (a per-object -Os, a recipe's own -D; api2.c's $(BUILD_ID) as written, so a new commit
+# alone makes no more than api2.c again), rewritten only when that text changes. A change to any kernel object's flags
+# makes them all again: until now an object kept the flags it was built with, and GLOS-gate's long-lived tree on
+# devserver kept five objects -O2 after they were made -Os here (gate15b's loopa-floppy: the 1.2 MB floppy full there,
+# 1172 KB of 1200 in a fresh tree), as build/sdk/gloswrap.opt had kept its old lines (101eb7ef).
+KFLAGS_LINES = $(shell awk '{ if (sub(/\\$$/, "")) { b = b $$0; next } l = b $$0; b = ""; \
+                 if (l ~ /KCFLAGS/ && l !~ /^[ \t]*\#/) print l }' Makefile config.mk $(wildcard config.local.mk))
+build/kflags: FORCE
+	@mkdir -p build
+	$(file >build/kflags.new,$(KCFLAGS) | $(KFLAGS_LINES))
+	@cmp -s build/kflags.new $@ && rm -f build/kflags.new || mv -f build/kflags.new $@
 FORCE:
 .PHONY: FORCE
 
