@@ -23891,7 +23891,10 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
             scripts = [x + ".txt" for x in os.environ["GUI_SCRIPTS"].split(",")]
         scripts = scripts or sorted(f for f in os.listdir(os.path.join(ROOT, "tests", "gui"))
                                     if f.endswith(".txt") and open(os.path.join(ROOT, "tests", "gui", f)).readline()
-                                    and "GUITEST" in open(os.path.join(ROOT, "tests", "gui", f)).read())
+                                    and "GUITEST" in open(os.path.join(ROOT, "tests", "gui", f)).read()
+                                    and not open(os.path.join(ROOT, "tests", "gui", f)).read().startswith("#host-only"))
+        # (2026-12-21: #host-only honoured here too, as native_case does: tip-leave.txt, GUITEST's first host-only
+        # script, ran in gate16b's loopa-gui-2 on every machine and failed at its nowindow lines)
         if gui_part(part):                      # (one part of them: speed-up 2)
             scripts = gui_parts(scripts, gui_part(part)[1])[gui_part(part)[0] - 1]
         for script in scripts:
