@@ -126,7 +126,10 @@ void radeon_gpu_up(const struct radeon_gpu_desc *c, u32 phys, u32 pitch, u32 bpp
         if (vram_reserve(&r.heap, a, z - a, 1) != 0)
             kprintf("GLOS-RGPU reserve at=%x bytes=%x refused\n", a, z - a);
     }
-    r.gi.vendor = 0x1002, r.gi.device = c->device, r.gi.revision = c->revision;
+    if (!r.c.vendor)
+        r.c.vendor = 0x1002;                    /* (W5: a description from before the field: a Radeon's) */
+    r.gi.vendor = r.c.vendor, r.gi.device = c->device, r.gi.revision = c->revision;
+    radeon_present_card.vendor = r.c.vendor;
     r.gi.vram = c->vram < c->bar0_bytes ? c->vram : c->bar0_bytes;  /* (DOS-GL's review (1): the card's memory as
                                                    measured, which DOS-GL places its cursor and PCIe table by; blocks
                                                    come from the window's heap within it) */
@@ -163,7 +166,8 @@ void radeon_gpu_down(void)
 
 void radeon_gpu_gone(void) { r.desk = 0; }
 
-u32 radeon_gpu_rbbm(void) { return r.c.regs ? r.c.regs[0x0E40 / 4] : 0; }      /* (the desktop's mode on another card, or GLOS leaving) */
+/* (W5: a Radeon's alone; the others' status registers aren't at 0E40h: 0 for them) */
+u32 radeon_gpu_rbbm(void) { return r.c.regs && r.c.vendor == 0x1002 ? r.c.regs[0x0E40 / 4] : 0; }      /* (the desktop's mode on another card, or GLOS leaving) */
 
 static const struct gpu_card_info *g_info(void) { return r.up ? &r.gi : 0; }
 
@@ -177,7 +181,7 @@ static void say_settle(const char *when, int s, int reset)
 {
     const u32 *r5 = rg_settle_r500_status;
     kprintf("GLOS-WARN rgpu-settle when=%s result=%s watchdog=%u rbbm=%08x r500=%08x,%08x,%08x,%08x drains=%u\n", when,
-            s == RG_SETTLE_RESET ? "reset" : "dead", reset, r.c.regs[0x0E40 / 4], r5[0], r5[1], r5[2], r5[3], drains);
+            s == RG_SETTLE_RESET ? "reset" : "dead", reset, radeon_gpu_rbbm(), r5[0], r5[1], r5[2], r5[3], drains);
 }
 
 /* (DOS-GL 12-19, as a switch-away's: display_card_drain) The engine taken from a claimant: what it queued drained
@@ -185,10 +189,10 @@ static void say_settle(const char *when, int s, int reset)
 static int take_from_claimant(void)
 {
     int i;
-    for (i = 0; i < 10 && rg_engine_drain(0x1002, r.c.device, r.c.regs) == RG_SETTLE_DEAD; i++)
+    for (i = 0; i < 10 && rg_engine_drain(r.c.vendor, r.c.device, r.c.regs) == RG_SETTLE_DEAD; i++)
         ;
     drains = i;                                       /* (drained: the settle below finds it idle and only stops its CP) */
-    return rg_engine_settle(0x1002, r.c.device, r.c.regs, r.c.bus_master);
+    return rg_engine_settle(r.c.vendor, r.c.device, r.c.regs, r.c.bus_master);
 }
 
 static int g_handover(int kernel, int reset, int from_app)

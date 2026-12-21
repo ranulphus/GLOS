@@ -1851,6 +1851,64 @@ static void pm2_bus_master(int on)
     pci_write8(pm2.bus, pm2.dev, pm2.fn, 0x04, c);
 }
 
+/* (W5, 2026-12-21: RetroGPU's windowed-GL plan, the SiS 6326 and the Permedia 2) The card a windowed DOS-GL claims when
+   their RetroGPU family draws the desktop (rgdesk), described for radeon_gpu_up as a Radeon's is: the memory BAR that
+   holds the screen; its registers' BAR (the SiS's 64 KB window at BAR 1, the Permedia 2's region 0), mapped into the
+   claimant's view while it holds the lock; its memory as the family measures it, else the BIOS's VBE total; and the
+   ranges RetroGPU's layer keeps (the SiS's 3E0000h-400000h). 1, or 0: neither card, or not mapped. */
+static volatile u32 *sis_mmio;
+static struct pci_dev *sis_w5_pd;
+static void sis_bm(int on)                      /* its bus mastering, at the PCI command register (as radeon_bm) */
+{
+    u32 c = pci_read32(sis_w5_pd->bus, sis_w5_pd->dev, sis_w5_pd->fn, 0x04);
+    pci_write32(sis_w5_pd->bus, sis_w5_pd->dev, sis_w5_pd->fn, 0x04, on ? (c & 0xFFFFu) | 4u : (c & 0xFFFFu) & ~4u);
+}
+
+static rg_range w5_res[12];
+
+static int w5_desc(struct radeon_gpu_desc *rd, u32 phys)
+{
+    static u32 said;
+    struct pci_dev *pd;
+    volatile u32 *regs = 0;
+    void (*bm)(int) = 0;
+    u32 i, rb = 0, rlen = 0, vram;
+    int n;
+    if ((pd = pci_find(0x1039, 0x6326, 0)) != 0 && pd->class == 0x03 && !(pd->bar[1] & 1) && (pd->bar[1] & ~15u)) {
+        if (!sis_mmio)
+            sis_mmio = mm_dev_map(pd->bar[1] & ~15u, 0x10000);
+        sis_w5_pd = pd;
+        regs = sis_mmio, rb = pd->bar[1] & ~15u, rlen = 0x10000, bm = sis_bm;
+    } else if (pm2_r0 && (pd = pci_find(pm2.vendor, pm2.device, 0)) != 0) {
+        regs = pm2_r0, rb = pd->bar[0] & ~15u, rlen = pd->bar_size[0] ? pd->bar_size[0] : 0x20000u, bm = pm2_bus_master;
+    } else {
+        return 0;
+    }
+    if (!regs)
+        return 0;
+    memset(rd, 0, sizeof *rd);
+    rd->vendor = pd->vendor, rd->device = pd->device, rd->revision = pd->rev;
+    for (i = 0; i < 6 && !rd->bar0; i++)        /* (the memory BAR the screen is in) */
+        if (!(pd->bar[i] & 1) && (pd->bar[i] & ~15u) && phys >= (pd->bar[i] & ~15u)
+            && phys - (pd->bar[i] & ~15u) < pd->bar_size[i])
+            rd->bar0 = pd->bar[i] & ~15u, rd->bar0_bytes = pd->bar_size[i];
+    if (!rd->bar0)
+        return 0;
+    rd->regs_phys = rb, rd->regs_bytes = rlen, rd->regs = regs;
+    vram = rg_vram_measure(pd->vendor, pd->device, regs, 0, 0);
+    if (!vram)
+        vram = d.vbe_mem;                       /* (the family's means not in RetroGPU yet: the BIOS's total) */
+    n = vram ? rg_vram_reserved(pd->vendor, pd->device, vram, w5_res, (int)ARRAY_SIZE(w5_res)) : -1;
+    rd->vram = vram, rd->res = w5_res, rd->nres = n < 0 ? 0 : n, rd->bus_master = bm;
+    if (said != ((u32)pd->vendor << 16 | pd->device)) {
+        said = (u32)pd->vendor << 16 | pd->device;
+        kprintf("GLOS-DISPLAY w5 %04x:%04x mem=%08x+%xh regs=%08x+%xh vram=%uKB%s reserved=%d\n", pd->vendor,
+                pd->device, rd->bar0, rd->bar0_bytes, rb, rlen, vram / 1024,
+                rg_vram_measure(pd->vendor, pd->device, regs, 0, 0) ? "" : " (the BIOS's)", n);
+    }
+    return 1;
+}
+
 /* The engine's settle, said in one line with what it found (DOS-GL's ask, 2026-12-15: so a check can tell DRAINED
    from IDLE): DMACount (30h), InFIFOSpace (18h), FIFODiscon (68h) and the PCI command byte read before the call. */
 static int pm2_engine(void)
@@ -2348,6 +2406,10 @@ static int mode_set(void)
         rd.regs_phys = radeon_pd->bar[2] & ~15u, rd.regs_bytes = ati_regs_len, rd.regs = radeon_regs;
         rd.vram = vram_measured, rd.res = vram_res, rd.nres = vram_nres, rd.bus_master = radeon_bm;
         radeon_gpu_up(&rd, d.phys, pitch, f.bpp, d.h);
+    } else if (d.fb.dev == &rgdesk_dev) {      /* (W5: the SiS 6326's or the Permedia 2's, as a Radeon's) */
+        struct radeon_gpu_desc rd;
+        if (w5_desc(&rd, d.phys))
+            radeon_gpu_up(&rd, d.phys, pitch, f.bpp, d.h);
     }
     d.on = 1;
     mm_vga_hide(hidden());

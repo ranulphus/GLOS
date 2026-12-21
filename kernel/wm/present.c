@@ -124,6 +124,8 @@ static int surf_now(struct surf *s, int desk)
     if (!(f->bpp == 16 && f->rpos == 11 && f->rsize == 5 && f->gpos == 5 && f->gsize == 6 && f->bpos == 0 && f->bsize == 5)
         && !(f->bpp == 32 && f->rpos == 16 && f->rsize == 8 && f->gpos == 8 && f->gsize == 8 && f->bpos == 0 && f->bsize == 8))
         return 0;
+    if (s->c->vendor == 0x1039 && f->bpp != 16)
+        return 0;                               /* (W5, 2026-12-21: the SiS 6326's 3D draws 16 bits a pixel only) */
     s->c->surface(&s->offset);
     s->pitch = fb->pitch, s->w = fb->w, s->h = fb->h, s->fmt = *f;
     return 1;

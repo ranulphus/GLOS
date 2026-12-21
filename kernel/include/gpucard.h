@@ -40,6 +40,9 @@ const struct gpu_card *gpu_card(void);          /* the desktop's card's (the Mat
 /* (W2 G2/G4) A Radeon's part: kernel/gfx/radeon_gpu.c. display.c describes the card it found (ati_map, vram_report)
    at each desktop mode on it (radeon_gpu_up) and before the card is another's (radeon_gpu_down). */
 struct radeon_gpu_desc {
+    u16 vendor;                                 /* (W5, 2026-12-21) 0: a Radeon's (1002h); also the SiS 6326's (1039h)
+                                                   and the Permedia 2's (104Ch, 3D3Dh): the card a windowed GL app
+                                                   claims, whichever RetroGPU family drew the desktop */
     u16 device;
     u8 revision;
     u32 bar0, bar0_bytes;                       /* its memory's BAR (the CPU's window onto it) */
