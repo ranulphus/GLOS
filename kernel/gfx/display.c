@@ -1583,6 +1583,26 @@ static const u8 sis_regs[5] = { 0x20, 0x21, 0x27, 0x2C, 0x39 };
 static u8 sr_get(u8 i) { outb(0x3C4, i); return inb(0x3C5); }
 static void sr_set(u8 i, u8 v) { outb(0x3C4, i); outb(0x3C5, v); }
 
+/* (W5, RetroGPU's docs/glwin-w5.md section 4) The SiS 6326's sequencer for windowed GL's claimant, which reaches no
+   port: claim 1 at the claim and each give-back after a take (SR0B D[6:5] = 11, the registers' window at BAR 1;
+   SR27 D6 = 1, the engine's registers; SR27 D7 = 0; SR39 D2 = 1, its 3D), claim 0 at the claim's end after the
+   settle (SR39 D2 off: the sis module's attach refuses with 3D on). SR05 opened and put back; interrupts off. */
+void display_sis_seq(int claim)
+{
+    u32 f = irq_save();
+    u8 lock = sr_get(0x05);
+    sr_set(0x05, 0x86);
+    if (claim) {
+        sr_set(0x0B, (u8)(sr_get(0x0B) | 0x60));
+        sr_set(0x27, (u8)((sr_get(0x27) | 0x40) & ~0x80));
+        sr_set(0x39, (u8)(sr_get(0x39) | 0x04));
+    } else {
+        sr_set(0x39, (u8)(sr_get(0x39) & ~0x04));
+    }
+    sr_set(0x05, lock);
+    irq_restore(f);
+}
+
 static void sis_snapshot(void)
 {
     u8 lock, gr06, i;
@@ -1898,6 +1918,28 @@ static int w5_desc(struct radeon_gpu_desc *rd, u32 phys)
     vram = rg_vram_measure(pd->vendor, pd->device, regs, 0, 0);
     if (!vram)
         vram = d.vbe_mem;                       /* (the family's means not in RetroGPU yet: the BIOS's total) */
+    if (pd->vendor == 0x1039 && vram > 0x400000u) {
+        /* (W5, docs/glwin-w5.md: above 4 MB only with SR21 D7 on (the aperture's upper half) and no other PCI BAR
+           in BAR 0 + 4..8 MB, which the card's upper half would alias) */
+        struct pci_dev *o;
+        u32 lo = rd->bar0 + 0x400000u, hi = rd->bar0 + 0x800000u, k;
+        int alias = 0, j;
+        u8 lock, sr21;
+        lock = sr_get(0x05);
+        sr_set(0x05, 0x86);
+        sr21 = sr_get(0x21);
+        sr_set(0x05, lock);
+        for (j = 0; (o = pci_at(j)) != 0 && !alias; j++)
+            for (k = 0; k < 6 && o != pd; k++)
+                if (!(o->bar[k] & 1) && (o->bar[k] & ~15u) && (o->bar[k] & ~15u) < hi
+                    && (o->bar[k] & ~15u) + o->bar_size[k] > lo)
+                    alias = 1;
+        if (!(sr21 & 0x80) || alias) {
+            kprintf("GLOS-DISPLAY w5 sis vram=%uKB kept to 4 MB: %s\n", vram / 1024,
+                    !(sr21 & 0x80) ? "SR21 D7 off" : "another device's BAR in its upper 4 MB");
+            vram = 0x400000u;
+        }
+    }
     n = vram ? rg_vram_reserved(pd->vendor, pd->device, vram, w5_res, (int)ARRAY_SIZE(w5_res)) : -1;
     rd->vram = vram, rd->res = w5_res, rd->nres = n < 0 ? 0 : n, rd->bus_master = bm;
     if (said != ((u32)pd->vendor << 16 | pd->device)) {

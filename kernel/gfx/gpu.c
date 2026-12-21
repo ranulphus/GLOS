@@ -145,6 +145,8 @@ static int ready_for_take(const struct app *a, int force, u32 waited)
 {
     if (a->kill)
         return 1;
+    if (gpu_card() == &radeon_gpu_card && radeon_gpu_end_only())
+        return 0;                               /* (W5: a SiS claimant's BEGIN or END ends its turn, or its kill) */
     /* (12-19: athlon64's GLQuake under a full-screen program's session start: its BIOS and DOS calls wait for the
        system VM's thread, which is the one waiting here, inside the session's start: no END could come for the
        second. Frozen inside that call, it has given its engine all it committed, whole packets and uploads
@@ -195,6 +197,7 @@ static void watchdog(struct app *a, u32 waited)
 static void wait_turn(int force, struct app *me)
 {
     u32 start = timer_ticks();
+    int said_end_only = 0;
     u32 limit = g.limit && gpu_card() == &radeon_gpu_card ? g.limit + 1024 : g.limit;   /* (W2: a Radeon claimant's
                                                    turn waits a second for its END first: the watchdog's after that) */
     for (;;) {
@@ -208,6 +211,12 @@ static void wait_turn(int force, struct app *me)
         }
         if (me && me->kill)
             return;
+        if (!said_end_only && g.app && timer_ticks() - start >= 1024 && gpu_card() == &radeon_gpu_card
+            && radeon_gpu_end_only()) {
+            said_end_only = 1;                  /* (W5, DOS-GL: not to look like a hang) */
+            kprintf("GLOS-GPU waiting for app=%u, a SiS windowed GL claimant, to present: its BEGIN or END ends its "
+                    "turn (glos kill it to go on)\n", app_id(g.app));
+        }
         if (g.app && present_holds(g.app)) {    /* (its present: until its END, or its limit, which ends it) */
             present_poll();
             if (!g.app || !present_holds(g.app))
@@ -474,7 +483,8 @@ void gpu_safe_begin(struct app *a)
 {
     u32 f = irq_save();
     a->gpu.safe++;
-    if (g.app == a && g.waiting && !a->gpu.granting && !present_holds(a)) {
+    if (g.app == a && g.waiting && !a->gpu.granting && !present_holds(a)
+        && !(gpu_card() == &radeon_gpu_card && radeon_gpu_end_only())) {     /* (W5: not a SiS's) */
         revoke(a);
         if (gpu_card() == &radeon_gpu_card)     /* (athlon64 7b-2: a take with no line; said now) */
             g.took_at = TOOK_SAFE;

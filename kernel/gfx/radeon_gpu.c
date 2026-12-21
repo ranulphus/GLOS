@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "app.h"
+#include "display.h"
 #include "gfxmod.h"
 #include "gpu.h"
 #include "gpucard.h"
@@ -166,6 +167,11 @@ void radeon_gpu_down(void)
 
 void radeon_gpu_gone(void) { r.desk = 0; }
 
+/* (W5, docs/glwin-w5.md: the SiS 6326's claimant is taken only at its BEGIN or END (and a kill, a release, an
+   end): its back end has no lock check in its hot path, and a take mid-frame would leave the rest of the frame drawn
+   with the session's 3D state. No take at a DOS call, a safe point or the second's fallback there.) */
+int radeon_gpu_end_only(void) { return r.up && r.c.vendor == 0x1039; }
+
 /* (W5: a Radeon's alone; the others' status registers aren't at 0E40h: 0 for them) */
 u32 radeon_gpu_rbbm(void) { return r.c.regs && r.c.vendor == 0x1002 ? r.c.regs[0x0E40 / 4] : 0; }      /* (the desktop's mode on another card, or GLOS leaving) */
 
@@ -202,6 +208,8 @@ static int g_handover(int kernel, int reset, int from_app)
                                                    from the claim on: rgdesk_lent_sync, a context that may wait) */
         if (!kernel && rgdesk_lent())
             rgdesk_lent_sync();
+        if (!kernel && r.c.vendor == 0x1039)
+            display_sis_seq(1);                 /* (W5: the claimant reaches no port: its sequencer set for it) */
         return 0;
     }
     if (!r.c.regs)
@@ -209,6 +217,8 @@ static int g_handover(int kernel, int reset, int from_app)
     s = take_from_claimant();
     if (s == RG_SETTLE_RESET || s == RG_SETTLE_DEAD)
         say_settle("handover", s, reset);
+    if (!kernel && r.c.vendor == 0x1039 && s != RG_SETTLE_DEAD)
+        display_sis_seq(1);                     /* (W5: an app's after another app's: set again after the settle) */
     return s == RG_SETTLE_DEAD ? -1 : 0;
 }
 
@@ -356,6 +366,8 @@ static void g_release(u32 id, int was_owner, int final)
         settled_for = 0;
     if (id && id == r.claimant) {
         r.claimant = 0;
+        if (r.c.vendor == 0x1039)
+            display_sis_seq(0);                 /* (W5: settled above; its 3D off before the sis module attaches) */
         rgdesk_unlend();
     }
 }
