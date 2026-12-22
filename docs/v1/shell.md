@@ -133,7 +133,8 @@ S2 gives it a host in the kernel and takes the Terminal app's away.
   console turns one into the other, with the tables GLOS has (`kernel/lib/cp*.c`).
 - **GLOS's own commands** (`ps`, `kill`, `log`, `stat`, `config`, `display` ...) become the kernel host's
   commands: what `kernel/ssh/sshd.c` does for `glos NAME` today, moved behind one table with a place to write
-  to, and named as decided below. `GLOS NAME` goes on working: it is that table's alias.
+  to, and named as decided below. `GLOS NAME` goes on working: it is that table's alias. (2026-12-22) In any case,
+  flags too: `GLOS EXIT --FORCE`, `SHUTDOWN --END-DOS` (docs/supervisor.md).
 
 ### The ways in
 

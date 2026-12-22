@@ -3679,11 +3679,80 @@ static int has_ops(const char *p)
     return 0;
 }
 
+/* (the owner's 2026-12-22, "Yes, case-insensitive": GLOS's command words and flags in any case, as DOS's own
+   commands take them, so a batch file's GLOS EXIT --FORCE or the shell's SHUTDOWN --END-DOS works) The line as the
+   dispatcher below compares it: "glos" and the command's word lowered; after it a word lowered only if it is one of
+   GLOS's own flags or sub-command words (fold_words: a command's data, a path, a value, a name, keeps its case);
+   glos run's leading flags only (its program's command line is the program's, as typed); glos type, echo, key,
+   mouse and secrets nothing after their word (keys to type, words to say, data, a password). A new flag or
+   sub-command word goes into fold_words too. */
+static const char *const fold_words[] = {
+    "--check", "--force", "--end-dos", "--update", "--follow", "--stub", "--raw", "--text", "--fps", "--seconds",
+    "--exclusive", "--direct", "--app", "--profile",
+    "usual", "drop", "lbas", "eject", "pair", "real", "usb", "rerate", "bench", "clear", "demo", "sync", "cable",
+    "client", "resolve", "server", "linger", "set", "line", "get", "unset", "describe", "sections", "stop", "start",
+    "on", "off",
+};
+
+static char lower_ch(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+
+static int fold_known(const char *w, u32 n)    /* its lowered form one of fold_words */
+{
+    u32 i, k;
+    for (i = 0; i < sizeof fold_words / sizeof fold_words[0]; i++) {
+        for (k = 0; k < n && fold_words[i][k] && lower_ch(w[k]) == fold_words[i][k]; k++) ;
+        if (k == n && !fold_words[i][k])
+            return 1;
+    }
+    return 0;
+}
+
+static const char *fold_cmd(const char *cmd, char *buf, u32 room)
+{
+    u32 n = strlen(cmd), i, k, w;
+    int run, free_text;
+    if (n >= room || n < 4 || lower_ch(cmd[0]) != 'g' || lower_ch(cmd[1]) != 'l' || lower_ch(cmd[2]) != 'o'
+        || lower_ch(cmd[3]) != 's' || (cmd[4] && cmd[4] != ' '))
+        return cmd;
+    memcpy(buf, cmd, n + 1);
+    for (i = 0; i < 4; i++)
+        buf[i] = lower_ch(buf[i]);
+    for (i = 4; buf[i] == ' '; i++) ;
+    for (w = i; buf[i] && buf[i] != ' '; i++)    /* the command's word */
+        buf[i] = lower_ch(buf[i]);
+    k = i - w;
+    run = k == 3 && !memcmp(buf + w, "run", 3);
+    free_text = (k == 4 && (!memcmp(buf + w, "type", 4) || !memcmp(buf + w, "echo", 4)))
+                || (k == 3 && !memcmp(buf + w, "key", 3)) || (k == 5 && !memcmp(buf + w, "mouse", 5))
+                || (k == 7 && !memcmp(buf + w, "secrets", 7));
+    while (!free_text && buf[i]) {
+        for (; buf[i] == ' '; i++) ;
+        if (!buf[i] || buf[i] == '"')           /* (a quoted part: data, as typed) */
+            break;
+        for (w = i; buf[i] && buf[i] != ' '; i++) ;
+        if (run && buf[w] != '-')               /* (glos run: its program from here) */
+            break;
+        if (fold_known(buf + w, i - w)) {
+            for (k = w; k < i; k++)
+                buf[k] = lower_ch(buf[k]);
+            if (run && i - w == 9 && !memcmp(buf + w, "--profile", 9)) {    /* (its name as given) */
+                for (; buf[i] == ' '; i++) ;
+                for (; buf[i] && buf[i] != ' '; i++) ;
+            }
+        } else if (run) {
+            break;
+        }
+    }
+    return buf;
+}
+
 static int k_exec(struct ssh_chan *ch, const char *cmd)
 {
     static char ver[80];
+    static char folded[512];                    /* (sshd's thread's alone: one command at a time here) */
     if (!ver[0])                                /* (GLOS's version, its API's, and the day it was built) */
         ksnprintf(ver, sizeof ver, "GLOS %s (API %d.%d, built %s)\n", GLOS_RELEASE, GLOS_MAJOR, GLOS_MINOR, __DATE__);
+    cmd = fold_cmd(cmd, folded, sizeof folded);
     kprintf("GLOS-SSH exec=\"%s\"\n", !strncmp(cmd, "glos secrets ", 13) ? "glos secrets ..." : cmd);   /* (its words
                                                    may be a password: not for the log) */
     if (!strncmp(cmd, "glos ", 5) && strncmp(cmd, "glos run", 8) && strncmp(cmd, "glos secrets ", 13)

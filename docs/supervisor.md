@@ -1809,7 +1809,10 @@ place where nothing else is in DOS by construction.
 - **Built-in commands:** `glos ver`, `glos echo …`, `glos run …` (M4e, §17.3), `glos shot`, `glos key`,
   `glos type`, `glos mouse`, `glos log`, `glos stat`, `glos ps`, `glos mem`, `glos net`, `glos temp`, `glos power`, `glos tick` (M4e:
   `ticks=N hz=1024`, the kernel's clock, for the gate's probe), `glos kill`, `glos gdb`, `glos exit`,
-  `glos restart`, `glos reboot`;
+  `glos restart`, `glos reboot`; in any case since 2026-12-22 (the owner's: `GLOS EXIT --FORCE` as DOS's capitals
+  type it): the command's word and GLOS's own flags and sub-command words are compared lowered (sshd.c's fold_cmd
+  and its fold_words list), its data as given (glos type's text, glos run's program and its command line, a
+  path, a value, a name);
   anything else starting `glos` gives status 127.
   - `glos shot [--raw]`: the screen as a PNG on stdout, in any mode (§17.7).
   - `glos key`, `glos type`, `glos mouse`: input into the program in front (§17.8).

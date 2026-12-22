@@ -2670,11 +2670,13 @@ def power_case(profile, card):
     name = "power-" + tag
     agent = Agent(name, profile, card, ["--cmd", "SERSAY HX-START power", "--cmd", "C:\\TEST\\GLOS.EXE",
                                         "--cmd", "SERSAY HX-DONE 0"], timeout=600)
-    rc, out = -1, ""
+    rc, out, upper_ok = -1, "", False
     try:
         if agent.listening():
             rc, out, _ = agent.ssh("glos power")
             out = out.replace("\r", "")
+            rcu, outu, _ = agent.ssh("GLOS POWER")      # (DOS's capitals, the same command: sshd.c's fold_cmd)
+            upper_ok = rcu == 0 and outu.replace("\r", "").split("\n")[0] == out.split("\n")[0]
         agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         pass
@@ -2683,6 +2685,7 @@ def power_case(profile, card):
                      r"s5=(\S+)", log)
     checks = {
         "power": rc == 0 and out.startswith("cpu: ") and "\nacpi: " in out,
+        "any-case": upper_ok,
         "line": line is not None,
         "agree": line is not None and (("acpi: none" in out) == (line.group(5) == "no")),
         "clean": "GLOS-PANIC" not in log and "GLOS-WARN" not in log,
@@ -3276,7 +3279,7 @@ def reboot_case(profile, card):
 
 def endflush_case(profile, card):
     """glos exit right after a write (power.c's power_flush, the owner's 2026-12-22: "safe to switch this PC off" must
-    be): a batch file writes C:\\TEST\\FLUSHT.TXT and its next line is GLOS exit --force, so the exit comes well inside
+    be): a batch file writes C:\\TEST\\FLUSHT.TXT and its next line is GLOS EXIT --FORCE, so the exit comes well inside
     the two seconds GLOS holds a volume's FAT and folders' changes (vdos.c's flush_due). GLOS-END flush says the
     volumes and disks flushed at vm_leave's start; after the run the case's own disk image (no PC's shutdown but
     GLOS's own) has the file with its words and the FAT's clean bit set (FAT16's FAT[1] bit 15, FAT32's bit 27).
@@ -3290,9 +3293,10 @@ def endflush_case(profile, card):
     os.makedirs(work, exist_ok=True)
     bat = os.path.join(work, "FLUSHT.BAT")
     with open(bat, "w", newline="") as f:
-        f.write("@ECHO OFF\r\nECHO flushed-%s> C:\\TEST\\FLUSHT.TXT\r\nGLOS exit --force\r\n" % profile)   # (the
-                                                # flag as GLOS's commands spell it: a machine passes the line as it is,
-                                                # and "--FORCE" was no command of GLOS's, 2026-12-22)
+        f.write("@ECHO OFF\r\nECHO flushed-%s> C:\\TEST\\FLUSHT.TXT\r\nGLOS EXIT --FORCE\r\n" % profile)   # (in
+                                                # DOS's capitals: GLOS's command words and flags in any case since
+                                                # the owner's 2026-12-22, sshd.c's fold_cmd; "--FORCE" was no command
+                                                # of GLOS's before)
     agent = Agent(name, profile, card, ["--file", bat + "=/TEST/FLUSHT.BAT", "--cmd", "SERSAY HX-START endflush",
                                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=600)
     try:
