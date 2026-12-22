@@ -14,6 +14,8 @@ struct gpu_card_info {
     u32 fb_phys, regs_phys, regs_bytes;         /* its memory's and its registers' BARs (regs_bytes: mapped into the app
                                                    while it holds the lock) */
     u32 option, subsys;                         /* (the Matrox's OPTION and its subsystem's ids; 0 for others) */
+    u32 view_wc;                                /* (W3) the app's view of its memory write-combining (NVIDIA's: its ring
+                                                   and vertex writes 2.8 times as fast as uncached, DOS-GL's C5) */
 };
 
 struct gpu_card {

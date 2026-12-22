@@ -135,6 +135,7 @@ void radeon_gpu_up(const struct radeon_gpu_desc *c, u32 phys, u32 pitch, u32 bpp
                                                    measured, which DOS-GL places its cursor and PCIe table by; blocks
                                                    come from the window's heap within it) */
     r.gi.bpp = bpp, r.gi.fb_phys = c->bar0, r.gi.regs_phys = c->regs_phys, r.gi.regs_bytes = c->regs_bytes;
+    r.gi.view_wc = c->vendor == 0x10DE;         /* (W3: DOS-GL's ask; the Radeon's and the others' views as before) */
     r.gi.option = r.gi.subsys = 0;
     radeon_present_card.regs_bytes = c->regs_bytes;
     apps_in();

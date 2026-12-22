@@ -43,6 +43,7 @@
 #include "gpu.h"
 #include "glos/api.h"
 #include "io.h"
+#include "arch.h"
 #include "kprintf.h"
 #include "gpucard.h"
 #include "mgadisp.h"
@@ -526,9 +527,13 @@ void gpu_safe_end(struct app *a)
 static void view_map_as(struct app *a, u32 off, u32 bytes, int ro)    /* its own thread */
 {
     const struct gpu_card_info *c = C->info();
-    u32 i, phys = c ? c->fb_phys : 0;
+    u32 i, phys = c ? c->fb_phys : 0, cache = MM_UC;
+    if (c && c->view_wc && !ro)                 /* (W3: the PAT's WC entry, else PCD alone, so the desktop's MTRR WC
+                                                   range applies: UC- under it; a read-only range stays uncached, its
+                                                   reads the back end's flush) */
+        cache = mtrr_pat_wc() ? MM_PAT_WC : 0x10u;
     for (i = 0; i < bytes && c; i += 4096)
-        mm_map(a->gpu.view + off + i, phys + off + i, (ro ? 0 : MM_W) | MM_U | MM_UC | MM_MAPPED);
+        mm_map(a->gpu.view + off + i, phys + off + i, (ro ? 0 : MM_W) | MM_U | cache | MM_MAPPED);
 }
 
 static void view_map(struct app *a, u32 off, u32 bytes) { view_map_as(a, off, bytes, 0); }
