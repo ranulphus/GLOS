@@ -1684,12 +1684,17 @@ static void sis_settle(void)
     if (!sis.taken)
         return;
     if (sis.desk_ok) {                          /* (the desktop's own values, untouched: nothing to put back) */
+        /* (2026-12-22, DOS-GL's P3: still "put back" at every windowed start, SR27 00 and SR0B 04 against the note's
+           40 and 64) Not the bits the sis module's attach opens and its detach closes (SR27 D[7:6], SR0B D[6:5]:
+           RetroGPU's sis_attach.c; the note is taken attached, a session ends detached), nor a claim's 3D (SR39 D2,
+           display_sis_seq): the module's own, set again at its next attach. The mode's own registers exactly. */
+        static const u8 mode_bits[5] = { 0xFF, 0xFF, 0x3F, 0xFF, 0xFB };     /* (SR20, 21, 27, 2C, 39) */
         int same = 1;
         lock = sr_get(0x05);
         sr_set(0x05, 0x86);
         for (i = 0; i < sizeof sis_regs && same; i++)
-            same = sr_get(sis_regs[i]) == sis.desk[i];
-        same = same && sr_get(0x0B) == sis.desk0b && sr_get(0x07) == sis.desk07;
+            same = ((sr_get(sis_regs[i]) ^ sis.desk[i]) & mode_bits[i]) == 0;
+        same = same && ((sr_get(0x0B) ^ sis.desk0b) & ~0x60) == 0 && sr_get(0x07) == sis.desk07;
         sr_set(0x05, lock);
         if (same)
             return;
