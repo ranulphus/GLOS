@@ -457,7 +457,8 @@ static void watchdog(struct trapframe *tf, u32 now)
         (void)tf;
         vm.stuck_warned = 1;
         if ((vm.stuck_v86 && vm.stuck_cs >= 0xC000 && vm.stuck_cs < 0xC800)
-            || ((f->eflags & FL_VM) && (f->cs & 0xFFFF) >= 0xC000 && (f->cs & 0xFFFF) < 0xC800)) {
+            || ((f->eflags & FL_VM) && (f->cs & 0xFFFF) >= 0xC000 && (f->cs & 0xFFFF) < 0xC800)
+            || display_bios_call()) {               /* (12-22: GLOS's own mode set, begun in its stub: the P3's SiS) */
             /* (2026-12-18, bench E's Permedia 2: every return to text) The video BIOS's own code, its interrupts off
                for a mode set it makes: its way, not a program stuck. Said, not warned of (the sessions' checks take
                any GLOS-WARN for a fault); a video BIOS that never comes back still shows here. */

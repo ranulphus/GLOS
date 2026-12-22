@@ -165,6 +165,12 @@ static u32 le32(const u8 *p) { return le16(p) | le16(p + 2) << 16; }
 
 /* INT 10h on the stub's spare stack, with the VGA's memory in reach for it:
    1 if the BIOS answers 004Fh. */
+/* (2026-12-22, DOS-GL's P3: GLOS-WARN vif-stuck twice at the SiS video BIOS's mode sets) GLOS's own call into the
+   video BIOS under way: the stretch with interrupts off is the BIOS's, even where it began in the stub that called it
+   (008ch), outside C000h-C7FFh. vdev.c's watch says it, not warns of it. */
+static volatile u8 in_bios_call;
+int display_bios_call(void) { return in_bios_call; }
+
 static int vbe(struct rmregs *r)
 {
     u32 ax = r->eax & 0xFFFF, bx = r->ebx & 0xFFFF;
@@ -176,7 +182,9 @@ static int vbe(struct rmregs *r)
     if (ax == 0x4F02)
         r->ebx = own_bios_bx(r->ebx);           /* (M8: a BIOS with no linear framebuffer isn't asked for one) */
     mm_vga_hide(0);
+    in_bios_call = 1;
     ok = rm_call(0, r, RM_INT, 0x10, 0, 0) == 0 && (r->eax & 0xFFFF) == 0x004F;
+    in_bios_call = 0;
     own_bios_mode_done(ax, bx);                 /* (Matrox's zoom off, M7; the ViRGE's window, M8) */
     mm_vga_hide(hidden());
     return ok;
