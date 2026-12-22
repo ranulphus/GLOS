@@ -153,7 +153,11 @@ ssh -o BatchMode=yes "$host" '
     for r in glos-gate retrogpu-gate; do [ -d $r.git ] || git init -q --bare $r.git; done
     [ -d RetroGPU/.git ] || { mkdir -p RetroGPU && git -C RetroGPU init -q && git -C RetroGPU remote add origin "$HOME/retrogpu-gate.git"; }
     [ -d GLOS-gate/.git ] || { mkdir -p GLOS-gate && git -C GLOS-gate init -q && git -C GLOS-gate remote add origin "$HOME/glos-gate.git"; }'
-( cd "$HOME" && rsync -aR --delete --exclude __pycache__ --exclude '/.cache/mga-glide/glos/bin-*' \
+# (2026-12-22, DOS-GL's devserver convention, as dgk's remote.sh and RetroGPU's regress-remote.sh: these paths are
+# shared there by every session's runner, so they are added to and brought up to date, never deleted from (a --delete
+# here took files another runner was reading), and flock files are left as they are: '*.lock'. The 86Box binary's
+# name is its key, so a new build is a new file. ~/RetroGPU and ~/GLOS-gate there are this script's own.)
+( cd "$HOME" && rsync -aR --exclude '*.lock' --exclude __pycache__ --exclude '/.cache/mga-glide/glos/bin-*' \
       --exclude /.cache/mga-glide/glos/trace "${present[@]}" "$host:" )
 if [ -n "$other" ]; then
     for d in exe lib; do
