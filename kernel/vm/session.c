@@ -79,6 +79,8 @@ static struct session {
     u8 exclusive;                               /* glos run --exclusive: not to become an app */
     u8 app;                                     /* glos run --app: an app without asking */
     u8 hint;                                    /* its file is marked as a GLOS app's, or glos run --app */
+    u8 glw;                                     /* (12-22) DOS-GL's mark alone, begun with the desktop up: the screen
+                                                   stays the desktop's until it sets a mode (display_quiet) */
     u8 grab;                                    /* it set a video mode: a session for sure */
     u8 ending;                                  /* its end's work is under way */
     u8 console;                                 /* a console job's (M9): in its app's window, the desktop up ... */
@@ -785,19 +787,28 @@ void session_exec(const struct trapframe *tf)
             q.path[i] = (char)vm_rd8(path + i);
         q.path[i] = 0;
         cap = session_cap_kb(p ? p->memory_kb : 0, sys_kind_of, &q);
+        if (q.kind < 0 && !hint && display_desktop_bpp() && !display_held())
+            sys_kind_of(&q);                    /* (its kind for the screen too: a profile's memory left it unread) */
         kind = q.kind;
     }
     ses.t0 = timer_ticks() | 1;
     ses.hint = (u8)hint;
     ses.console = (u8)(psp == vm.loader_psp && job.console && !hint);   /* (with no desktop too: a login's program
                                                    at a PC that has none, whose terminal is its console) */
+    /* (2026-12-22, DOS-GL's W5 on the P3: each windowed DOS-GL program's start re-moded the desktop, 2.3 s on the SiS
+       BIOS, a flash through text mode on every card) A program with DOS-GL's mark alone (kind 2: it may open a
+       window of the desktop's, or go full-screen) begun while the desktop has the screen keeps it there, as an
+       app's start does: its INT 10h is display_quiet's (the mode read as 3, the teletype and characters dropped,
+       VBE's descriptions the BIOS's), and a mode set (00h, 4F02h) makes the session full-screen at that moment.
+       What it writes into B800h meanwhile lands on the spare page the desktop's VGA window has (mm_vga_hide). */
+    ses.glw = (u8)(!hint && !ses.console && kind == 2 && display_desktop_bpp() && !display_held());
     ses.full = 0;
     ses.active = 1;
     ses.parent = psp;
     memset(ses.dangle, 0, sizeof ses.dangle);
     if (ses.console)
         display_console_trap(1);                /* in its app's window until it wants the screen (M9) */
-    else if (!ses.hint)
+    else if (!ses.hint && !ses.glw)
         display_session(1);                     /* the screen is the session's: text mode (gfx/display.c) */
     ses.mode = vm_rd8(0x449);
     ses.leds = vm_rd8(0x417) & 0x70;
@@ -832,7 +843,7 @@ void session_exec(const struct trapframe *tf)
         kprintf("GLOS-SESSION memory prog=%s cap_kb=%u kind=%d\n", ses.prog, cap, kind);
     /* (display modes M10: 80x25 for it, unless its profile keeps the console's wide text: [program NAME]
        text_mode = keep) */
-    if (!ses.console && !ses.hint) {
+    if (!ses.console && !ses.hint && !ses.glw) {
         char sec[24], v[8];
         ksnprintf(sec, sizeof sec, "program %s", ses.prog);
         display_text_session(kcfg_get(sec, "text_mode", v, sizeof v) >= 0 && !strcmp(v, "keep"));
@@ -953,9 +964,9 @@ void session_exec(const struct trapframe *tf)
         if (n)
             profile_env(tf, psp, add);
     }
-    kprintf("GLOS-SESSION begin n=%u prog=%s parent=%04x mode=%02x%s%s%s%s\n", ses.n, ses.prog, psp, ses.mode,
+    kprintf("GLOS-SESSION begin n=%u prog=%s parent=%04x mode=%02x%s%s%s%s%s\n", ses.n, ses.prog, psp, ses.mode,
             ses.prof ? " profile=" : "", ses.prof ? ses.prof->name : "", session_direct() ? " direct=1" : "",
-            ses.hint ? " app=1" : "");
+            ses.hint ? " app=1" : "", ses.glw ? " glw=1" : "");
     if (session_direct())
         vm_direct(1);                           /* from the return into DOS's EXEC on */
 }
@@ -1034,7 +1045,8 @@ int session_pauses(void)
         return 1;
     if (ses.active && ses.console && !ses.full)
         return 0;                               /* (a console job's, in its window: no screen, no keyboard) */
-    return ses.active && (!ses.hint || ses.exclusive || vm.direct || ses.grab || timer_ticks() - ses.t0 >= 2048);
+    return ses.active && ((!ses.hint && !ses.glw) || ses.exclusive || vm.direct || ses.grab
+                          || timer_ticks() - ses.t0 >= 2048);
 }
 
 u32 session_memory_kb(void) { return ses.active ? ses.cap_kb : 0; }
