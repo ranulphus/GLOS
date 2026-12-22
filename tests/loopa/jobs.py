@@ -3262,12 +3262,75 @@ def reboot_case(profile, card):
         checks["timeout"] = False
     text = agent.wait()
     checks["line"] = "GLOS-REBOOT\n" in text and said_lines(text, "HX-START reboot") == 2
+    # (2026-12-22, the owner's "Yes, exit and reboot": the volumes' held writes and the disks' caches out before the
+    # reset and at the exit: power.c's power_flush; the image's side is endflush_case's)
+    checks["flushed"] = re.search(r"GLOS-END flush why=reboot volumes=\d+ disks=\d+/\d+\n", text) is not None \
+        and re.search(r"GLOS-END flush why=exit volumes=\d+ disks=\d+/\d+\n", text) is not None
     checks["why"] = re.search(r"GLOS-SESSION end-ask=\d+ why=4 ", text) is not None    # (--update's asking)
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
     checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % ("ssh-" + tag, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)), \
         not bad
+
+
+def endflush_case(profile, card):
+    """glos exit right after a write (power.c's power_flush, the owner's 2026-12-22: "safe to switch this PC off" must
+    be): a batch file writes C:\\TEST\\FLUSHT.TXT and its next line is GLOS exit --force, so the exit comes well inside
+    the two seconds GLOS holds a volume's FAT and folders' changes (vdos.c's flush_due). GLOS-END flush says the
+    volumes and disks flushed at vm_leave's start; after the run the case's own disk image (no PC's shutdown but
+    GLOS's own) has the file with its words and the FAT's clean bit set (FAT16's FAT[1] bit 15, FAT32's bit 27).
+    Before the change the file was whole (its close writes its entry) and in QEMU the volume was left marked unclean
+    (an exit 0.05 s after the write); in 86Box main's end of the batch's machine outlasted the two seconds, so the
+    clean bit was set there before the change too and only the GLOS-END line told them apart (2026-12-22)."""
+    import struct
+    tag = "%s-%s" % (profile, card)
+    name = "endflush-" + tag
+    work = os.path.join(ROOT, "out", "native-img", name + "-bat")
+    os.makedirs(work, exist_ok=True)
+    bat = os.path.join(work, "FLUSHT.BAT")
+    with open(bat, "w", newline="") as f:
+        f.write("@ECHO OFF\r\nECHO flushed-%s> C:\\TEST\\FLUSHT.TXT\r\nGLOS exit --force\r\n" % profile)   # (the
+                                                # flag as GLOS's commands spell it: a machine passes the line as it is,
+                                                # and "--FORCE" was no command of GLOS's, 2026-12-22)
+    agent = Agent(name, profile, card, ["--file", bat + "=/TEST/FLUSHT.BAT", "--cmd", "SERSAY HX-START endflush",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=600)
+    try:
+        if agent.listening():
+            time.sleep(3)                       # (the start's own writes settled first)
+            agent.ssh("C:\\TEST\\FLUSHT.BAT", timeout=60)
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    log = agent.wait().replace("\r", "")
+    img = os.path.join(ROOT, "out", "native-img", name, "c.img")
+    words, clean = "", None
+    try:
+        with open(img, "rb") as f:
+            at = struct.unpack_from("<I", f.read(512), 446 + 8)[0] * 512
+            f.seek(at)
+            bs = f.read(512)
+            rsvd, fat16 = struct.unpack_from("<H", bs, 14)[0], struct.unpack_from("<H", bs, 22)[0] != 0
+            f.seek(at + rsvd * 512)
+            fat = f.read(8)
+            clean = bool(struct.unpack_from("<H", fat, 2)[0] & 0x8000) if fat16 \
+                else bool(struct.unpack_from("<I", fat, 4)[0] & 0x08000000)
+        r = subprocess.run(in_dev(["env", "MTOOLS_SKIP_CHECK=1", "mtype", "-i", "%s@@%d" % (img, at),
+                                   "::/TEST/FLUSHT.TXT"]), cwd=ROOT, capture_output=True)
+        words = r.stdout.decode("latin-1").strip()
+    except (OSError, struct.error):
+        pass
+    checks = {
+        "flushed": re.search(r"GLOS-END flush why=exit volumes=\d+ disks=\d+/\d+\n", log) is not None,
+        "left": "GLOS-VM leave code=0 " in log,
+        "file": words == "flushed-" + profile,
+        "clean-bit": clean is True,
+        "clean": "GLOS-PANIC" not in log and "GLOS-WARN" not in log,
+    }
+    if any(not v for v in checks.values()):
+        print("    %s: words=%r clean=%r %r" % (name, words, clean,
+                                                [l for l in log.split("\n") if "GLOS-END" in l or "GLOS-VM leave" in l]))
+    bad = [k for k, v in checks.items() if not v]
+    return ("%-22s %s" % (name, "PASS" if not bad else "FAIL failed: " + " ".join(bad))), not bad
 
 
 def longline_case(profile, card):
@@ -25884,6 +25947,9 @@ def main():
         if os.environ.get("SSH_ONLY") == "power":       # (SSH_ONLY=power: glos power, the survey before C1E and ACPI)
             return 0 if all(r[1] for r in matrix(power_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
                                                               if not a.profile or c[0] in a.profile], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "endflush":    # (SSH_ONLY=endflush: a write, then glos exit at once)
+            return 0 if all(r[1] for r in matrix(endflush_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
+                                                                 if not a.profile or c[0] in a.profile], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "poweroff":    # (SSH_ONLY=poweroff: [power] idle = c2, glos poweroff)
             return 0 if all(r[1] for r in matrix(poweroff_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
                                                                  if not a.profile or c[0] in a.profile], a.jobs)) else 1
@@ -25923,6 +25989,7 @@ def main():
             res += matrix(temp_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (glos temp, 2026-12-13)
             res += matrix(power_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (glos power, 12-21)
             res += matrix(poweroff_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (C2, glos poweroff)
+            res += matrix(endflush_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (exit's flush, 12-22)
             res += matrix(longline_case, [("bf6", "ne2kpci")], a.jobs)    # (a batch file's 240-character line)
             res += matrix(shotturn_case, [("486dx2", "ne2k", "vbe", "1024x768x16")], a.jobs)  # (a shot holds no turn)
             res += matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

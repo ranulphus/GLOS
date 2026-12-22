@@ -1054,9 +1054,10 @@ static void int2f_unhook(void);
 static void vm_leave(u32 code) __attribute__((noreturn));
 static void vm_leave(u32 code)
 {
-    if (code == AGENT_POWEROFF)                 /* (glos poweroff: the volumes' writes and the disks' caches out
-                                                   while GLOS's interrupts are still its own: power.c) */
-        power_off_prepare();
+    if (code == 0 || code == AGENT_RESTART || code == AGENT_POWEROFF)   /* (glos exit, restart, poweroff: the volumes'
+                                                   writes and the disks' caches out while GLOS's interrupts are
+                                                   still its own: power.c) */
+        power_flush(code == AGENT_POWEROFF ? "poweroff" : code == AGENT_RESTART ? "restart" : "exit");
     kprintf_direct();                           /* (no more traps to write the log from) */
     vsbdev_leave();                             /* (the virtual Sound Blaster off: the mixer stops the real card below) */
     display_leave();
@@ -1913,7 +1914,7 @@ static void vm_gp(struct trapframe *tf)
                                                    taken out a second after its last write is whole) */
         for (;;) {
             vm_idle(0);
-            if (!vm.idle_agent || !app_vm_pending() || vm.kill_req || vm.reboot_req
+            if (!vm.idle_agent || !app_vm_pending() || vm.kill_req || vm.reboot_req || vdos_flush_wanted()
                 || (vm.notice_due && vm_idle_headless()) || vm_work_due()
                 || (current->vif && vpic_pending(&vm.pic)) || agent_vm_wake_pending() || display_vm_pending()
                 || bdisk_vm_pending() || nds_vm_pending())
@@ -1927,6 +1928,7 @@ static void vm_gp(struct trapframe *tf)
             vm.reboot_req = 0;
             if (vm_idle_headless() && !ndm_busy()) {    /* (still nothing running; N6g.5: no machine's job) */
                 kprintf("GLOS-REBOOT source=cad\n");
+                power_flush("cad");
                 kprintf_flush(1);
                 vm_quiet_for_reset();
                 cpu_reboot();

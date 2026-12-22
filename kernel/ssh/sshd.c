@@ -5749,6 +5749,7 @@ static void ssh_main(void *arg)
         if (reboot_at) {
             if ((s32)(timer_ticks() - reboot_at) >= 0) {
                 kprintf("GLOS-REBOOT\n");
+                power_flush("reboot");          /* (the volumes' held writes, the disks' caches: the owner's 12-22) */
                 kprintf_flush(1);
                 vm_quiet_for_reset();
                 cpu_reboot();

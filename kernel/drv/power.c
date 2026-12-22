@@ -395,19 +395,20 @@ static void s5_write(u32 port, u32 typ)         /* SLP_TYP (bits 10-12) first, t
     outw((u16)port, (u16)(v | typ << 10 | 0x2000));
 }
 
-/* glos poweroff, vm_leave's start (every app and machine ended, GLOS's interrupts and PICs still its own): every
-   volume's held writes out (vdos_flush_all), then each IDE disk's own cache (FLUSH CACHE: its waits take
-   interrupts, so not at vm_leave's end, where the PICs are DOS's again and an IRQ is GLOS's double fault). */
+/* Before the power goes or the PC resets (glos exit, restart and poweroff at vm_leave's start, every app and machine
+   ended, GLOS's interrupts and PICs still its own; glos reboot, Ctrl+Alt+Del, an update's restart and the network
+   rescue before vm_quiet_for_reset and cpu_reboot; the owner's 2026-12-22: "safe to switch this PC off" must be):
+   every volume's held writes out (vdos_flush_now: GLOS holds a FAT's and folders' changes up to two seconds, a
+   stick's one), then each IDE disk's own cache (FLUSH CACHE: its waits take interrupts, so never after vm_leave
+   has given the PICs back to DOS, where an IRQ is GLOS's double fault). Any thread. */
 static int disks_flushed = -1, disks;
 
-void power_off_prepare(void)
+void power_flush(const char *why)
 {
     struct ata_dev *d;
-    int i;
-    if (!power_can_off())
-        return;
-    vdos_flush_all();
-    disks_flushed = 0;
+    int i, vols;
+    vols = vdos_flush_now(2000);
+    disks_flushed = disks = 0;
     for (i = 0; (d = ide_dev(i)) != 0; i++)
         if (d->present && !d->atapi) {          /* (a drive without FLUSH CACHE aborts it: ATA-3's and older, and
                                                    86Box's, which keep no write cache) */
@@ -415,6 +416,7 @@ void power_off_prepare(void)
             if (ata_flush(d) == 0)
                 disks_flushed++;
         }
+    kprintf("GLOS-END flush why=%s volumes=%d disks=%d/%d\n", why, vols, disks_flushed, disks);
 }
 
 /* ... and its end (every device left, the disk cache ended): a tenth of a second for the disks and the log, then S5

@@ -39,7 +39,8 @@ const char *power_c3_word(const struct power_info *p);
 
 /* (step 3, the owner's 2026-12-21: in the BIOS's own mode, SCI_EN as it found it) */
 int power_can_off(void);                        /* \_S5 found, and a PM1a_CNT to write it to */
-void power_off_prepare(void);                   /* vm_leave's start: the volumes' writes and the disks' caches out */
+void power_flush(const char *why);              /* before the power goes or a reset: the volumes' held writes and
+                                                   the IDE disks' caches out (GLOS-END flush) */
 void power_off(void);                           /* vm_leave's end: S5, interrupts off; returns only if the PC is
                                                    still on a second later */
 extern u16 power_c2_port;                       /* [power] idle = c2 and C2 there: P_LVL2's port, else 0 */

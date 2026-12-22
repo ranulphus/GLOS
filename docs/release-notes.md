@@ -10,6 +10,10 @@ in its `docs/milestones-*.md`.
   as `glos reboot` does, writes every disk's held data and the drives' own caches out, then turns the PC off by
   ACPI's `\_S5` (found in the BIOS's tables without an AML interpreter). GLOS stays in the mode the BIOS left: the
   BIOS keeps the power button and the fans. A PC without ACPI (a 486) stops as before, for its switch.
+- **Every end flushes the disks first:** `glos exit` (which says the PC may be switched off), `glos restart`,
+  `glos reboot`, Ctrl+Alt+Del and an update's restart now write out what GLOS still held of the file system (up
+  to two seconds of a FAT's changes and the volume's clean mark) and empty the drives' own write caches before the
+  end. Before, ending GLOS just after a write left the disk marked as not shut down cleanly.
 - **C2 when idle, by a setting:** `[power] idle = c2` (off by default) rests the processor in ACPI's C2 where the
   PC's tables offer it, instead of the halt alone; `glos power` counts its entries. To be proven on the benches with
   `glos temp` before it becomes anyone's default.

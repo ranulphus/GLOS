@@ -976,7 +976,7 @@ static u32 dirty_at[DOS_DRIVES];                /* each drive's volume: when it 
                                                    unwritten (0: nothing) */
 static struct trapframe *call_tf;               /* the caller's frame while a call is at work */
 
-static void flush_due(int now);
+static int flush_due(int now);
 static u32 win;                                 /* the three bytes (seg << 16 | off) */
 static u8 in_window;
 static u32 reentered;
@@ -1747,9 +1747,9 @@ static void xd_sweep(struct xdisk *x)
    call but at the VM's idle too (vdos_idle_flush): a stick pulled a second after its last write, without EJECT, is
    whole and says clean at its next mount; before, its clean bit stayed cleared until EJECT, UNMOUNT or another
    DOS call. A stick's volume is pinned meanwhile (pins: xd_sweep and UNMOUNT leave it be). The VM's thread. */
-static void flush_due(int now)
+static int flush_due(int now)                  /* the volumes flushed */
 {
-    int d;
+    int d, flushed = 0;
 
     for (d = 0; d < DOS_DRIVES; d++) {
         struct fsv_vol *fv;
@@ -1768,13 +1768,16 @@ static void flush_due(int now)
         irq_restore(f);
         if (!fv || !fsv_dirty(fv))
             dirty_at[d] = 0;
-        else if (!dirty_at[d])
+        else if (now || (dirty_at[d] && (s32)(timer_ticks() - dirty_at[d]) >= (removable ? 1024 : 2048))) {
+            fsv_flush(fv);                      /* (now: whatever it has waited, a write since the last look too:
+                                                   GLOS's review, 2026-12-22, where "now" came after the marking
+                                                   and a volume first seen dirty was only marked) */
+            dirty_at[d] = 0;
+            flushed++;
+        } else if (!dirty_at[d]) {
             dirty_at[d] = timer_ticks() ? timer_ticks() : 1;   /* (not "| 1": a tick ahead, the unsigned difference
                                                                wrapped and the volume was flushed at the next call,
                                                                at every other write of a copy: QEMU, 2026-12-15) */
-        else if (now || (s32)(timer_ticks() - dirty_at[d]) >= (removable ? 1024 : 2048)) {
-            fsv_flush(fv);
-            dirty_at[d] = 0;
         }
         if (x) {
             f = irq_save();
@@ -1784,22 +1787,46 @@ static void flush_due(int now)
                 xd_sweep(x);                    /* (pulled while it was being written out: given up now) */
         }
     }
+    return flushed;
 }
 
 /* (U7) The VM at its idle (the stub's HLT, a program's INT 16h polls: v86.c): what flush_due has waited for. Not
    inside a DOS call (its volume's lock may be the caller's), nor during the disk cache's INT 13h. */
+static volatile u32 flush_asked, flush_served; /* (vdos_flush_now from another thread: the VM's idle serves it) */
+static volatile int flush_count;
+
 void vdos_idle_flush(void)
 {
-    if (ready && !call_tf && current == vm.thread && !cache_busy())
-        flush_due(0);
+    if (ready && !call_tf && current == vm.thread && !cache_busy()) {
+        u32 a = flush_asked;
+        if (a != flush_served) {
+            flush_count = flush_due(1);
+            flush_served = a;
+        } else {
+            flush_due(0);
+        }
+    }
 }
 
-/* (power management step 3: glos poweroff, vm_leave's start) Every volume's held writes out now, whatever they have
-   waited: the power goes next. The VM's thread, between DOS calls, as vdos_idle_flush. */
-void vdos_flush_all(void)
+/* Every volume's held writes out now, whatever they have waited: the power goes or the PC resets next (glos exit,
+   restart, poweroff at vm_leave's start; glos reboot, Ctrl+Alt+Del, an update's restart before the reset:
+   power_flush). On the VM's thread at once (between DOS calls, as vdos_idle_flush); from another, asked of the
+   VM's idle and waited for up to wait_ms (a DOS program that never idles: not done). The volumes flushed, or -1. */
+int vdos_flush_wanted(void) { return flush_asked != flush_served; }
+
+int vdos_flush_now(u32 wait_ms)
 {
-    if (ready && !call_tf && current == vm.thread && !cache_busy())
-        flush_due(1);
+    u32 a, until;
+    if (!ready)
+        return 0;
+    if (current == vm.thread)
+        return !call_tf && !cache_busy() ? flush_due(1) : -1;
+    a = ++flush_asked;
+    vm_kick();                                  /* (the VM out of its wait: the stub's idle serves it at once) */
+    until = timer_ticks() + wait_ms * 1024 / 1000;
+    while (flush_served != a && (s32)(timer_ticks() - until) < 0)
+        thread_sleep_until(timer_ticks() + 16);
+    return flush_served == a ? flush_count : -1;
 }
 
 static struct fsv_vol *xd_media(int drive, unsigned *err)

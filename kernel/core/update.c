@@ -25,6 +25,7 @@
 #include "kfile.h"
 #include "mm.h"
 #include "kprintf.h"
+#include "power.h"
 #include "sched.h"
 #include "sha256s.h"
 #include "sshbuf.h"
@@ -413,6 +414,7 @@ out:
 static void restart_now(void)
 {
     thread_sleep_until(timer_ticks() + 2048);   /* (the volumes' writes out first) */
+    power_flush("update");                      /* (and anything younger, and the disks' own caches: power.c) */
     kprintf_flush(1);
     vm_quiet_for_reset();
     cpu_reboot();

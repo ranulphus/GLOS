@@ -13,6 +13,7 @@
 #include "kmod.h"
 #include "kfile.h"
 #include "kprintf.h"
+#include "power.h"
 #include "nic.h"
 #include "panicsave.h"
 #include "sched.h"
@@ -80,6 +81,7 @@ static void rescue_check(const char *home)
         return;
     kprintf("GLOS-NET rescue: no network card claimed in %us: restarting (two such starts: GLOSK.PRV)\n", secs);
     thread_sleep_until(timer_ticks() + 3u * 1024u);     /* (the volumes' writes out first: U7's second) */
+    power_flush("rescue");
     kprintf_flush(1);
     vm_quiet_for_reset();
     cpu_reboot();

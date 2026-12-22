@@ -521,8 +521,8 @@ As designed above, with these particulars:
   [native-dos.md](native-dos.md#a-soft-restart-2026-12-10)): nothing `AUTOEXEC.BAT` loaded is loaded twice, as
   the start is a new one. It needs GLOS's own boot code in its volume's first sector: where another boot manager
   starts GLOS (GRUB's), `glos restart` and RESTART are refused, exit code 1, and GLOS runs on ("a soft restart
-  isn't possible on this PC ..."; `glos reboot` restarts the PC instead). `glos exit` stops the PC: there is
-  no DOS to go back to; `glos poweroff` (SHUTDOWN, 2026-12-21) turns it off where ACPI's `\_S5` is found, and
+  isn't possible on this PC ..."; `glos reboot` restarts the PC instead). `glos exit` stops the PC, the disks
+  flushed first (docs/devices.md): there is no DOS to go back to; `glos poweroff` (SHUTDOWN, 2026-12-21) turns it off where ACPI's `\_S5` is found, and
   stops it as `glos exit` does where not (docs/devices.md).
 - **If GLOS cannot start:** the loader says why (`GLOS-REFUSE reason=`) and the PC stops; after two starts that
   never came up it starts the kept GLOSK.PRV ([native-dos.md](native-dos.md), the native rescue).

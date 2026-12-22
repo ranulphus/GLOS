@@ -389,12 +389,20 @@ setting turns it on, to be proven on the benches with `glos temp` before any def
 
 - **`glos poweroff`** (and the shell's `SHUTDOWN`): as `glos reboot`, a DOS job running refuses it (`--end-dos`
   ends them, `--check` lists them) and the apps are asked first (2.40's "May we end?", why `GLOS_END_POWEROFF`;
-  `--force` asks nobody). Then GLOS leaves as `glos exit` does, but at vm_leave's start every volume's held writes
-  go out (vdos_flush_all) and each IDE disk's own cache (FLUSH CACHE), while GLOS's interrupts are still its own;
-  at its end, every device left and the PICs DOS's again, a tenth of a second, then `\_S5`'s SLP_TYP and SLP_EN
+  `--force` asks nobody). Then GLOS leaves as `glos exit` does (the disks flushed first: below); at vm_leave's
+  end, every device left and the PICs DOS's again, a tenth of a second, then `\_S5`'s SLP_TYP and SLP_EN
   to PM1a_CNT (and PM1b_CNT), interrupts off. Intel's and VIA's PM1_CNT take SLP_EN in the BIOS's mode too. If
   the PC is still on a second later (`GLOS-POWER off=failed`), or there is no `\_S5` (`off=none why=no-acpi`,
   `no-s5`), GLOS stops as `glos exit` does: "It is safe to switch this PC off".
+- **Every end flushes the disks first** (the owner's 2026-12-22, "Yes, exit and reboot": `glos exit` says "safe
+  to switch this PC off", and it must be): `glos exit`, `glos restart` and `glos poweroff` at vm_leave's start,
+  `glos reboot`, Ctrl+Alt+Del, an update's restart and the network rescue before the reset (power.c's
+  power_flush): every volume's held writes out (vdos_flush_now: GLOS holds a FAT's and its folders' changes, and
+  the volume's clean bit, up to two seconds, a stick's one; a file's close writes its own entry at once), from
+  another thread by asking the system VM's idle (two seconds at most: a DOS program that never idles), then each
+  IDE disk's FLUSH CACHE. `GLOS-END flush why=exit|restart|poweroff|reboot|cad|update|rescue volumes=N
+  disks=F/D` says it. Before, an exit or a reboot within two seconds of a write left the volume marked unclean
+  (QEMU, 2026-12-22: the file whole, FAT[1]'s clean bit clear) and the drives' write caches unflushed.
 - **`[power] idle = c2`** (at GLOS's next start): where the survey says C2 "yes" (a 6-byte P_BLK, a latency of
   100 us or less), the idle thread reads P_LVL2 (P_BLK+4) with interrupts off at the CPU, as ACPI's idle does: the
   chipset stops the clock until an interrupt, the break event, comes; then a PM timer read (ACPI's own wait) and
