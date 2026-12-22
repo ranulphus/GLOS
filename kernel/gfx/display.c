@@ -993,7 +993,9 @@ static int own_fits(const struct hal_timing *t, u32 zoom)
 {
     const struct edid_info *e = &d.mon;
     u32 khz_line = hal_timing_hz_line(t) / 1000, hz = (hal_timing_mhz(t) + 500) / 1000;
-    if (!own_clock_ok(t->pclk_khz, 8, zoom) || (t->flags & HAL_T_INTERLACE))
+    /* (at the family's least depth: 8 bits, or 16 where it has none of 8, the Permedia 2's own modes; 12-22, the
+       Tualatin: every timing was asked at 8 bits there and refused, own-modes=0) */
+    if (!own_clock_ok(t->pclk_khz, own_depth_ok(8) ? 8 : 16, zoom) || (t->flags & HAL_T_INTERLACE))
         return 0;
     if (e->has_limits && ((e->max_pclk_khz && t->pclk_khz > e->max_pclk_khz) || khz_line > e->hmax || khz_line < e->hmin
                           || hz > e->vmax || hz < e->vmin))
