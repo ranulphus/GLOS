@@ -214,8 +214,8 @@ static void wait_turn(int force, struct app *me)
         if (!said_end_only && g.app && timer_ticks() - start >= 1024 && gpu_card() == &radeon_gpu_card
             && radeon_gpu_end_only()) {
             said_end_only = 1;                  /* (W5, DOS-GL: not to look like a hang) */
-            kprintf("GLOS-GPU waiting for app=%u, a SiS windowed GL claimant, to present: its BEGIN or END ends its "
-                    "turn (glos kill it to go on)\n", app_id(g.app));
+            kprintf("GLOS-GPU waiting for app=%u, a windowed GL claimant taken only at its present (SiS, NVIDIA), to "
+                    "present: its BEGIN or END ends its turn (glos kill it to go on)\n", app_id(g.app));
         }
         if (g.app && present_holds(g.app)) {    /* (its present: until its END, or its limit, which ends it) */
             present_poll();
@@ -523,13 +523,15 @@ void gpu_safe_end(struct app *a)
    touch waits for the next desktop, where they are again (mga.c keeps their
    contents meanwhile). */
 
-static void view_map(struct app *a, u32 off, u32 bytes)        /* its own thread */
+static void view_map_as(struct app *a, u32 off, u32 bytes, int ro)    /* its own thread */
 {
     const struct gpu_card_info *c = C->info();
     u32 i, phys = c ? c->fb_phys : 0;
     for (i = 0; i < bytes && c; i += 4096)
-        mm_map(a->gpu.view + off + i, phys + off + i, MM_W | MM_U | MM_UC | MM_MAPPED);
+        mm_map(a->gpu.view + off + i, phys + off + i, (ro ? 0 : MM_W) | MM_U | MM_UC | MM_MAPPED);
 }
+
+static void view_map(struct app *a, u32 off, u32 bytes) { view_map_as(a, off, bytes, 0); }
 
 static void view_unmap(struct app *a, u32 off, u32 bytes)      /* from anywhere */
 {
@@ -578,13 +580,14 @@ int gpu_vram_free(struct app *a, u32 off)
 
 /* (W2, DOS-GL's review) A range of the card's memory in the app's view besides its blocks (the card's extra: a
    Radeon's reserved ranges for its claimant), holding off: 1 and the range, or 0. */
-static int extra_of(struct app *a, u32 off, u32 *start, u32 *bytes)
+static int extra_of(struct app *a, u32 off, u32 *start, u32 *bytes)      /* (1, or 2: read-only) */
 {
     u32 k, s0, n;
-    for (k = 0; C->extra && C->extra(a->id, k, &s0, &n); k++)
+    int x;
+    for (k = 0; C->extra && (x = C->extra(a->id, k, &s0, &n)) != 0; k++)
         if (off >= s0 && off - s0 < n) {
             *start = s0, *bytes = n;
-            return 1;
+            return x;
         }
     return 0;
 }
@@ -615,15 +618,21 @@ int gpu_fault(struct app *a, u32 lin)
     if (!a->gpu.view || lin < a->gpu.view || lin - a->gpu.view >= C->vram_size()
         || (!C->block(a->id, lin - a->gpu.view, 1, &start, &bytes) && !extra_of(a, lin - a->gpu.view, &start, &bytes)))
         return 0;
+    if ((mm_lookup(lin) & 1u) && !C->block(a->id, lin - a->gpu.view, 1, &start, &bytes)    /* (1: present) */
+        && extra_of(a, lin - a->gpu.view, &start, &bytes) == 2)
+        return 0;                               /* (W3: a write to a read-only range there already: the app's fault) */
     while (!C->info() && !a->kill) {            /* the card is a session's now: until the next desktop */
         u32 f = irq_save();
         if (!C->info())
             thread_wait(waitq_named(&g.q, "gpu"), timer_ticks() + 256);   /* (12-21: a kill seen within 1/4 s too) */
         irq_restore(f);
     }
-    if (!a->kill && (C->block(a->id, lin - a->gpu.view, 1, &start, &bytes)
-                     || extra_of(a, lin - a->gpu.view, &start, &bytes)))
-        view_map(a, start, bytes);
+    if (!a->kill) {
+        int x = 0;
+        if (C->block(a->id, lin - a->gpu.view, 1, &start, &bytes) || (x = extra_of(a, lin - a->gpu.view, &start,
+                                                                                    &bytes)) != 0)
+            view_map_as(a, start, bytes, x == 2);
+    }
     return 1;
 }
 

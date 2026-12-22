@@ -13,6 +13,7 @@ int own_clock_ok(u32 pclk_khz, u32 bpp, u32 zoom);     /* the card's clock makes
 int own_depth_ok(u32 bpp);              /* the setter takes this depth (the ViRGE: 8 and 16) */
 u32 own_pitch_px(u32 w, u32 bpp);
 int own_nobase(u32 *fb_phys);
+volatile u8 *own_nv_regs(u16 dev);      /* (W3) own.c's BAR0 mapping of that NV card, or 0 */
 void own_text(void);                    /* (12-21) a no-base own mode's way back to text, before the BIOS's mode 3 */           /* (12-21) the family's own modes need no BIOS mode (the Permedia 2's): 1 */       /* a framebuffer row for w pixels, as the CRTC counts it */
 /* t (the monitor's timing) on the card, over the BIOS's mode of the depth just set: bpp, a row of pitch_px
    pixels, zoom 1 or 2 (a quarter: Matrox's DAC repeats; the ViRGE halves the clock and scans each line twice).

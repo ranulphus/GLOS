@@ -2037,6 +2037,40 @@ static void sis_bm(int on)                      /* its bus mastering, at the PCI
 
 static rg_range w5_res[12];
 
+/* (W3, DOS-GL's docs/glwin-w3.md) The NVIDIA cards windowed GL knows: arch 30 (the FX 5200's NV34 and its kin) and
+   arch 40 (the 6200, the 7600 GT's G73) */
+static int w3_nv_id(u16 dev)
+{
+    static const u16 ids[] = { 0x0320, 0x0321, 0x0322, 0x0323, 0x0326, 0x0327, 0x032A, 0x032B, 0x0140, 0x0141,
+                               0x0142, 0x0143, 0x0145, 0x0147, 0x014A, 0x014D, 0x014E, 0x014F, 0x0390, 0x0391,
+                               0x0392, 0x0393, 0x0394, 0x0395 };
+    u32 i;
+    for (i = 0; i < ARRAY_SIZE(ids); i++)
+        if (ids[i] == dev)
+            return 1;
+    return 0;
+}
+
+static volatile u8 *w3_regs;                    /* (W3) BAR0's first 4 MB + 4 KB: PFIFO, PGRAPH 400700h */
+static struct pci_dev *w3_pd;
+
+static struct pci_dev *w3_nv(void)
+{
+    struct pci_dev *pd;
+    int j;
+    if (w3_pd)
+        return w3_pd;
+    for (j = 0; (pd = pci_at(j)) != 0; j++)
+        if (pd->vendor == 0x10DE && pd->class == 0x03 && w3_nv_id(pd->device) && !(pd->bar[0] & 1)
+            && (pd->bar[0] & ~15u))
+            break;
+    if (!pd)
+        return 0;
+    if (!(w3_regs = own_nv_regs(pd->device)))
+        w3_regs = mm_dev_map(pd->bar[0] & ~15u, 0x401000u);
+    return w3_regs ? (w3_pd = pd) : 0;
+}
+
 static int w5_desc(struct radeon_gpu_desc *rd, u32 phys)
 {
     static u32 said;
@@ -2052,6 +2086,11 @@ static int w5_desc(struct radeon_gpu_desc *rd, u32 phys)
         regs = sis_mmio, rb = pd->bar[1] & ~15u, rlen = 0x10000, bm = sis_bm;
     } else if (pm2_r0 && (pd = pci_find(pm2.vendor, pm2.device, 0)) != 0) {
         regs = pm2_r0, rb = pd->bar[0] & ~15u, rlen = pd->bar_size[0] ? pd->bar_size[0] : 0x20000u, bm = pm2_bus_master;
+    } else if ((pd = w3_nv()) != 0) {           /* (W3: the app's view BAR0 whole, 16 MB; the kernel's 4 MB + 4 KB) */
+        regs = (volatile u32 *)w3_regs, rb = pd->bar[0] & ~15u;
+        rlen = pd->bar_size[0] >= 0x1000000u ? 0x1000000u : pd->bar_size[0] >= 0x801000u ? pd->bar_size[0] : 0;
+        if (!rlen)
+            return 0;
     } else {
         return 0;
     }
@@ -2688,8 +2727,16 @@ described:
                                                    session's end under a claim left the card down and its claimant
                                                    waiting at BEGIN for good, the P3) */
         struct radeon_gpu_desc rd;
-        if (w5_desc(&rd, d.phys))
+        static u8 w3_said;
+        if (!w5_desc(&rd, d.phys)) {
+        } else if (rd.vendor == 0x10DE && (!(f.bpp == 32 || (f.bpp == 16 && f.gsize == 6)) || (pitch & 63)
+                                           || ((d.phys - rd.bar0) & 63))) {
+            if (!w3_said++)                     /* (W3, DOS-GL: the NV back end's surfaces: 565 or x888, 64 bytes) */
+                kprintf("GLOS-DISPLAY w3 no windowed GL on this desktop: %ubpp g%u pitch=%u offset=%x (565 or x888, "
+                        "pitch and offset multiples of 64 bytes)\n", f.bpp, f.gsize, pitch, d.phys - rd.bar0);
+        } else {
             radeon_gpu_up(&rd, d.phys, pitch, f.bpp, d.h);
+        }
     }
     sis_desk_note();                            /* (W5: the guard's registers as this desktop has them) */
     pm2_desk_note(1);

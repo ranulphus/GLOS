@@ -33,7 +33,8 @@ struct gpu_card {
                                                    ending, a trap's context: the engine settled alone); 0: nothing */
     int (*extra)(u32 id, u32 k, u32 *start, u32 *bytes);   /* (W2, DOS-GL's review) the k-th range of the card's
                                                    memory mapped into that app's view besides its blocks (a Radeon's
-                                                   reserved ranges, for its claimant: the PCIe GART table); 0: none */
+                                                   reserved ranges, for its claimant: the PCIe GART table); 0: none;
+                                                   2: read-only (W3: NVIDIA's first 4 KB, read before each PUT) */
 };
 
 extern const struct gpu_card mga_gpu_card;

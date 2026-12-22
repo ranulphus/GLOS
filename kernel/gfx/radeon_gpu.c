@@ -177,7 +177,8 @@ int radeon_gpu_ring_claimant(u32 id) { return r.up && r.c.vendor == 0x1002 && id
 static u32 kill_id;
 static const char *kill_note;
 void radeon_gpu_kill_note(u32 id, const char *how) { kill_id = id, kill_note = how; }
-int radeon_gpu_end_only(void) { return r.up && r.c.vendor == 0x1039; }
+int radeon_gpu_end_only(void) { return r.up && (r.c.vendor == 0x1039 || r.c.vendor == 0x10DE); }   /* (W3: NVIDIA's
+                                                   back end never checks the lock in its hot code: DOS-GL) */
 
 /* (W5: a Radeon's alone; the others' status registers aren't at 0E40h: 0 for them) */
 u32 radeon_gpu_rbbm(void) { return r.c.regs && r.c.vendor == 0x1002 ? r.c.regs[0x0E40 / 4] : 0; }      /* (the desktop's mode on another card, or GLOS leaving) */
@@ -399,6 +400,14 @@ static int g_extra(u32 id, u32 k, u32 *start, u32 *bytes)
     u32 i, n = 0;
     if (!id || id != r.claimant || !r.up)
         return 0;
+    if (r.c.vendor == 0x10DE) {                 /* (W3, DOS-GL: the back end reads VRAM's byte 0 before each PUT, a
+                                                   flush of the card's writes; read-only: it's the desktop's screen) */
+        if (k == 0) {
+            *start = 0, *bytes = 4096;
+            return 2;
+        }
+        k--;
+    }
     for (i = 0; i < (u32)r.c.nres; i++) {
         u32 a = r.c.res[i].off & ~0xFFFu, z = (r.c.res[i].off + r.c.res[i].bytes + 0xFFFu) & ~0xFFFu;
         if (a >= r.gi.vram || z <= a)

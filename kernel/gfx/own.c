@@ -534,6 +534,10 @@ void own_text(void)
         m->own_text();
 }
 
+/* (W3) BAR0 as own.c mapped it (its first 6.5 MB) for the card of device dev, or 0: windowed GL's kernel side reads
+   PFIFO and PGRAPH there (display.c's w5_desc) rather than map the same registers twice. */
+volatile u8 *own_nv_regs(u16 dev) { return nv_regs && nv_device == dev ? nv_regs : 0; }
+
 int own_nobase(u32 *fb_phys)
 {
     if (family() != F_PM2 || !pm2_mod())
