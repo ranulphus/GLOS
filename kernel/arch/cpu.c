@@ -5,6 +5,7 @@
 #include "arch.h"
 #include "../drv/ide.h"
 #include "io.h"
+#include "../include/pci.h"
 #include "kprintf.h"
 #include "panicsave.h"
 #include "mm.h"
@@ -259,6 +260,43 @@ void cpu_set_cr4(u32 set, u32 clear)
 void set_irq_handler(int irq, void (*fn)(struct trapframe *)) { irq_fn[irq] = fn; }
 void set_trap_handler(int vec, int (*fn)(struct trapframe *)) { trap_fn[vec] = fn; }
 
+/* (2026-12-23, t42pro: two idle panics, vec 2, on two kernels) An NMI's reason, said after its panic line: port
+   61h's bits (7: a PCI SERR# or memory parity, 6: an IOCHK), and on an Intel ICH (an LPC bridge at 00:1F.0 whose
+   PMBASE is set) the TCO block's TCO1_STS and TCO2_STS (the watchdog, an SMI's NMI, the intruder, a thermal trip
+   routed as NMI: their bits are the ICH's datasheet's). Read only, nothing cleared: the cause is seen, not hidden. */
+static void nmi_reason(void)
+{
+    u32 id = pci_read32(0, 0x1F, 0, 0), pm = 0, tco1 = 0xFFFF, tco2 = 0xFFFF;
+    u8 p61 = inb(0x61);
+    if ((id & 0xFFFF) == 0x8086) {
+        pm = pci_read32(0, 0x1F, 0, 0x40) & 0xFF80u;
+        if (pm) {
+            tco1 = inw((u16)(pm + 0x60 + 0x04));
+            tco2 = inw((u16)(pm + 0x60 + 0x06));
+        }
+    }
+    kprintf("GLOS-NMI port61=%02x serr=%u iochk=%u lpc=%08x pmbase=%04x tco1_sts=%04x tco2_sts=%04x\n", p61,
+            (p61 >> 7) & 1, (p61 >> 6) & 1, id, pm, tco1, tco2);
+    {                                           /* (DOS-GL's addition) the function that signalled: its status's bit 14
+                                                   (Signaled System Error) or 15 (Detected Parity Error), a bridge's
+                                                   secondary status (1Eh: its side's) too */
+        struct pci_dev *d;
+        int j, n = 0;
+        for (j = 0; (d = pci_at(j)) != 0; j++) {
+            u32 st = pci_read32(d->bus, d->dev, d->fn, 0x04) >> 16, sec = 0;
+            if (d->hdr == 1)
+                sec = pci_read32(d->bus, d->dev, d->fn, 0x1C) >> 16;
+            if ((st | sec) & 0xC000) {
+                kprintf("GLOS-NMI signalled %02x:%02x.%u %04x:%04x status=%04x sec_status=%04x\n", d->bus, d->dev,
+                        d->fn, d->vendor, d->device, st, sec);
+                n++;
+            }
+        }
+        if (!n)
+            kprintf("GLOS-NMI signalled none (no function's status has SERR# or a parity error)\n");
+    }
+}
+
 static void dump(const char *why, struct trapframe *tf)
 {
     kprintf("GLOS-PANIC why=%s", why);
@@ -268,6 +306,8 @@ static void dump(const char *why, struct trapframe *tf)
                 tf->esi, tf->edi, tf->ebp);
     kprintf(" thread=%s user=%u\n", current && current->name ? current->name : "?", current ? current->user : 0);
     dpmi_ctx_say("panic");                      /* (#94: the space and LDT loaded against the thread's own) */
+    if (tf && tf->vec == 2)
+        nmi_reason();
     if (!tf && current) {                       /* a panic with no frame (thread_block's with interrupts on): what
                                                    on its stack looks like a return into the kernel's code, as a
                                                    fault's below (N6g.6b found where its caller's flag came from) */
