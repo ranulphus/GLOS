@@ -2442,12 +2442,15 @@ static int mode_set(void)
     if (d.mode == MODE_NOBASE) {                /* (no BIOS call: the own mode set from text, its description made) */
         const struct own_mode *o = &d.own[d.own_i];
         u32 px = own_pitch_px(d.w, d.bpp), bytes = d.bpp / 8u, nb_phys = 0;
-        own_nobase(&nb_phys);
         d.own_live = 1;
-        if (own_set(&o->t, d.bpp, px, 1, &d.own_pclk) != 0 || !own_rate_ok(&o->t)) {
+        if (own_set(&o->t, d.bpp, px, 1, &d.own_pclk) != 0 || !own_rate_ok(&o->t) || !own_nobase(&nb_phys)
+            || nb_phys < 0x100000u) {
+            /* (2026-12-23, the Tualatin's first own-mode set: the screen's base read before the module had found
+               the card was 0, and the CPU-drawn desktop went over physical memory from 0, the system VM's IVT and
+               DOS with it. The base is read after the set, and one below 1 MB (none) is refused: never drawn) */
             text_mode();
-            kprintf("GLOS-DISPLAY error=own-mode %ux%ux%u pclk=%u (no BIOS mode beneath)\n", d.w, d.h, d.bpp,
-                    o->t.pclk_khz);
+            kprintf("GLOS-DISPLAY error=own-mode %ux%ux%u pclk=%u fb=%08x (no BIOS mode beneath)\n", d.w, d.h, d.bpp,
+                    o->t.pclk_khz, nb_phys);
             d.mode = 0, d.own_i = -1;
             return -1;
         }

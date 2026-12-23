@@ -93,7 +93,11 @@ static u32 own_width(u32 px)
     return pm2_width_pp(px, &pp);
 }
 
-static u32 own_fb(void) { return pm2.fb_phys; }
+static u32 own_fb(void)                         /* (12-23: the card found first: pm2.fb_phys is pm2_find's) */
+{
+    const char *why;
+    return own_ready(&why) == 0 ? pm2.fb_phys : 0;
+}
 
 static void own_start(u32 off) { pm2_set_start(off); }
 
