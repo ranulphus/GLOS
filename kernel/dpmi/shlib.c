@@ -189,9 +189,8 @@ void shlib_drop(struct dpmi_ctx *c)
    4 KB and their V86 trips, 178 ms holding the system VM, every other app's DOS calls waiting in callq meanwhile:
    AUDTEST's tone underran. On GLOS's own volume (always, natively) the kernel's file system reads it now, no DOS
    and no V86, its disk waits napping with interrupts on (kfile.c's PATIENT). The CRC is checked as before. That
-   alone frees an app's MAP (its own thread) from the system VM; a MAP on the system VM's thread itself (a program
-   not yet an app) still had it all the load: load() gives the apps' waiting calls their turn between its pieces,
-   as rmcall.c's wait for a job's input does (app_vm_idle_turn: none that starts or ends a program). And the
+   alone frees an app's MAP (its own thread) from the system VM. A MAP on the system VM's thread or a machine's
+   reads through its DOS, all at once, as before 12-20 (2026-12-23: file_open). On an app's own thread the
    interrupts and the other threads have their moments between pieces: load().) */
 struct rd {
     struct trapframe *tf;
@@ -282,7 +281,12 @@ static int file_open(struct rd *f, struct trapframe *tf, const char *name, const
         const char *rest;
         struct fsv_vol *v = kfile_volume(path, &rest);
         int e;
-        if (v) {                                /* (12-20: on GLOS's own volume the kernel reads it, above) */
+        /* (2026-12-23) The kernel's read on an app's own thread alone (the one that held the system VM 178 ms in
+           Desktop's gate13, MIXER's MAP). On the system VM's thread and a native machine's, inside a program's
+           trap, the read is its DOS's again with nothing let in between pieces, as before 12-20: there its patient
+           waits and naps went with the 486's #GP at trap_exit (a zeroed frame, a real-mode segment popped: six in
+           ROSS's and my gates 12-21..23), noshell-486 x8 at once 4 panics in 192 runs, none in 192 so. */
+        if (v && current->user == TU_APP) {     /* (12-20: on GLOS's own volume the kernel reads it, above) */
             if (!(f->buf = kmalloc(4096))) {
                 *why = "memory";
                 return GLOS_E_MEMORY;
@@ -346,11 +350,8 @@ static const char *load(struct rd *f, struct shlib *s)
                                                    backup-486 died once returning to DISKS with a real-mode GS in its
                                                    frame (#GP 00C0 at trap_exit), an IRQ's work on the VM thread
                                                    mid-trap the likeliest way; never seen again in four runs) */
-            thread_sleep_until(timer_ticks() + 1);
-        }
-        if (current == vm.thread && app_vm_pending() && !(vm.indos && vm_rd8(vm.indos))) {
-            app_vm_idle_turn(0);                /* (12-20: the apps' calls, between pieces: above) */
-            f->turns++;
+            if (current->user == TU_APP)        /* (12-23: an app's own thread alone: file_open) */
+                thread_sleep_until(timer_ticks() + 1);
         }
         if (!(p = file_read(f, k)))
             return "read";
