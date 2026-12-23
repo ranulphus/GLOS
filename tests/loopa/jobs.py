@@ -7613,6 +7613,41 @@ def rtcstall_case(profile, card):
                                " failed: " + " ".join(bad) if bad else "", info), not bad
 
 
+def nmi_case(profile, card):
+    """(The owner's choice, 2026-12-23, after t42pro's two idle NMI panics) An NMI is said, its cause cleared, and GLOS
+    goes on; five in ten seconds are a storm and a panic. Under GLOS /SELFTEST: glos nmi (an INT 2 into the NMI's gate)
+    leaves "GLOS-WARN nmi n=1 ... survived", the reason's lines (GLOS-NMI port61= ..., GLOS-NMI signalled none: 86Box
+    raises no SERR#), and the PC answering; then glos nmi storm (five) is a panic, why=nmi-storm, its reason said."""
+    import time
+    tag = "%s-%s" % (profile, card)
+    agent = Agent("nmi-" + tag, profile, card, ["--cmd", "SERSAY HX-START nmi", "--cmd", "C:\\TEST\\GLOS.EXE /SELFTEST",
+                                                "--cmd", "SERSAY HX-DONE 0"], timeout=150)
+    checks = {"listen": agent.listening()}
+    try:
+        if checks["listen"]:
+            rc, out, err = agent.ssh("glos nmi", timeout=30)
+            checks["survived"] = rc == 0 and "survived" in out
+            time.sleep(2)
+            lg = agent.log()
+            checks["said"] = "GLOS-WARN nmi n=1" in lg and "GLOS-NMI port61=" in lg and "GLOS-NMI signalled" in lg
+            checks["alive"] = agent.ssh("ver", timeout=30)[0] == 0
+            try:
+                agent.ssh("glos nmi storm", timeout=20)
+            except subprocess.TimeoutExpired:
+                pass
+            t0 = time.time()
+            while time.time() - t0 < 30 and "GLOS-PANIC why=nmi-storm" not in agent.log():
+                time.sleep(1)
+            lg = agent.log()
+            checks["storm"] = "GLOS-PANIC why=nmi-storm" in lg and "GLOS-NMI port61=" in lg[lg.find("why=nmi-storm"):]
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    agent.wait()                                # (the run's own time limit ends it: the PC stands, as panic_case's)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % ("nmi-" + tag, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def panic_case(profile, card, how="asked"):
     """A panic's last words at the PC (kernel/arch/cpu.c, 2026-11-19: the 486 bench stood dead twice with no
     serial cable and nothing to say why). Asked for under GLOS /SELFTEST (glos panic), the log has its line,
@@ -26322,6 +26357,8 @@ def main():
         res += matrix(panic_kept_case, [c for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(panic_case, [c + ("stuck",) for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(panic_case, [c + ("fault",) for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
+        res += matrix(nmi_case, [c for c in SESS_AGENT if c[0] == "bf6" and (not a.profile or c[0] in a.profile)],
+                      a.jobs)                   # (12-23: NMIs survived, a storm a panic)
         res += matrix(rtcstall_case, [c for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "dpmi":

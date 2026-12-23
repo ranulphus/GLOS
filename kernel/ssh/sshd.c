@@ -3691,7 +3691,7 @@ static const char *const fold_words[] = {
     "--exclusive", "--direct", "--app", "--profile",
     "usual", "drop", "lbas", "eject", "pair", "real", "usb", "rerate", "bench", "clear", "demo", "sync", "cable",
     "client", "resolve", "server", "linger", "set", "line", "get", "unset", "describe", "sections", "stop", "start",
-    "on", "off",
+    "on", "off", "storm",
 };
 
 static char lower_ch(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
@@ -4914,6 +4914,19 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             ssh_chan_exit(ch, 2);
         } else {
             panic("asked", 0);
+        }
+    } else if (!strcmp(cmd, "glos nmi") || !strcmp(cmd, "glos nmi storm")) {   /* (12-23, the suites': an NMI by
+                                                   INT 2 into its gate, as the hardware's comes: survived and said;
+                                                   storm: five at once, a panic. /SELFTEST alone) */
+        if (!(vm.bi->flags & BI_F_SELFTEST)) {
+            say(ch, 1, "glos nmi: only under GLOS /SELFTEST\n");
+            ssh_chan_exit(ch, 2);
+        } else {
+            int k, n = cmd[8] ? 5 : 1;
+            for (k = 0; k < n; k++)
+                __asm__ volatile("int $2");
+            say(ch, 0, "glos nmi: survived\n");
+            ssh_chan_exit(ch, 0);
         }
     } else if (!strcmp(cmd, "glos fault")) {    /* (the suites': a kernel page fault's panic and what it tells of
                                                    the tables; first the guard against a kernel address unmapped

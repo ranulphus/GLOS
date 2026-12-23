@@ -6,6 +6,7 @@
 #include "../drv/ide.h"
 #include "io.h"
 #include "../include/pci.h"
+#include "timer.h"
 #include "kprintf.h"
 #include "panicsave.h"
 #include "mm.h"
@@ -260,14 +261,18 @@ void cpu_set_cr4(u32 set, u32 clear)
 void set_irq_handler(int irq, void (*fn)(struct trapframe *)) { irq_fn[irq] = fn; }
 void set_trap_handler(int vec, int (*fn)(struct trapframe *)) { trap_fn[vec] = fn; }
 
-/* (2026-12-23, t42pro: two idle panics, vec 2, on two kernels) An NMI's reason, said after its panic line: port
-   61h's bits (7: a PCI SERR# or memory parity, 6: an IOCHK), and on an Intel ICH (an LPC bridge at 00:1F.0 whose
-   PMBASE is set) the TCO block's TCO1_STS and TCO2_STS (the watchdog, an SMI's NMI, the intruder, a thermal trip
-   routed as NMI: their bits are the ICH's datasheet's). Read only, nothing cleared: the cause is seen, not hidden. */
-static void nmi_reason(void)
+/* (2026-12-23, t42pro: two idle panics, vec 2, on two kernels) An NMI's reason: port 61h's bits (7: a PCI SERR# or
+   memory parity, 6: an IOCHK), on an Intel ICH (an LPC bridge at 00:1F.0 whose PMBASE is set) the TCO block's
+   TCO1_STS and TCO2_STS (the watchdog, an SMI's NMI, a thermal trip: the ICH's datasheet's bits), and each PCI
+   function whose status (or a bridge's secondary status) has Signaled System Error or Detected Parity Error
+   (DOS-GL's addition). clear: each cause reset after it is said (port 61h's latch by its enable bit, 2 or 3, set
+   and cleared again, its speaker bits as they were; the PCI error bits and the TCO bits written back as ones). */
+static void nmi_reason(int clear, int say)
 {
     u32 id = pci_read32(0, 0x1F, 0, 0), pm = 0, tco1 = 0xFFFF, tco2 = 0xFFFF;
     u8 p61 = inb(0x61);
+    struct pci_dev *d;
+    int j, n = 0;
     if ((id & 0xFFFF) == 0x8086) {
         pm = pci_read32(0, 0x1F, 0, 0x40) & 0xFF80u;
         if (pm) {
@@ -275,25 +280,61 @@ static void nmi_reason(void)
             tco2 = inw((u16)(pm + 0x60 + 0x06));
         }
     }
-    kprintf("GLOS-NMI port61=%02x serr=%u iochk=%u lpc=%08x pmbase=%04x tco1_sts=%04x tco2_sts=%04x\n", p61,
-            (p61 >> 7) & 1, (p61 >> 6) & 1, id, pm, tco1, tco2);
-    {                                           /* (DOS-GL's addition) the function that signalled: its status's bit 14
-                                                   (Signaled System Error) or 15 (Detected Parity Error), a bridge's
-                                                   secondary status (1Eh: its side's) too */
-        struct pci_dev *d;
-        int j, n = 0;
-        for (j = 0; (d = pci_at(j)) != 0; j++) {
-            u32 st = pci_read32(d->bus, d->dev, d->fn, 0x04) >> 16, sec = 0;
-            if (d->hdr == 1)
-                sec = pci_read32(d->bus, d->dev, d->fn, 0x1C) >> 16;
-            if ((st | sec) & 0xC000) {
+    if (say)
+        kprintf("GLOS-NMI port61=%02x serr=%u iochk=%u lpc=%08x pmbase=%04x tco1_sts=%04x tco2_sts=%04x\n", p61,
+                (p61 >> 7) & 1, (p61 >> 6) & 1, id, pm, tco1, tco2);
+    for (j = 0; (d = pci_at(j)) != 0; j++) {
+        u32 cmd = pci_read32(d->bus, d->dev, d->fn, 0x04), st = cmd >> 16, sec = 0, sreg = 0;
+        if (d->hdr == 1)
+            sec = (sreg = pci_read32(d->bus, d->dev, d->fn, 0x1C)) >> 16;
+        if ((st | sec) & 0xC000) {
+            if (say)
                 kprintf("GLOS-NMI signalled %02x:%02x.%u %04x:%04x status=%04x sec_status=%04x\n", d->bus, d->dev,
                         d->fn, d->vendor, d->device, st, sec);
-                n++;
+            n++;
+            if (clear) {                        /* (the error bits 11-15, written as ones: cleared) */
+                if (st & 0xF800)
+                    pci_write32(d->bus, d->dev, d->fn, 0x04, (cmd & 0xFFFFu) | ((st & 0xF800u) << 16));
+                if (sec & 0xF800)
+                    pci_write32(d->bus, d->dev, d->fn, 0x1C, (sreg & 0xFFFFu) | ((sec & 0xF800u) << 16));
             }
         }
-        if (!n)
-            kprintf("GLOS-NMI signalled none (no function's status has SERR# or a parity error)\n");
+    }
+    if (!n && say)
+        kprintf("GLOS-NMI signalled none (no function's status has SERR# or a parity error)\n");
+    if (!clear)
+        return;
+    if (p61 & 0x80) {                           /* SERR#'s latch: its enable (bit 2) set, then clear again */
+        outb(0x61, (u8)((p61 & 0x0F) | 0x04));
+        outb(0x61, (u8)(p61 & 0x0B));
+    }
+    if (p61 & 0x40) {                           /* IOCHK's: bit 3 */
+        outb(0x61, (u8)((p61 & 0x0F) | 0x08));
+        outb(0x61, (u8)(p61 & 0x07));
+    }
+    if (pm && tco1 != 0xFFFF && tco1)
+        outw((u16)(pm + 0x60 + 0x04), (u16)tco1);
+    if (pm && tco2 != 0xFFFF && tco2)
+        outw((u16)(pm + 0x60 + 0x06), (u16)tco2);
+}
+
+/* (The owner's choice, 2026-12-23: as Linux) An NMI is said, its cause cleared, and GLOS goes on; five within ten
+   seconds are a storm, and that is a panic (nmi-storm). Said in full for the first three of a run, then one in 64. */
+static void nmi_survive(struct trapframe *tf)
+{
+    static u32 n, t0, total;
+    u32 now = timer_ticks();
+    if (!n || now - t0 > 10 * 1024u)
+        t0 = now, n = 0;
+    n++, total++;
+    if (n >= 5)
+        panic("nmi-storm", tf);
+    if (n <= 3 || !(total & 63)) {
+        kprintf("GLOS-WARN nmi n=%u total=%u eip=%p cs=%x thread=%s: survived, its cause cleared\n", n, total,
+                tf->eip, tf->cs, current && current->name ? current->name : "?");
+        nmi_reason(1, 1);
+    } else {
+        nmi_reason(1, 0);                       /* (cleared all the same, unsaid) */
     }
 }
 
@@ -307,7 +348,7 @@ static void dump(const char *why, struct trapframe *tf)
     kprintf(" thread=%s user=%u\n", current && current->name ? current->name : "?", current ? current->user : 0);
     dpmi_ctx_say("panic");                      /* (#94: the space and LDT loaded against the thread's own) */
     if (tf && tf->vec == 2)
-        nmi_reason();
+        nmi_reason(0, 1);
     if (!tf && current) {                       /* a panic with no frame (thread_block's with interrupts on): what
                                                    on its stack looks like a return into the kernel's code, as a
                                                    fault's below (N6g.6b found where its caller's flag came from) */
@@ -460,6 +501,15 @@ static void dispatch(struct trapframe *tf)
     u32 v = tf->vec;
     if ((tf->eflags & EFLAGS_VM) || (tf->cs & 3))
         PROF(PS_UENTRY, vm_user_entry(tf));
+    if (v == 2) {                                       /* (12-23) an NMI: said, cleared, survived; a storm panics */
+        nmi_survive(tf);
+        if ((tf->eflags & EFLAGS_VM) || (tf->cs & 3)) {
+            kprintf_pump_nowait(LOG_TURN);
+            sched_trap_exit(tf);
+            back_to_user(tf);
+        }
+        return;
+    }
     if (v >= IRQ_BASE_MASTER && v < IRQ_BASE_MASTER + 16) {
         int irq = (int)(v - IRQ_BASE_MASTER);
         irq_n[irq]++;
