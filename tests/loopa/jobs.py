@@ -25842,8 +25842,8 @@ def shlib_machine_case(profile, vcard, card, bits):
                 load = re.search(r"GLOS-SHLIB load name=GUI ver=(\S+) stamp=(\w+) .* via=(\w+)", t)
                 checks[order + "-first-loads"] = load is not None and load.group(1) == hdr["ver"] \
                     and load.group(2) == hdr["stamp"] and len(lines(t, "GLOS-SHLIB map ")) == 1
-                checks[order + "-via"] = load is not None and load.group(3) == "dos"    # (12-23: a machine's
-                                                # thread and the system VM's read through their DOS: shlib.c file_open)
+                checks[order + "-via"] = load is not None and load.group(3) == "fsv"    # (the kernel's read on
+                                                # every thread; patient on an app's own alone: shlib.c PATIENT, 12-23)
                 notes.append("%s: %s's load %r" % (order, first[0], load.group(0) if load else None))
                 m2 = len(agent.log())
                 shlib_play(g, out, order + "-second", second[1], checks, notes)
