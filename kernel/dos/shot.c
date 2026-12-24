@@ -509,6 +509,28 @@ static void vbe_ask(struct trapframe *tf)
     vbe.ask = 0;
 }
 
+/* (2026-12-24, DOS-GL on the Tualatin: glos shot in the Permedia 2's own mode said kind=packed size=1024x16 vbe=0000)
+   GLOS's own mode with no BIOS mode beneath it (MODE_NOBASE: the Permedia 2's, set by GLOS alone) has no 4F01h
+   block to read and no 4F02h for shot_int10 to see: its description made from GLOS's own (size, row, depth, the
+   framebuffer), a direct-colour linear mode, for grab_vbe. 1 if made. */
+static int own_info(void)
+{
+    u32 w, h, pitch, bpp = display_own_bpp(), phys = display_phys_now();
+    u8 *m = vbe.info;
+    if (!bpp || !phys || !display_own_now(&w, &h, &pitch) || !pitch)
+        return 0;
+    memset(m, 0, sizeof vbe.info);
+    m[0x00] = 0x99;                             /* (supported, colour, graphics, a linear framebuffer) */
+    m[0x10] = (u8)pitch, m[0x11] = (u8)(pitch >> 8);
+    m[0x12] = (u8)w, m[0x13] = (u8)(w >> 8), m[0x14] = (u8)h, m[0x15] = (u8)(h >> 8);
+    m[0x18] = 1;
+    m[0x19] = (u8)bpp;
+    m[0x1B] = 6;                                /* (direct colour) */
+    m[0x28] = (u8)phys, m[0x29] = (u8)(phys >> 8), m[0x2A] = (u8)(phys >> 16), m[0x2B] = (u8)(phys >> 24);
+    m[0x32] = (u8)pitch, m[0x33] = (u8)(pitch >> 8);
+    return 1;
+}
+
 struct bank {
     struct trapframe *tf;
     u32 win, gran, size, base;
@@ -759,8 +781,13 @@ static int capture(struct vm_work *w, struct trapframe *tf)
     if (vbe.ask)
         vbe_ask(tf);
     vga_read(&v);
-    if (vbe.mode)
+    if (vbe.mode) {
         r = grab_vbe(s, tf, &v);
+    } else if (own_info()) {                    /* (GLOS's own mode alone, no BIOS mode beneath: own_info) */
+        vbe.mode = 0x4000, vbe.known = 1;
+        r = grab_vbe(s, tf, &v);
+        vbe.mode = 0, vbe.known = 0;            /* (its block isn't a BIOS mode's: described again after) */
+    }
     if (!r)
         r = (v.gc6 & 1) ? grab_vga(s, &v) : grab_text(s, &v);
     screen_leave();
