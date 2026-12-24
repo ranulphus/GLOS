@@ -767,10 +767,16 @@ def pin_sysvm(agent, prog):
 
 
 def batfile(name, lines):
-    """A DOS batch file in out/, for --file."""
-    path = os.path.join(ROOT, "out", "bat", name)
+    """A DOS batch file in out/, for --file. (2026-12-24) Under the run's LOOPA_SUFFIX (copies of a case at once, each
+    its own), written whole and renamed into place: a copy's disk image never takes another's half-written file. The
+    repeat batches' "desktop-start stall" (noshell, K at once): one copy's GLOS.CFG read as 28 bytes, no [desktop]
+    start, while another rewrote it, so no shell was ever started."""
+    path = os.path.join(ROOT, "out", "bat" + os.environ.get("LOOPA_SUFFIX", ""), name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "w", newline="").write("\r\n".join(lines) + "\r\n")
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", newline="") as f:
+        f.write("\r\n".join(lines) + "\r\n")
+    os.replace(tmp, path)
     return path
 
 
