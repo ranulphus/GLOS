@@ -807,7 +807,10 @@ int api2_present_end(struct app *a, struct trapframe *tf)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     if (!(id = win_id(a, q.handle)))
         return not_window(a, tf, q.handle);
-    return (r = present_end(a, id, &q)) != 0 ? a2_fail(tf, (u32)r) : a2_ok(tf, 0);
+    r = present_end(a, id, &q);
+    if (a->kill_how == 1)
+        app_kill_at_end(a);                     /* (12-24: a ring card's claimant's kill, between frames) */
+    return r != 0 ? a2_fail(tf, (u32)r) : a2_ok(tf, 0);
 }
 
 /* MODES: the screen modes the card has (the display lists them once, by the VM thread: this may wait for it). */

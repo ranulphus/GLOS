@@ -170,6 +170,7 @@ void radeon_gpu_gone(void) { r.desk = 0; }
 /* (W5, docs/glwin-w5.md: the SiS 6326's claimant is taken only at its BEGIN or END (and a kill, a release, an
    end): its back end has no lock check in its hot path, and a take mid-frame would leave the rest of the frame drawn
    with the session's 3D state. No take at a DOS call, a safe point or the second's fallback there.) */
+int radeon_gpu_ring_claimant(u32 id) { return r.up && r.c.vendor == 0x1002 && id && r.claimant == id; }   /* (12-24) */
 int radeon_gpu_end_only(void) { return r.up && r.c.vendor == 0x1039; }
 
 /* (W5: a Radeon's alone; the others' status registers aren't at 0E40h: 0 for them) */
@@ -369,9 +370,10 @@ static void g_release(u32 id, int was_owner, int final)
     if (!final)                                 /* (its program's end, a trap's context: no line from there) */
         return;
     if (mine)                                   /* (said once, at the app's release or end: when, and what) */
-        kprintf("GLOS-RGPU release app=%u settle=%d%s%s drains=%u rbbm=%08x>%08x rptr=%x wptr=%x csq-stat=%08x\n", id,
-                settled_how, at_exit ? " at-exit" : "", id == r.claimant ? " claim-end" : "", rel_drains, rel_rbbm,
-                rel_after, rel_rptr, rel_wptr, rel_csq);
+        kprintf("GLOS-RGPU release app=%u settle=%d%s%s%s%s drains=%u rbbm=%08x>%08x rptr=%x wptr=%x csq-stat=%08x\n",
+                id, settled_how, at_exit ? " at-exit" : "", id == r.claimant ? " claim-end" : "",
+                *app_kill_how(id) ? " kill=" : "", app_kill_how(id), rel_drains, rel_rbbm, rel_after, rel_rptr, rel_wptr,
+                rel_csq);
     if (settled_for == id)
         settled_for = 0;
     if (id && id == r.claimant) {

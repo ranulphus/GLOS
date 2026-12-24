@@ -61,6 +61,10 @@ struct app {
     u32 ivt[256];                               /* the real-mode vectors it changed ... */
     u8 ivt_mine[32];                            /* ... a bit for each */
     volatile u8 kill;
+    u8 kill_how;                                /* (12-24) a ring card's claimant's kill: 1 deferred to its next
+                                                   present's end, 2 made there, 3 forced (a second, none came) */
+    u32 kill_defer;                             /* ... the tick it was asked at */
+    const char *kill_why;
     u8 session;                                 /* not an app: a full-screen program's context for NET's calls
                                                    (api2sess.c): its calls are on the VM's thread */
     u8 adopted;                                 /* the VM thread is making a call for it */

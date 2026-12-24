@@ -59,6 +59,7 @@ extern const struct gpu_card radeon_gpu_card;
 void radeon_gpu_up(const struct radeon_gpu_desc *c, u32 phys, u32 pitch, u32 bpp, u32 height);
 void radeon_gpu_down(void);                     /* its blocks out to the system's memory */
 u32 radeon_gpu_rbbm(void);
+int radeon_gpu_ring_claimant(u32 id);          /* (12-24) id holds a Radeon's ring (its kill deferred to an END) */
 int radeon_gpu_end_only(void);                  /* (W5) the SiS 6326's claimant: taken at BEGIN/END/kill/end only */                      /* (W2) RBBM_STATUS now, a read (0: no registers) */
 void radeon_gpu_gone(void);                     /* the desktop on another card, or GLOS leaving */
 int radeon_gpu_desk(void);

@@ -1146,6 +1146,10 @@ void app_tick(void)
         return;
     for (a = apps; a; a = a->next)
         if (a->ctx) {
+            if (a->kill_how == 1 && timer_ticks() - a->kill_defer >= 1024u) {
+                kprintf("GLOS-APP kill id=%u at=forced (no present's end in a second)\n", a->id);
+                app_kill(a, a->kill_why);       /* (12-24: a deferred kill's limit) */
+            }
             if (!a->machine)                    /* (a machine's app's devices are its machine's: N6g.6b) */
                 appdev_tick(a);
             if (a->v2)
@@ -1525,9 +1529,20 @@ int app_ending(const void *a)
     return !p || p->kill || p->dead || !p->ctx;
 }
 
+/* (2026-12-24, athlon64's X1650: a windowed GLQuake killed mid-frame left the engine stuck, GA busy with the ring all
+   fetched, a draw's vertices half written) A Radeon ring's claimant is killed at its next present's end, where the
+   engine is between frames, its fence passed: a second at most (app_tick), then at once as before. */
 void app_kill(struct app *a, const char *why)
 {
     u32 f = irq_save();
+    if (!a->kill && !a->kill_how && gpu_kill_at_end(a)) {
+        a->kill_how = 1, a->kill_defer = timer_ticks() | 1, a->kill_why = why;
+        kprintf("GLOS-APP kill id=%u reason=%s deferred: at its next present's end, a second at most\n", a->id, why);
+        irq_restore(f);
+        return;
+    }
+    if (a->kill_how == 1)
+        a->kill_how = 3;                        /* (asked again while deferred, or app_tick's second: at once) */
     if (!a->kill) {
         a->kill = 1;
         kprintf("GLOS-APP kill id=%u reason=%s\n", a->id, why);
@@ -1548,6 +1563,28 @@ void app_kill(struct app *a, const char *why)
 }
 
 u32 app_id(const struct app *a) { return a->id; }
+
+/* (12-24) A deferred kill made now, at the app's present's end (api2win.c) */
+void app_kill_at_end(struct app *a)
+{
+    u32 f = irq_save();
+    if (a->kill_how == 1) {
+        a->kill_how = 2;
+        kprintf("GLOS-APP kill id=%u at=end\n", a->id);
+        app_kill(a, a->kill_why);
+    }
+    irq_restore(f);
+}
+
+/* (12-24) How the app of id was killed, for the card's release line: "at-end", "forced" or "" */
+const char *app_kill_how(u32 id)
+{
+    u32 f = irq_save();
+    struct app *a = app_by_id(id);
+    const char *s = !a ? "" : a->kill_how == 2 ? "at-end" : a->kill_how == 3 ? "forced" : "";
+    irq_restore(f);
+    return s;
+}
 
 int app_alive(u32 id)
 {

@@ -88,6 +88,8 @@ void app_fpu_irq(struct app *a);        /* IRQ 13 while the app's code ran: the 
 
 /* From anywhere (interrupts off). */
 void app_kill(struct app *a, const char *why);
+void app_kill_at_end(struct app *a);        /* (12-24) a deferred kill made at the present's end */
+const char *app_kill_how(u32 id);           /* (12-24) "at-end", "forced" or "": the card's release line */
 int app_ending(const void *a);          /* (interrupts off) it has been killed, or is on its way out */
 void app_kill_id(u32 id, const char *why);      /* the app with that id, if it still runs */
 u32 app_id(const struct app *a);
