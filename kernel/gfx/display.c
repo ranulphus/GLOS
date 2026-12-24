@@ -2447,6 +2447,20 @@ static int mode_set(void)
     }
     if (!d.mode) {
         kprintf("GLOS-DISPLAY error=no-mode want=%ux%ux%u\n", d.w, d.h, d.bpp);
+        {                                       /* (2026-12-24, athlon64's X1650: after a refused 16-bit set even a
+                                                   32-bit BIOS mode set minutes before was no-mode: which step fails) */
+            u16 list[128];
+            u8 mi[64];
+            u32 n = bios_modes(list, ARRAY_SIZE(list)), i, described = 0, depth = 0;
+            for (i = 0; i < n; i++)
+                if (describe(list[i], mi)) {
+                    described++;
+                    if (mi[0x19] == d.bpp)
+                        depth++;
+                }
+            kprintf("GLOS-DISPLAY no-mode why bios_modes=%u described=%u at_depth=%u own_i=%d own_find=%d listed=%u\n", n,
+                    described, depth, d.own_i, own_find(d.w, d.h), d.nmodes);
+        }
         if (parked)
             rgdesk_unpark();
         return -1;
