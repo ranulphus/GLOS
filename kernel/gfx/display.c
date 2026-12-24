@@ -1751,7 +1751,9 @@ static struct {
     u32 desk_cc, desk_vc, desk_vclk, desk_mem;
     u32 cc, vclk, ap1, ap2, bypass, vc, memcfg;
     u8 bus, dev, fn, bm_was;                    /* (its PCI address: the engine's settle turns bus mastering off) */
+    u8 bm_saved;                                /* (12-24) bm_was holds a bus_master(0)'s; else (1) sets the bit */
     u16 vendor, device;
+    u16 pcicmd;                                 /* (12-24) its PCI command as found at the start */
 } pm2;
 static volatile u32 *pm2_r0;                    /* (region 0, mapped whenever the card is there: the settle needs it,
                                                    a snapshot or none) */
@@ -1793,6 +1795,7 @@ static void pm2_snapshot(void)
         return;
     pm2.bus = (u8)pd->bus, pm2.dev = (u8)pd->dev, pm2.fn = (u8)pd->fn;
     pm2.vendor = pd->vendor, pm2.device = pd->device;
+    pm2.pcicmd = (u16)pci_read32(pd->bus, pd->dev, pd->fn, 0x04);
     if (gr_get(0x06) & 1) {                     /* (a graphics mode: a warm start from one; not the BIOS's values) */
         kprintf("GLOS-DISPLAY 3dlabs no snapshot: not in text mode\n");
         return;
@@ -1958,9 +1961,12 @@ static void pm2_bus_master(int on)
     u8 c = (u8)pci_read32(pm2.bus, pm2.dev, pm2.fn, 0x04);
     if (!on) {
         pm2.bm_was = c & 4;
+        pm2.bm_saved = 1;
         c &= (u8)~4u;
-    } else {
-        c = (u8)((c & ~4u) | pm2.bm_was);
+    } else {                                    /* (12-24, the Tualatin: a windowed claim's (1) with no (0) before
+                                                   took bus mastering off, bm_was being 0: on is on) */
+        c = (u8)(pm2.bm_saved ? (c & ~4u) | pm2.bm_was : c | 4u);
+        pm2.bm_saved = 0;
     }
     pci_write8(pm2.bus, pm2.dev, pm2.fn, 0x04, c);
 }
@@ -2075,6 +2081,17 @@ static int pm2_settle(void)
             kprintf("GLOS-WARN 3dlabs engine %s (no snapshot: the display left as it is)\n",
                     how == RG_SETTLE_DEAD ? "dead" : "reset");
         return how == RG_SETTLE_DEAD ? -1 : 0;
+    }
+    {
+        /* (2026-12-24, the Tualatin after a windowed session: PCI command 02, its I/O decode and bus mastering off, so
+           the VGA's ports no longer reached it and own modes were refused) Its I/O, memory and bus-master bits put
+           back as found at the start */
+        u16 pc = (u16)pci_read32(pm2.bus, pm2.dev, pm2.fn, 0x04);
+        if (pm2.pcicmd && ((pc ^ pm2.pcicmd) & 7u)) {
+            pci_write8(pm2.bus, pm2.dev, pm2.fn, 0x04, (u8)((pc & ~7u) | (pm2.pcicmd & 7u)));
+            kprintf("GLOS-DISPLAY 3dlabs pci command %04x put back to %04x's bits (as found at the start)\n", pc,
+                    pm2.pcicmd);
+        }
     }
     cc = pm2_rd(0x0070), vc = pm2_rd(0x3058), vclk = pm2_rd(0x0040), memcfg = pm2_rd(0x10C0);
     {
