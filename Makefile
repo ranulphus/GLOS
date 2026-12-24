@@ -986,6 +986,7 @@ $(eval $(call dos_test,FMTEST,fmtest))
 $(eval $(call dos_test,NDOSTEST,ndostest))
 $(eval $(call dos_test,DOSDIFF,dosdiff))
 $(eval $(call dos_test,CONTEST,contest))
+$(eval $(call dos_test,DIVTRAP,divtrap))
 $(eval $(call dos_test,SHARETST,sharetst))
 $(eval $(call dos_test,TIMERTST,timertst))
 $(eval $(call dos_test,KBDTEST,kbdtest))
@@ -1030,7 +1031,7 @@ DOS_TESTS := build/ow/dos/PCILIST.EXE build/ow/dos/SERTEST.EXE build/ow/dos/SERE
              build/ow/dos/RUNOUT.EXE build/ow/dos/DPMI16.EXE build/ow/dos/SESSTEST.EXE build/ow/dos/TIMECHK.EXE build/ow/dos/POLL16.EXE build/ow/dos/AGPPOKE.EXE \
              build/ow/dos/SHOTTEST.EXE build/ow/dos/TYPEIN.EXE build/ow/dos/CONIN.EXE build/ow/dos/MOUSEHND.EXE build/ow/dos/CDTEST.EXE build/ow/dos/EMSTEST.EXE build/ow/dos/HOLDOPEN.EXE build/ow/dos/FCOPY.EXE build/ow/dos/SHAREDOS.EXE build/ow/dos/CLOCKCHK.EXE build/ow/dos/SBTEST.EXE \
              build/ow/dos/I2FTSR.EXE build/ow/dos/STUBTSR.EXE build/ow/dos/UMBRD.EXE build/ow/dos/FMTEST.EXE \
-             build/ow/dos/JOYTEST.EXE build/ow/dos/VSYNC.EXE build/ow/dos/SCRTEXT.EXE build/ow/dos/NDOSTEST.EXE build/ow/dos/DOSDIFF.EXE build/ow/dos/CONTEST.EXE build/ow/dos/SHARETST.EXE build/ow/dos/TIMERTST.EXE build/ow/dos/KBDTEST.EXE build/ow/dos/MOUSTST.EXE build/ow/dos/SCRDRAW.EXE build/ow/dos/GFXTEST.EXE
+             build/ow/dos/JOYTEST.EXE build/ow/dos/VSYNC.EXE build/ow/dos/SCRTEXT.EXE build/ow/dos/NDOSTEST.EXE build/ow/dos/DOSDIFF.EXE build/ow/dos/CONTEST.EXE build/ow/dos/DIVTRAP.EXE build/ow/dos/SHARETST.EXE build/ow/dos/TIMERTST.EXE build/ow/dos/KBDTEST.EXE build/ow/dos/MOUSTST.EXE build/ow/dos/SCRDRAW.EXE build/ow/dos/GFXTEST.EXE
 dos-tests: $(DOS_TESTS)
 
 # The 2D library (kernel/gfx; M6 step C) and its fonts: 1-bit bitmaps made from TrueType fonts by

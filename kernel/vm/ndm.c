@@ -332,6 +332,7 @@ struct ndm {
     u32 thr_port_said;
     volatile u8 park_req, parked;       /* (2026-12-11) glos shot's capture of the card it has full-screen: it stands
                                            still meanwhile (ndm_shot_park) */
+    u8 exc_said;                        /* (12-24) its CPU exceptions given its own vectors, said (4 at most) */
 };
 
 static struct ndm *machine(void) { return current->ctx; }
@@ -6000,6 +6001,25 @@ void ndm_exception(struct trapframe *tf)
             take_screen(m);
             return;
         }
+    }
+    switch (tf->vec) {                          /* (2026-12-24, DOS-Ports' Car & Driver on bench A: its divide error,
+                                                   caught by its own INT 0 handler on DOS, its 3D code's recovery from
+                                                   an overflowing projection, ended its machine here) */
+    case 0: case 1: case 3: case 4: case 5: case 6: case 7: case 12: case 19: {
+        u32 n = tf->vec == 19 ? 6 : tf->vec;    /* (#XM as plain DOS's #UD, as the system VM gives it: v86.c) */
+        if (!is_stub(n)) {                      /* the program's own handler: through its vector as a real-mode CPU
+                                                   delivers it (a fault's IP the instruction's own, as a 286 and up);
+                                                   GLOS's own vectors' answers have none, and end it as before */
+            if (m->exc_said++ < 4)
+                kprintf("GLOS-NDOS exception prog=%s vec=%u cs:ip=%04x:%04x through its own vector %04x:%04x\n",
+                        m->name, tf->vec, tf->cs & 0xFFFF, ip, rd16(n * 4 + 2), rd16(n * 4));
+            reflect(m, tf, n);
+            return;
+        }
+        break;
+    }
+    default:
+        break;
     }
     kprintf("GLOS-NDOS fault prog=%s vec=%u cs:ip=%04x:%04x err=%x cr2=%x\n", m->name, tf->vec, tf->cs & 0xFFFF, ip,
             tf->err, tf->vec == 14 ? read_cr2() : 0);
