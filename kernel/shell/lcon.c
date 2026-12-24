@@ -452,6 +452,27 @@ static void nap(u32 ticks)
 }
 
 /* One turn at the terminal: the keys typed, what the session wrote, the screen. */
+/* (2026-12-24) The screen back after GLOS's own display had it (the desktop, a mode of GLOS's: no program came and
+   went): the terminal's cells are as they were, and are painted again, all of them, at its size now. Adopted
+   instead, the screen gave them the text memory's leftovers: on several benches the prompt from before the desktop,
+   with attribute 0, black on black, there until a key made the line editor write its line again (the owner, on the
+   Tualatin). 0 if it is no text screen the terminal can have. */
+static int repaint(void)
+{
+    struct geom g;
+    int y;
+    if (!geom(&g))
+        return 0;
+    if ((int)g.cols != l.vt->cols || (int)g.rows != l.vt->rows) {
+        vt_resize(l.vt, (int)g.cols, (int)g.rows);
+        if (l.s)
+            shsess_resize(l.s, g.cols, g.rows);
+    }
+    for (y = 0; y < l.vt->rows; y++)
+        l.vt->dirty[y] = 1;
+    return 1;
+}
+
 static void turn(void)
 {
     u8 buf[512];
@@ -471,7 +492,9 @@ static void turn(void)
     if (had != l.seen)
         l.had = 0;
     if (!l.had) {
-        if (!adopt())
+        int program = had != l.seen;            /* (a program had the screen: its last screen is kept, adopted; else
+                                                   GLOS's own display had it: the terminal's own cells again) */
+        if (!(program ? adopt() : repaint()))
             return;
         /* (M10: the program's screen kept in the terminal's cells, the console's own size again) */
         if (widen())
@@ -484,7 +507,7 @@ static void turn(void)
         l.caps = (vm_rd8(0x417) & 0x40) != 0, l.num = (vm_rd8(0x417) & 0x20) != 0;
         l.e0 = 0;
         irq_restore(f);
-        if (l.s && whose != l.s)
+        if (program && l.s && whose != l.s)
             shsess_redraw(l.s);                 /* (another session's program wrote over the prompt: the prompt
                                                    again, below. After its own program the session writes its
                                                    prompt itself) */
