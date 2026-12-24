@@ -504,6 +504,7 @@ static void ctx_destroy(int psp)
         kfree(d);
     }
     wp_clear_level(1);
+    rmcb_vectors_back(c);                       /* (12-24: no vector left on a callback about to go) */
     rmcb_free_ctx(c);
     mtrr_release(c);
     api2_session_gone(c);                       /* (a full-screen program's connections and ports: api2sess.c) */

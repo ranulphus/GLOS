@@ -302,6 +302,30 @@ static struct dpmi_ctx *rmcb_owner[NRMCB];
 
 int rmcb_mine(u32 i) { return i < NRMCB && rmcb_owner[i] == dctx; }
 
+static int is_rmcb(u32 v);
+
+/* (2026-12-24) A context's end: a real-mode vector still pointing at one of its callbacks put back to the one the
+   callback took over (0201h's rm_prev), before the callbacks go. Left there, every later INT through it reached a
+   freed callback, made "as if it returned at once" (host.c): DOS-Ports' Car & Driver host killed with INT 10h still
+   on its callback, and GLOS's own restoration (mode 3, the palette) never reached the BIOS. */
+void rmcb_vectors_back(const struct dpmi_ctx *c)
+{
+    u32 n, i, back = 0, first = 0;
+    for (n = 0; n < 256; n++) {
+        u32 v = app_ivt_get((u8)n), ip = v & 0xFFFF;
+        if ((v >> 16) != dpmi_stub()->cs || ip < dpmi_stub()->rmcb || ((ip - dpmi_stub()->rmcb) & 1))
+            continue;
+        i = (ip - dpmi_stub()->rmcb) / 2;
+        if (i >= NRMCB || rmcb_owner[i] != c || !c->rm_prev[n] || is_rmcb(c->rm_prev[n]))
+            continue;
+        app_ivt_set((u8)n, c->rm_prev[n]);
+        if (!back++)
+            first = n;
+    }
+    if (back)
+        kprintf("GLOS-DPMI vectors back from its callbacks n=%u first=%02x\n", back, first);
+}
+
 void rmcb_free_ctx(const struct dpmi_ctx *c)
 {
     u32 i;

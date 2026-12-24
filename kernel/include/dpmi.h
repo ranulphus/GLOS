@@ -295,6 +295,7 @@ void int31(struct trapframe *tf);
 int dpmi_db_hit(void);                  /* a #DB anywhere: note watchpoints that fired (DR6); 1 if any did */
 void wp_load(void);                     /* the loaded context's watchpoints into the debug registers */
 int rmcb_mine(u32 i);                   /* callback i is the loaded context's */
+void rmcb_vectors_back(const struct dpmi_ctx *c);   /* (12-24) real-mode vectors on its callbacks put back */
 void rmcb_free_ctx(const struct dpmi_ctx *c);   /* its callbacks' addresses free again (a level's, or all) */
 void wp_clear_level(u32 level);         /* a level's watchpoints go with it */
 
