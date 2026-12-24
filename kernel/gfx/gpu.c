@@ -312,6 +312,8 @@ void gpu_take_force(void) { take(1); }
 
 /* (12-21, DOS-GL's P3: `glos kill` of an app parked in gpu_app_lock, waiting for a desktop on its card, never ended)
    The app is being killed: the lock's waiters woken to see it (app_kill; interrupts off or on) */
+int gpu_lock_app_held(void) { return g.app != 0; }    /* (12-24) an app holds the engine now (a windowed claim's) */
+
 int gpu_kill_at_end(struct app *a)
 {
     return a && a->gpu.share && gpu_card() == &radeon_gpu_card && radeon_gpu_ring_claimant(a->id);

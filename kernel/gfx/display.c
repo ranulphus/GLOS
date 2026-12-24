@@ -2246,7 +2246,15 @@ static void sis_dac_identity(void)
    the card is stuck past two resets, and no mode set may be made. */
 int display_card_settle(void)
 {
-    int how = radeon_settle(0);
+    int how;
+    if (gpu_lock_app_held()) {                  /* (2026-12-24, DOS-GL's Tualatin step 8: a session's end over a live
+                                                   windowed claim settled the Permedia 2's engine under its claimant,
+                                                   infifo=125) The engine an app holds is its own to settle (its
+                                                   release, or a kernel take's settle first): not touched here */
+        kprintf("GLOS-DISPLAY end settle skipped: a windowed claim holds the engine\n");
+        return 0;
+    }
+    how = radeon_settle(0);
     if (how == RADEON_DEAD) {                   /* (said too: 2026-12-18, a dead end left no line) */
         if (radeon_regs)
             kprintf("GLOS-DISPLAY end radeon settle=%d: dead, no mode set\n", how);
