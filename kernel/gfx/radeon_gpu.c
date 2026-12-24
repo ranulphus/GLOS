@@ -226,6 +226,9 @@ static int g_handover(int kernel, int reset, int from_app)
     if (kernel && r.c.vendor == 0x1039 && s != RG_SETTLE_DEAD)
         display_sis_seq(0);                     /* (W5, 12-21: taken for a session or a mode set: its 3D off, as at the
                                                    claim's end; set again at the give-back) */
+    if (kernel && (r.c.vendor == 0x104C || r.c.vendor == 0x3D3D))
+        display_pm2_pcicmd_back("take");        /* (12-24: a full-screen session or a mode set next: the VGA's ports
+                                                   the card's again) */
     return s == RG_SETTLE_DEAD ? -1 : 0;
 }
 
@@ -375,6 +378,8 @@ static void g_release(u32 id, int was_owner, int final)
         r.claimant = 0;
         if (r.c.vendor == 0x1039)
             display_sis_seq(0);                 /* (W5: settled above; its 3D off before the sis module attaches) */
+        if (r.c.vendor == 0x104C || r.c.vendor == 0x3D3D)
+            display_pm2_pcicmd_back("release"); /* (12-24: its I/O decode, dropped during the claim, back) */
         rgdesk_unlend();
     }
 }

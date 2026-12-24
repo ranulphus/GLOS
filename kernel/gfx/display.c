@@ -1325,8 +1325,10 @@ static void text_mode(void)
     d.power = DISPLAY_POWER_ON;                 /* (a mode set turns the screen on) */
     if (radeon_settle(0) == RADEON_DEAD)
         return;                                 /* (the BIOS's writes would hold the bus: the screen as it is) */
-    if (d.own_live && own_nobase(0))
+    if (d.own_live && own_nobase(0)) {
         own_text();                             /* (12-21, the Permedia 2: its own mode undone first, its VGA on) */
+        display_pm2_pcicmd_back("text");        /* (12-24: its I/O decode too, before the BIOS's mode 3) */
+    }
     memset(&r, 0, sizeof r);
     r.eax = 0x0003;
     vbe(&r);
@@ -2069,6 +2071,23 @@ static int pm2_engine(void)
    its soft reset, which keeps the display's registers but leaves MemConfig and BootAddress at the chip's reset
    values), then the display as found. 0, or -1: the engine is dead (busy after every reset): nothing more is
    written, bus mastering stays off, and no mode set may be made. */
+/* (2026-12-24, the Tualatin: PCI command 0006 after each windowed claim, 02 once, so the VGA's ports no longer reached
+   the card and own modes were refused) Its I/O, memory and bus-master bits put back as pm2_snapshot found them:
+   at a claim's release and a kernel take (radeon_gpu.c), the text return (text_mode) and each session's end
+   (pm2_settle). The chip itself seems to drop its I/O decode while its VGA is off in ChipConfig (an own mode, the
+   window's): nothing else writes the command. Said each time it acts, with when. */
+void display_pm2_pcicmd_back(const char *when)
+{
+    u16 pc;
+    if (!pm2_r0 || !pm2.pcicmd)
+        return;
+    pc = (u16)pci_read32(pm2.bus, pm2.dev, pm2.fn, 0x04);
+    if ((pc ^ pm2.pcicmd) & 7u) {
+        pci_write8(pm2.bus, pm2.dev, pm2.fn, 0x04, (u8)((pc & ~7u) | (pm2.pcicmd & 7u)));
+        kprintf("GLOS-DISPLAY 3dlabs pci command %04x put back to %04x's bits at %s\n", pc, pm2.pcicmd, when);
+    }
+}
+
 static int pm2_settle(void)
 {
     u32 cc, vc, vclk, memcfg;
@@ -2082,17 +2101,7 @@ static int pm2_settle(void)
                     how == RG_SETTLE_DEAD ? "dead" : "reset");
         return how == RG_SETTLE_DEAD ? -1 : 0;
     }
-    {
-        /* (2026-12-24, the Tualatin after a windowed session: PCI command 02, its I/O decode and bus mastering off, so
-           the VGA's ports no longer reached it and own modes were refused) Its I/O, memory and bus-master bits put
-           back as found at the start */
-        u16 pc = (u16)pci_read32(pm2.bus, pm2.dev, pm2.fn, 0x04);
-        if (pm2.pcicmd && ((pc ^ pm2.pcicmd) & 7u)) {
-            pci_write8(pm2.bus, pm2.dev, pm2.fn, 0x04, (u8)((pc & ~7u) | (pm2.pcicmd & 7u)));
-            kprintf("GLOS-DISPLAY 3dlabs pci command %04x put back to %04x's bits (as found at the start)\n", pc,
-                    pm2.pcicmd);
-        }
-    }
+    display_pm2_pcicmd_back("session");
     cc = pm2_rd(0x0070), vc = pm2_rd(0x3058), vclk = pm2_rd(0x0040), memcfg = pm2_rd(0x10C0);
     {
         /* (2026-12-14, bench E) Is the chip answering? After a restore's BIOS mode set it answered reads with values
