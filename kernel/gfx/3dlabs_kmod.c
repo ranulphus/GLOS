@@ -54,10 +54,14 @@ static int pitch_ok(u32 pitch_bytes, u32 bpp) { return rg_3dlabs_pitch_ok(pitch_
    kmod-3dlabs-modes does): the card found and mapped once (pm2_find, pm2_map: reads only), then the checks or the set,
    from the kernel's own path alone (never a machine's: its VGA ports would be virtual ones). The set turns the
    RAMDAC's cursor off: rgdesk's attach after the mode set loads it again. */
-static int own_ready(const char **why)
+/* (2026-12-24, the Tualatin's second own-mode set, 640x480 to 800x600: refused, "the card not mapped", and the text
+   return after it did nothing) Not "mapped once": the 2D attach shares pm2's maps and its detach (a mode change's
+   rgdesk_down) unmaps them, and its next probe maps them afresh whatever is there. So each call here maps the card
+   only if it isn't, and unmaps it again if it did (mine): the maps left as found, none lost to a second map. */
+static int own_map(const char **why, int *mine)
 {
-    static int ready;
-    if (ready)
+    *mine = 0;
+    if (pm2.r0 && pm2.fb)
         return 0;
     if (pm2_find() != 0) {
         *why = "no Permedia 2 (pm2_find)";
@@ -67,22 +71,34 @@ static int own_ready(const char **why)
         *why = pm2_map_why();
         return -1;
     }
-    ready = 1;
+    *mine = 1;
     return 0;
+}
+
+static void own_unmap(int mine)
+{
+    if (mine)
+        pm2_unmap();
 }
 
 static int own_check(const struct hal_timing *t, u32 bpp, u32 pitch_px, const char **why)
 {
-    return own_ready(why) != 0 ? -1 : pm2_own_check(t, bpp, pitch_px, why);
+    int mine, r;
+    if (own_map(why, &mine) != 0)
+        return -1;
+    r = pm2_own_check(t, bpp, pitch_px, why);
+    own_unmap(mine);
+    return r;
 }
 
 static int own_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 *pclk_khz, const char **why)
 {
     uint32_t k = 0;
-    int r;
-    if (own_ready(why) != 0)
+    int r, mine;
+    if (own_map(why, &mine) != 0)
         return -1;
     r = pm2_own_set(t, bpp, pitch_px, &k, why);
+    own_unmap(mine);
     *pclk_khz = k;
     return r;
 }
@@ -93,15 +109,30 @@ static u32 own_width(u32 px)
     return pm2_width_pp(px, &pp);
 }
 
-static u32 own_fb(void)                         /* (12-23: the card found first: pm2.fb_phys is pm2_find's) */
+/* (12-23) The screen's aperture: pm2_find's BAR2, the card found first (no map needed) */
+static u32 own_fb(void) { return pm2.fb_phys || pm2_find() == 0 ? pm2.fb_phys : 0; }
+
+static void own_start(u32 off)
 {
     const char *why;
-    return own_ready(&why) == 0 ? pm2.fb_phys : 0;
+    int mine;
+    if (own_map(&why, &mine) == 0) {
+        pm2_set_start(off);
+        own_unmap(mine);
+    }
 }
 
-static void own_start(u32 off) { pm2_set_start(off); }
-
-static void own_text(void) { pm2_text_mode_ex(0); }     /* (its restore list; the BIOS's mode 3 after, its fonts) */
+static void own_text(void)                      /* (its restore list; the BIOS's mode 3 after, its fonts) */
+{
+    const char *why;
+    int mine;
+    if (own_map(&why, &mine) == 0) {
+        pm2_text_mode_ex(0);
+        own_unmap(mine);
+    } else {
+        kprintf("GLOS-OWN 3dlabs text refused why=%s\n", why);
+    }
+}
 
 static const struct gfx_mod ops = { sizeof ops, attach, detach, 8, 0, 0, 2048, pitch_ok, 0,
                                     own_check, own_set, own_width, own_fb, own_start, 230000, own_text };
