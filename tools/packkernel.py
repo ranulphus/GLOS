@@ -14,18 +14,18 @@ rule): each block of 32,768 bytes by itself (the unpacker's window, which the lo
 an opcode with its four bytes inside the block and ten bytes or more before the image's end, the five bytes
 stepped over whether changed or not. A distance d at place p in an image of n bytes changes if -p <= d < n: to
 d + p if that is below n, else to d - n; so every value has one other and comes back. ("GLOZ": a stream of the
-image as it is, which the loader takes too.)"""
+image as it is, which the loader takes too.)
+
+packkernel.py --lzma GLOSK.BIN OUT (2026-12-24, the owner's choice: the setup floppies were full): "GLOL", the same
+header, and the turned image as a raw LZMA1 stream (lc 3, lp 0, pb 2, a 4 MB dictionary: the whole image; LZMA's
+end marker), some 145 KB shorter than deflate's. The loader unpacks it in protected mode, the whole image its
+dictionary (loader/unpack32.c, loader/unlzma.c), and puts the calls back over the whole image by the same rule."""
+import lzma
 import struct
 import sys
 import zlib
 
 BLOCK = 32768
-
-raw = open(sys.argv[1], "rb").read()
-magic, entry, file_size, total = struct.unpack("<4I", raw[:16])
-if magic != 0x4B4F4C47 or file_size != len(raw):
-    sys.exit("packkernel: %s isn't a kernel image" % sys.argv[1])
-
 
 def calls(image, encode):
     b, n = bytearray(image), len(image)
@@ -46,10 +46,34 @@ def calls(image, encode):
     return bytes(b)
 
 
-turned = calls(raw, True)
-if calls(turned, False) != raw:
-    sys.exit("packkernel: the calls don't come back")
-c = zlib.compressobj(9, zlib.DEFLATED, -15, 9)
-z = c.compress(turned) + c.flush()
-open(sys.argv[2], "wb").write(struct.pack("<6I", 0x584F4C47, entry, file_size, total, len(z), zlib.adler32(raw)) + z)
-print("packkernel: %d -> %d bytes" % (len(raw), len(z) + 24))
+def lzma_stream(data):
+    """"GLOL"'s stream: raw LZMA1 as loader/unlzma.c takes it (its lc, lp and pb are unlzma.h's)."""
+    return lzma.compress(data, format=lzma.FORMAT_RAW, filters=[{
+        "id": lzma.FILTER_LZMA1, "preset": 9 | lzma.PRESET_EXTREME, "dict_size": 4 << 20, "lc": 3, "lp": 0, "pb": 2}])
+
+
+def main(argv):
+    use_lzma = argv[:1] == ["--lzma"]
+    if use_lzma:
+        argv = argv[1:]
+    raw = open(argv[0], "rb").read()
+    magic, entry, file_size, total = struct.unpack("<4I", raw[:16])
+    if magic != 0x4B4F4C47 or file_size != len(raw):
+        sys.exit("packkernel: %s isn't a kernel image" % argv[0])
+    turned = calls(raw, True)
+    if calls(turned, False) != raw:
+        sys.exit("packkernel: the calls don't come back")
+    if use_lzma:
+        z, kind = lzma_stream(turned), 0x4C4F4C47                  # "GLOL"
+        if lzma.decompress(z, format=lzma.FORMAT_RAW, filters=[{"id": lzma.FILTER_LZMA1, "dict_size": 4 << 20,
+                                                                 "lc": 3, "lp": 0, "pb": 2}]) != turned:
+            sys.exit("packkernel: the LZMA stream doesn't come back")
+    else:
+        c = zlib.compressobj(9, zlib.DEFLATED, -15, 9)
+        z, kind = c.compress(turned) + c.flush(), 0x584F4C47       # "GLOX"
+    open(argv[1], "wb").write(struct.pack("<6I", kind, entry, file_size, total, len(z), zlib.adler32(raw)) + z)
+    print("packkernel: %d -> %d bytes%s" % (len(raw), len(z) + 24, " (LZMA)" if use_lzma else ""))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

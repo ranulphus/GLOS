@@ -10,7 +10,9 @@
 ;                          unsigned long dst, unsigned long file_dwords,
 ;                          unsigned long bss_dwords, unsigned long entry,
 ;                          unsigned long arg)
-;       enters protected mode with paging (this code is identity-mapped),
+;       enters protected mode with paging (this code is identity-mapped;
+;       cr3 0: without, flat 4 GB segments on physical addresses: the LZMA
+;       unpacker's round trip, loader/unpack32.h, 2026-12-24),
 ;       copies the kernel image from src to dst (linear) and zeroes its bss,
 ;       and jumps to entry (CS=08h, DS=ES=SS=10h, ESI=arg). The kernel comes
 ;       back with a far jump to 38h:_pm_ret, EAX = its result, interrupts off;
@@ -151,11 +153,16 @@ _pm_enter proc far
         mov     cs:p_arg, eax
         mov     eax, [bp+8]
         mov     cr3, eax
+        mov     ebx, 80000001h          ; PG and PE: this code is identity-mapped
+        test    eax, eax
+        jnz     short pe_pg
+        mov     ebx, 1                  ; (no page directory: PE alone)
+pe_pg:
         mov     di, [bp+6]
         db      66h                     ; 32-bit GDT base
         lgdt    fword ptr [di]
         mov     eax, cr0
-        or      eax, 80000001h          ; PG and PE: this code is identity-mapped
+        or      eax, ebx
         mov     cr0, eax
         db      0EAh                    ; jmp 38h:pm16 (38h's base is this segment)
         dw      offset pm16

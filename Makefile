@@ -824,10 +824,11 @@ NATIVE_OBJS := build/ow/native/nstart.obj build/ow/native/main.obj build/ow/nati
                build/ow/native/inflate.obj build/ow/native/cp.obj build/ow/native/cp_tables.obj build/ow/native/xmrecv.obj
 NATIVE_FILES := build/ow/native/nstart.obj,build/ow/native/main.obj,build/ow/native/nlib.obj,build/ow/native/fatro.obj,build/ow/native/letters.obj,build/ow/native/lowlevel.obj,build/ow/native/stub.obj,build/ow/native/cfg.obj,build/ow/native/tz.obj,build/ow/native/inflate.obj,build/ow/native/cp.obj,build/ow/native/cp_tables.obj,build/ow/native/xmrecv.obj
 NWCC := $(WCC16) -bt=dos -ms -3 -os -s -zq -we -iinclude -dNATIVE
-build/ow/native/main.obj: loader/main.c loader/inflate.h loader/xmrecv.h include/glos/bootinfo.h include/glos/config.h kernel/disk/letters.h build/build_id
+build/ow/native/main.obj: loader/main.c loader/inflate.h loader/xmrecv.h include/glos/bootinfo.h include/glos/config.h kernel/disk/letters.h build/build_id \
+                          loader/unpack32.h build/ow/native/unpack32.inc
 	@mkdir -p $(dir $@)
 	$(Q)echo "  WCC16   $< (native)"
-	$(Q)$(NWCC) -dGLOS_BUILD="\"$(BUILD_ID)\"" -dINFL_FAR=far -fo=$@ $<
+	$(Q)$(NWCC) -dGLOS_BUILD="\"$(BUILD_ID)\"" -dINFL_FAR=far -ibuild/ow/native -fo=$@ $<
 build/ow/native/nlib.obj build/ow/native/inflate.obj build/ow/native/xmrecv.obj: build/ow/native/%.obj: loader/%.c loader/inflate.h loader/xmrecv.h kernel/fs/fat.h
 	@mkdir -p $(dir $@)
 	$(Q)echo "  WCC16   $< (native)"
@@ -874,6 +875,33 @@ build/ow/native/GLOSN.EXE: $(NATIVE_OBJS)
 	$(Q)echo "  WLINK   $@"
 	$(Q)$(WLINK) system dos option quiet option map=build/ow/native/GLOSN.map option start=_nstart name $@ \
 	  file $(NATIVE_FILES) library $(WATCOM)/lib286/dos/clibs.lib
+# ---- the loader's 32-bit unpacker for an LZMA-packed kernel ("GLOL", loader/unpack32.h; 2026-12-24): a flat,
+# position-independent blob (the same bytes linked at two bases, or the build stops), carried in GLOSLDR.SYS as a C
+# array (build/ow/native/unpack32.inc, main.c's). The LZMA SDK's decoder (third_party/lzma/LzmaDec.c) is the apps'.
+UNPACK32_SRCS := loader/unpack32.S loader/unpack32.c third_party/lzma/LzmaDec.c
+UNPACK32_CFLAGS := -m32 -march=i486 -Os -ffreestanding -fPIE -fvisibility=hidden -fno-stack-protector -ffunction-sections \
+                   -fno-asynchronous-unwind-tables -fno-tree-loop-distribute-patterns -mgeneral-regs-only -nostdinc \
+                   -isystem $(shell $(HOST_CC) -m32 -print-file-name=include) -Iloader/freestanding -Ikernel/include/libc
+build/unpack32/unpack32.bin: $(UNPACK32_SRCS) loader/unpack32.h loader/unpack32.ld third_party/lzma/LzmaDec.h
+	@mkdir -p $(dir $@)
+	$(Q)echo "  UNPACK32 $@"
+	$(Q)$(HOST_CC) $(UNPACK32_CFLAGS) -Wall -Wextra -Werror -c -o build/unpack32/unpack32s.o loader/unpack32.S
+	$(Q)$(HOST_CC) $(UNPACK32_CFLAGS) -Wall -Wextra -Werror -c -o build/unpack32/unpack32.o loader/unpack32.c
+	$(Q)$(HOST_CC) $(UNPACK32_CFLAGS) -w -c -o build/unpack32/LzmaDec.o third_party/lzma/LzmaDec.c
+	$(Q)for b in 0 0x00ABC000; do ld -m elf_i386 -static -nostdlib --gc-sections --no-warn-rwx-segments \
+	  --defsym=UNPACK32_BASE=$$b -T loader/unpack32.ld \
+	  -o build/unpack32/at$$b.elf build/unpack32/unpack32s.o build/unpack32/unpack32.o build/unpack32/LzmaDec.o \
+	  && objcopy -O binary build/unpack32/at$$b.elf build/unpack32/at$$b.bin || exit 1; done
+	$(Q)cmp -s build/unpack32/at0.bin build/unpack32/at0x00ABC000.bin \
+	  || { echo "unpack32: not position-independent (its bytes differ linked at two bases)"; exit 1; }
+	$(Q)cp build/unpack32/at0.bin $@
+build/ow/native/unpack32.inc: build/unpack32/unpack32.bin
+	$(Q)python3 -c "import sys; b = open(sys.argv[1], 'rb').read(); \
+	  print('/* build/unpack32/unpack32.bin as bytes (the Makefile makes it) */'); \
+	  print('#define UNPACK32_BIN_SIZE %du' % len(b)); \
+	  print('static const unsigned char far unpack32_bin[%d] = {' % len(b)); \
+	  [print(','.join(str(x) for x in b[i:i + 24]) + ',') for i in range(0, len(b), 24)]; print('};')" $< > $@
+
 build/ow/GLOSLDR.SYS: build/ow/native/nprelude.bin build/ow/native/GLOSN.EXE
 	$(Q)echo "  GLOSLDR $@"
 	$(Q)cat build/ow/native/nprelude.bin build/ow/native/GLOSN.EXE > $@
@@ -1197,7 +1225,7 @@ kernel: build/kernel/GLOSK.BIN
 # ... and packed (tools/packkernel.py): half the size, for a small disk, with the network cards' drivers alone in
 # its pack (an install needs nothing else). The loader takes either as GLOSK.BIN.
 build/kernel/GLOSK.PAK: build/kernel/GLOSK.IMG build/kernel/kpack-net.bin tools/packkernel.py tools/mkpack.py
-	$(Q)python3 tools/packkernel.py $< $@ && python3 tools/mkpack.py append $@ build/kernel/kpack-net.bin $< >/dev/null
+	$(Q)python3 tools/packkernel.py --lzma $< $@ && python3 tools/mkpack.py append $@ build/kernel/kpack-net.bin $< >/dev/null
 
 # ---- loadable drivers (docs/v1/loadable-drivers-plan.md): each an ELF relocatable object (ld -r of its sources,
 # built with the kernel's flags and -fno-common), linked at the start against kernel/kexports.list's names.

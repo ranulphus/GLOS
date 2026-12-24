@@ -22,6 +22,8 @@
 #include "glos/bootinfo.h"
 #include "glos/config.h"
 #include "inflate.h"
+#include "unpack32.h"
+#include "unpack32.inc"                         /* (build/ow/native's: the unpacker as bytes, the Makefile's) */
 #include "xmrecv.h"
 #include "../kernel/disk/letters.h"
 
@@ -286,6 +288,7 @@ static int raw_memory(void)
 #define KCHUNK 32768UL                          /* the kernel image goes up this much at a time */
 #define KERNEL_PACKED 0x5A4F4C47UL              /* "GLOZ": GLOSK.BIN packed (tools/packkernel.py) */
 #define KERNEL_PACKED_X 0x584F4C47UL            /* "GLOX": ... its near calls and jumps turned first (pk_calls) */
+#define KERNEL_PACKED_L 0x4C4F4C47UL            /* "GLOL": ... and LZMA's, not deflate (packkernel.py --lzma, 12-24) */
 
 /* bytes (even) of the buffer at seg:0 to the kernel's place in extended memory, at off: 0, or -1. INT 15h 87h: the
    BIOS's block move, a descriptor each way. */
@@ -535,6 +538,80 @@ static int pk_flush(unsigned n, void *ctx)
     return 0;
 }
 
+/* The GDT pm_enter loads: flat code and data, and the stub's and the loader's 16-bit segments (38h, 60h) for the
+   way back to real mode. (Before the LZMA unpacker's round trip, and before the kernel's start.) */
+static void gdt_set(void)
+{
+    struct SREGS sr;
+    segread(&sr);
+    bi.cs_base = (unsigned long)FP_SEG(&stub_data) << 4;
+    bi.ds_base = (unsigned long)sr.ds << 4;
+    set_desc(0x08, 0, 0xFFFFF, 0x9A, 0xC0);
+    set_desc(0x10, 0, 0xFFFFF, 0x92, 0xC0);
+    set_desc(BOOT_SEL_CODE16, bi.cs_base, 0xFFFF, 0x9A, 0x00);
+    set_desc(BOOT_SEL_DATA16, bi.ds_base, 0xFFFF, 0x92, 0x00);
+    gdtr.limit = sizeof gdt - 1;
+    gdtr.base = bi.ds_base + (unsigned)gdt;
+}
+
+/* Free memory (raw_memory's ranges) from lo to hi, all of it in one range: 1, else 0. */
+static int ext_free(unsigned long lo, unsigned long hi)
+{
+    unsigned i;
+    for (i = 0; i < bi.n_ranges; i++)
+        if (bi.range[i].type == BI_MEM_FREE && bi.range[i].base <= lo && hi - bi.range[i].base <= bi.range[i].length)
+            return 1;
+    return 0;
+}
+
+/* (2026-12-24, the owner's choice: the setup floppies were full) A "GLOL" image (packkernel.py --lzma): its LZMA
+   stream (len bytes, the file's next) to extended memory above the image's place and its bss, the unpacker
+   (unpack32.inc) after it, then its room and its stack; then a round trip into it in protected mode with paging
+   off (pm_enter with no page directory), which unpacks the image into its place, puts its calls back and comes
+   back with its Adler-32. 0, or the word for a refusal. */
+static const char *lzma_up(FILE *f, unsigned long file_size, unsigned long total, unsigned long len,
+                           unsigned long adler)
+{
+    static struct unpack32_args ua;
+    static unsigned char chunk[2048];
+    struct SREGS sr;
+    unsigned long s_at = (total + 0xFFF) & ~0xFFFUL, u_at, r_at, top, b, ret;
+    u_at = (s_at + len + 0xFFF) & ~0xFFFUL;     /* (offsets from bi.kernel_phys) */
+    r_at = (u_at + UNPACK32_BIN_SIZE + 0xFFF) & ~0xFFFUL;
+    top = r_at + UNPACK32_ROOM + 0x1000;        /* (its stack: 4 KB above its room) */
+    if (!ext_free(bi.kernel_phys, bi.kernel_phys + top))
+        return "no-memory-unpack";
+    for (b = 0; b < len; ) {                    /* the stream, 32 KB at a time through the low buffer */
+        unsigned n = (unsigned)(len - b > KCHUNK ? KCHUNK : len - b), got, k;
+        for (got = 0; got < n; got += k) {
+            k = n - got > sizeof chunk ? sizeof chunk : n - got;
+            if (fread(chunk, 1, k, f) != k)
+                return "short-kernel";
+            _fmemcpy(MK_FP(buf_seg, got), chunk, k);
+        }
+        if (kernel_up(buf_seg, s_at + b, ((unsigned long)n + 1) & ~1UL) != 0)
+            return "kernel-copy";
+        b += n;
+    }
+    _fmemcpy(MK_FP(buf_seg, 0), unpack32_bin, UNPACK32_BIN_SIZE);
+    if (kernel_up(buf_seg, u_at, (UNPACK32_BIN_SIZE + 1) & ~1UL) != 0)
+        return "kernel-copy";
+    ua.stack_top = bi.kernel_phys + top;
+    ua.ret_off = stub_off(pm_ret);
+    ua.out = bi.kernel_phys, ua.out_size = file_size;
+    ua.in = bi.kernel_phys + s_at, ua.in_size = len;
+    ua.state = bi.kernel_phys + r_at, ua.state_size = UNPACK32_ROOM;
+    gdt_set();
+    segread(&sr);
+    say("GLOS-BOOT step=unpack lzma=%lu stream=%08lx unpacker=%08lx", len, ua.in, bi.kernel_phys + u_at);
+    ret = pm_enter((unsigned)&gdtr, 0, 0, 0, 0, 0, bi.kernel_phys + u_at, ((unsigned long)sr.ds << 4) + (unsigned)&ua);
+    if (ret != adler) {
+        say("GLOS-BOOT step=unpack sum=%08lx want=%08lx", ret, adler);
+        return "bad-kernel";                    /* (the file is damaged: a floppy's read errors, a copy cut short) */
+    }
+    return 0;
+}
+
 static int memory_done;                         /* (raw_memory's map made: glos_main's first try) */
 
 /* self: a file's path in GLOS's folder (native_main's), where GLOSK.BIN and KEYS\ are. */
@@ -577,7 +654,8 @@ static int glos_main(const char *self)
     kernel_path(path, self);
     f = fopen(path, "rb");
     if (!f || fread(&hdr, sizeof hdr, 1, f) != 1
-        || (hdr.magic != KERNEL_MAGIC && hdr.magic != KERNEL_PACKED && hdr.magic != KERNEL_PACKED_X))
+        || (hdr.magic != KERNEL_MAGIC && hdr.magic != KERNEL_PACKED && hdr.magic != KERNEL_PACKED_X
+            && hdr.magic != KERNEL_PACKED_L))
         return refuse("no-kernel");
     if (hdr.magic != KERNEL_MAGIC) {            /* (the image's own header's figures, then the stream's) */
         if (fread(&packed, sizeof packed, 1, f) != 1)
@@ -610,7 +688,13 @@ static int glos_main(const char *self)
 
     /* The image into its place in extended memory, 32 KB at a time through a buffer in low memory (by INT 15h
        87h): the kernel outgrew the low memory a copy of it whole needed (M9). */
-    if (is_packed) {
+    if (hdr.magic == KERNEL_PACKED_L) {
+        const char *why = lzma_up(f, hdr.file_size, bi.kernel_total, packed.length, packed.adler);
+        fclose(f);
+        if (why)
+            return refuse(why);
+        a = hdr.file_size;
+    } else if (is_packed) {
         int r;
         pk_file = f, pk_seg = buf_seg, pk_at = 0, pk_left = packed.length;
         pk_a = 1, pk_b = 0;                     /* (the sum from its start: a second try's too) */
@@ -730,12 +814,7 @@ static int glos_main(const char *self)
                      && bi.n_disks ? BI_CACHE_PARAS : 0;        /* the stub when it goes resident (P7: 8 KB) */
     stub_data.extra_paras = (unsigned short)bi.cache_paras;
     stub_data.a20init = (unsigned char)bi.a20_initial;      /* (its XMS fields, mode, xms, handles and nxms, stay 0) */
-    set_desc(0x08, 0, 0xFFFFF, 0x9A, 0xC0);
-    set_desc(0x10, 0, 0xFFFFF, 0x92, 0xC0);
-    set_desc(BOOT_SEL_CODE16, bi.cs_base, 0xFFFF, 0x9A, 0x00);
-    set_desc(BOOT_SEL_DATA16, bi.ds_base, 0xFFFF, 0x92, 0x00);
-    gdtr.limit = sizeof gdt - 1;
-    gdtr.base = bi.ds_base + (unsigned)gdt;
+    gdt_set();
     say("GLOS-BOOT step=enter entry=%08lx", KERNEL_LINK + hdr.entry);
 
     ret = pm_enter((unsigned)&gdtr, bi.pd_phys, buf_phys, KERNEL_LINK + ((hdr.file_size + 3) & ~3UL), 0,
