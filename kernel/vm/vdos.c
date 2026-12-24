@@ -1082,7 +1082,11 @@ int vdos_init(struct bootinfo *bi)
         return -1;
     }
     memset(vdm, 0, sizeof *vdm);                /* (as the static one's zeros were) */
-    if (dos_m_init_vm(&vd, mem, (unsigned long)low_top * 16, psp, top, low_top, 0,
+    /* (its memory: all V86 code reaches, 1 MB and the HMA, not the conventional top alone. 2026-12-24, DOS-Ports'
+       [memory] stub_page = auto: the stub in its page at C800h, every EXEC's path read there as zeros, past the
+       conventional top, and every agent job "cannot-run" (code 3). A program's buffer in upper memory or video
+       memory is DOS's to use as well, as any DOS's; the arena still ends at the conventional top, low_top) */
+    if (dos_m_init_vm(&vd, mem, 0x110000ul, psp, top, low_top, 0,
                       bi->boot_drive >= 1 && bi->boot_drive <= DOS_DRIVES ? (int)bi->boot_drive - 1 : 2, 437, X_PARAS,
                       &xseg) != 0) {
         kprintf("GLOS-NATIVE step=dos error psp=%04x top=%04x low_top=%04x\n", psp, top, low_top);
