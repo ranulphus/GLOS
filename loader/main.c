@@ -601,14 +601,18 @@ static const char *lzma_up(FILE *f, unsigned long file_size, unsigned long total
     ua.out = bi.kernel_phys, ua.out_size = file_size;
     ua.in = bi.kernel_phys + s_at, ua.in_size = len;
     ua.state = bi.kernel_phys + r_at, ua.state_size = UNPACK32_ROOM;
+    a20_set(1);                                 /* (INT 15h 87h leaves A20 off on many BIOSes: on again, or the
+                                                   unpacker's every address with bit 20 wraps: its image over the
+                                                   loader at 64 KB, 86Box's bf6 2026-12-24) */
+    if (!a20_on())
+        return "a20";
     gdt_set();
     segread(&sr);
     say("GLOS-BOOT step=unpack lzma=%lu stream=%08lx unpacker=%08lx", len, ua.in, bi.kernel_phys + u_at);
     ret = pm_enter((unsigned)&gdtr, 0, 0, 0, 0, 0, bi.kernel_phys + u_at, ((unsigned long)sr.ds << 4) + (unsigned)&ua);
-    if (ret != adler) {
-        say("GLOS-BOOT step=unpack sum=%08lx want=%08lx", ret, adler);
+    say("GLOS-BOOT step=unpacked sum=%08lx want=%08lx", ret, adler);
+    if (ret != adler)
         return "bad-kernel";                    /* (the file is damaged: a floppy's read errors, a copy cut short) */
-    }
     return 0;
 }
 

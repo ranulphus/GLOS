@@ -19,8 +19,8 @@ editor for GLOS.CFG and STARTUP.BAT); the 1200 KB one doesn't, its room kept for
 2026-11-28: 659 KB free on the 1440 KB floppy, 410 KB with EDIT; 421 KB on the 1200 KB one, 172 KB with it).
 EDIT.EXE goes without its symbols (tools/shipstrip.py, 2026-12-14: 199 KB, not 330 KB; the 1440 KB floppy then had
 134 KB free, where the EDIT.EXE as built left 3 KB). 2026-12-24: the 1200 KB floppy full on main (0 bytes free, the
-1440 KB one 42 KB): SETUP.EXE off the 1200 KB one (the owner's choice) until the kernel is packed by LZMA; its PCs
-install over the network or the cable meanwhile.)"""
+1440 KB one 42 KB): SETUP.EXE off the 1200 KB one (the owner's choice) until the kernel was packed by LZMA
+(packkernel.py --lzma, the same day: GLOSK.PAK 146 KB shorter), then back on.)"""
 import argparse
 import os
 import subprocess
@@ -54,10 +54,9 @@ def main():
              ("build/glos/COMMAND.COM", "GLOS/COMMAND.COM"), ("build/glos/KEYS/PKG/GLOS.PUB", "GLOS/KEYS/PKG/GLOS.PUB"),
              (hostkey, "GLOS/KEYS/HOSTKEY"), (authkeys, "GLOS/KEYS/AUTHKEYS")]
     # (the owner, 2026-12-24: the 1200 KB floppy was full on main, 0 bytes free; SETUP.EXE, 79 KB, off it until the
-    # kernel is packed by LZMA, then back: an install from it meanwhile over the network or the cable alone)
-    setup = a.size != 1200
-    if setup:
-        files.append(("build/ow/SETUP.EXE", "SETUP.EXE"))
+    # kernel was packed by LZMA, then back: packkernel.py --lzma, the same day)
+    setup = True
+    files.append(("build/ow/SETUP.EXE", "SETUP.EXE"))
     if a.size == 1440:
         files.append(("build/apps/EDIT.EXE", "GLOS/EDIT.EXE"))
     missing = [src for src, _ in files if not os.path.exists(os.path.join(ROOT, src))]

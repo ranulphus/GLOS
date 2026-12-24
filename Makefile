@@ -351,6 +351,9 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	  && build/host/termsig_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/inflate_test tests/host/inflate_test.c loader/inflate.c \
 	  && build/host/inflate_test `python3 tests/host/inflate_cases.py build/host/inflate build/kernel/GLOSK.BIN`
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/unpack32_test tests/host/unpack32_test.c loader/unpack32.c \
+	  third_party/lzma/LzmaDec.c \
+	  && build/host/unpack32_test `python3 tests/host/unpack32_cases.py build/host/unpack32 build/kernel/GLOSK.IMG`
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/helpdat_test \
 	  tests/host/helpdat_test.c apps/help/helpdat.c loader/inflate.c $(LIBGLOS_GFX) \
 	  && python3 tests/host/helpdat_cases.py build/host/helpdat \
