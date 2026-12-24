@@ -128,33 +128,111 @@ static int rd_all(long (*rd)(void *, unsigned long, void *, unsigned long), void
     return got < 0 ? -1 : (unsigned long)got == n;
 }
 
+/* (the marks' first 8 bytes and their NUL: "GLOS-APP" libglos's, "GLOS-GLW" DOS-GL's) */
+static const unsigned char mark_app[9] = { 'G', 'L', 'O', 'S', '-', 'A', 'P', 'P', 0 };
+static const unsigned char mark_glw[9] = { 'G', 'L', 'O', 'S', '-', 'G', 'L', 'W', 0 };
+
+/* The marks in the file's size bytes from off, a chunk at a time through buf (the last bytes kept: a mark across
+   two; a short read is the file's end, its bytes looked at too): 0, *is_app and *kind as found, or -1 (a read
+   failed). */
+static int scan_marks(long (*rd)(void *, unsigned long, void *, unsigned long), void *ctx, unsigned char *buf,
+                      unsigned long chunk, unsigned long off, unsigned long size, int *is_app, int *kind)
+{
+    unsigned long at, k, keep = 0, i, n;
+    long got;
+    if (size > 4ul << 20)
+        size = 4ul << 20;
+    for (at = 0; at < size; at += k) {
+        k = size - at < chunk ? size - at : chunk;
+        if ((got = rd(ctx, off + at, buf + keep, k)) < 0)
+            return -1;
+        n = keep + (unsigned long)got;
+        for (i = 0; i + sizeof mark_app <= n; i++) {
+            if (!memcmp(buf + i, mark_app, sizeof mark_app))
+                *is_app = 1;                    /* (an app: DOS_EXE_APP, or with DOS-GL's too DOS_EXE_APP_GL) */
+            if (!memcmp(buf + i, mark_glw, sizeof mark_glw))
+                *kind = 2;
+        }
+        if ((*is_app && *kind == 2) || (unsigned long)got < k)
+            return 0;                           /* (both: no more to look for; or the file's end) */
+        if (n >= sizeof mark_app - 1) {
+            memmove(buf, buf + n - (sizeof mark_app - 1), sizeof mark_app - 1);
+            keep = sizeof mark_app - 1;
+        } else
+            keep = n;
+    }
+    return 0;
+}
+
+/* (2026-12-24) An LE or LX program's (Open Watcom's for DOS/4GW or DOS/32A, behind its stub: the MZ header's 3Ch)
+   data objects (writable, not executable: as a DJGPP program's .data) looked through for the marks. le: its
+   header's first 0x84 bytes, at hdr in the file. LE's pages follow each other from the data pages' offset; LX's
+   are where its page table says (their offsets shifted). 0, or -1 (a read failed). */
+static int le_marks(long (*rd)(void *, unsigned long, void *, unsigned long), void *ctx, unsigned char *buf,
+                    unsigned long chunk, const unsigned char *le, unsigned long hdr, int *is_app, int *kind)
+{
+    unsigned long psize = rd32(le + 0x28), dpo = rd32(le + 0x80), nobj = rd32(le + 0x44), ot = hdr + rd32(le + 0x40);
+    unsigned long pt = hdr + rd32(le + 0x48), shift = rd32(le + 0x2C), i, first, count, start;
+    unsigned char o[24], e[8];
+    int lx = le[1] == 'X', r;
+    if (!psize || psize > 0x10000ul || nobj > 64 || (lx && shift > 16))
+        return 0;
+    for (i = 0; i < nobj; i++) {
+        if ((r = rd_all(rd, ctx, ot + 24ul * i, o, 24)) <= 0)
+            return r < 0 ? -1 : 0;
+        if (!(rd32(o + 8) & 0x2) || (rd32(o + 8) & 0x4))
+            continue;                           /* (code, or read-only) */
+        first = rd32(o + 12), count = rd32(o + 16);
+        if (!first || !count)
+            continue;
+        if (!lx) {
+            start = dpo + (first - 1) * psize;
+        } else {                                /* (LX: its first page's place; the object's pages taken as one run) */
+            if ((r = rd_all(rd, ctx, pt + 8ul * (first - 1), e, 8)) <= 0)
+                return r < 0 ? -1 : 0;
+            start = dpo + (rd32(e) << shift);
+        }
+        if (scan_marks(rd, ctx, buf, chunk, start, count * psize, is_app, kind) < 0)
+            return -1;
+        if (*is_app && *kind == 2)
+            break;
+    }
+    return 0;
+}
+
 int dos_exe_glos_kind(long (*rd)(void *ctx, unsigned long off, void *buf, unsigned long n), void *ctx,
                       unsigned char *buf, unsigned long room)
 {
-    /* (the marks' first 8 bytes and their NUL: "GLOS-APP" libglos's, "GLOS-GLW" DOS-GL's) The .data's buffer is the
-       caller's (N6g.5): 4 KB on the stack, below a shell thread's line and a file system's read with interrupts on
-       top, went past its 16 KB and over the heap's block below it on bench A (2026-12-09) */
-    static const unsigned char app[9] = { 'G', 'L', 'O', 'S', '-', 'A', 'P', 'P', 0 };
-    static const unsigned char glw[9] = { 'G', 'L', 'O', 'S', '-', 'G', 'L', 'W', 0 };
-    unsigned char h[40];
-    unsigned long coff, pages, last, off, size, at, keep = 0, k, chunk;
-    unsigned nscn, opt, i;
+    /* The .data's buffer is the caller's (N6g.5): 4 KB on the stack, below a shell thread's line and a file
+       system's read with interrupts on top, went past its 16 KB and over the heap's block below it on bench A
+       (2026-12-09) */
+    unsigned char h[0x84];
+    unsigned long coff, pages, last, off, size, chunk, lfanew;
+    unsigned nscn, opt, i, reloc;
     int r, kind = 0, is_app = 0;
 
     if (!buf || room < 64)
         return -1;
-    chunk = room - sizeof app;
-    if ((r = rd_all(rd, ctx, 0, h, 0x24)) <= 0 || h[0] != 'M' || h[1] != 'Z')
+    chunk = room - sizeof mark_app;
+    if ((r = rd_all(rd, ctx, 0, h, 0x40)) <= 0 || h[0] != 'M' || h[1] != 'Z')
         return r < 0 ? -1 : 0;
     if (!memcmp(h + 0x1C, "GLOSAPPS", 8))
         return 3;                               /* (N6g.6b: glosmark.py --system, an app of the system VM's: the
                                                    desktop's shell, the disk tools) */
-    pages = rd16(h + 4), last = rd16(h + 2);
+    pages = rd16(h + 4), last = rd16(h + 2), reloc = rd16(h + 0x18), lfanew = rd32(h + 0x3C);
     if (!pages)
         return 0;
     coff = pages * 512 - (last ? 512 - last : 0);       /* (the stub's own size: the COFF follows it) */
-    if ((r = rd_all(rd, ctx, coff, h, 20)) <= 0 || rd16(h) != 0x014C)
-        return r < 0 ? -1 : 0;                  /* (an i386 COFF: DJGPP's) */
+    if ((r = rd_all(rd, ctx, coff, h, 20)) < 0)
+        return -1;
+    if (r == 0 || rd16(h) != 0x014C) {          /* (not an i386 COFF, DJGPP's: perhaps an LE or LX behind its stub) */
+        if (reloc < 0x40 || lfanew < 0x40 || (r = rd_all(rd, ctx, lfanew, h, 0x84)) <= 0 || h[0] != 'L'
+            || (h[1] != 'E' && h[1] != 'X'))
+            return r < 0 ? -1 : 0;
+        if (le_marks(rd, ctx, buf, chunk, h, lfanew, &is_app, &kind) < 0)
+            return -1;
+        return is_app ? (kind == 2 ? 3 : 1) : kind;
+    }
     nscn = rd16(h + 2), opt = rd16(h + 16);
     for (i = 0; i < nscn && i < 32; i++) {
         if ((r = rd_all(rd, ctx, coff + 20 + opt + 40ul * i, h, 40)) <= 0)
@@ -162,27 +240,9 @@ int dos_exe_glos_kind(long (*rd)(void *ctx, unsigned long off, void *buf, unsign
         if (memcmp(h, ".data\0\0\0", 8))
             continue;
         off = coff + rd32(h + 20), size = rd32(h + 16);
-        if (size > 4ul << 20)
-            size = 4ul << 20;
-        for (at = 0; at < size; at += k) {      /* (a chunk at a time, the last bytes kept: a mark across two) */
-            k = size - at < chunk ? size - at : chunk;
-            if ((r = rd_all(rd, ctx, off + at, buf + keep, k)) <= 0)
-                return r < 0 ? -1 : is_app ? (kind == 2 ? 3 : 1) : kind;
-            for (r = 0; (unsigned long)r + sizeof app <= keep + k; r++) {
-                if (!memcmp(buf + r, app, sizeof app))
-                    is_app = 1;                 /* (an app: DOS_EXE_APP, or with DOS-GL's too DOS_EXE_APP_GL) */
-                if (!memcmp(buf + r, glw, sizeof glw))
-                    kind = 2;
-            }
-            if (is_app && kind == 2)
-                return 3;                       /* (both: no more to look for) */
-            if (keep + k >= sizeof app - 1) {
-                memmove(buf, buf + keep + k - (sizeof app - 1), sizeof app - 1);
-                keep = sizeof app - 1;
-            } else
-                keep += k;
-        }
-        return is_app ? 1 : kind;               /* (an app's mark alone: 1; DOS-GL's alone: 2) */
+        if (scan_marks(rd, ctx, buf, chunk, off, size, &is_app, &kind) < 0)
+            return -1;
+        return is_app ? (kind == 2 ? 3 : 1) : kind;     /* (an app's mark alone: 1; DOS-GL's alone: 2; both 3) */
     }
     return 0;
 }

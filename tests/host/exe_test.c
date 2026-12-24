@@ -204,12 +204,80 @@ static void t_glos_kind(void)
     CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 0, "no MZ: not an app");
 }
 
+/* (2026-12-24) The marks in an LE or LX program (Open Watcom's, for DOS/4GW or DOS/32A): a made-up one, a stub with
+   its new header's offset at 3Ch, then the header at 80h, a code object of one page and a data object of two, pages
+   of 4 KB from 400h. Only the data object's pages count, as only a DJGPP program's .data does. */
+static void le_image(char kind)
+{
+    unsigned char *le = img + 0x80, *o;
+    memset(img, 0, sizeof img);
+    img[0] = 'M', img[1] = 'Z';
+    put16(img + 2, 0x80), put16(img + 4, 1);    /* (the stub: 128 bytes) */
+    put16(img + 0x18, 0x40);                    /* (relocations at 40h: a new header's offset at 3Ch) */
+    put32(img + 0x3C, 0x80);
+    le[0] = 'L', le[1] = (unsigned char)kind;
+    put32(le + 0x14, 3);                        /* (pages) */
+    put32(le + 0x28, 0x1000);                   /* (their size) */
+    put32(le + 0x2C, kind == 'X' ? 0 : 0x1000); /* (LE: the last page's bytes; LX: the pages' offset shift) */
+    put32(le + 0x40, 0x100);                    /* (the object table, from the header) */
+    put32(le + 0x44, 2);
+    put32(le + 0x48, 0x140);                    /* (the page table, from the header) */
+    put32(le + 0x80, 0x400);                    /* (the data pages, from the file's start) */
+    o = le + 0x100;
+    put32(o + 8, 0x2005), put32(o + 12, 1), put32(o + 16, 1);           /* code: readable, executable; page 1 */
+    o += 24;
+    put32(o + 8, 0x2003), put32(o + 12, 2), put32(o + 16, 2);           /* data: readable, writable; pages 2-3 */
+    if (kind == 'X') {                          /* (LX's page table: 8 bytes a page, its offset from the data pages) */
+        put32(le + 0x140, 0), put32(le + 0x148, 0x1000), put32(le + 0x150, 0x2000);
+    }
+}
+
+static void t_glos_kind_le(char kind)
+{
+    static const char mark[9] = "GLOS-APP";
+    le_image(kind);
+    CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 0, "L%c: no mark: not an app", kind);
+    memcpy(img + 0x400 + 0x20, mark, sizeof mark);
+    CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 0, "L%c: the mark in the code object: not an app", kind);
+    memcpy(img + 0x1400 + 4096 - 4, mark, sizeof mark);                 /* (across the data object's two pages) */
+    CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 1, "L%c: the mark in the data object: an app", kind);
+    CHECK(dos_exe_glos_kind(rd, 0, kbuf, 64) == 1, "L%c: ... and with a small buffer", kind);
+    memcpy(img + 0x2400 + 0x100, "GLOS-GLW", 9);
+    CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 3, "L%c: both marks: 3", kind);
+    memset(img + 0x1400 + 4096 - 4, 0, sizeof mark);
+    CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 2, "L%c: DOS-GL's mark alone: 2", kind);
+    fail_reads = 1;
+    CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == -1, "L%c: a read that fails: -1", kind);
+    fail_reads = 0;
+    put16(img + 0x18, 0x1C);                    /* (relocations below 40h: 3Ch is no new header's offset) */
+    CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 0, "L%c: an old stub's 3Ch not followed", kind);
+    put16(img + 0x18, 0x40);
+    img[0x81] = 'Y';
+    CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 0, "L%c: not LE or LX: not an app", kind);
+}
+
+/* (2026-12-24) A DJGPP program whose .data ends the file part-way through a chunk: its last bytes looked at too. */
+static void t_glos_kind_short(void)
+{
+    static const char mark[9] = "GLOS-APP";
+    memset(img, 0, sizeof img);
+    img[0] = 'M', img[1] = 'Z';
+    put16(img + 2, 0), put16(img + 4, 4);
+    put16(img + 2048, 0x014C), put16(img + 2048 + 2, 1), put16(img + 2048 + 16, 28);
+    section(0, ".data", 0x8000, 0x500);         /* (said to run past the file's end) */
+    memcpy(img + sizeof img - 20, mark, sizeof mark);
+    CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 1, "the mark in .data's last, short read: an app");
+}
+
 int main(void)
 {
     t_com();
     t_exe();
     t_relocate();
     t_glos_kind();
+    t_glos_kind_le('E');
+    t_glos_kind_le('X');
+    t_glos_kind_short();
     printf("exe_test: %d failures\n", fails);
     return fails != 0;
 }
