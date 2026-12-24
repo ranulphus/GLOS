@@ -63,6 +63,9 @@ include config.mk
 -include config.local.mk
 
 DEV      := $(RETROGPU)/tools/dev
+# (A recipe's $(DEV) $(MAKE) passes RETROGPU= on the inner make's command line: tools/dev keeps only LOOPA_/MGA_/
+# BOX86_ variables, and a snapshot's container (RETROGPU=/srv/bulk/rgpu-snap/X) has no $(HOME)/RetroGPU, so the
+# inner make's own default would find no HAL headers.)
 CFG_SRCS := sdk/config/cfg.c sdk/config/tz.c sdk/config/region.c sdk/config/mask.c   # GLOS.CFG's schema, time zones, the region's formats
                                         # and templates (mask.c: parity plan V1), shared everywhere
 CP_SRCS := sdk/config/cp.c sdk/config/cp_tables.c       # DOS code pages (M10): libglos's and the host's
@@ -124,10 +127,10 @@ HOST_TESTS := pmm_test:kernel/mm/pmm.c heap_test:kernel/mm/heap.c powermath_test
               pcialloc_test:kernel/drv/pcialloc.c kslots_test:kernel/mm/kslots.c pstate_test:kernel/wm/pstate.c \
                hwmon_test:kernel/drv/hwmchip.c mask_test:sdk/config/mask.c shlib_kernel_test:kernel/lib/png.c
 host-test:
-	$(Q)$(DEV) $(MAKE) -s host-test-run
+	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) host-test-run
 # N1a's FAT reader against mkfs.fat's, mtools' and fat_format's volumes (docs/v1/native-dos.md): fat-test alone.
 fat-test:
-	$(Q)$(DEV) $(MAKE) -s fat-test-run
+	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) fat-test-run
 fat-test-run:
 	@mkdir -p build/host
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -Iinclude -o build/host/fat_test tests/host/fat_test.c kernel/fs/fat.c \
@@ -143,7 +146,7 @@ fat-test-run:
 # softopl-test alone.
 SOFTOPL_YMFM := $(addprefix third_party/ymfm/,ymfm_opl.cpp ymfm_adpcm.cpp ymfm_pcm.cpp)
 softopl-test:
-	$(Q)$(DEV) $(MAKE) -s softopl-test-run
+	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) softopl-test-run
 softopl-test-run:
 	@mkdir -p build/host/ymfm
 	@set -e; for f in $(SOFTOPL_YMFM); do \
@@ -598,7 +601,7 @@ build/apps/HELP.DAT: $(HELP_PAGES) $(HELP_PICTURES) tools/mkhelp.py
 # tour's scripts' pictures (help-tour.txt) change with them.
 .PHONY: tour-pictures tour-pictures-run
 tour-pictures:
-	$(Q)$(DEV) $(MAKE) -s tour-pictures-run
+	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) tour-pictures-run
 tour-pictures-run: gui-goldens-run build/host/wm-desk-32.png
 	$(Q)python3 tools/mktourpics.py
 # GLOS's own wallpapers (owner, 2026-11-26): four synthwave scenes at 1600 by 1200, drawn by tools/mkwalls.py from
@@ -735,7 +738,7 @@ GUI_SCRIPTS := $(wildcard tests/gui/*.txt)
 # `#fixture NAME` lines: tests/gui/mkNAME.py makes more on the drives' copy for its runs alone, mkbig.py's C:\BIG,
 # or takes some away, mknofaces.py's C:\GLOS\PDFFONTS.DAT.)
 gui-goldens:
-	$(Q)$(DEV) $(MAKE) -s gui-goldens-run
+	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) gui-goldens-run
 gui-goldens-run: build/host/guitest $(addprefix build/host/,$(APPS)) build/host/pkg build/apps/PDFFONTS.DAT build/apps/HELP.DAT \
                  build/apps/PCIIDS.DAT build/apps/USBIDS.DAT
 	@rm -rf build/host/gui build/host/gui-drives && mkdir -p build/host/gui
@@ -1485,7 +1488,7 @@ loopa-https: all build/apps/FETCH.EXE build/apps/WEB.EXE build/dj/IRCTEST.EXE bu
 loopa-qemu-usb: all build/dj/APITEST.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
+	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in uhci ohci ehci; do python3 tools/qemu/usbtest.py $$c 0 || r=1; done; exit $$r
 # U9 (docs/v1/usb-plan.md): a USB RS232 adapter in QEMU (tools/qemu/sertest.py): QEMU's usb-serial (an FTDI FT232)
 # on UHCI and on OHCI, bytes both ways at 9600 and 115,200, pulled out and put back. The build host's, as above.
@@ -1498,7 +1501,7 @@ loopa-qemu-usb: all build/dj/APITEST.EXE
 loopa-qemu-sse: all build/dj/SSETEST.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
+	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in pentium3 pentium2 486; do python3 tools/qemu/ssetest.py $$c 0 || r=1; done; exit $$r
 # DRAW's CACHE for a machine's own DOS memory (tools/qemu/cachetest.py, N6g.6c 2026-12-12): APITEST machine's m-cache
 # in QEMU with KVM, on a Pentium III (the PAT's write-combining), a Pentium II without its PAT (the fixed ranges,
@@ -1506,17 +1509,17 @@ loopa-qemu-sse: all build/dj/SSETEST.EXE
 loopa-qemu-cache: all build/dj/APITEST.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
+	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in pentium3 pentium2 486; do python3 tools/qemu/cachetest.py $$c 0 || r=1; done; exit $$r
 loopa-qemu-net: all
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
+	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in uhci ohci; do python3 tools/qemu/nettest.py $$c 0 || r=1; done; exit $$r
 loopa-qemu-serial: all apps build/ow/dos/SERECHO.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
+	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in uhci ohci; do python3 tools/qemu/sertest.py $$c 0 || r=1; done; exit $$r
 
 loopa-vnc: all apps check-deps
