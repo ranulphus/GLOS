@@ -71,6 +71,7 @@ static void file_closed(struct fsv_file *f);
 static volatile int drives_up;                 /* C: and the rest mounted (mount_c done) */
 
 static void vd_window(void);
+static int sys_alloc_high(unsigned paras, unsigned *seg);   /* (12-24) DOS's small blocks, last fit */
 static u8 given_up;                             /* (a kill while the window was open: vd_window, below) */
 
 /* GLOS's clock, read with interrupts off (a call's work runs with them on: vdos_int). */
@@ -794,7 +795,8 @@ static void mount_c(void)
                                                    the images mounted later too) */
             unsigned seg, largest;
             vd.cdmedia = vd_cdmedia;
-            if (dos_mem_alloc(&vd.mcb, 2, 8, &seg, &largest) == 0) {
+            (void)largest;
+            if (sys_alloc_high(2, &seg) == 0) {
                 int k2, first = -1, units = 0;
 
                 for (k2 = 0; k2 < 4; k2++)
@@ -923,6 +925,21 @@ static void cd_entry_points(unsigned seg)
     arpl[VCDI] = (u32)seg << 16 | 0x18;
 }
 
+/* (2026-12-24, DOS-Ports' Car & Driver under GLOS: MEM /D showed the loader's freed 95 KB at 02C9h cut off from the
+   big block by MSCDEX's header (2 paragraphs, 1A83h) and EMS's (3, 1A86h), allocated first fit while the loader still
+   filled 02C9h-1A83h: every program loaded at 1A8Ah, 95 KB higher than it could) DOS's own small blocks made at the
+   mount, last fit: at the top of conventional memory, beside DOS's tables (dos21.c), the hole the loader leaves
+   joining the program's block. 0, or -1 with no room. */
+static int sys_alloc_high(unsigned paras, unsigned *seg)
+{
+    unsigned largest;
+    int r;
+    dos_mem_strategy(&vd.mcb, 0x02);
+    r = dos_mem_alloc(&vd.mcb, paras, 8, seg, &largest);
+    dos_mem_strategy(&vd.mcb, 0x00);
+    return r;
+}
+
 /* EMS's (emsvm.c): INT 67h at an ARPL in a block whose segment holds an EMM's device header, EMMXXXX0 at 0Ah, as
    programs look for one there; and DOS's device name. mount_c's, after vdos_init. */
 static void card_entry(void)
@@ -939,7 +956,8 @@ static void ems_entry(void)
     unsigned seg, largest;
     u32 h;
 
-    if (ems_vm_init() != 0 || dos_mem_alloc(&vd.mcb, 3, 8, &seg, &largest) != 0)
+    (void)largest;
+    if (ems_vm_init() != 0 || sys_alloc_high(3, &seg) != 0)
         return;
     h = (u32)seg << 4;
     vm_wr16(h, 0xFFFF), vm_wr16(h + 2, 0xFFFF);
