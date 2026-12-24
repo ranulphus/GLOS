@@ -183,9 +183,10 @@ const struct cfg_key cfg_schema[] = {
       "Its 64 KB window is the first free one above 640 KB" },
     /* [power]: the processor's idle (power management step 3, the owner's 2026-12-21: C2 off by default;
        kernel/drv/power.c). On the Control Panel's Memory page, a group of its own (apps/control/control.c) */
-    { "power", "idle", CFG_CHOICE, CFG_RESTART, 0, 0, "hlt|c2", "hlt", "&Idle state",
+    { "power", "idle", CFG_CHOICE, CFG_RESTART, 0, 0, "hlt|c2|c3", "hlt", "&Idle state",
       "How the processor rests when nothing runs: hlt, the halt (C1, every PC); c2, ACPI's C2 where the PC's tables "
-      "offer it (a lower power state, woken a little more slowly: see glos power)" },
+      "offer it (a lower power state, woken a little more slowly: see glos power); c3, ACPI's C3, lower still, "
+      "while no DOS program runs (C2 then)" },
     /* [vnc] (M10 step F) */
     { "vnc", "enable", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "off", "&Viewers through SSH",
       "A VNC viewer may see and use the desktop, through an SSH tunnel to port 5900 (ssh -L): whoever may log in" },

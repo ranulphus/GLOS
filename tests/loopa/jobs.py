@@ -3295,6 +3295,42 @@ def reboot_case(profile, card):
         not bad
 
 
+def c3_case(profile, card):
+    """[power] idle = c3 (power.c's power_idle_c3; the owner's 2026-12-24 order: the PM timer as GLOS's clock, then
+    C3, only while no DOS program runs). The bf6's tables offer C3 (900 us by P_LVL3 at 4015h) but the PIIX4 has no
+    PM2_CNT for ARB_DIS, so GLOS refuses C3 (idle=c2 asked=c3 why=no-arb) and takes C2 instead, which is entered;
+    glos power says so. A real C3 is the T42s' (PM2_CNT at 1020h), with the owner's OK."""
+    tag = "%s-%s" % (profile, card)
+    name = "c3-" + tag
+    work = os.path.join(ROOT, "out", "native-img", name + "-cfg")
+    os.makedirs(work, exist_ok=True)
+    cfg = os.path.join(work, "GLOS.CFG")
+    with open(cfg, "w", newline="") as f:
+        f.write("[power]\r\nidle = c3\r\n")
+    agent = Agent(name, profile, card, ["--file", cfg + "=/TEST/GLOS.CFG", "--cmd", "SERSAY HX-START c3",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=600)
+    out = ""
+    try:
+        if agent.listening():
+            time.sleep(4)
+            out = agent.ssh("glos power")[1].replace("\r", "")
+        agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    log = agent.wait().replace("\r", "")
+    m = re.search(r"idle: C2 by port 4014 \(\[power\] idle = c2\), entered (\d+) times", out)
+    checks = {
+        "refused": "GLOS-POWER idle=c2 asked=c3 why=no-arb\n" in log,
+        "c2-instead": m is not None and int(m.group(1)) > 0,
+        "no-c3-line": "idle: C3 by port" not in out,
+        "clean": "GLOS-PANIC" not in log and "GLOS-WARN" not in log,
+    }
+    if any(not v for v in checks.values()):
+        print("    %s: %r %r" % (name, out[-300:], [l for l in log.split("\n") if "GLOS-POWER" in l]))
+    bad = [k for k, v in checks.items() if not v]
+    return ("%-22s %s" % (name, "PASS" if not bad else "FAIL failed: " + " ".join(bad))), not bad
+
+
 def endflush_case(profile, card):
     """glos exit right after a write (power.c's power_flush, the owner's 2026-12-22: "safe to switch this PC off" must
     be): a batch file writes C:\\TEST\\FLUSHT.TXT and its next line is GLOS EXIT --FORCE, so the exit comes well inside
@@ -26005,6 +26041,8 @@ def main():
         if os.environ.get("SSH_ONLY") == "power":       # (SSH_ONLY=power: glos power, the survey before C1E and ACPI)
             return 0 if all(r[1] for r in matrix(power_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
                                                               if not a.profile or c[0] in a.profile], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "c3":          # (SSH_ONLY=c3: [power] idle = c3 on the bf6)
+            return 0 if all(r[1] for r in matrix(c3_case, [("bf6", "ne2kpci")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "endflush":    # (SSH_ONLY=endflush: a write, then glos exit at once)
             return 0 if all(r[1] for r in matrix(endflush_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
                                                                  if not a.profile or c[0] in a.profile], a.jobs)) else 1
@@ -26048,6 +26086,7 @@ def main():
             res += matrix(power_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (glos power, 12-21)
             res += matrix(poweroff_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (C2, glos poweroff)
             res += matrix(endflush_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (exit's flush, 12-22)
+            res += matrix(c3_case, [("bf6", "ne2kpci")], a.jobs)    # ([power] idle = c3 refused: no PM2_CNT)
             res += matrix(longline_case, [("bf6", "ne2kpci")], a.jobs)    # (a batch file's 240-character line)
             res += matrix(shotturn_case, [("486dx2", "ne2k", "vbe", "1024x768x16")], a.jobs)  # (a shot holds no turn)
             res += matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

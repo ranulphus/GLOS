@@ -427,7 +427,9 @@ void sched_idle(void)
             schedule();
         if (kprintf_pump(1))                    /* a log line to COM1 while there is nothing else to do, then a */
             continue;                           /* look at the queues again */
-        if (power_c2_port)                      /* ([power] idle = c2: ACPI's C2 by P_LVL2, then the halt) */
+        if (power_c3_port)                      /* ([power] idle = c3: C3 while no DOS program runs, else C2) */
+            power_idle_c3();
+        else if (power_c2_port)                 /* ([power] idle = c2: ACPI's C2 by P_LVL2, then the halt) */
             power_idle_c2();
         else
             __asm__ volatile("sti; hlt" ::: "memory");

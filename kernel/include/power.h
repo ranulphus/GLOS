@@ -48,6 +48,9 @@ void power_off(void);                           /* vm_leave's end: S5, interrupt
 extern u16 power_c2_port;                       /* [power] idle = c2 and C2 there: P_LVL2's port, else 0 */
 extern u32 power_c2_entries;
 void power_idle_c2(void);
+extern u16 power_c3_port;                       /* [power] idle = c3 and C3 there: P_LVL3's port, else 0 */
+extern u32 power_c3_entries, power_c3_demoted, power_c3_waived;
+void power_idle_c3(void);                       /* ... C3 while no DOS program runs and no bus master was busy */
 void power_config(void);                        /* [power] idle, once GLOS.CFG is read (config.c) */
 
 /* (the owner's 2026-12-24, "PM timer as GLOS's clock") The kernel's TSC: the CPU's own plus what idles that stop it

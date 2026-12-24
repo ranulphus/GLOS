@@ -432,6 +432,14 @@ runs on in both, so only what the kernel measures by the TSC needs care, and the
 - `glos power` says `tsc: N cycles per PM tick (M MHz); idles measured A, the TSC stopped in B (C ms lost)` and
   `deep idle now: allowed` or `not: a program` / `not: a machine`. With `[power] idle = c2` each C2 idle is measured
   (C2 keeps the TSC), which proves the floor on real PCs before C3 and C1E use it.
+- **`[power] idle = c3`** (off by default, as C2; at GLOS's next start): ACPI's C3 by P_LVL3 (P_BLK+5) while
+  `power_deep_allowed()`, as Linux's acpi_idle_enter_bm on one CPU: a bus master since the last look (PM1_STS's
+  BM_STS, cleared) takes C2 this time; otherwise interrupts off, PM2_CNT's ARB_DIS set (the bus masters held while
+  the caches aren't snooped), P_LVL3 read, the PM timer read, ARB_DIS cleared, the TSC made good, then HLT. BM_RLD
+  (PM1_CNT bit 1) is set so a bus master's request wakes C3 (SCI_EN is left as found). A PC without PM2_CNT gets
+  C2 (`GLOS-POWER idle=c2 asked=c3 why=no-arb`: the bf6's PIIX4); with C3 over 1000 us or no P_BLK, `no-c3`; a TSC
+  whose rate wasn't measured, `no-clock`. While a DOS program runs it's C2 (`glos power`: "N for a program"). The
+  T42s (C3 85 us, PM2_CNT 1020h) are where it will be proven, with the owner's OK; the Athlon 64's C1E is next.
 
 In Loop A (ssh suite, SSH_ONLY=poweroff): on the bf6 C2 is entered (the count grows over five seconds) and `glos
 poweroff` turns 86Box's PIIX4 off (SLP_TYP 0, PM1a_CNT 4040h as the BF6's FADT gives it; 86Box's IDE disk has no

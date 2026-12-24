@@ -40,6 +40,9 @@ static struct power_info pw;
 static int surveyed;
 u16 power_c2_port;
 u32 power_c2_entries;
+u16 power_c3_port;                              /* [power] idle = c3 and C3 there: P_LVL3's port, else 0 */
+u32 power_c3_entries, power_c3_demoted, power_c3_waived;
+static u16 c3_pm2, c3_sts;                      /* PM2_CNT (ARB_DIS, bit 0) and PM1a_STS (BM_STS, bit 4) */
 volatile u64 power_tsc_adj;
 u32 power_deep_measured, power_deep_lost_n;
 u64 power_deep_lost;
@@ -449,8 +452,26 @@ void power_config(void)
         return;
     done = 1;
     kcfg_get("power", "idle", v, sizeof v);
-    if (!strcmp(v, "c2") && !strcmp(power_c2_word(&pw), "yes") && pw.p_blk + 4 < 0x10000) {
-        power_c2_port = (u16)(pw.p_blk + 4);
+    if ((!strcmp(v, "c2") || !strcmp(v, "c3")) && !strcmp(power_c2_word(&pw), "yes") && pw.p_blk + 4 < 0x10000)
+        power_c2_port = (u16)(pw.p_blk + 4);    /* (c3: C2 too, for when C3 waits: a program, a bus master) */
+    if (!strcmp(v, "c3")) {
+        /* (C3, the owner's 2026-12-24 order: the PM timer as the clock first, then C3, only while no DOS program
+           runs) ACPI's C3 needs the bus masters held off while the caches aren't snooped: PM2_CNT's ARB_DIS (no
+           PM2_CNT: no C3, as Linux's on one CPU), and the TSC's rate, which C3 stops, to make good what it misses */
+        const char *why = strcmp(power_c3_word(&pw), "yes") ? "no-c3" : !pw.pm2_cnt || pw.pm2_cnt >= 0x10000 ? "no-arb"
+                          : !pw.pm1a_evt || pw.pm1a_evt >= 0x10000 ? "no-pm1" : pw.has_tsc && !pw.tsc_q16 ? "no-clock"
+                          : 0;
+        if (!why) {
+            power_c3_port = (u16)(pw.p_blk + 5);
+            c3_pm2 = (u16)pw.pm2_cnt, c3_sts = (u16)pw.pm1a_evt;
+            outw((u16)pw.pm1a_cnt, (u16)(inw((u16)pw.pm1a_cnt) | 0x0002));   /* BM_RLD: a bus master's request
+                                                   wakes C3 (not SCI_EN: the BIOS's mode stays) */
+            kprintf("GLOS-POWER idle=c3 port=%x latency=%u pm2=%x c2=%x\n", power_c3_port, pw.p_lvl3_lat, c3_pm2,
+                    power_c2_port);
+        } else {
+            kprintf("GLOS-POWER idle=%s asked=c3 why=%s\n", power_c2_port ? "c2" : "hlt", why);
+        }
+    } else if (power_c2_port) {
         kprintf("GLOS-POWER idle=c2 port=%x latency=%u\n", power_c2_port, pw.p_lvl2_lat);
     } else if (v[0] && strcmp(v, "hlt")) {
         kprintf("GLOS-POWER idle=hlt asked=%s why=%s\n", v, strcmp(v, "c2") ? "unknown" : "no-c2");
@@ -461,6 +482,37 @@ void power_config(void)
    break event, interrupts off at the CPU as ACPI's idle does), a PM timer read after it (ACPI's: the chipset's
    own wait), then HLT as ever (sti; hlt: the interrupt that woke it is taken at once; where the read stopped
    nothing, the halt waits as before). */
+/* C3 (ACPI's, on one CPU: Linux's acpi_idle_enter_bm): while no DOS program runs (power_deep_allowed) and no bus
+   master has been at work since the last look (PM1_STS's BM_STS: else C2 this time), the bus masters held off
+   (ARB_DIS), P_LVL3 read (the clock stops, the caches unsnooped, until a break event), the PM timer read (ACPI's
+   wait), the bus masters let go; the TSC made good by the PM timer (power_deep_enter/leave), then HLT as ever. */
+void power_idle_c3(void)
+{
+    if (!power_deep_allowed(0)) {
+        power_c3_waived++;
+        goto lighter;
+    }
+    if (inw(c3_sts) & 0x0010) {                 /* BM_STS: a bus master since the last look */
+        outw(c3_sts, 0x0010);                   /* (write-1-to-clear) */
+        power_c3_demoted++;
+        goto lighter;
+    }
+    power_c3_entries++;
+    power_deep_enter();
+    outb(c3_pm2, (u8)(inb(c3_pm2) | 1));        /* ARB_DIS */
+    inb(power_c3_port);
+    inl((u16)pw.pm_tmr);
+    outb(c3_pm2, (u8)(inb(c3_pm2) & ~1));
+    power_deep_leave();
+    __asm__ volatile("sti; hlt" ::: "memory");
+    return;
+lighter:
+    if (power_c2_port)
+        power_idle_c2();
+    else
+        __asm__ volatile("sti; hlt" ::: "memory");
+}
+
 void power_idle_c2(void)
 {
     power_c2_entries++;
@@ -633,7 +685,11 @@ u32 power_text(char *b, u32 room)
             power_deep_lost_n, power_div64(power_deep_lost, hz / 1000u + 1));
         PUT("deep idle now: %s%s\n", ok ? "allowed" : "not: a ", ok ? "" : why);
     }
-    if (power_c2_port)
+    if (power_c3_port)
+        PUT("idle: C3 by port %x while no DOS program runs ([power] idle = c3): entered %u times, %u times C2 for a "
+            "bus master, %u for a program; C2 %u times\n", power_c3_port, power_c3_entries, power_c3_demoted,
+            power_c3_waived, power_c2_entries);
+    else if (power_c2_port)
         PUT("idle: C2 by port %x ([power] idle = c2), entered %u times\n", power_c2_port, power_c2_entries);
     else
         PUT("idle: HLT (C1)%s\n", !strcmp(power_c2_word(p), "yes") ? "; [power] idle = c2 would use C2" : "");
