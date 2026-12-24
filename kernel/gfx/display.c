@@ -192,7 +192,32 @@ static int vbe(struct rmregs *r)
 
 /* 4F01h's first 64 bytes for a mode, through the stub's EXEC buffers (256
    bytes that nothing reads meanwhile: lent and put back, as glos shot does). */
+static int describe_bios(u32 mode, u8 *info);
+
+/* (2026-12-24, athlon64's X1650: every mode set from a running desktop was no-mode, the BIOS describing all 76 modes
+   but none fitting, while the same set from text mode worked: an ATI BIOS's 4F01h answers from the card's state,
+   which the desktop holds) The BIOS's list and each mode's description as it gave them at the first listing (the VM
+   thread, at the start, in text mode), the answers every later lookup takes; a mode not seen then is asked for. */
+static struct { u16 num; u8 ok; u8 m[64]; } vbe_cache[160];
+static u32 vbe_ncache, vbe_nlist;
+static u16 vbe_list[128];
+static u8 vbe_frozen;
+
 static int describe(u32 mode, u8 *info)
+{
+    if (vbe_frozen) {
+        u32 i;
+        for (i = 0; i < vbe_ncache; i++)
+            if (vbe_cache[i].num == mode) {
+                if (vbe_cache[i].ok)
+                    memcpy(info, vbe_cache[i].m, 64);
+                return vbe_cache[i].ok;
+            }
+    }
+    return describe_bios(mode, info);
+}
+
+static int describe_bios(u32 mode, u8 *info)
 {
     u32 off = __builtin_offsetof(struct stub_data, path), buf = vm_lin(vm.loader_cs, off);
     struct rmregs r;
@@ -209,6 +234,12 @@ static int describe(u32 mode, u8 *info)
     if (ok) {
         memcpy(info, vm_ptr(buf), 64);
         own_lfb_fix(info, d.vbe_mem);           /* (M8: a VBE 1.2 ViRGE's modes, the chip's window as their LFB) */
+    }
+    if (!vbe_frozen && vbe_ncache < ARRAY_SIZE(vbe_cache)) {
+        vbe_cache[vbe_ncache].num = (u16)mode, vbe_cache[vbe_ncache].ok = (u8)(ok != 0);
+        if (ok)
+            memcpy(vbe_cache[vbe_ncache].m, info, 64);
+        vbe_ncache++;
     }
     memcpy(vm_ptr(buf), keep, 256);
     return ok;
@@ -789,7 +820,24 @@ static int fits(const u8 *m)
 
 /* The BIOS's list of its modes' numbers (4F00h wants 512 bytes, DOS's for a moment): how many, 0 if it gives
    none (the VESA numbers 100h to 1FFh are then tried). */
+static u32 bios_modes_bios(u16 *list, u32 max);
+
 static u32 bios_modes(u16 *list, u32 max)
+{
+    u32 i, n;
+    if (vbe_frozen) {
+        for (i = 0; i < vbe_nlist && i < max; i++)
+            list[i] = vbe_list[i];
+        return i;
+    }
+    n = bios_modes_bios(list, max);
+    for (i = 0; i < n && i < ARRAY_SIZE(vbe_list); i++)
+        vbe_list[i] = list[i];
+    vbe_nlist = i;
+    return n;
+}
+
+static u32 bios_modes_bios(u16 *list, u32 max)
 {
     struct rmregs r;
     u32 n = 0, seg;
@@ -918,6 +966,7 @@ static void list_modes(void)
     dos_list(list, n);
     d.listed = 1;
     kprintf("GLOS-DISPLAY modes=%u\n", d.nmodes);
+    vbe_frozen = 1;                             /* (12-24: the BIOS's answers as given now kept for every lookup) */
 }
 
 /* (M7) GLOS's own modes for DPMI programs' VBE (display_vbe): each own mode at each depth with a base, where its

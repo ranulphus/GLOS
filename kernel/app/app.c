@@ -73,6 +73,7 @@
 #include "timer.h"
 #include "vm.h"
 #include "watch.h"
+#include "gpucard.h"
 
 static struct app *apps, *pending;
 static struct app *callq, *callq_tail;
@@ -1148,6 +1149,7 @@ void app_tick(void)
         if (a->ctx) {
             if (a->kill_how == 1 && timer_ticks() - a->kill_defer >= 1024u) {
                 kprintf("GLOS-APP kill id=%u at=forced (no present's end in a second)\n", a->id);
+                radeon_gpu_kill_note(a->id, "forced");
                 app_kill(a, a->kill_why);       /* (12-24: a deferred kill's limit) */
             }
             if (!a->machine)                    /* (a machine's app's devices are its machine's: N6g.6b) */
@@ -1571,6 +1573,7 @@ void app_kill_at_end(struct app *a)
     if (a->kill_how == 1) {
         a->kill_how = 2;
         kprintf("GLOS-APP kill id=%u at=end\n", a->id);
+        radeon_gpu_kill_note(a->id, "at-end");
         app_kill(a, a->kill_why);
     }
     irq_restore(f);
