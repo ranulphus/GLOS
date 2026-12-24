@@ -801,7 +801,10 @@ void session_exec(const struct trapframe *tf)
        app's start does: its INT 10h is display_quiet's (the mode read as 3, the teletype and characters dropped,
        VBE's descriptions the BIOS's), and a mode set (00h, 4F02h) makes the session full-screen at that moment.
        What it writes into B800h meanwhile lands on the spare page the desktop's VGA window has (mm_vga_hide). */
-    ses.glw = (u8)(!hint && !ses.console && kind == 2 && display_desktop_bpp() && !display_held());
+    ses.glw = (u8)(!hint && !ses.console && (kind == 2 || kind == 3) && display_desktop_bpp() && !display_held());
+                                                /* (12-24, DOS-GL on athlon64: QDOSDGL, with libglos's mark for its UDP
+                                                   as well as DOS-GL's, is kind 3 and re-moded at every start: any DOS-GL
+                                                   port linked with libglos would) */
     ses.full = 0;
     ses.active = 1;
     ses.parent = psp;
