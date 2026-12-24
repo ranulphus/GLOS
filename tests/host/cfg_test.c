@@ -213,8 +213,8 @@ static const struct { const char *sec, *key, *val; int ok; } values[] = {
     { "update", "channel", "a.b", 0 }, { "update", "channel", "a_b", 0 }, { "update", "channel", "../x", 0 },
     { "report", "send", "ask", 1 }, { "report", "send", "always", 1 }, { "report", "send", "Never", 1 },
     { "report", "send", "sometimes", 0 }, { "report", "send", "on", 0 }, { "report", "send", "", 0 },
-    /* [power] idle (2026-12-21) */
-    { "power", "idle", "hlt", 1 }, { "power", "idle", "c2", 1 }, { "power", "idle", "C2", 1 }, { "power", "idle", "c3", 0 },
+    /* [power] idle (2026-12-21; c3 2026-12-24) */
+    { "power", "idle", "hlt", 1 }, { "power", "idle", "c2", 1 }, { "power", "idle", "C2", 1 }, { "power", "idle", "c3", 1 },
     { "power", "idle", "c1", 0 }, { "power", "idle", "", 0 }, { "power", "idle", "on", 0 },
 };
 
@@ -401,14 +401,14 @@ int main(void)
         CHECK(kcfg_get("update", "channel", v, sizeof v) == 1 && !strcmp(v, "testing"), "channel kept: %s", v);
         CHECK(kcfg_get("report", "send", v, sizeof v) == 1 && !strcmp(v, "always"), "report send: %s", v);
     }
-    {                                           /* [power] idle (2026-12-21, power management's step 3): hlt or c2,
+    {                                           /* [power] idle (2026-12-21, power management's step 3): hlt, c2 or c3,
                                                    at the next start; written to the file and read back from it */
         char *t;
         CHECK(cfg_section_ok("power") && cfg_find("power", "idle") && !cfg_find("power", "c2"), "[power]'s key");
         CHECK(kcfg_get("power", "idle", v, sizeof v) == 0 && !strcmp(v, "hlt"), "power idle's default: %s", v);
         why[0] = 0;
-        CHECK(kcfg_set("power", "idle", "c3", why, sizeof why) < 0 && strstr(why, "hlt|c2"),
-              "c3 refused, the words in its refusal: %s", why);
+        CHECK(kcfg_set("power", "idle", "c1", why, sizeof why) < 0 && strstr(why, "hlt|c2|c3"),
+              "c1 refused, the words in its refusal: %s", why);
         CHECK(kcfg_set("power", "idle", "hlt", why, sizeof why) == CFG_RESTART, "set power idle (at the next start)");
         CHECK(kcfg_get("power", "idle", v, sizeof v) == 1 && !strcmp(v, "hlt"), "power idle: %s", v);
         CHECK(kcfg_set("power", "idle", "c2", why, sizeof why) == CFG_RESTART, "set power idle again, in place");
