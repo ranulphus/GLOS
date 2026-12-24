@@ -1709,8 +1709,22 @@ static void soft_int(struct trapframe *tf, u8 n, u32 next, u32 at)
             tf->eip = next;                     /* the desktop has the screen: nothing of the BIOS's on it */
             return;
         }                                       /* a mode set, for glos shot (kernel/dos/shot.c): made for the */
-        if ((ax == 0x4F02 || !(ax >> 8)) && vbe_set(tf, next))  /* program, so that its end and its answer */
-            return;                             /* are seen */
+        if (ax == 0x4F02 || !(ax >> 8)) {       /* program, so that its end and its answer are seen */
+            u32 v = vm_rd32(0x40);
+            if ((v >> 16) >= 0xC000 || v == ((u32)vm.loader_cs << 16 | STUB_INT10)) {
+                if (vbe_set(tf, next))
+                    return;
+            } else {                            /* (2026-12-24, DOS-Ports' Car & Driver host) A program's own hook
+                                                   in the vector (a TSR's, a DPMI host's callback): the INT goes
+                                                   through it as the CPU makes it, its frame the program's. Made
+                                                   by vbe_set, its return was GLOS's stub, as a DPMI client's
+                                                   0300h's is, and the host (which hooks INT 10h to keep the game's
+                                                   own mode sets off its Glide window, its OVL's own BIOS calls
+                                                   passed on) took the game's for its OVL's: mode 12h over 111h */
+                session_video();
+                shot_int10_unseen();            /* (its end unseen: glos shot asks the BIOS at its next) */
+            }
+        }
         if (int10_old) {                        /* (a console job's: on to the handler the vector had, not through */
             push16(tf, flags_image(tf));        /* the vector, which is GLOS's stub: vm_int10_hook) */
             push16(tf, tf->cs);

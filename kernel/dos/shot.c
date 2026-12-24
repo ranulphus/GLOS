@@ -105,6 +105,7 @@ struct shot {
 static struct {
     u16 mode;                                   /* 4F02h's BX; 0 after a plain mode set */
     u8 known;
+    u8 ask;                                     /* (12-24) a mode set whose end GLOS didn't see: 4F03h at a shot */
     u8 info[0x40];                              /* the start of 4F01h's block */
 } vbe;
 
@@ -119,8 +120,11 @@ void shot_int10_begin(void) { int10_busy++; }
 
 void shot_session_end(void) { int10_busy = 0; }     /* (a program killed inside one) */
 
+void shot_int10_unseen(void) { vbe.ask = 1, vbe.known = 0; }
+
 void shot_int10(u32 ax, u32 bx, u32 ax_out)
 {
+    vbe.ask = 0;
     if (int10_busy)
         int10_busy--;
     ax &= 0xFFFF;
@@ -491,6 +495,20 @@ static int vbe_describe(struct trapframe *tf)
     return ok;
 }
 
+/* (12-24) The mode, asked of the BIOS (4F03h): after a program's mode set made through its own hook, whose end
+   GLOS didn't see (v86.c's soft_int). A plain mode, or no VBE: none of VBE's. */
+static void vbe_ask(struct trapframe *tf)
+{
+    struct rmregs r;
+    u32 bx;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4F03;
+    bx = vbios(tf, &r) ? r.ebx & 0xFFFF : 0;
+    vbe.mode = (bx & 0x1FF) > 0x13 ? (u16)(bx & 0x41FF) : 0;
+    vbe.known = 0;
+    vbe.ask = 0;
+}
+
 struct bank {
     struct trapframe *tf;
     u32 win, gran, size, base;
@@ -738,6 +756,8 @@ static int capture(struct vm_work *w, struct trapframe *tf)
         s->park_asked = 0;
         return 1;
     }
+    if (vbe.ask)
+        vbe_ask(tf);
     vga_read(&v);
     if (vbe.mode)
         r = grab_vbe(s, tf, &v);
