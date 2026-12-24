@@ -2,6 +2,7 @@
 #ifndef K_POWER_H
 #define K_POWER_H
 #include "types.h"
+#include "io.h"
 
 #define POWER_OTHER 0
 #define POWER_INTEL 1
@@ -17,7 +18,8 @@
 
 struct power_info {
     /* the CPU */
-    u8 cpu_known, vendor, mwait, tsc_invariant, c1e, c1e_smi;
+    u8 cpu_known, vendor, mwait, tsc_invariant, c1e, c1e_smi, has_tsc;
+    u32 tsc_q16;                        /* the TSC's cycles per PM timer tick, times 65536 (0: not measured) */
     u32 family, model, stepping, mwait_states, c1e_msr;
     /* ACPI */
     u32 rsdp, rsdt;
@@ -46,6 +48,18 @@ void power_off(void);                           /* vm_leave's end: S5, interrupt
 extern u16 power_c2_port;                       /* [power] idle = c2 and C2 there: P_LVL2's port, else 0 */
 extern u32 power_c2_entries;
 void power_idle_c2(void);
-void power_config(void);                        /* [power] idle, once GLOS.CFG is read (config.c) */                       /* the idle thread's, interrupts off: C2, then HLT */
+void power_config(void);                        /* [power] idle, once GLOS.CFG is read (config.c) */
+
+/* (the owner's 2026-12-24, "PM timer as GLOS's clock") The kernel's TSC: the CPU's own plus what idles that stop it
+   (C3, C1E) lost, by ACPI's PM timer (power_deep_enter/leave around such an idle). The kernel's measures of time by
+   the TSC (vjoy's rate, machines' PIT between ticks, MIDI's microseconds) read this one; a DOS program's own RDTSC
+   is the CPU's, so those idles are for when no DOS program runs (power_deep_allowed, the owner's choice). */
+extern volatile u64 power_tsc_adj;
+static inline u64 ktsc(void) { return rdtsc() + power_tsc_adj; }
+void power_deep_enter(void);                    /* interrupts off: the PM timer and the TSC read together */
+void power_deep_leave(void);                    /* ... and again: the TSC moved on by what it missed */
+int power_deep_allowed(const char **why);       /* a TSC-stopping idle now: 1, or 0 and why ("program", "machine") */
+extern u32 power_deep_measured, power_deep_lost_n;
+extern u64 power_deep_lost;                       /* the idle thread's, interrupts off: C2, then HLT */
 
 #endif

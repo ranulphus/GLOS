@@ -31,6 +31,7 @@
 #include "joy.h"
 #include "kcfg.h"
 #include "kprintf.h"
+#include "power.h"
 #include "timer.h"
 #include "usb.h"
 #include "vm.h"
@@ -298,7 +299,7 @@ static u32 since_fire(int counting_read)
         return 0xFFFFFFFFu;
     switch (j.how) {
     case 0: {
-        u32 d = (u32)rdtsc() - j.fire_tsc;
+        u32 d = (u32)ktsc() - j.fire_tsc;
         return (u32)(((unsigned long long)d * j.tsc_mult) >> 32);
     }
     case 1: {
@@ -321,7 +322,7 @@ void joy_out(void)
     j.last_read_ok = 0;
     if (j.tsc && j.tsc_mult) {
         j.how = 0;
-        j.fire_tsc = (u32)rdtsc();
+        j.fire_tsc = (u32)ktsc();
     } else if (pit_ours()) {
         j.how = 1;
         j.fire_pit = pit_latch();
@@ -388,7 +389,7 @@ void joy_tick(u32 now)
     if (j.tsc < 0) {                            /* the first tick: the windows start here */
         j.tsc = vm.bi && (vm.bi->cpuid_edx & 0x10);
         j.cal_tick = j.base_tick = now;
-        j.base_tsc = j.tsc ? rdtsc() : 0;
+        j.base_tsc = j.tsc ? ktsc() : 0;
         j.cal_irq0 = cpu_irq_count(0);
         return;
     }
@@ -401,7 +402,7 @@ void joy_tick(u32 now)
     j.cal_tick = now;
     j.cal_irq0 = irq0;
     if (j.tsc) {                                /* cycles * 1024 / ticks since the first tick: the quotient is */
-        unsigned long long d = rdtsc() - j.base_tsc;  /* below 2^32 for a TSC slower than 4 GHz */
+        unsigned long long d = ktsc() - j.base_tsc;  /* below 2^32 for a TSC slower than 4 GHz */
         u32 hi = (u32)(d >> 22), lo = (u32)(d << 10), per_sec;
         span = now - j.base_tick;
         per_sec = hi < span ? div64_32(hi, lo, span) : 0;

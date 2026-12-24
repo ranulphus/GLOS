@@ -411,6 +411,28 @@ setting turns it on, to be proven on the benches with `glos temp` before any def
   idle=hlt asked=c2 why=no-c2` where the PC has none. C2 keeps the TSC and the local APIC timer running (C3 is where they may stop:
   its own step, with the PM timer as the clock).
 
+### The PM timer as GLOS's clock (2026-12-24)
+
+The deeper idle states left on the benches stop the TSC: C3 on the Pentium M laptops (the T42s: C2 1 us, C3 85 us
+by P_BLK 1010h) and C1E on the Athlon 64 (bench H, which has no C2 or C3: its FADT's latencies say so, and no
+PM2_CNT for C3's bus-master arbitration). GLOS's own tick is the RTC's (IRQ 8, 1024 Hz; no local APIC timer), which
+runs on in both, so only what the kernel measures by the TSC needs care, and the owner's choice (2026-12-24) is
+"Only while no DOS program runs" for when such an idle may be used:
+
+- **The kernel's TSC, `ktsc()`** (power.h): the CPU's TSC plus `power_tsc_adj`, which `power_deep_enter`/`leave`
+  move on around a TSC-stopping idle by ACPI's PM timer (3.579545 MHz; the two read together, interrupts off): what
+  the TSC missed, at the rate measured at the start (`GLOS-POWER tsc per_pm_tick= mhz=`: 20 ms of PM ticks). An idle
+  in which the TSC ran adds nothing: less than 128 PM ticks (36 us) or an eighth missing is the reads' own time
+  (powermath.c, `power_tsc_lost`; tests/host/powermath_test.c). vjoy's rate (game ports, machines' PIT between
+  ticks) and MIDI's microseconds read `ktsc()`.
+- **When:** `power_deep_allowed()`: no job of DOS's (agent.c's `agent_dos_busy`: a job runs or waits whose program
+  isn't GLOS's own app, kind 1, as its EXEC found it) and no machine running a program not GLOS's own app
+  (ndm.c's `ndm_dos_busy`, any machine, a shell's or a Terminal's too). A DOS program's RDTSC is the CPU's own,
+  which such an idle stops; GLOS's apps (the desktop among them) never read it (sdk, apps: none do).
+- `glos power` says `tsc: N cycles per PM tick (M MHz); idles measured A, the TSC stopped in B (C ms lost)` and
+  `deep idle now: allowed` or `not: a program` / `not: a machine`. With `[power] idle = c2` each C2 idle is measured
+  (C2 keeps the TSC), which proves the floor on real PCs before C3 and C1E use it.
+
 In Loop A (ssh suite, SSH_ONLY=poweroff): on the bf6 C2 is entered (the count grows over five seconds) and `glos
 poweroff` turns 86Box's PIIX4 off (SLP_TYP 0, PM1a_CNT 4040h as the BF6's FADT gives it; 86Box's IDE disk has no
 FLUSH CACHE: flushed=0/1); on the 486 C2 is refused and GLOS stops. QEMU's SeaBIOS PC turns off too (PM1a_CNT

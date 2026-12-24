@@ -791,6 +791,8 @@ void session_exec(const struct trapframe *tf)
             sys_kind_of(&q);                    /* (its kind for the screen too: a profile's memory left it unread) */
         kind = q.kind;
     }
+    if (psp == vm.loader_psp)                   /* (the job's own program: its kind for power's deep idle, agent.c) */
+        agent_job_kind(hint ? 1 : kind < 0 ? 0 : kind);
     ses.t0 = timer_ticks() | 1;
     ses.hint = (u8)hint;
     ses.console = (u8)(psp == vm.loader_psp && job.console && !hint);   /* (with no desktop too: a login's program

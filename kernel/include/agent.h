@@ -32,6 +32,8 @@ void agent_exit_cancel(void);                   /* that leave refused: GLOS stay
 int agent_kill(void);                           /* glos kill: the running job, or the one app job; -1 none, -3 several apps */
 int agent_kill_seq(u32 seq);                    /* glos kill SEQ: that job, running or waiting; -1 if none */
 int agent_busy(void);                           /* a job runs or waits */
+int agent_dos_busy(void);                       /* ... one not GLOS's own app's (power.c's deep idle) */
+void agent_job_kind(int kind);                  /* the running job's program's kind, at its EXEC (session.c) */
 u32 agent_new_seq(void);                        /* (N6g.5) a job number for a machine's line */
 u32 agent_ps(char *buf, u32 max);               /* "job SEQ STATE COMMAND" lines */
 

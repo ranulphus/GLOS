@@ -106,7 +106,7 @@ MLKEM_TVECS := b59ac4d2b429b1f8c3b8a5542fb638179da2fd8b1212891d2f976e70e219fed1
 # The SSH and SFTP client's sources (sdk/sshc; M10 step D; built below for DJGPP and the host).
 SSHC_SRCS := sdk/sshc/sshc.c sdk/sshc/keys.c sdk/sshc/sftpc.c kernel/ssh/sshbuf.c kernel/ssh/sshkeys.c
 SSHC_FLAGS := -Iinclude -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Ithird_party/mlkem
-HOST_TESTS := pmm_test:kernel/mm/pmm.c heap_test:kernel/mm/heap.c v86dec_test:kernel/vm/v86dec.c \
+HOST_TESTS := pmm_test:kernel/mm/pmm.c heap_test:kernel/mm/heap.c powermath_test:kernel/drv/powermath.c v86dec_test:kernel/vm/v86dec.c \
               cache_test:kernel/drv/cstore.c umapage_test:kernel/mm/umapage.c \
               vpic_test:kernel/vm/vpic.c vpit_test:kernel/vm/vpit.c vcom_test:kernel/vm/vcom.c png_test:kernel/lib/png.c uhci_test:kernel/drv/uhcitd.c \
               hid_test:kernel/drv/hidparse.c xpad_test:kernel/drv/xpad.c ata_test:kernel/drv/ata.c isapnp_test:kernel/drv/isapnp.c share_test:kernel/ndos/share.c exe_test:kernel/ndos/exe.c started_test:kernel/ndos/started.c xmrecv_test:loader/xmrecv.c mcb_test:kernel/ndos/mcb.c psp_test:kernel/ndos/psp.c dtime_test:kernel/ndos/dtime.c \
@@ -1026,7 +1026,7 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/core/cpurate.c kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c \
          kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c \
          kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c \
-         kernel/drv/hwmon.c kernel/drv/hwmchip.c kernel/drv/power.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c \
+         kernel/drv/hwmon.c kernel/drv/hwmchip.c kernel/drv/power.c kernel/drv/powermath.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c \
          kernel/vm/ndscreen.c kernel/vm/vgasave.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c \
          kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c \
          kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c \

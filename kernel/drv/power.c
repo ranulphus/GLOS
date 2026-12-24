@@ -28,7 +28,10 @@
 #include "kcfg.h"
 #include "kprintf.h"
 #include "mm.h"
+#include "agent.h"
+#include "ndm.h"
 #include "power.h"
+#include "powermath.h"
 #include "sched.h"
 #include "vdos.h"
 #include "vm.h"
@@ -37,6 +40,9 @@ static struct power_info pw;
 static int surveyed;
 u16 power_c2_port;
 u32 power_c2_entries;
+volatile u64 power_tsc_adj;
+u32 power_deep_measured, power_deep_lost_n;
+u64 power_deep_lost;
 
 static void cpuid(u32 leaf, u32 r[4])
 {
@@ -72,6 +78,7 @@ static void survey_cpu(void)
     memcpy(vend, &r[1], 4), memcpy(vend + 4, &r[3], 4), memcpy(vend + 8, &r[2], 4), vend[12] = 0;
     pw.vendor = !strcmp(vend, "GenuineIntel") ? POWER_INTEL : !strcmp(vend, "AuthenticAMD") ? POWER_AMD : POWER_OTHER;
     cpuid(1, r);
+    pw.has_tsc = (u8)((r[3] >> 4) & 1);
     fam = (r[0] >> 8) & 0xF, mod = (r[0] >> 4) & 0xF;
     pw.family = fam == 15 ? fam + ((r[0] >> 20) & 0xFF) : fam;
     pw.model = fam == 15 || (fam == 6 && pw.vendor == POWER_INTEL) ? mod | ((r[0] >> 12) & 0xF0) : mod;
@@ -311,6 +318,65 @@ static void survey_acpi(void)
     }
 }
 
+static u32 pm_mask(void) { return pw.flags & 0x100 ? 0xFFFFFFFFu : 0xFFFFFFu; }   /* TMR_VAL_EXT: 32 bits */
+
+static int pm_ok(void) { return pw.pm_tmr && pw.pm_tmr < 0x10000 && pw.pm_tmr_ticks; }
+
+/* The PM timer, read so that a glitch can't pass (the PIIX4's erratum: a read as the count's carry ripples may be
+   off; 86Box's bf6 read a tick back, 12-24): three reads, the middle one once they're in order, as Linux's
+   acpi_pm_read_verified. */
+static u32 pm_read(void)
+{
+    u32 v1, v2, v3, k, mask = pm_mask();
+    u16 port = (u16)pw.pm_tmr;
+    for (k = 0; k < 8; k++) {
+        v1 = inl(port) & mask;
+        v2 = inl(port) & mask;
+        v3 = inl(port) & mask;
+        if (!((v1 > v2 && v1 < v3) || (v2 > v3 && v1 < v3) || (v1 > v2 && v2 > v3)))
+            break;
+    }
+    return v2;
+}
+
+/* b - a on the timer, as a count forward: a step back (a glitch the reads let through) is none, not a wrap's
+   4.7 s */
+static u32 pm_since(u32 a, u32 b)
+{
+    u32 mask = pm_mask(), d = (b - a) & mask;
+    return d > (mask >> 1) ? 0 : d;
+}
+
+/* The TSC's rate by the PM timer: 20 ms of its ticks (interrupts on between the two reads of both, which are taken
+   together: an interrupt in the middle counts in both). */
+static void tsc_calibrate(void)
+{
+    u32 f, pm0, pm = 0, el = 0, k, mask = pm_mask();
+    u64 t0, t1;
+    if (!pw.has_tsc || !pm_ok()) {
+        if (pw.pm_tmr)
+            kprintf("GLOS-POWER tsc=unmeasured why=%s\n", !pw.has_tsc ? "no-tsc" : "pm-timer");
+        return;
+    }
+    f = irq_save();
+    pm0 = pm_read();
+    t0 = rdtsc();
+    irq_restore(f);
+    for (k = 0; el < POWER_PM_HZ / 50 && k < 20000000u; k++) {
+        pm = inl((u16)pw.pm_tmr) & mask;
+        el = pm_since(pm0, pm);
+    }
+    f = irq_save();
+    t1 = rdtsc();
+    pm = pm_read();
+    irq_restore(f);
+    el = pm_since(pm0, pm);
+    pw.tsc_q16 = el >= POWER_PM_HZ / 100 ? power_tsc_q16(t1 - t0, el) : 0;   /* (10 ms at least of the 20) */
+    if (!pw.tsc_q16)
+        kprintf("GLOS-POWER tsc=unmeasured why=%s pm_ticks=%u reads=%u tsc_hi=%u tsc_lo=%u\n",
+                el < POWER_PM_HZ / 100 ? "short" : "rate", el, k, (u32)((t1 - t0) >> 32), (u32)(t1 - t0));
+}
+
 void power_survey(void)
 {
     if (surveyed)
@@ -318,12 +384,58 @@ void power_survey(void)
     memset(&pw, 0, sizeof pw);
     survey_cpu();
     survey_acpi();
+    tsc_calibrate();
     surveyed = 1;
     kprintf("GLOS-POWER cpu=%s c1e=%s tsc=%s mwait=%u acpi=%s pm_tmr=%x/%s c2=%s c3=%s s5=%s\n",
             !pw.cpu_known ? "none" : pw.vendor == POWER_INTEL ? "intel" : pw.vendor == POWER_AMD ? "amd" : "other",
             power_c1e_word(pw.c1e), pw.tsc_invariant ? "invariant" : "varies", pw.mwait,
             pw.rsdp ? (pw.fadt ? "yes" : "no-fadt") : "no", pw.pm_tmr, pw.pm_tmr_ticks ? "ticks" : "still",
             power_c2_word(&pw), power_c3_word(&pw), pw.s5 ? "found" : "none");
+    if (pw.tsc_q16)
+        kprintf("GLOS-POWER tsc per_pm_tick=%u.%03u mhz=%u\n", pw.tsc_q16 >> 16, ((pw.tsc_q16 & 0xFFFF) * 1000) >> 16,
+                (u32)(((u64)pw.tsc_q16 * POWER_PM_HZ) >> 16) / 1000000u);   /* (u32 / u32 after the cast) */
+}
+
+/* Around an idle that may stop the TSC: the PM timer and the TSC read together on the way in and out (interrupts
+   off), and what the TSC missed added to the kernel's (power_tsc_adj). An idle in which the TSC ran (C1, C2, an
+   emulator's) adds nothing: power_tsc_lost's floor. */
+static u32 deep_pm0;
+static u64 deep_t0;
+
+void power_deep_enter(void)
+{
+    if (!pw.tsc_q16)
+        return;
+    deep_pm0 = pm_read();
+    deep_t0 = rdtsc();
+}
+
+void power_deep_leave(void)
+{
+    u64 t1, lost;
+    u32 pm1;
+    if (!pw.tsc_q16)
+        return;
+    t1 = rdtsc();
+    pm1 = pm_read();
+    lost = power_tsc_lost(pm_since(deep_pm0, pm1), t1 - deep_t0, pw.tsc_q16);
+    power_deep_measured++;
+    if (lost) {
+        power_tsc_adj += lost;
+        power_deep_lost += lost;
+        power_deep_lost_n++;
+    }
+}
+
+/* (the owner's 2026-12-24: "Only while no DOS program runs") A TSC-stopping idle only while no program but GLOS's
+   own apps runs: no job of DOS's (a DOS program, DOS-GL's, a kind-3 app: agent_dos_busy), no machine's job. A DOS
+   program's RDTSC is the CPU's, which such an idle stops. */
+int power_deep_allowed(const char **why)
+{
+    const char *w = agent_dos_busy() ? "program" : ndm_dos_busy() ? "machine" : 0;
+    if (why)
+        *why = w;
+    return !w;
 }
 
 /* [power] idle, once GLOS.CFG is read (kernel/core/config.c's apply_read: the file comes after the survey, which
@@ -352,10 +464,14 @@ void power_config(void)
 void power_idle_c2(void)
 {
     power_c2_entries++;
+    power_deep_enter();                         /* (C2 keeps the TSC: measured for the proof that nothing is added
+                                                   where it ran, glos power's "deep idles") */
     inb(power_c2_port);
     if (pw.pm_tmr && pw.pm_tmr < 0x10000)
         inl((u16)pw.pm_tmr);
     __asm__ volatile("sti; hlt" ::: "memory");
+    cli();
+    power_deep_leave();
 }
 
 int power_can_off(void)
@@ -508,6 +624,15 @@ u32 power_text(char *b, u32 room)
             p->flags & 4 ? "; C1 by HLT" : "");
     }
     PUT("processors: %u in the tables (Processor objects), %u in the MADT\n", p->cpus_aml, p->madt_cpus);
+    if (p->tsc_q16) {
+        const char *why = 0;
+        int ok = power_deep_allowed(&why);
+        u32 hz = (u32)(((u64)p->tsc_q16 * POWER_PM_HZ) >> 16);
+        PUT("tsc: %u.%03u cycles per PM tick (%u MHz); idles measured %u, the TSC stopped in %u (%u ms lost)\n",
+            p->tsc_q16 >> 16, ((p->tsc_q16 & 0xFFFF) * 1000) >> 16, hz / 1000000u, power_deep_measured,
+            power_deep_lost_n, power_div64(power_deep_lost, hz / 1000u + 1));
+        PUT("deep idle now: %s%s\n", ok ? "allowed" : "not: a ", ok ? "" : why);
+    }
     if (power_c2_port)
         PUT("idle: C2 by port %x ([power] idle = c2), entered %u times\n", power_c2_port, power_c2_entries);
     else

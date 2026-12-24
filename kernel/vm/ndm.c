@@ -24,6 +24,7 @@
 #include "pci.h"
 #include "kmutex.h"
 #include "kprintf.h"
+#include "power.h"
 #include "mm.h"
 #include "pmc.h"
 #include "kcfg.h"
@@ -148,6 +149,8 @@ struct ndm {
     signed char com_real;               /* (U9) its port (0-3) on the PC's own of that number, -1 none */
     signed char com_usb;                /* (U9 part 2) ... that port a USB adapter's: its line (1-4), 0 the PC's UART */
     volatile int done;
+    u8 nonapp;                                  /* (power, 12-24) a program not GLOS's own app has started in it
+                                                   (kind 0, 2, 3: one that may read RDTSC): kept to its end */
     volatile int ending;                        /* (#89) its end() begun (killed or by itself): GLOS leaving waits */
     int code, gone;
     void (*kick)(void *ctx);
@@ -1023,6 +1026,8 @@ static void exec_cap(struct ndm *m, const struct dos_regs86 *r)
     if (!path[0])
         return;
     cap = cap_of(m, path, 0, 0, &kind, 0);
+    if (kind != 1)
+        m->nonapp = 1;                          /* (a program it EXECs: the machine's no longer GLOS's own app's alone) */
     if (cap != m->cap_kb) {
         m->cap_kb = cap;
         xms_cap(m->xms, cap);
@@ -1303,6 +1308,19 @@ int ndm_ending_wait(void)
     irq_restore(f);
     since = 0;
     return 0;
+}
+
+/* (power management, the owner's 2026-12-24) A machine runs a program not GLOS's own app's, job or not (a shell's
+   or a Terminal's DOS program has none): power.c's deep idle waits for its end. */
+int ndm_dos_busy(void)
+{
+    u32 f = irq_save();
+    struct ndm *m;
+
+    for (m = machines; m && !(m->nonapp && !m->done); m = m->next)
+        ;
+    irq_restore(f);
+    return m != 0;
 }
 
 /* A machine with a job number runs (glos reboot is refused, as for the system VM's jobs: agent_busy) */
@@ -3378,7 +3396,7 @@ static struct ndm *screen_m;                    /* (the machine with the screen:
 static void pit_base(struct ndm *m)
 {
     if (joy_tsc_mhz()) {
-        m->pit_tsc = (u32)rdtsc();
+        m->pit_tsc = (u32)ktsc();
         m->pit_how = 1;
     } else if (joy_pit_free()) {
         m->pit_real = joy_pit_count();
@@ -3392,7 +3410,7 @@ static void pit_fine(struct ndm *m)
     u32 c = 0, mhz = joy_tsc_mhz();
 
     if (m->pit_how == 1 && mhz)
-        c = ((u32)rdtsc() - m->pit_tsc) / mhz * 1193u / 1000u;
+        c = ((u32)ktsc() - m->pit_tsc) / mhz * 1193u / 1000u;
     else if (m->pit_how == 2 && joy_pit_free())
         c = (u16)(m->pit_real - joy_pit_count());           /* (mode 2 counts down) */
     if (c > VPIT_HZ / 1024 * 16)                /* (2026-12-14: 16 ms, not one tick's 1 ms. A kernel tick late (the
@@ -6715,6 +6733,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
         int kind;
 
         m->cap_kb = cap_of(m, image ? name : path, image, len, &kind, m->profile);
+        m->nonapp = (u8)(kind != 1);            /* (not read, -1: a DOS program's for the purpose) */
         kprintf("GLOS-NDOS memory prog=%s cap_kb=%u kind=%d\n", m->name, m->cap_kb, kind);
     }
     memset(&m->start, 0, sizeof m->start);

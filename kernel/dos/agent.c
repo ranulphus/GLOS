@@ -112,6 +112,8 @@ struct agent_job {
     u8 full;                                    /* ... until it wanted the screen (or KRUN_FULL) */
     u32 nput;                                   /* bytes of its output kept so far (said when it ends: the log's) */
     u8 detach;                                  /* KRUN_DETACH: nobody's; no output kept */
+    u8 kind_seen;                               /* (power, 12-24) its program's kind + 1 at its EXEC (session.c's:
+                                                   1+1 GLOS's own app); 0 not known yet */
     u8 dir_step;                                /* starting in dir: 1 its drive set, 2 its folder, 0 done */
     u8 told;                                    /* the GLOS_JOB_ state its app last heard of, FFh none */
     void *app_owner;                            /* its app (struct app), or NULL */
@@ -286,7 +288,7 @@ int agent_post_run(void *owner, const char *cmd, int direct, int exclusive, cons
     j->profile[i] = 0;
     j->out[0].head = j->out[0].tail = j->out[1].head = j->out[1].tail = 0;
     j->nput = 0;
-    j->from_app = j->console = j->full = j->detach = j->dir_step = 0;
+    j->from_app = j->console = j->full = j->detach = j->dir_step = j->kind_seen = 0;
     j->told = 0xFF;
     j->app_owner = NULL;
     j->notify = 0;
@@ -873,6 +875,25 @@ int agent_busy(void)
     u32 i;
     for (i = 0; i < njobs; i++)
         if (jobs[i].state == J_QUEUED || jobs[i].state == J_RUNNING)
+            return 1;
+    return 0;
+}
+
+/* (power management, the owner's 2026-12-24) The running job's program's kind, at its own EXEC (session.c): 0 a
+   plain DOS program's, 1 GLOS's own app's, 2 DOS-GL's, 3 an app with DOS-GL's mark too; < 0 not read. */
+void agent_job_kind(int kind)
+{
+    if (running && !running->kind_seen && kind >= 0)
+        running->kind_seen = (u8)(kind + 1);
+}
+
+/* A job of DOS's runs or waits: queued, or running and not known to be GLOS's own app (the desktop and GLOS's apps
+   run as jobs too, which a TSC-stopping idle leaves be: their time is GLOS's, never the CPU's RDTSC). */
+int agent_dos_busy(void)
+{
+    u32 i;
+    for (i = 0; i < njobs; i++)
+        if (jobs[i].state == J_QUEUED || (jobs[i].state == J_RUNNING && jobs[i].kind_seen != 2))
             return 1;
     return 0;
 }

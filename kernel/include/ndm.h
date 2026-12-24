@@ -41,6 +41,7 @@ u32 ndm_jobs(char *buf, u32 room);
 u32 ndm_dos_list(char *buf, u32 room);  /* (2.40) "NAME ID" a line each: the machines running a DOS program that isn't an
                                            app, a desktop's too (no job number): those "may we end?" can't ask */
 int ndm_busy(void);
+int ndm_dos_busy(void);                         /* a machine runs a program not GLOS's own app (power.c) */
 int ndm_fg_mouse(int dx, int dy, int buttons);  /* (N6g.5) glos mouse for the machine with the PC's mouse: 1 */
 struct thread;
 struct dpmi_ctx;

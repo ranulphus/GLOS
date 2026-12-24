@@ -41,6 +41,7 @@
 #include "joy.h"
 #include "kcfg.h"
 #include "kprintf.h"
+#include "power.h"
 #include "mixer.h"
 #include "mm.h"
 #include "nic.h"
@@ -114,17 +115,17 @@ static u32 now_us(void)
         return (u32)(((unsigned long long)t * 15625) >> 4) + calls * 4;
     }
     if (!b_tick || t - b_tick > 512) {
-        d = (u32)rdtsc() - b_tsc;
+        d = (u32)ktsc() - b_tsc;
         if (b_tick && t - b_tick < 1024) {      /* (the TSC's count still whole: the base moved on by it) */
             b_us += d / mhz;
             b_tsc += d / mhz * mhz;
         } else {
             b_us = (u32)(((unsigned long long)t * 15625) >> 4);
-            b_tsc = (u32)rdtsc();
+            b_tsc = (u32)ktsc();
         }
         b_tick = t;
     }
-    return b_us + ((u32)rdtsc() - b_tsc) / mhz;
+    return b_us + ((u32)ktsc() - b_tsc) / mhz;
 }
 
 /* (SF2) fm.c's writes for soft FM: into its queue, placed by the tick (softfm.c); the renderer woken if it had

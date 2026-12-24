@@ -2726,11 +2726,20 @@ def poweroff_case(profile, card):
                                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=600,
                   idle=45)
     rc1, out1, rc2, out2, rc3, out3 = -1, "", -1, "", -1, ""
+    busy_out, after_out = "", ""
     try:
         if agent.listening():
             rc1, out1, _ = agent.ssh("glos power")
             time.sleep(5)
             rc2, out2, _ = agent.ssh("glos power")
+            # (12-24, the PM timer as GLOS's clock: deep idle only while no DOS program runs, the owner's choice)
+            waiter = threading.Thread(target=lambda: agent.ssh("C:\\HX\\WAITSEC.COM 8", timeout=60))
+            waiter.start()
+            time.sleep(3)
+            busy_out = agent.ssh("glos power")[1].replace("\r", "")
+            waiter.join(60)
+            time.sleep(1)
+            after_out = agent.ssh("glos power")[1].replace("\r", "")
             rc3, out3, _ = agent.ssh("glos poweroff")
     except subprocess.TimeoutExpired:
         pass
@@ -2749,12 +2758,21 @@ def poweroff_case(profile, card):
     if profile == "bf6":
         checks["idle-c2"] = "GLOS-POWER idle=c2 port=4014 latency=90\n" in log    # (P_LVL2: P_BLK 4010h + 4)
         checks["c2-counted"] = "idle: C2 by port 4014 ([power] idle = c2)" in out1 and 0 < n[0] < n[1]
+        # (12-24) the TSC against the PM timer: a P-II 350's ~97.8 cycles a tick; C2's idles measured, none counted
+        # as the TSC stopped (it runs in C2: power_tsc_lost's floor); deep idle at rest, not with WAITSEC running
+        m = re.search(r"tsc: (\d+)\.\d+ cycles per PM tick \((\d+) MHz\); idles measured (\d+), the TSC stopped in "
+                      r"(\d+)", out2)
+        checks["tsc-rate"] = m is not None and 90 <= int(m.group(1)) <= 105 and 320 <= int(m.group(2)) <= 380
+        checks["tsc-kept"] = m is not None and int(m.group(3)) > 0 and m.group(4) == "0"
+        checks["deep-rest"] = "deep idle now: allowed" in out2 and "deep idle now: allowed" in after_out
+        checks["deep-busy"] = "deep idle now: not: a " in busy_out
         checks["said-off"] = "turns the PC off" in out3
         checks["s5"] = "GLOS-POWER off s5=0/0 pm1a_cnt=4040 pm1b_cnt=0 flushed=0/1\n" in log
         checks["box-off"] = (log.rstrip("\n").endswith("flushed=0/1") and "off=failed" not in log and took < 150
                              and log.count("GLOS-NATIVE step=kernel") == 1)
     else:
         checks["idle-hlt"] = "GLOS-POWER idle=hlt asked=c2 why=no-c2\n" in log and "idle: HLT (C1)" in out1
+        checks["no-tsc-line"] = "tsc: " not in out1             # (a 486: no TSC, no PM timer)
         checks["said-cant"] = "can't be turned off" in out3
         checks["stopped"] = "GLOS-POWER off=none why=no-acpi" in log
     if any(not v for v in checks.values()):
