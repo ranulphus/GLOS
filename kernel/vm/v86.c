@@ -60,6 +60,7 @@ static u32 still_n[16], still_since[16];
 static u16 held_lines, held_tried;              /* (D4: masked while DOS has them masked; held long and quieting tried) */
 static u32 held_since[16];
 static u32 claimed_n[16], passed_n[16];         /* (D4, glos irq: interrupts GLOS's drivers claimed; those given DOS) */
+static u32 passed_at[16];                       /* (2026-12-24, glos irq: the tick the last was given DOS) */
 
 struct vm vm;
 static struct trapframe start_frame;
@@ -464,6 +465,7 @@ static void chained(struct trapframe *tf)
         if (!(vm.pic.inflight >> irq & 1))
             flight_since[irq] = timer_ticks();
         passed_n[irq]++;
+        passed_at[irq] = timer_ticks();
         vpic_raise_hw(&vm.pic, irq);
         vm_sync_mask();
         vm_kick();
@@ -617,6 +619,44 @@ u32 vm_irq_report(char *b, u32 max)
             }
         n += (u32)ksnprintf(b + n, max - n, "%s\n", first ? "-" : "");
     }
+    /* (2026-12-24, athlon64's stuck system VM: IRQ 10's deliveries to DOS stopped, its SATA's BIOS waiting) What the
+       lines above can't say, on lines of their own (a suite reads the irq= lines as they were): when each line DOS
+       has last got one, the virtual PIC's registers and GLOS's own line sets, and each IDE controller of DOS's: its
+       drives' alternate status (read: unlike the status register, it doesn't clear the drive's interrupt) and its
+       bus master's status (read only). */
+    if (n + 120 < max) {
+        u32 now = timer_ticks();
+        n += (u32)ksnprintf(b + n, max - n, "dos-last");
+        for (irq = 0; irq < 16; irq++)
+            if (passed_n[irq])
+                n += (u32)ksnprintf(b + n, max - n, " %u=%ums", irq, (now - passed_at[irq]) * 1000u / 1024u);
+        n += (u32)ksnprintf(b + n, max - n, "\n");
+    }
+    if (n + 200 < max)
+        n += (u32)ksnprintf(b + n, max - n, "vpic irr=%04x isr=%04x imr=%04x inflight=%04x held=%04x storm=%04x deaf=%04x "
+                            "up=%04x mine=%04x phys_mask=%04x kernel_masked=%04x\n",
+                            vm.pic.p[0].irr | vm.pic.p[1].irr << 8, vpic_isr(&vm.pic), vpic_imr(&vm.pic),
+                            vm.pic.inflight, held_lines, storm_lines, deaf_lines, up_lines, mine_lines, vm.phys_mask,
+                            kernel_masked);
+    {
+        struct pci_dev *d;
+        for (i = 0; (d = pci_at(i)) != NULL && n + 100 < max; i++) {
+            u32 cmd[2], ctl[2], bm, ch;
+            u8 alt[2], bms[2];
+            if (d->class != 0x01 || d->subclass != 0x01 || d->keeper != 0)
+                continue;                       /* (an IDE controller of DOS's) */
+            for (ch = 0; ch < 2; ch++) {
+                int native = (d->progif >> (ch * 2)) & 1;
+                cmd[ch] = native ? d->bar[ch * 2] & ~3u : ch ? 0x170 : 0x1F0;
+                ctl[ch] = native ? (d->bar[ch * 2 + 1] & ~3u) + 2 : ch ? 0x376 : 0x3F6;
+                alt[ch] = cmd[ch] && ctl[ch] > 2 ? inb((u16)ctl[ch]) : 0xFF;
+            }
+            bm = (d->progif & 0x80) && (d->bar[4] & 1) ? d->bar[4] & ~3u : 0;
+            bms[0] = bm ? inb((u16)(bm + 2)) : 0xFF, bms[1] = bm ? inb((u16)(bm + 10)) : 0xFF;
+            n += (u32)ksnprintf(b + n, max - n, "ide %02x:%02x.%u alt=%02x/%02x bm=%02x/%02x ports=%x/%x bm_at=%x\n",
+                                d->bus, d->dev, d->fn, alt[0], alt[1], bms[0], bms[1], cmd[0], cmd[1], bm);
+        }
+    }
     return n;
 }
 
@@ -765,6 +805,7 @@ static void vm_irq_line(struct trapframe *tf)
     if (irq >= 3)
         still(irq);                             /* (D4: a line of DOS's alone, nobody serving its device) */
     passed_n[irq]++;
+    passed_at[irq] = timer_ticks();
     vm.phys_mask |= (u16)(1u << irq);
     pic_set_mask(vm.phys_mask);
     vpic_raise_hw(&vm.pic, irq);

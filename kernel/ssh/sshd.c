@@ -3870,9 +3870,9 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
     }
     if (!strcmp(cmd, "glos irq")) {               /* (D4) each interrupt line: edge or level, whose, its counts, its
                                                    state, its devices and their keepers (v86.c's vm_irq_report) */
-        char *t = kmalloc(2048);
+        char *t = kmalloc(4096);                /* (12-24: the vpic, dos-last and ide lines after the lines') */
         if (t) {
-            vm_irq_report(t, 2048);
+            vm_irq_report(t, 4096);
             say(ch, 0, t);
             kfree(t);
         }
