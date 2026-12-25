@@ -60,6 +60,7 @@ static void wrmsr(u32 msr, u64 v)
 }
 
 static void wbinvd(void) { __asm__ volatile("wbinvd" ::: "memory"); }
+void cpu_caches_flush(void) { wbinvd(); }       /* (12-25: DRAW CACHE's switch of RAM pages to write-combining) */
 
 static u32 unit_base(int u) { return u < 8 ? (u32)u << 16 : 0x80000u + ((u32)(u - 8) << 14); }
 static u32 unit_size(int u) { return u < 8 ? 0x10000u : 0x4000u; }

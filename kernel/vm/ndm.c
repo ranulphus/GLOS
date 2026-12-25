@@ -921,6 +921,7 @@ struct rm_state *ndm_rm(void *thread_ctx) { return thread_ctx ? &((struct ndm *)
 
 struct dpmi_ctx *ndm_dpmi(void *thread_ctx) { return thread_ctx ? ((struct ndm *)thread_ctx)->dpmi : 0; }
 int ndm_status_own(void *thread_ctx) { return thread_ctx && ((struct ndm *)thread_ctx)->full; }
+struct xms *ndm_xms(void *m) { return m ? ((struct ndm *)m)->xms : 0; }     /* (12-25: DRAW CACHE's) */
 /* (12-24) The machine has the PC's own FM chip (not soft FM), and at 388h, where its program reaches it: GLOS's answer
    for its ports is theirs as they are, so they are passed in its turns (cpu_io_fm) */
 int ndm_fm_own(void *thread_ctx) { return thread_ctx && fm_owner == thread_ctx && midi_fm_port() == 0x388; }
@@ -2036,11 +2037,18 @@ static void *em_grow(void *old, unsigned long bytes)
     return n + 1;
 }
 
+/* (12-25) Its DPMI client maps that (0800h of one of its XMS blocks): xms.c keeps the block (xms_host's mapped) */
+static int x_mapped(void *ctx, u32 phys, u32 size)
+{
+    struct ndm *m = ctx;
+    return m && m->dpmi && dpmi_phys_maps(m->dpmi, phys, size);
+}
+
 /* Its XMS and EMS, before its program's first instruction (either may be missing: no memory for it). */
 static void extended(struct ndm *m)
 {
     static const struct ems_ops ops0 = { 0, em_map, em_alloc, em_free, em_page_at, em_page_done };
-    struct xms_host h = { 0, x_low, x_a20_set, x_a20_get };
+    struct xms_host h = { 0, x_low, x_a20_set, x_a20_get, x_mapped };
     struct ems_ops ops = ops0;
     u32 cap = m->cap_kb, total = pmm_free_frames() / 8;
 

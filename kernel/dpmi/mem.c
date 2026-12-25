@@ -313,6 +313,7 @@ int lin_alloc(u32 size, struct block **out)
         return 0x8013;                          /* physical memory unavailable */
     }
     b->handle = ++dctx->next_handle;
+    b->phys = 0;                                /* (12-25: set where it is a mapping of physical memory) */
     b->lin = lin;
     b->size = size;
     b->kind = BK_MEM;
@@ -366,6 +367,7 @@ int lin_alloc_at(u32 lin, u32 size, int now, struct block **out)
         return 0x8013;
     }
     b->handle = ++dctx->next_handle;
+    b->phys = 0;                                /* (12-25: set where it is a mapping of physical memory) */
     b->lin = lin;
     b->size = size;
     b->kind = BK_MEM;
@@ -528,12 +530,26 @@ int phys_map(u32 phys, u32 size, u32 *lin)
             return 0x8013;
         }
     b->handle = 0;
+    b->phys = 0;                                /* (12-25: set where it is a mapping of physical memory) */
     b->lin = at;
     b->size = n << 12;
+    b->phys = base;                             /* (dpmi_phys_maps: an XMS block mapped) */
     b->kind = BK_PHYS;
     b->level = (u8)dctx->nlv;
     insert(b);
     *lin = at + off;
+    return 0;
+}
+
+/* (2026-12-25) One of c's 0800h mappings of physical memory covers part of phys..phys+size: 1. A machine's XMS
+   (xms.c) won't free or resize a block its client still has mapped (DOS-GL's ring in a locked block, 0800h:
+   ndm_lfb_ok): its frames would go to others while the client could still write them. */
+int dpmi_phys_maps(const struct dpmi_ctx *c, u32 phys, u32 size)
+{
+    const struct block *b;
+    for (b = c ? c->blocks : 0; b; b = b->next)
+        if (b->kind == BK_PHYS && b->phys && b->phys < phys + size && phys < b->phys + b->size)
+            return 1;
     return 0;
 }
 
@@ -558,6 +574,7 @@ int win_map(const void *kmem, u32 bytes, u32 *lin)
             return 0x8013;
         }
     b->handle = 0;
+    b->phys = 0;                                /* (12-25: set where it is a mapping of physical memory) */
     b->lin = at;
     b->size = n << 12;
     b->kind = BK_PHYS;
@@ -579,6 +596,7 @@ int lin_reserve(u32 bytes, u32 *lin)
     if (!(b = kmalloc(sizeof *b)))
         return 0x8013;
     b->handle = 0;
+    b->phys = 0;                                /* (12-25: set where it is a mapping of physical memory) */
     b->lin = at;
     b->size = n << 12;
     b->kind = BK_PHYS;
@@ -622,6 +640,7 @@ int lin_alias(u32 lin, const void *kva, u32 size)
             return -1;
         }
     b->handle = 0;
+    b->phys = 0;                                /* (12-25: set where it is a mapping of physical memory) */
     b->lin = lin;
     b->size = n << 12;
     b->kind = BK_HOST;
@@ -668,6 +687,7 @@ int lin_shared(u32 lin, const u32 *code, u32 ncode, const u32 *init, u32 ninit, 
         goto none;
     }
     b->handle = 0;
+    b->phys = 0;                                /* (12-25: set where it is a mapping of physical memory) */
     b->lin = lin;
     b->size = GLOS_MOD_SIZE;
     b->kind = BK_HOST;
@@ -690,6 +710,7 @@ int lin_host(u32 lin, u32 size)
         return -1;
     }
     b->handle = 0;
+    b->phys = 0;                                /* (12-25: set where it is a mapping of physical memory) */
     b->lin = lin;
     b->size = size;
     b->kind = BK_HOST;

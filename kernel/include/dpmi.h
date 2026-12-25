@@ -56,8 +56,11 @@ struct farptr {
 
 enum { BK_MEM, BK_PHYS, BK_HOST };
 
+struct dpmi_ctx;
+int dpmi_phys_maps(const struct dpmi_ctx *c, u32 phys, u32 size);      /* (12-25) an 0800h mapping of c's covers it */
 struct block {                          /* 0501h, 0800h mappings and the host's own */
     u32 handle, lin, size;              /* size: a whole number of pages */
+    u32 phys;                           /* (12-25) a BK_PHYS mapping's first page, physical (its frames: phys on) */
     u8 kind;                            /* BK_PHYS: not ours to free; BK_HOST: no handle */
     u8 level;                           /* the client level that made it (1: the first client) */
     struct block *next;

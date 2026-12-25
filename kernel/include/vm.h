@@ -269,10 +269,12 @@ struct xms_host {
     int (*low)(void *ctx, u32 lin, u8 *buf, u32 n, int write);
     void (*a20_set)(void *ctx, int on);
     int (*a20_get)(void *ctx);
+    int (*mapped)(void *ctx, u32 phys, u32 size);       /* (12-25) its client maps that (0800h): not freed nor moved */
 };
 struct xms *xms_new(const struct xms_host *h, u32 cap_kb);     /* 0 without memory */
 u32 xms_held_kb(const struct xms *x);           /* (2.33) what its handles hold, KB (x 0: none) */
 int xms_locked_has(const struct xms *x, u32 phys, u32 size);    /* (12-25) inside one of its locked blocks */
+struct xms *xms_sys(void);                      /* (12-25) the system VM's XMS */
 void xms_free(struct xms *x);                   /* its blocks given back */
 void xms_cap(struct xms *x, u32 cap_kb);        /* what its handles may hold from now (0 no cap; x may be 0) */
 void xms_call_in(struct xms *x, struct trapframe *tf);  /* its entry: AH the function */

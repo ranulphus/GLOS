@@ -35,6 +35,7 @@ struct xms {
 };
 
 static struct xms sys;                          /* the system VM's */
+struct xms *xms_sys(void) { return &sys; }      /* (12-25: DRAW CACHE's look at the system VM's locked blocks) */
 static struct bootinfo *bi;
 #define XMS_VER 0x0300                          /* (00h's AX, BX and DX) */
 #define XMS_REV 0x0001
@@ -140,6 +141,13 @@ int phys_copy(u32 dst, u32 src, u32 len)
 }
 
 /* ---- blocks */
+
+/* (2026-12-25) A machine's block that its DPMI client still has mapped (0800h): 1. Freed or resized then, its frames
+   could go to others while the client still writes them; refused as for a locked block (ABh) until it unmaps. */
+static int still_mapped(const struct xms *x, const struct emb *e)
+{
+    return x->h.mapped && e->kb && x->h.mapped(x->h.ctx, e->phys, e->kb * 1024u);
+}
 
 /* (2026-12-25) phys..phys+size inside one of its locked blocks: 1. A machine's DPMI client may map that (0800h,
    ndm_lfb_ok), its own memory: a card's DMA ring, physically contiguous, as plain DOS gives it (HIMEMX's EMB, its
@@ -403,8 +411,8 @@ void xms_call_in(struct xms *x, struct trapframe *tf)
     case 0x0A:
         if ((i = handle(x, tf->edx & 0xFFFF)) < 0)
             err = 0xA2;
-        else if (x->emb[i].locks)
-            err = 0xAB;
+        else if (x->emb[i].locks || still_mapped(x, &x->emb[i]))
+            err = 0xAB;                         /* (locked, or still mapped by its client: as locked, 12-25) */
         else {
             if (x->emb[i].kb)
                 pmm_free_run(x->emb[i].phys, (x->emb[i].kb + 3) / 4);
@@ -454,6 +462,8 @@ void xms_call_in(struct xms *x, struct trapframe *tf)
     case 0x8F:
         if ((i = handle(x, tf->edx & 0xFFFF)) < 0)
             err = 0xA2;
+        else if (still_mapped(x, &x->emb[i]))
+            err = 0xAB;                         /* (still mapped by its client: its frames stay where they are) */
         else
             err = resize(x, &x->emb[i], fn == 0x0F ? (tf->ebx & 0xFFFF) : tf->ebx);
         break;

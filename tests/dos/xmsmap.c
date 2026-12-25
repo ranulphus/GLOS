@@ -2,7 +2,8 @@
  * when conventional memory is short): an XMS block allocated (09h), locked (0Ch) for its physical address, mapped
  * by DPMI 0800h, a pattern written through the mapping and read back by XMS 0Bh (a move into conventional memory:
  * the block's own bytes, not the mapping's); unlocked and freed. With "machine" also: in a native machine 0800h of
- * memory that is no locked block of its own is refused. Lines "XMS-MAP name PASS|FAIL detail", then
+ * memory that is no locked block of its own is refused, and the block, unlocked but still mapped, can't be freed
+ * (ABh, as a locked one) until the mapping goes. Lines "XMS-MAP name PASS|FAIL detail", then
  * "XMS-MAP end fails=N".
  *
  *   XMSMAP          in the system VM
@@ -33,6 +34,26 @@ static void xms(__dpmi_regs *r)
 }
 
 static unsigned long pattern(unsigned long i) { return (i * 2654435761ul) ^ 0x5A5AC3C3ul; }
+
+/* GLOS_DRAW_CACHE through GLOS's DPMI entry, as DOS-GL's HAL calls it (hal/port/djgpp.c): 0, or GLOS's error code
+   (GLOS_E_FUNCTION 1: this CPU can't); a query's answer in *answer. -1: no GLOS. */
+static int glos_cache(unsigned long lin, unsigned long bytes, unsigned type, unsigned *answer)
+{
+    static struct { unsigned long off; unsigned short sel; } __attribute__((packed)) entry;
+    static struct { unsigned size, address, bytes, type; } q;
+    __dpmi_paddr p;
+    unsigned a = 0x0002020Au, b = (unsigned)&q, c = 0, d = 0;
+    unsigned char failed;
+    if (__dpmi_get_vendor_specific_api_entry_point("GLOS", &p) != 0)
+        return -1;
+    entry.off = p.offset32, entry.sel = p.selector;
+    q.size = sizeof q, q.address = lin, q.bytes = bytes, q.type = type;
+    __asm__ __volatile__("lcall *%[e]\n\tsetc %[f]" : "+a"(a), "+b"(b), "+c"(c), "+d"(d), [f] "=m"(failed)
+                         : [e] "m"(entry) : "esi", "edi", "cc", "memory");
+    if (answer)
+        *answer = q.type;
+    return failed ? (int)a : 0;
+}
 
 int main(int argc, char **argv)
 {
@@ -101,7 +122,39 @@ int main(int argc, char **argv)
             }
             snprintf(d, sizeof d, "lin=%08lx wrong=%lu", lin, bad);
             say("map", bad == 0, d);
+            {                                           /* (DRAW CACHE: write-combining by the PAT, or this CPU can't) */
+                unsigned ans = 99, ans2 = 99;
+                int rc = glos_cache(lin, KB * 1024u, 1, 0), rq, rb, rq2;
+                if (rc == 0) {
+                    rq = glos_cache(lin, KB * 1024u, 0x100, &ans);
+                    rb = glos_cache(lin, KB * 1024u, 6, 0);
+                    rq2 = glos_cache(lin, KB * 1024u, 0x100, &ans2);
+                    snprintf(d, sizeof d, "wc then wb: query %u then %u (rc %d %d %d)", ans, ans2, rq, rb, rq2);
+                    say("cache", rq == 0 && ans == 1 && rb == 0 && rq2 == 0 && ans2 == 0, d);
+                } else {
+                    snprintf(d, sizeof d, "rc=%d (%s)", rc, rc == 1 ? "this CPU can't: no PAT" : "refused");
+                    say("cache", rc == 1, d);
+                }
+            }
             __dpmi_free_ldt_descriptor(sel);
+            if (machine) {                              /* (unlocked but still mapped: not freed, its frames kept) */
+                memset(&r, 0, sizeof r);
+                r.h.ah = 0x0D, r.x.dx = handle;
+                xms(&r);
+                memset(&r, 0, sizeof r);
+                r.h.ah = 0x0A, r.x.dx = handle;
+                xms(&r);
+                snprintf(d, sizeof d, "ax=%u bl=%02x", r.x.ax, r.h.bl);
+                say("free-while-mapped-refused", r.x.ax == 0 && r.h.bl == 0xAB, d);
+                if (r.x.ax == 1) {                      /* (freed under its mapping: nothing more to do with it) */
+                    __dpmi_free_physical_address_mapping(&mi);
+                    printf("XMS-MAP end fails=%d\n", fails);
+                    return 1;
+                }
+                memset(&r, 0, sizeof r);
+                r.h.ah = 0x0C, r.x.dx = handle;     /* (locked again, as the rest expects) */
+                xms(&r);
+            }
             __dpmi_free_physical_address_mapping(&mi);
             if (machine) {                              /* (memory past the block: no locked block of its own) */
                 out.address = phys + KB * 1024u + 0x100000ul, out.size = 4096;
