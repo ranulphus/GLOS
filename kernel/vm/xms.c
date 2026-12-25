@@ -141,6 +141,21 @@ int phys_copy(u32 dst, u32 src, u32 len)
 
 /* ---- blocks */
 
+/* (2026-12-25) phys..phys+size inside one of its locked blocks: 1. A machine's DPMI client may map that (0800h,
+   ndm_lfb_ok), its own memory: a card's DMA ring, physically contiguous, as plain DOS gives it (HIMEMX's EMB, its
+   lock's address, 0800h): DOS-GL's WARP rings when conventional memory is short (Car & Driver's). */
+int xms_locked_has(const struct xms *x, u32 phys, u32 size)
+{
+    u32 i;
+    for (i = 0; x && i < NHANDLES; i++) {
+        const struct emb *e = &x->emb[i];
+        if (e->used && e->locks && phys >= e->phys && phys + size >= phys
+            && phys + size <= e->phys + e->kb * 1024u)
+            return 1;
+    }
+    return 0;
+}
+
 u32 xms_held_kb(const struct xms *x)
 {
     u32 i, kb = 0;

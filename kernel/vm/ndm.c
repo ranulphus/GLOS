@@ -4038,6 +4038,8 @@ int ndm_lfb_ok(u32 phys, u32 size)
 
     if (!m || phys + size <= phys)
         return 0;
+    if (m->xms && xms_locked_has(m->xms, phys, size))
+        return 1;                               /* (12-25: its own locked XMS block: a card's DMA ring, xms.c) */
     if (m->full && m->lfb_base && m->vram && phys >= m->lfb_base && phys + size <= m->lfb_base + m->vram)
         return 1;
     /* (N6g.2: any memory BAR of that card, its control registers too, as DOS-GL's HAL maps them; no other

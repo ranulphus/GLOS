@@ -1375,7 +1375,7 @@ loopa-shlib: all build/dj/SHLTEST.EXE build/dj/SHLNEXT.EXE build/dj/APITEST.EXE 
              build/apps/REPORTS.EXE build/apps/REPORT.EXE build/sdk/next/GUI.SHL gui-goldens check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py shlib -j $(JOBS)
 # An app's own threads (phase B step 4): THRTEST through the agent.
-loopa-ndos: all dos-tests build/dj/JOBTOOL.EXE build/dj/DPMICONF.EXE build/dj/THRTEST.EXE build/dj/VESALFB.EXE build/dj/VDSTEST.EXE \
+loopa-ndos: all dos-tests build/dj/JOBTOOL.EXE build/dj/DPMICONF.EXE build/dj/THRTEST.EXE build/dj/VESALFB.EXE build/dj/VDSTEST.EXE build/dj/XMSMAP.EXE \
             build/dj/PROFCHK.EXE build/dj/GLWCHK.EXE build/dj/RUNTEST.EXE build/apps/TERM.EXE build/dj/APITEST.EXE \
             dosgl-inputs check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py ndos -j $(JOBS)
@@ -1631,6 +1631,11 @@ build/dj/VESALFB.EXE: tests/dos/vesalfb.c
 # VDSTEST (tests/dos/vdstest.c): VDS (INT 4Bh) in a native machine, by DPMI 0300h as DOS-GL calls it; its physical
 # addresses checked from the system VM (docs/v1/native-dos.md, "VDS").
 build/dj/VDSTEST.EXE: tests/dos/vdstest.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
+# XMSMAP (tests/dos/xmsmap.c): an XMS block locked and mapped by 0800h, a card's DMA ring's way (12-25).
+build/dj/XMSMAP.EXE: tests/dos/xmsmap.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<

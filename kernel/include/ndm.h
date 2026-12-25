@@ -141,7 +141,8 @@ int ndm_screen_kill(void);
 int ndm_screen_switch(void);                     /* Ctrl+Alt+Tab: 1 if a full-screen machine went or came (N6f.2) */
 int ndm_screen_window(void);                     /* Alt+Enter on the card: 1 if it goes back to its window (N6f.3) */
 int ndm_full(u32 id, int on);                    /* glos ndos full/window: 0, or -1 (no such machine) */
-int ndm_lfb_ok(u32 phys, u32 size);              /* DPMI 0800h: the screen machine's card's LFB (N6f.4) */
+int ndm_lfb_ok(u32 phys, u32 size);              /* DPMI 0800h: the screen machine's card's LFB (N6f.4), or one of its
+                                                   own locked XMS blocks (12-25) */
 int ndm_shot_park_ask(void);                     /* glos shot: the full-screen machine to stand still (1: asked) */
 int ndm_shot_parked(void);                       /* ... it does (or there is none) */
 void ndm_shot_unpark(void);                      /* ... the capture done: it goes on */
