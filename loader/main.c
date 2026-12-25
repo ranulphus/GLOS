@@ -756,18 +756,20 @@ static int glos_main(const char *self)
     if (!a20_on()) return refuse("a20");
 
     /* Page directory, the 0-4 MB table (0-10FFFFh identity) and the kernel's
-       table at 0xC0000000 (supervisor.md §4). */
-    if (_dos_allocmem((3 * 4096 + 4096) >> 4, &tab_seg) != 0) return refuse("no-low-memory");
+       tables at 0xC0000000 (supervisor.md §4; KERNEL_TABLES of them since 2026-12-25: the image past 768 pages). */
+    pages = (unsigned)(bi.kernel_total >> 12);
+    if (pages > KERNEL_MAX_PAGES) return refuse("kernel-too-big");
+    if (_dos_allocmem(((2 + KERNEL_TABLES) * 4096UL + 4096) >> 4, &tab_seg) != 0) return refuse("no-low-memory");
     tab_phys = (((unsigned long)tab_seg << 4) + 0xFFF) & ~0xFFFUL;
-    for (a = 0; a < 3 * 4096UL; a += 4) poke32(tab_phys + a, 0);
+    for (a = 0; a < (2 + KERNEL_TABLES) * 4096UL; a += 4) poke32(tab_phys + a, 0);
     bi.pd_phys = tab_phys;
     poke32(tab_phys, (tab_phys + 0x1000) | 3);
-    poke32(tab_phys + KERNEL_PDE * 4, (tab_phys + 0x2000) | 3);
+    for (i = 0; i < KERNEL_TABLES; i++)          /* (the tables one after another: entry 0x100 + i the image's page i) */
+        poke32(tab_phys + (KERNEL_PDE + i) * 4UL, (tab_phys + 0x2000 + i * 4096UL) | 3);
     for (i = 0; i < 0x110; i++)
         poke32(tab_phys + 0x1000 + i * 4UL, ((unsigned long)i << 12) | 3);
-    pages = (unsigned)(bi.kernel_total >> 12);
     for (i = 0; i < pages; i++)
-        poke32(tab_phys + 0x2000 + (0x100 + i) * 4UL, (bi.kernel_phys + ((unsigned long)i << 12)) | 3);
+        poke32(tab_phys + 0x2000 + (0x100 + (unsigned long)i) * 4UL, (bi.kernel_phys + ((unsigned long)i << 12)) | 3);
 
     bi.seed_len = read_key_file(self, "SEED.BIN", bi.seed, sizeof bi.seed);
     bi.hostkey_len = read_key_file(self, "HOSTKEY", bi.hostkey, sizeof bi.hostkey);

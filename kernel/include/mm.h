@@ -6,7 +6,9 @@
 struct bootinfo;
 
 #define KMAP_BASE   0xDFC00000u         /* 1024 one-page windows onto any frame */
-#define HEAP_BASE   0xC0400000u         /* kmalloc's region, grown a page at a time */
+#define HEAP_BASE   0xC8C00000u         /* kmalloc's region, grown a page at a time (C0400000h until 2026-12-25: the
+                                           image's second page table has that slot now, KERNEL_PDE + 1; here after the
+                                           native machines' 16 MB) */
 #define HEAP_MAX    0x00400000u
 #define DMA_BASE    0xC0800000u         /* dma_alloc's region: 4 MB at most */
 #define FB_BASE     0xC0C00000u         /* mm_fb_map's region: the screen's framebuffer */

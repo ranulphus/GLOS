@@ -20,6 +20,11 @@ typedef unsigned int   bi_u32;
 #define KERNEL_SUM       0x4D555341UL           /* "ASUM", its fifth: the sixth is the Adler-32 of bytes 24.. */
 #define KERNEL_LINK      0xC0100000UL           /* where the kernel is linked */
 #define KERNEL_PDE       0x300                  /* page-directory slot of 0xC0000000 */
+#define KERNEL_TABLES    2                      /* (2026-12-25, the owner's choice: the image was at 749 of one table's
+                                                   768 pages) the image's page tables, KERNEL_PDE on: 1,792 pages from
+                                                   C0100000h. A loader from before maps one: it can't start a kernel
+                                                   of more than 768 pages (its bss cleared through that mapping) */
+#define KERNEL_MAX_PAGES (KERNEL_TABLES * 1024u - 0x100u)
 
 /* Selectors in the loader's GDT, kept by the kernel's (supervisor.md §3.1). */
 #define BOOT_SEL_CODE32  0x08

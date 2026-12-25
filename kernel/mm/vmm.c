@@ -1,7 +1,8 @@
 /* The kernel's address space (supervisor.md §4): its own page directory with
  *   PDE 0      0-10FFFFh identity (the same table in every address space)
- *   PDE 300h   the kernel image and bss at C0100000h (contiguous physically)
- *   PDE 301h   the kmalloc heap at C0400000h
+ *   PDE 300h   the kernel image and bss at C0100000h (contiguous physically), and PDE 301h for the rest of them
+ *              (2026-12-25: up to 1,792 pages, not 768)
+ *   PDE 323h   the kmalloc heap at C8C00000h (C0400000h, PDE 301h, until 2026-12-25)
  *   PDE 302h   memory devices read and write themselves (dma_alloc) at C0800000h
  *   PDE 37Fh   the kmap window at DFC00000h
  *   PDE 3FFh   the page directory itself (page tables visible at FFC00000h)
@@ -25,7 +26,7 @@ extern char __kernel_start[], __kernel_end[];
 static u32 kpd[1024] __attribute__((aligned(4096)));
 static u32 kpt_low[1024] __attribute__((aligned(4096)));
 static u32 kpt_ndm[NDM_SLOTS / 4 * 1024] __attribute__((aligned(4096)));   /* (4 KB a table, 4 slots each) */
-static u32 kpt_kernel[1024] __attribute__((aligned(4096)));
+static u32 kpt_kernel[KERNEL_TABLES * 1024] __attribute__((aligned(4096)));    /* (the image's: KERNEL_PDE on) */
 static u32 kpt_heap[1024] __attribute__((aligned(4096)));
 static u32 kpt_kmap[1024] __attribute__((aligned(4096)));
 static u32 kpt_dma[1024] __attribute__((aligned(4096)));
@@ -893,7 +894,7 @@ void mm_init(struct bootinfo *bi)
     bits_bytes = (frames + 31) / 32 * 4;
     bits_pages = (bits_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
     bits_phys = bitmap_home(bi, bits_pages * PAGE_SIZE, image_phys + pages * PAGE_SIZE);
-    if (!frames || !bits_phys || bits_pages > 0x100 || 0x100 + pages > 1024) {
+    if (!frames || !bits_phys || bits_pages > 0x100 || pages > KERNEL_MAX_PAGES) {
         kprintf("GLOS-PANIC frame-bitmap frames=%u pages=%u home=%x image=%u\n", frames, bits_pages, bits_phys, pages);
         for (;;)
             hlt();
@@ -905,7 +906,8 @@ void mm_init(struct bootinfo *bi)
     kpd[VMLOW_BASE >> 22] = kernel_phys(kpt_low) | PTE_P | PTE_W;     /* (the same table, the kernel's alone) */
     for (i = 0; i < NDM_SLOTS / 4; i++)
         kpd[(NDM_BASE >> 22) + i] = kernel_phys(kpt_ndm + i * 1024) | PTE_P | PTE_W;
-    kpd[KERNEL_PDE] = kernel_phys(kpt_kernel) | PTE_P | PTE_W;
+    for (i = 0; i < KERNEL_TABLES; i++)
+        kpd[KERNEL_PDE + i] = kernel_phys(kpt_kernel + i * 1024) | PTE_P | PTE_W;
     kpd[HEAP_BASE >> 22] = kernel_phys(kpt_heap) | PTE_P | PTE_W;
     kpd[KMAP_BASE >> 22] = kernel_phys(kpt_kmap) | PTE_P | PTE_W;
     kpd[DMA_BASE >> 22] = kernel_phys(kpt_dma) | PTE_P | PTE_W;
