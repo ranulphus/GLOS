@@ -3377,8 +3377,9 @@ static u32 stat_line(char *b, u32 max)
     n += (u32)ksnprintf(b + n, max - n, "{\"ticks\":%u,\"hz\":1024,\"caught_up\":%u,\"threads\":{", timer_ticks(),
                         timer_caught_up());
     n += sched_stat(b + n, max - n);
-    n += (u32)ksnprintf(b + n, max - n, "},\"mem\":{\"total_kb\":%u,\"free_kb\":%u,\"heap_kb\":%u,\"cache_kb\":%u},"
-                        "\"irq\":[", pmm_total_frames() * 4, mm_avail_frames() * 4, kheap_bytes() / 1024, cache_kb());
+    n += (u32)ksnprintf(b + n, max - n, "},\"mem\":{\"total_kb\":%u,\"free_kb\":%u,\"heap_kb\":%u,\"heap_live_kb\":%u,"
+                        "\"cache_kb\":%u},\"irq\":[", pmm_total_frames() * 4, mm_avail_frames() * 4, kheap_bytes() / 1024,
+                        kheap_live_bytes() / 1024, cache_kb());
     for (i = 0; i < 16; i++)
         n += (u32)ksnprintf(b + n, max - n, "%s%u", i ? "," : "", cpu_irq_count((int)i));
     n += (u32)ksnprintf(b + n, max - n, "],\"vm\":{\"gp\":%u,\"int\":%u,\"irq\":%u},\"net\":", vm.n_gp, vm.n_int, vm.n_irq);

@@ -81,3 +81,20 @@ int heap_check(struct heap *h)
     }
     return off == h->size ? 0 : -1;
 }
+
+/* (2026-12-25) The bytes its blocks in use hold, headers too: what h->size (the extent, free blocks inside it
+   counted) can't say. A climb across programs' starts and ends is a leak; the extent's alone may be fragments
+   (DOS-GL's bench A round: heap_kb 1862 -> 1926 KB over 19 jobs). */
+u32 heap_live(struct heap *h)
+{
+    u32 off, live = 0;
+    struct blk *b;
+    for (off = 0; off < h->size; off += b->size) {
+        b = at(h, off);
+        if (b->magic != BLK_MAGIC || !b->size)
+            break;
+        if (b->used)
+            live += b->size;
+    }
+    return live;
+}

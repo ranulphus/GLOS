@@ -43,6 +43,7 @@ u32 pmm_alloc_high(u32 keep);           /* the disk cache's: the highest free fr
 void *mm_cache_map(u32 off, u32 bytes);  /* the disk cache's tables at CACHE_BASE + off; NULL if no room */
 u32 pmm_total_frames(void);             /* frames the loader gave GLOS */
 u32 kheap_bytes(void);                  /* the heap's size now */
+u32 kheap_live_bytes(void);             /* (12-25) the kernel heap's bytes in use (kheap_bytes: its extent) */
 u32 kernel_bytes(void);                 /* the image and its bss */
 
 u32 pmm_alloc_run(u32 n);                /* the kernel's frames: n contiguous, 0 if none */
@@ -119,6 +120,7 @@ void *heap_alloc(struct heap *h, size_t n);
 void heap_free(struct heap *h, void *p);
 int heap_has(struct heap *h, size_t n); /* 1: a free block takes n bytes without the heap growing */
 int heap_check(struct heap *h);         /* 0 when the block list is consistent */
+u32 heap_live(struct heap *h);          /* (12-25) the bytes its blocks in use hold (h->size: the extent) */
 
 /* The frame bitmap itself (tests/host/pmm_test.c). */
 struct pmm {

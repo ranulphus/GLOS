@@ -145,6 +145,7 @@ u32 pmm_frames(void) { return pmm.top; }
 u32 pmm_alloc_high(u32 keep) { LOCKED(u32, pmm.free > keep ? pmm_take_high(&pmm) : 0); }
 u32 pmm_total_frames(void) { return given; }
 u32 kheap_bytes(void) { return kheap.size; }
+u32 kheap_live_bytes(void) { LOCKED(u32, heap_live(&kheap)); }     /* (12-25: glos stat's heap_live_kb) */
 u32 kernel_bytes(void) { return (u32)__kernel_end - (u32)__kernel_start; }
 u32 pmm_alloc_run(u32 n) { LOCKED(u32, take_run(n)); }
 int pmm_claim(u32 phys, u32 n) { LOCKED(int, take_at(phys, n)); }
