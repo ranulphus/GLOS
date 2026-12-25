@@ -213,6 +213,25 @@ void cpu_io_status(int pass)
         m[0x3DA >> 3] |= (u8)(1u << (0x3DA & 7)), m[0x3BA >> 3] |= (u8)(1u << (0x3BA & 7));
 }
 
+/* (2026-12-24) The FM chip's ports, 388h-38Bh, in the machines' map: passed while the machine that has the PC's own
+   chip there runs (host.c's switches, ndm.c's chip_mine). Its program's every read of the chip's status, an AdLib
+   delay loop's thousands a frame, trapped: Car & Driver's ~1,300 a frame on bench A, ~5 ms of a 76 ms frame. GLOS's
+   answer for the machine that has the chip was the port's own, IN and OUT as they are. */
+void cpu_io_fm(int pass)
+{
+    static u8 passed;
+    u8 *m = tss_area + TSS_MACH;
+    u32 p;
+    if ((u8)(pass != 0) == passed)
+        return;
+    passed = (u8)(pass != 0);
+    for (p = 0x388; p <= 0x38B; p++)
+        if (passed)
+            m[p >> 3] &= (u8)~(1u << (p & 7));
+        else
+            m[p >> 3] |= (u8)(1u << (p & 7));
+}
+
 void cpu_set_esp0(u32 esp0) { TSS->esp0 = esp0; }
 
 void cpu_set_ldt(const void *base, u32 limit)

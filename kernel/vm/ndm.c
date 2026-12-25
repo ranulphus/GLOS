@@ -921,6 +921,9 @@ struct rm_state *ndm_rm(void *thread_ctx) { return thread_ctx ? &((struct ndm *)
 
 struct dpmi_ctx *ndm_dpmi(void *thread_ctx) { return thread_ctx ? ((struct ndm *)thread_ctx)->dpmi : 0; }
 int ndm_status_own(void *thread_ctx) { return thread_ctx && ((struct ndm *)thread_ctx)->full; }
+/* (12-24) The machine has the PC's own FM chip (not soft FM), and at 388h, where its program reaches it: GLOS's answer
+   for its ports is theirs as they are, so they are passed in its turns (cpu_io_fm) */
+int ndm_fm_own(void *thread_ctx) { return thread_ctx && fm_owner == thread_ctx && midi_fm_port() == 0x388; }
 void ndm_dpmi_set(void *thread_ctx, struct dpmi_ctx *c) { ((struct ndm *)thread_ctx)->dpmi = c; }
 u8 *ndm_low(void *thread_ctx) { return thread_ctx ? ((struct ndm *)thread_ctx)->mem : 0; }
 u16 ndm_psp(void *thread_ctx) { return (u16)dos_cur_psp(&((struct ndm *)thread_ctx)->dos); }
@@ -1390,6 +1393,8 @@ static void end(struct ndm *m, int code, const char *why)
     listed(m, 0);
     if (fm_owner == m) {                        /* (N6g.5: the FM chip and the MPU-401 GLOS's MIDI's again) */
         fm_owner = 0;
+        if (current->ctx == m)
+            cpu_io_fm(0);                       /* (12-24: its ports trapped again) */
         midi_unlend(MIDI_FM);
     }
     if (mpu_owner == m) {
@@ -3127,6 +3132,8 @@ static int chip_mine(struct ndm *m, struct ndm **owner, u32 port)
     f = irq_save();
     if (!*owner)
         *owner = m, got = 1;
+    if (got && owner == &fm_owner && current->ctx == m)
+        cpu_io_fm(ndm_fm_own(m));               /* (12-24: its ports passed from now, in its turns) */
     irq_restore(f);
     if (!got) {
         midi_unlend(port);                      /* (another machine was first after all) */
