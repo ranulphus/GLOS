@@ -7,6 +7,20 @@
  * on that frame (ESP0 follows it, kernel/arch/cpu.c), so the caller's own
  * stack is never touched, and the scheduler may switch threads meanwhile.
  *
+ * The frame lies below the stack pointer, where an interrupt in ring 0
+ * builds its own frame and its handlers' calls: with interrupts on, an
+ * RTC tick while the frame was being filled (push16 through a machine's
+ * memory, slow on the 486) went deeper than the 256 bytes left above it
+ * and wrote into it. The fields filled after the pushes were sound, but
+ * GS, FS, ES and DS (zeroed by the memset, never set again) held the
+ * handlers' return addresses, and trap_exit's POP GS took #GP in ring 0
+ * (GLOS-PANIC eip=trap_exit+10 err=the "selector", all GPRs 0: the 486's
+ * panic after a GUI.SHL MAP, 2026-12-21..29, caught by a ring of events
+ * and the stack's dump). So interrupts are off from the frame's memset to
+ * nest_enter's IRET, and again from nest_leave until the results are out
+ * of it (rm_nest_return, rm_nest_end: their state comes back as
+ * nest_enter's value and is put back once they are copied).
+ *
  * The real-mode stack, when the caller gives none (SS:SP 0), is the host's:
  * the block the client handed over at the mode switch (1687h's SI), one
  * RM_SLICE per nesting level, NEST_MAX of them. (Until 2026-11-03 the block
@@ -32,6 +46,7 @@
 #include "shot.h"
 #include "timer.h"
 #include "vm.h"
+#include "io.h"
 
 #define NEST_MAX RM_NEST_MAX
 
@@ -70,7 +85,7 @@ int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u1
 {
     struct trapframe *f;
     struct rm_state *n;
-    u32 here, ss, sp, i, flags, ivt, vif = current->vif, ax = r->eax, bx = r->ebx;
+    u32 here, ss, sp, i, flags, ivt, fl, vif = current->vif, ax = r->eax, bx = r->ebx;
     /* (a native machine's client: its own thread runs its V86 code, in its own memory, N6d; none of the system
        VM's hooks below are its) */
     int mach = current->user == TU_NDOS && ndm_rm(current->ctx) != 0;
@@ -143,6 +158,7 @@ int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u1
             return 0;
         }
     }
+    fl = irq_save();                            /* (to nest_enter's IRET: the frame is below the stack pointer) */
     __asm__ volatile("movl %%esp, %0" : "=r"(here));
     f = (struct trapframe *)((here - 256 - sizeof *f) & ~15u);
     memset(f, 0, sizeof *f);
@@ -150,8 +166,10 @@ int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u1
         ss = r->ss;
         sp = r->sp;
     } else {
-        if ((u32)(n->depth + 1) * RM_SLICE > dctx->rm_sp)
+        if ((u32)(n->depth + 1) * RM_SLICE > dctx->rm_sp) {
+            irq_restore(fl);
             return -1;                          /* (no slice left) */
+        }
         ss = dctx->rm_seg;
         sp = dctx->rm_sp - (u32)n->depth * RM_SLICE;
     }
@@ -196,11 +214,9 @@ int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u1
     n->depth++;
     current->esp0 = (u32)f + sizeof *f;
     cpu_set_esp0(current->esp0);
-    nest_enter(f, &n->n[n->depth - 1].save);      /* comes back from rm_nest_return() */
+    fl = nest_enter(f, &n->n[n->depth - 1].save);     /* comes back from rm_nest_return() or rm_nest_end(),
+                                                   interrupts off, with the state they had in fl */
     n->depth--;
-    if (!mach && vec == 0x10 && kind != RM_FAR)
-        shot_int10(ax, bx, f->eax);             /* the video mode, for glos shot */
-
     r->eax = f->eax;
     r->ebx = f->ebx;
     r->ecx = f->ecx;
@@ -213,6 +229,9 @@ int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u1
     r->fs = (u16)f->v86_fs;
     r->gs = (u16)f->v86_gs;
     r->flags = (u16)((f->eflags & FL_ARITH) | (current->vif ? FL_IF : 0) | 2);
+    irq_restore(fl);                            /* (the results out of the frame: interrupts as the leaver had them) */
+    if (!mach && vec == 0x10 && kind != RM_FAR)
+        shot_int10(ax, bx, r->eax);             /* the video mode, for glos shot */
     current->vif = vif;
     return 0;
 }
@@ -223,7 +242,7 @@ int rm_nest_return(struct trapframe *tf)
 
     if (!n->depth || tf != n->n[n->depth - 1].f)
         return 0;
-    nest_leave(n->n[n->depth - 1].save, 1);
+    nest_leave(n->n[n->depth - 1].save, irq_save());   /* (rm_call reads the frame before interrupts may come) */
 }
 
 /* The frame of the nested call at depth d (1: the outermost). */
@@ -244,7 +263,7 @@ void rm_nest_end(int d)
     if (n == &vm_nests)
         cache_nest_ended(d);                    /* (a disk cache call among them: the BIOS is free again) */
     n->depth = d;
-    nest_leave(n->n[d - 1].save, 2);
+    nest_leave(n->n[d - 1].save, irq_save());   /* (as rm_nest_return's) */
 }
 
 /* The real-mode vector for a reflection from the host's own handler: the
