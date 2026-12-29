@@ -276,7 +276,7 @@ class Background(subprocess.Popen):
 if os.environ.get("LOOPA_NATIVE", "") == "0":
     print("jobs.py: LOOPA_NATIVE=0 ignored: GLOS starts natively only (hosted mode's end)", file=sys.stderr)
 NATIVE_FLAGS = ("/DIRECT", "/NOVME", "/VERBOSE", "/DPMITRACE", "/SELFTEST", "/GDB", "/AGENT", "/CACHE=", "/STUBPAGE=",
-                "/SHAREIRQ", "/RTLCPLUS")       # (/SHAREIRQ, /RTLCPLUS: the native loader parses them as GLOS.EXE
+                "/SHAREIRQ", "/RTLCPLUS", "/KMODLATE")       # (/SHAREIRQ, /RTLCPLUS: the native loader parses them as GLOS.EXE
                                                 # did, its flag_arg: D4; hosted mode's end, step 6)
 # The RAM configurations the cases' --boot takes: natively there is no DOS below GLOS and so no HIMEMX (hosted mode's
 # end, step 6, 2026-12-10: the himemx combos, 39 cases skipped as hosted only in every native gate, retired): one.
@@ -8949,6 +8949,49 @@ def dosvbe_case(profile, vcard, card, how):
 VIRGE_CASES = [("bf6", "virge", "ne2kpci", "1280x768x8"), ("bf6", "virge", "ne2kpci", "640x384x16"),
                ("bf6", "virge", "ne2kpci", "1280x768x24")]     # (2026-12-17: GLOS's own 24-bit packed mode, the
                                                                  # streams processor's: the owner's choice)
+
+
+def virgelate_case(profile, vcard, card):
+    """(K5b, loadable-drivers-plan.md) A desktop up before its family's module gets the module's engine when it comes,
+    with no mode set: /KMODLATE holds the drivers' graphics turn 8 s (past display.c's two-second wait for it), so
+    the boot desktop (a BIOS mode, 640x480x8, the ViRGE's) is set and drawn by the CPU first ("2d not yet"); then
+    the s3 module links, the modes are listed again (its own modes), and late_engine attaches its 2D to the screen as
+    it is ("2d late", "2d engine="). The desktop goes on: glos display's size, a shot of it. Nothing faults."""
+    import time
+    tag = "%s-%s" % (profile, vcard)
+    cfg = ["--file", batfile("virgelate-%s/GLOS.CFG" % tag, ["[display]", "mode = 640x480x8"]) + "=/TEST/GLOS.CFG"]
+    agent = Agent("virgelate-" + tag, profile, card, ["--card", vcard] + cfg + [
+        "--cmd", "SERSAY HX-START virgelate", "--cmd", "C:\\TEST\\GLOS.EXE /KMODLATE", "--cmd", "SERSAY HX-DONE 0"],
+        timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        t0 = time.time()
+        while time.time() - t0 < 300 and "GLOS-DISPLAY 2d late" not in agent.log():
+            time.sleep(0.5)
+        log = agent.log()
+        on = log.find("GLOS-DISPLAY on mode=")
+        link = log.find("GLOS-KMOD linked name=s3 kind=3")
+        late = log.find("GLOS-DISPLAY 2d late")
+        eng = log.find("GLOS-DISPLAY 2d engine=")
+        info += " on=%d link=%d late=%d engine=%d" % (on, link, late, eng)
+        checks["held"] = "GLOS-KMOD gfx turn held 8 s (/KMODLATE)" in log
+        checks["early"] = on >= 0 and link > on and "GLOS-DISPLAY 2d not yet" in log
+        checks["late"] = link < eng < late and "attach refused" not in log     # (rgdesk_up's line, then late_engine's)
+        checks["relisted"] = log.count("GLOS-DISPLAY modes=") >= 2
+        out = agent.ssh("glos display")[1]
+        checks["size"] = "640x480" in out
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+        pic = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
+        info += " shot=%s" % ("%dx%d" % (pic[0], pic[1]) if pic else "none")
+        checks["shot"] = pic is not None and pic[0] == 640 and pic[1] == 480
+        agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("virgelate-" + tag, "PASS" if not bad else "FAIL", info,
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
 def virge_case(profile, vcard, card, mode):
@@ -26419,6 +26462,8 @@ def main():
             res += matrix(dosvbe_case, [c for c in DOSVBE_CASES if not a.profile or c[0] in a.profile], a.jobs)
         if only in (None, "", "virge"):         # (M8: the ViRGE's own modes)
             res += matrix(virge_case, [c for c in VIRGE_CASES if not a.profile or c[0] in a.profile], a.jobs)
+            res += matrix(virgelate_case, [c for c in [("bf6", "virge", "ne2kpci")] if not a.profile
+                                           or c[0] in a.profile], a.jobs)     # (K5b: the engine after the mode set)
         if only in (None, "", "centre"):        # (M9: narrow modes centred on a widescreen monitor)
             res += matrix(centre_case, [c for c in CENTRE_CASES if not a.profile or c[0] in a.profile], a.jobs)
         if only in (None, "", "text"):          # (M10: the console's text modes)

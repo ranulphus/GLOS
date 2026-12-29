@@ -70,6 +70,9 @@ typedef unsigned int   bi_u32;
                                                    code (it doesn't load GLOSLDR.SYS: another boot manager's, GRUB's on
                                                    the benches, 2026-12-13), so glos restart is refused and the stub's
                                                    copy of boot_lba is FFFFFFFFh (loader/main.c, stub.asm native_end) */
+#define BI_F_KMODLATE    0x200000               /* /KMODLATE (a test's, K5b): the drivers' graphics turn 8 s late, so a
+                                                   boot desktop comes up before its module, which gives it its engine
+                                                   after (display.c late_engine) */
 
 /* glos_call() functions (the ARPL at bp_call_off, AX = fn, EBX = arg). */
 #define GLOS_CALL_LEAVE  1                      /* stop the VM, back to real mode; arg = exit code */

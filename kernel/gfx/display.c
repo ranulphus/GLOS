@@ -152,6 +152,7 @@ static struct {
     volatile u32 text_ask;                      /* columns << 16 | rows asked for (0: none) */
     u8 prelist;                                 /* (M7) list_ask is the start's own, with no desktop: it gives way */
     u8 cfg_settled;                             /* (K5a) GLOS.CFG read: display_cfg_settled has run */
+    u8 late_ask;                                /* (K5b) a module came after the desktop's mode set: its engine now */
     u8 text_have;                               /* (M10) the BIOS's VESA text modes: 132x25 1, 132x43 2, 132x50 4 */
     u8 text_bad;                                /* ... those the monitor refused (their rate measured): the same bits;
                                                    8: native, 16: 80x30 and 80x60 (GLOS's timings) */
@@ -3142,7 +3143,7 @@ static int gfx_deferring(void)
 int display_vm_pending(void)
 {
     int held = (d.ask || d.list_ask) && gfx_deferring();
-    return (!held && (d.ask || d.list_ask)) || d.power_ask || d.app_ask || d.edid_ask || d.text_ask;
+    return (!held && (d.ask || d.list_ask)) || d.power_ask || d.app_ask || d.edid_ask || d.text_ask || d.late_ask;
 }
 
 /* (display modes M7) GLOS.CFG read (the settings thread): with no desktop, the modes are listed all the same, once
@@ -3177,7 +3178,26 @@ void display_gfx_came(void)
         d.list_ask = 1;
         vm_kick();
     }
+    if (d.on && !d.fb.dev) {                    /* (K5b: a desktop up before its module, drawn by the CPU) */
+        d.late_ask = 1;
+        vm_kick();
+    }
     irq_restore(f);
+}
+
+/* (K5b) The family's engine given to a desktop already on, drawn by the CPU since its mode set came before the
+   module (gfx_deferring's two seconds past: a slow pack, a 486's): attached to the screen as it is, no mode set
+   (rgdesk_up with the mode set's arguments). Not a drawn quarter (its surface is a copy, never an engine's), not a
+   held desktop (a session's), not the Matrox's (the kernel's own, mga_dev). The VM thread, the screen held. */
+static void late_engine(void)
+{
+    if (!d.on || d.held || d.fb.dev || (d.half && d.fb.pix == d.half))
+        return;
+    if (rgdesk_up(d.fb.pix, d.phys, d.fb.pitch, d.fb.fmt.bpp == 16 && d.fb.fmt.gsize == 5 ? 15 : d.fb.fmt.bpp, d.w,
+                  d.h)) {
+        d.fb.dev = &rgdesk_dev;
+        kprintf("GLOS-DISPLAY 2d late: its module came after the mode set; the engine draws from now\n");
+    }
 }
 
 /* The modes the card has, for DRAW's MODES (any thread that may wait): listed by the VM thread the first time,
@@ -3587,6 +3607,14 @@ void display_vm_turn(void)
         d.text_ask = 0;
         thread_wake(&d.asked);
         irq_restore(f);
+    }
+    if (d.late_ask) {                           /* (K5b) */
+        d.late_ask = 0;
+        if (!d.ask) {                           /* (a mode set asked: its own attach) */
+            screen_enter();
+            late_engine();
+            screen_leave();
+        }
     }
     if ((d.list_ask && !defer) || d.power_ask || d.edid_ask) {
         u32 f;

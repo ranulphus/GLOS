@@ -163,6 +163,11 @@ static void runner(void *arg)
     (void)arg;
     read_pack(boot);
     pack_read = 1;
+    if (pack && boot && (boot->flags & BI_F_KMODLATE)) {   /* (K5b's test: as a slow PC's pack, past display.c's
+                                                   two seconds: the boot desktop the CPU's until the module comes) */
+        kprintf("GLOS-KMOD gfx turn held 8 s (/KMODLATE)\n");
+        thread_sleep_until(timer_ticks() + 8u * 1024u);
+    }
     if (pack && kmod_probe(KMOD_GFX) == 0)     /* (K5: the PC's own card family's 2D, linked and kept; its start
                                                    looks at PCI ids alone: gfxmod.h) */
         kprintf("GLOS-KMOD gfx family linked\n");
