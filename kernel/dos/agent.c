@@ -59,6 +59,7 @@
 #include "timer.h"
 #include "vm.h"
 #include "watch.h"
+#include "cnq.h"
 
 #define NJOBS    16                             /* (the ssh's and the apps': a launched app's lasts as long as it) */
 #define RING     0x4000u                        /* a power of two */
@@ -301,6 +302,7 @@ int agent_post_run(void *owner, const char *cmd, int direct, int exclusive, cons
     j->fappend = j->fstep = j->fs = j->fset = 0;
     j->ih = j->it = 0;
     j->t_start = j->t_end = 0;
+    cnq_full("job");                            /* (full speed before a DOS program starts: its TSC's rate) */
     f = irq_save();
     j->seq = next_seq++;
     j->state = J_QUEUED;
@@ -408,6 +410,7 @@ int agent_post_job(void *app, const struct krun *r, const struct agent_opts *o, 
     j->app_owner = j->detach ? NULL : app;
     j->kh = j->kt = 0;
     j->nleft = 0;
+    cnq_full("job");
     f = irq_save();
     j->seq = next_seq++;
     j->state = J_QUEUED;

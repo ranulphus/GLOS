@@ -25,6 +25,7 @@
 #include "ata.h"
 #include "ide.h"
 #include "io.h"
+#include "cnq.h"
 #include "k8pstate.h"
 #include "kcfg.h"
 #include "kprintf.h"
@@ -463,9 +464,13 @@ void power_survey(void)
 static u32 deep_pm0;
 static u64 deep_t0;
 
+/* (Nested: a C3 inside a P-state's low time, pstate.c's, is the outer one's; only the outermost measures. Each
+   with interrupts off.) */
+static u32 deep_depth;
+
 void power_deep_enter(void)
 {
-    if (!pw.tsc_q16)
+    if (!pw.tsc_q16 || deep_depth++)
         return;
     deep_pm0 = pm_read();
     deep_t0 = rdtsc();
@@ -475,7 +480,7 @@ void power_deep_leave(void)
 {
     u64 t1, lost;
     u32 pm1;
-    if (!pw.tsc_q16)
+    if (!pw.tsc_q16 || !deep_depth || --deep_depth)
         return;
     t1 = rdtsc();
     pm1 = pm_read();
@@ -486,6 +491,20 @@ void power_deep_leave(void)
         power_deep_lost += lost;
         power_deep_lost_n++;
     }
+}
+
+/* A wait of us microseconds by the PM timer (pstate.c's VST and IRT, which the TSC can't time: its rate changes with
+   the P-state); 0 if there is no ticking PM timer. */
+int power_pm_wait_us(u32 us)
+{
+    u32 t0, ticks;
+    if (!pm_ok())
+        return 0;
+    ticks = power_div64((u64)us * POWER_PM_HZ + 999999u, 1000000u) + 1;     /* (no libgcc: no u64 division) */
+    t0 = pm_read();
+    while (pm_since(t0, pm_read()) < ticks)
+        ;
+    return 1;
 }
 
 /* (the owner's 2026-12-24: "Only while no DOS program runs") A TSC-stopping idle only while no program but GLOS's
@@ -534,6 +553,7 @@ void power_config(void)
     } else if (v[0] && strcmp(v, "hlt")) {
         kprintf("GLOS-POWER idle=hlt asked=%s why=%s\n", v, strcmp(v, "c2") ? "unknown" : "no-c2");
     }
+    cnq_config();                              /* ([power] pstates: AMD K8 P-states, off by default) */
 }
 
 /* C2 by the processor's P_LVL2 (ACPI's C2: a read of it stops the clock until an interrupt comes, the chipset's
@@ -633,6 +653,7 @@ void power_flush(const char *why)
 {
     struct ata_dev *d;
     int i, vols;
+    cnq_full("end");                            /* (the BIOS's boot state before DOS or the BIOS has the PC again) */
     vols = vdos_flush_now(2000);
     disks_flushed = disks = 0;
     for (i = 0; (d = ide_dev(i)) != 0; i++)
@@ -767,6 +788,7 @@ u32 power_text(char *b, u32 room)
             p->flags & 4 ? "; C1 by HLT" : "");
     }
     PUT("processors: %u in the tables (Processor objects), %u in the MADT\n", p->cpus_aml, p->madt_cpus);
+    n += cnq_text(b + n, room > n ? room - n : 0);
     if (p->k8) {
         char v1[8];
         if (p->pss_n) {

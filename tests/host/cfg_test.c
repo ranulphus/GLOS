@@ -216,6 +216,9 @@ static const struct { const char *sec, *key, *val; int ok; } values[] = {
     /* [power] idle (2026-12-21; c3 2026-12-24) */
     { "power", "idle", "hlt", 1 }, { "power", "idle", "c2", 1 }, { "power", "idle", "C2", 1 }, { "power", "idle", "c3", 1 },
     { "power", "idle", "c1", 0 }, { "power", "idle", "", 0 }, { "power", "idle", "on", 0 },
+    /* [power] pstates (2026-12-29: AMD K8 P-states) */
+    { "power", "pstates", "off", 1 }, { "power", "pstates", "low", 1 }, { "power", "pstates", "LOW", 1 },
+    { "power", "pstates", "on", 0 }, { "power", "pstates", "", 0 },
 };
 
 static const char *const before[] = {

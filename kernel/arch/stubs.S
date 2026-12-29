@@ -258,6 +258,21 @@ try_rdmsr:
         incl    %eax
         ret
 
+/* u32 try_wrmsr(u32 msr, u32 lo, u32 hi): an MSR write (pstate.c's FIDVID_CTL), 0 or 1 + the fault's vector. */
+        .globl  try_wrmsr
+try_wrmsr:
+        movl    4(%esp), %ecx
+        movl    8(%esp), %eax
+        movl    12(%esp), %edx
+        movl    $9f, fixup_eip
+        wrmsr
+        movl    $0, fixup_eip
+        xorl    %eax, %eax
+        ret
+9:      movl    fixup_vec, %eax
+        incl    %eax
+        ret
+
         .data
         .align  4
         .globl  fixup_eip, fixup_vec, ret_farptr, espfix_pending, espfix_ptr

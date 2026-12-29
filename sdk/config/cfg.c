@@ -187,6 +187,11 @@ const struct cfg_key cfg_schema[] = {
       "How the processor rests when nothing runs: hlt, the halt (C1, every PC); c2, ACPI's C2 where the PC's tables "
       "offer it (a lower power state, woken a little more slowly: see glos power); c3, ACPI's C3, lower still, "
       "while no DOS program runs (C2 then)" },
+    { "power", "pstates", CFG_CHOICE, CFG_RESTART, 0, 0, "off|low", "off", "Cloc&k speed",   /* (K: the Memory
+                                                   page's P is Apply's, I idle's, U and E [memory]'s, H Help's) */
+      "AMD Athlon 64 and Opteron (family 0Fh): low runs the CPU at its lowest clock and voltage while no DOS program "
+      "runs and it is nearly idle, back to full speed (the BIOS's own) before any program and when busy; only where "
+      "the BIOS declares P-states (see glos power)" },
     /* [vnc] (M10 step F) */
     { "vnc", "enable", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "off", "&Viewers through SSH",
       "A VNC viewer may see and use the desktop, through an SSH tunnel to port 5900 (ssh -L): whoever may log in" },

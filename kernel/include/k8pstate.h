@@ -38,4 +38,20 @@ void k8_pss_decode(struct k8_pss *e);
    (p[4] on): its entries into out (at most max), the count back; 0 if it isn't such a package of six-integer
    packages. Integers: ZeroOp, OneOp, OnesOp, BytePrefix, WordPrefix, DWordPrefix. */
 int k8_aml_pss(const u8 *p, u32 n, struct k8_pss *out, int max);
+
+/* A P-state transition planned by AMD's algorithm (10.5.7.2, figures 8-15): phase 1, VID-only steps up in voltage
+   by at most MVS each (VST after each) to the voltage the RVO asks (figure 11), never past MaxRampVID; phase 2, FID
+   steps (VID held) of at most 200 MHz of VCO frequency each (tables 66, 67, their portals: an odd FID first to the
+   even one below it, the final odd one last; IRT after each; through FIDs of 1600 MHz and up only, one below that
+   the target alone: 10.5.7.1 allows one P-state there); phase 3, one VID step to the final VID (VST after).
+   The steps into out (at most max) and their count back; -1 if AMD's rules allow no such path, a VID is past MaxVID
+   or MaxRampVID, or more than max steps would be needed. */
+struct k8_timing { u16 vst_us, mvs_mv, rvo_mv, irt_us, pll_us; };
+#define K8_STEP_VID 1
+#define K8_STEP_FID 2
+struct k8_step { u8 kind, fid, vid; u16 wait_us; };
+#define K8_PLAN_MAX 40
+int k8_plan(u8 cur_fid, u8 cur_vid, u8 fin_fid, u8 fin_vid, u8 max_vid, u8 max_ramp_vid, const struct k8_timing *t,
+            struct k8_step *out, int max);
+u32 k8_vco_mhz(u32 fid);                        /* tables 66, 67: twice the core's below 1600 MHz, the core's above */
 #endif

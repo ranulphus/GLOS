@@ -69,6 +69,7 @@ static inline u64 ktsc(void) { return rdtsc() + power_tsc_adj; }
 void power_deep_enter(void);                    /* interrupts off: the PM timer and the TSC read together */
 void power_deep_leave(void);                    /* ... and again: the TSC moved on by what it missed */
 int power_deep_allowed(const char **why);       /* a TSC-stopping idle now: 1, or 0 and why ("program", "machine") */
+int power_pm_wait_us(u32 us);                   /* a wait by the PM timer (P-states' VST/IRT); 0: no timer */
 extern u32 power_deep_measured, power_deep_lost_n;
 extern u64 power_deep_lost;                       /* the idle thread's, interrupts off: C2, then HLT */
 

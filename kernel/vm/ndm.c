@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "arch.h"
+#include "cnq.h"
 #include "dpmi.h"
 #include "io.h"
 #include "pci.h"
@@ -1031,8 +1032,12 @@ static void exec_cap(struct ndm *m, const struct dos_regs86 *r)
     if (!path[0])
         return;
     cap = cap_of(m, path, 0, 0, &kind, 0);
-    if (kind != 1)
+    if (kind != 1) {
         m->nonapp = 1;                          /* (a program it EXECs: the machine's no longer GLOS's own app's alone) */
+        cnq_full("machine");                    /* (full speed before its first instruction: its TSC's rate; this
+                                                   is inside the machine's INT 21h 4Bh trap: cnq_full may yield here,
+                                                   bounded, if a switch is under way, GLOS's 12-29 review) */
+    }
     if (cap != m->cap_kb) {
         m->cap_kb = cap;
         xms_cap(m->xms, cap);
@@ -6776,6 +6781,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
 
         m->cap_kb = cap_of(m, image ? name : path, image, len, &kind, m->profile);
         m->nonapp = (u8)(kind != 1);            /* (not read, -1: a DOS program's for the purpose) */
+        if (m->nonapp)
+            cnq_full("machine");                /* (full speed before its first instruction: its TSC's rate) */
         kprintf("GLOS-NDOS memory prog=%s cap_kb=%u kind=%d\n", m->name, m->cap_kb, kind);
     }
     memset(&m->start, 0, sizeof m->start);

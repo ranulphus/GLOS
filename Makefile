@@ -325,6 +325,8 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	  && rm -rf build/host/bk && mkdir -p build/host/bk && build/host/backup_test build/host/bk
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Itests/host/kstub -Ikernel/include -Iinclude \
 	  -o build/host/cfg_test tests/host/cfg_test.c $(CFG_SRCS) && build/host/cfg_test
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Itests/host/kstub -Ikernel/include -Iinclude \
+	  -o build/host/cnq_test tests/host/cnq_test.c kernel/drv/k8pstate.c && build/host/cnq_test
 # (SETUP's fields' checks, parity plan V5: with cfg.c, and with the copy SETUP links, its schema's rows SETUP_CFG_KEEP)
 	@python3 tools/cfgstrip.py sdk/config/cfg.c build/host/cfg_setup.c --keep $(SETUP_CFG_KEEP) > /dev/null
 	@set -e; for c in sdk/config/cfg.c build/host/cfg_setup.c; do \
@@ -1061,7 +1063,7 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/core/cpurate.c kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c \
          kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c \
          kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c \
-         kernel/drv/hwmon.c kernel/drv/hwmchip.c kernel/drv/power.c kernel/drv/powermath.c kernel/drv/k8pstate.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c \
+         kernel/drv/hwmon.c kernel/drv/hwmchip.c kernel/drv/power.c kernel/drv/powermath.c kernel/drv/k8pstate.c kernel/drv/cnq.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c \
          kernel/vm/ndscreen.c kernel/vm/vgasave.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c \
          kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c \
          kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c \

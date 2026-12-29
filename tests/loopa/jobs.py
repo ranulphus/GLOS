@@ -3341,6 +3341,44 @@ def c3_case(profile, card):
     return ("%-22s %s" % (name, "PASS" if not bad else "FAIL failed: " + " ".join(bad))), not bad
 
 
+def cnq_case(profile, card):
+    """[power] pstates = low (kernel/drv/cnq.c; the owner's Cool'n'Quiet plan steps 3-6, 12-29): only AMD family 0Fh
+    with FID/VID control and the BIOS's _PSS. The bf6's Pentium II isn't one: GLOS-POWER pstates=off asked=low
+    why=not-k8, glos power says so, no switching thread, nothing written; the C2 idle and the clock as ever (C2 on
+    beside it, idle = c2: the nested deep enter/leave still measures, the TSC never counted stopped)."""
+    tag = "%s-%s" % (profile, card)
+    name = "cnq-" + tag
+    work = os.path.join(ROOT, "out", "native-img", name + "-cfg")
+    os.makedirs(work, exist_ok=True)
+    cfg = os.path.join(work, "GLOS.CFG")
+    with open(cfg, "w", newline="") as f:
+        f.write("[power]\r\nidle = c2\r\npstates = low\r\n")
+    agent = Agent(name, profile, card, ["--file", cfg + "=/TEST/GLOS.CFG", "--cmd", "SERSAY HX-START cnq",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=600)
+    out, ps = "", ""
+    try:
+        if agent.listening():
+            time.sleep(4)
+            out = agent.ssh("glos power")[1].replace("\r", "")
+            ps = agent.ssh("glos ps")[1].replace("\r", "")
+        agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    log = agent.wait().replace("\r", "")
+    m = re.search(r"idles measured (\d+), the TSC stopped in (\d+)", out)
+    checks = {
+        "refused": "GLOS-POWER pstates=off asked=low why=not-k8\n" in log,
+        "said": "p-state switching: off ([power] pstates = low asked; why: not-k8)\n" in out,
+        "no-thread": "thread cnq " not in ps and "GLOS-POWER pstate=" not in log,
+        "c2-clock": m is not None and int(m.group(1)) > 0 and m.group(2) == "0",
+        "clean": "GLOS-PANIC" not in log and "GLOS-WARN" not in log,
+    }
+    if any(not v for v in checks.values()):
+        print("    %s: %r %r" % (name, out[-400:], [l for l in log.split("\n") if "GLOS-POWER" in l]))
+    bad = [k for k, v in checks.items() if not v]
+    return ("%-22s %s" % (name, "PASS" if not bad else "FAIL failed: " + " ".join(bad))), not bad
+
+
 def endflush_case(profile, card):
     """glos exit right after a write (power.c's power_flush, the owner's 2026-12-22: "safe to switch this PC off" must
     be): a batch file writes C:\\TEST\\FLUSHT.TXT and its next line is GLOS EXIT --FORCE, so the exit comes well inside
@@ -26132,6 +26170,8 @@ def main():
         if os.environ.get("SSH_ONLY") == "power":       # (SSH_ONLY=power: glos power, the survey before C1E and ACPI)
             return 0 if all(r[1] for r in matrix(power_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
                                                               if not a.profile or c[0] in a.profile], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "cnq":         # (SSH_ONLY=cnq: [power] pstates = low on the bf6)
+            return 0 if all(r[1] for r in matrix(cnq_case, [("bf6", "ne2kpci")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "c3":          # (SSH_ONLY=c3: [power] idle = c3 on the bf6)
             return 0 if all(r[1] for r in matrix(c3_case, [("bf6", "ne2kpci")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "endflush":    # (SSH_ONLY=endflush: a write, then glos exit at once)
@@ -26178,6 +26218,7 @@ def main():
             res += matrix(poweroff_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (C2, glos poweroff)
             res += matrix(endflush_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (exit's flush, 12-22)
             res += matrix(c3_case, [("bf6", "ne2kpci")], a.jobs)    # ([power] idle = c3 refused: no PM2_CNT)
+            res += matrix(cnq_case, [("bf6", "ne2kpci")], a.jobs)   # ([power] pstates = low refused: not a K8)
             res += matrix(longline_case, [("bf6", "ne2kpci")], a.jobs)    # (a batch file's 240-character line)
             res += matrix(shotturn_case, [("486dx2", "ne2k", "vbe", "1024x768x16")], a.jobs)  # (a shot holds no turn)
             res += matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

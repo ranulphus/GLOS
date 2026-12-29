@@ -85,6 +85,59 @@ int main(void)
     b[4] = 0x08;                                /* (a Method's flags byte, not a package: not read without AML) */
     CHECK(k8_aml_pss(b, i, e, K8_PSS_MAX) == 0, "a method: none");
 
+    /* 10.5.7.2's planner. AMD's figure 9: 800 MHz at 1.45 V (FID 0, VID 4) to 2000 MHz at 1.50 V (FID 0Ch, VID 2),
+       RVO 50 mV, MVS 25 mV, VST 100 us: VID 4 to 0 by 25 mV, FID 0 to 0Ah (1800, the portal) to 0Ch, VID to 2 */
+    {
+        struct k8_timing tm = { 100, 25, 50, 80, 2 };
+        struct k8_step st[K8_PLAN_MAX];
+        static const u8 want9[][3] = { { 1, 0, 3 }, { 1, 0, 2 }, { 1, 0, 1 }, { 1, 0, 0 }, { 2, 0x0A, 0 }, { 2, 0x0C, 0 },
+                                       { 1, 0x0C, 2 } };
+        static const u8 down[][3] = { { 1, 0x12, 8 }, { 1, 0x12, 7 }, { 2, 0x10, 7 }, { 2, 0x0E, 7 }, { 2, 0x02, 7 },
+                                      { 1, 0x02, 0x12 } };
+        static const u8 upw[][3] = { { 1, 2, 0x11 }, { 1, 2, 0x10 }, { 1, 2, 0x0F }, { 1, 2, 0x0E }, { 1, 2, 0x0D },
+                                     { 1, 2, 0x0C }, { 1, 2, 0x0B }, { 1, 2, 0x0A }, { 1, 2, 9 }, { 1, 2, 8 },
+                                     { 1, 2, 7 }, { 2, 0x0E, 7 }, { 2, 0x10, 7 }, { 2, 0x12, 7 }, { 1, 0x12, 9 } };
+        int k, ok;
+        n = k8_plan(0, 4, 0x0C, 2, 0, 0, &tm, st, K8_PLAN_MAX);
+        ok = n == 7;
+        for (k = 0; ok && k < n; k++)
+            ok = st[k].kind == want9[k][0] && st[k].fid == want9[k][1] && st[k].vid == want9[k][2]
+                 && st[k].wait_us == (st[k].kind == K8_STEP_VID ? 100 : 80);
+        CHECK(ok, "figure 9: %d steps", n);
+        for (k = 0; k < n && !ok; k++)
+            printf("  step %d: kind %u fid %x vid %x wait %u\n", k, st[k].kind, st[k].fid, st[k].vid, st[k].wait_us);
+        /* bench H (12-29's survey): the BIOS's 2600 MHz at 1.325 V (12h/09h) down to P[Min] 1000 MHz at 1.100 V
+           (02h/12h); MaxVID 07h = MaxRampVID: the RVO's 50 mV above the current, VID 9 to 7, FID 12h to 10h to 0Eh
+           (2200, in 1000 MHz's portal) to 02h, VID to 12h */
+        n = k8_plan(0x12, 9, 0x02, 0x12, 7, 7, &tm, st, K8_PLAN_MAX);
+        ok = n == 6;
+        for (k = 0; ok && k < n; k++)
+            ok = st[k].kind == down[k][0] && st[k].fid == down[k][1] && st[k].vid == down[k][2];
+        CHECK(ok, "bench H down: %d steps", n);
+        for (k = 0; k < n && !ok; k++)
+            printf("  step %d: kind %u fid %x vid %x\n", k, st[k].kind, st[k].fid, st[k].vid);
+        /* ... and back: VID 12h to 7 (the final's 9 less the RVO) a code at a time, FID 2 to 0Eh (the portal's
+           highest) to 10h to 12h, VID to 9 */
+        n = k8_plan(0x02, 0x12, 0x12, 9, 7, 7, &tm, st, K8_PLAN_MAX);
+        ok = n == 15;
+        for (k = 0; ok && k < n; k++)
+            ok = st[k].kind == upw[k][0] && st[k].fid == upw[k][1] && st[k].vid == upw[k][2];
+        CHECK(ok, "bench H up: %d steps", n);
+        for (k = 0; k < n && !ok; k++)
+            printf("  step %d: kind %u fid %x vid %x\n", k, st[k].kind, st[k].fid, st[k].vid);
+        /* refusals: a final VID above MaxVID's voltage, the current one above MaxRampVID's, too few steps allowed */
+        CHECK(k8_plan(0x12, 9, 0x02, 6, 7, 7, &tm, st, K8_PLAN_MAX) < 0, "final VID past MaxVID refused");
+        CHECK(k8_plan(0x12, 6, 0x02, 0x12, 7, 7, &tm, st, K8_PLAN_MAX) < 0, "current VID past MaxRampVID refused");
+        CHECK(k8_plan(0x02, 0x12, 0x12, 9, 7, 7, &tm, st, 10) < 0, "more steps than room: refused");
+        /* an odd FID (revision G): 2700 MHz (13h) down to 1000 MHz: to 12h first */
+        n = k8_plan(0x13, 9, 0x02, 0x12, 7, 7, &tm, st, K8_PLAN_MAX);
+        CHECK(n > 0 && st[2].kind == K8_STEP_FID && st[2].fid == 0x12, "odd FID: first to 12h (%d, %x)", n, st[2].fid);
+        /* already there: no steps */
+        CHECK(k8_plan(0x12, 9, 0x12, 9, 7, 7, &tm, st, K8_PLAN_MAX) == 0, "no change: none");
+        /* VCO arithmetic */
+        CHECK(k8_vco_mhz(0) == 1600 && k8_vco_mhz(2) == 2000 && k8_vco_mhz(8) == 1600 && k8_vco_mhz(0x12) == 2600, "vco");
+    }
+
     printf("k8pstate_test: %d failures\n", fails);
     return fails != 0;
 }

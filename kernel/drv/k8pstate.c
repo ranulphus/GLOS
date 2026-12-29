@@ -116,3 +116,80 @@ int k8_aml_pss(const u8 *p, u32 n, struct k8_pss *out, int max)
     }
     return got;
 }
+
+u32 k8_vco_mhz(u32 fid)
+{
+    return fid < 8 ? 2 * k8_fid_mhz(fid) : k8_fid_mhz(fid);
+}
+
+static u32 vco_gap(u32 a, u32 b)
+{
+    u32 x = k8_vco_mhz(a), y = k8_vco_mhz(b);
+    return x > y ? x - y : y - x;
+}
+
+static int put(struct k8_step *out, int n, int max, u8 kind, u8 fid, u8 vid, u16 wait)
+{
+    if (n < 0 || n >= max)
+        return -1;
+    out[n].kind = kind, out[n].fid = fid, out[n].vid = vid, out[n].wait_us = wait;
+    return n + 1;
+}
+
+int k8_plan(u8 cur_fid, u8 cur_vid, u8 fin_fid, u8 fin_vid, u8 max_vid, u8 max_ramp_vid, const struct k8_timing *t,
+            struct k8_step *out, int max)
+{
+    int n = 0;
+    u8 base, tv, fid = cur_fid, vid = cur_vid, tfid, next;
+    u32 lim;
+    if (!max_ramp_vid || max_ramp_vid > max_vid)
+        max_ramp_vid = max_vid;                 /* (a revision without MaxRampVID: MaxVID bounds the ramp too) */
+    if (fin_vid < max_vid || cur_vid < max_ramp_vid || fin_fid > 0x3F || fin_vid > 0x3F || !t->mvs_mv)
+        return -1;                              /* (a lower code is a higher voltage) */
+    if (cur_fid == fin_fid && cur_vid == fin_vid)
+        return 0;
+    /* Phase 1 (figures 10, 11): the voltage the transition runs at, the RVO above the final's (up in frequency, or
+       up in voltage) or above the current's (down in both) */
+    base = ((fin_fid & ~1u) > (cur_fid & ~1u) || cur_vid > fin_vid) ? fin_vid : cur_vid;
+    lim = k8_vid_mv10(base) + 10u * t->rvo_mv;
+    for (tv = base; tv > 0 && k8_vid_mv10((u32)tv - 1) <= lim; tv--) ;
+    if (tv < max_ramp_vid)
+        tv = max_ramp_vid;
+    while (vid > tv) {                          /* (VID-only steps up, each at most MVS) */
+        u8 s = (u8)(vid - 1);
+        while (s > tv && k8_vid_mv10((u32)s - 1) - k8_vid_mv10(vid) <= 10u * t->mvs_mv)
+            s--;
+        vid = s;
+        n = put(out, n, max, K8_STEP_VID, fid, vid, t->vst_us);
+    }
+    /* Phase 2 (figures 12-14): an odd FID to the even below it; even FIDs by steps of at most 200 MHz of VCO, the
+       farthest toward the target each time (a portal where one end is below 1600 MHz); then the final odd one */
+    if (fid != fin_fid) {
+        if (fid & 1) {
+            fid = (u8)(fid - 1);
+            n = put(out, n, max, K8_STEP_FID, fid, vid, t->irt_us);
+        }
+        tfid = (u8)(fin_fid & ~1u);
+        while (fid != tfid && n >= 0) {
+            int up = tfid > fid, k;
+            next = fid;
+            for (k = up ? fid + 2 : fid - 2; up ? k <= tfid : k >= tfid; k += up ? 2 : -2)
+                if ((k >= 8 || k == tfid) && vco_gap(fid, (u32)k) <= 200)
+                    next = (u8)k;               /* (below 1600 MHz only the target: 10.5.7.1, one P-state there) */
+            if (next == fid)
+                return -1;                      /* (no step of 200 MHz or less toward it: AMD's tables allow none) */
+            fid = next;
+            n = put(out, n, max, K8_STEP_FID, fid, vid, t->irt_us);
+        }
+        if (n >= 0 && fid != fin_fid) {
+            if (vco_gap(fid, fin_fid) > 200)
+                return -1;
+            fid = fin_fid;
+            n = put(out, n, max, K8_STEP_FID, fid, vid, t->irt_us);
+        }
+    }
+    /* Phase 3 (figure 15): straight to the final VID */
+    if (n >= 0 && vid != fin_vid)
+        n = put(out, n, max, K8_STEP_VID, fid, fin_vid, t->vst_us);
+    return n;
+}

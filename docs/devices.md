@@ -473,3 +473,47 @@ P[Min]: yes|no") and `psb:` lines; any other CPU with CPUID says `p-states: none
 CPU)`. The boot log has `GLOS-POWER k8 control= fidvid= pss= named= methods= psb=` on a K8. Nothing is written: no
 MSR, no ACPI register. Loop A's power case checks the Intel bf6's line and the 486's silence; QEMU's `-cpu
 Opteron_G2` (KVM refuses the MSR) checks the refused-read path. Bench H's own reading waits for the owner's OK.
+
+### AMD K8 P-states: switching, `[power] pstates = low` (2026-12-29)
+
+Steps 3 to 6 of the owner's Cool'n'Quiet plan (12-29: "Yes, build steps 3-7"; down only with no DOS program AND the
+CPU nearly idle; on any K8 that passes every check). Off by default; at the next start.
+
+- **Only where every check passes** (`kernel/drv/cnq.c`'s checks, else `GLOS-POWER pstates=off asked=low why=`):
+  an AMD family 0Fh (`not-k8`), FID and VID control (`no-fidvid-control`), FIDVID_STATUS read with nothing pending
+  (`fidvid-unread`, `fidvid-pending`), the BIOS's _PSS read and matching AMD's P[Max]/P[Min] (`no-pss`,
+  `pss-method`, `pss-mismatch`: the BIOS declares P-states only where the board can switch, BKDG 10.5.1), the boot
+  state within MaxVID..StartVID (`boot-state`), the TSC's measured rate and a ticking PM timer (`no-clock`,
+  `no-pm-timer`), the _PSS's timings (`pss-timings`), AMD's planner finding both paths (`no-plan`).
+- **Two states**: full speed is the BIOS's own boot state, recorded before any change (bench H: 2600 MHz at
+  1.325 V, none of its seven _PSS states; DOS-GL times itself by the TSC rate measured at boot), never AMD's P[Max];
+  low is P[Min] (StartFID at StartVID, the power-up state). The board's timings: the most cautious of the _PSS
+  entries' (longest VST, IRT, PLL lock; smallest MVS; largest RVO).
+- **The planner** (`k8_plan`, kernel/drv/k8pstate.c; BKDG 10.5.7.2, figures 8-15): phase 1 VID-only steps up in
+  voltage by MVS each (VST after) to the RVO above the final voltage (up in frequency or voltage) or above the
+  current one, never past MaxRampVID; phase 2 FID steps (VID held) of at most 200 MHz of VCO frequency (tables 66,
+  67: below 1600 MHz the VCO is twice the core's), through FIDs of 1600 MHz and up only (one P-state below that, the
+  target), an odd FID first to the even below, the final odd one last, IRT after each; phase 3 one VID step to the
+  final VID. Bench H down: VID 9, 8, 7; FID 12h, 10h, 0Eh, 02h; VID 12h (6 writes); up: VID 12h to 7 one code at
+  a time; FID 0Eh, 10h, 12h; VID 9 (15 writes).
+- **Each step** written to FIDVID_CTL (C001_0041h: NewFID, NewVID, InitFidVid; StpGntTOCnt = PLL lock us x 200 on
+  FID steps), FidVidPending waited for (2 ms at most, 10 us a look), the CPU's FID and VID read back and compared,
+  then the VST or IRT counted by the PM timer (`power_pm_wait_us`: the TSC can't time it, its rate changes). A
+  fault, a timeout or a mismatch: `GLOS-WARN pstate failed=down|up err=`, one attempt back to full speed, P-states
+  off until the next start (`glos power`: "off after a fault"). Transitions are one at a time and run with
+  preemption off (a few ms).
+- **The policy** (thread `cnq`, a look every ~100 ms by `sched_idle_ticks`): down after 5 s with no DOS program or
+  machine (`power_deep_allowed`) and 95% halted over 2 s; up at once for a program, or a 100 ms under 70% halted
+  ("busy"), and then 5 s again before down (no flapping). **Before any DOS program**, synchronously: agent.c's two
+  job queues and ndm.c's machine start and EXEC call `cnq_full()`, so a program's first instruction (and DOS-GL's
+  TSC calibration) is at full speed. **At every end**: `power_flush()` calls it first (exit, reboot, power-off,
+  Ctrl+Alt+Del, an update's restart, rescue).
+- **The clock**: the time at P[Min] is one deep idle, `power_deep_enter()` before the first step down and
+  `power_deep_leave()` after the last step up; those now nest (a C3 inside it is the outer one's).
+- `glos power`: "p-state switching: on ([power] pstates = low); now low|full; full = the BIOS's N MHz, low = M MHz;
+  switches, seconds low, last up for: job|machine|busy|program|end". Boot log `GLOS-POWER pstates=low boot= min=
+  vst= mvs= rvo= irt= pll=`; each switch `GLOS-POWER pstate=low|full why=`.
+- Tests: `tests/host/k8pstate_test.c` (the planner: AMD's figure 9, bench H's paths, refusals); `tests/host/
+  cnq_test.c` (cnq.c on a simulated K8 that checks every FIDVID_CTL write against AMD's rules: down, up, the policy,
+  a fault, a wedge, each refusal); Loop A `cnq-bf6` (refused on Intel, C2's clock as ever); QEMU's Opteron (no FID/VID
+  control: refused). The real proof is bench H, with the owner's OK.
