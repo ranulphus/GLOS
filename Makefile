@@ -1144,6 +1144,13 @@ MGAHAL := $(RETROGPU)/hal
 HAL_SRCS := $(addprefix $(MGAHAL)/src/,pci.c chip.c fifo.c engine.c blit.c cursor.c vram.c clocks.c crtc.c mode/edid.c \
             mode/timing.c rg/settle.c rg/vramres.c) \
             $(MGAHAL)/port/glos.c
+# (RetroGPU a30547b, 2026-12-29: the Matrox's settle and VRAM measure split out of settle.c and vramres.c behind
+# hooks, for K5c's Matrox module. Until that module: built here with the Matrox's HAL and installed at the start,
+# mga_display_init; a RetroGPU before the split has neither file and needs neither. Without the hooks the Matrox's
+# settle would answer "unknown" and its WARPs go unsuspended.)
+HAL_MGA_HOOKS := $(wildcard $(MGAHAL)/src/rg/settle_mga.c)
+HAL_SRCS += $(if $(HAL_MGA_HOOKS),$(MGAHAL)/src/rg/settle_mga.c $(MGAHAL)/src/rg/vramres_mga.c)
+KCFLAGS += $(if $(HAL_MGA_HOOKS),-DGLOS_RG_MGA_HOOKS=1)
 HAL_OBJS := $(patsubst $(MGAHAL)/%.c,build/mgahal/%.o,$(HAL_SRCS))
 build/mgahal/%.o: $(MGAHAL)/%.c $(wildcard $(MGAHAL)/include/mga/*.h $(MGAHAL)/include/mode/*.h \
                                  $(MGAHAL)/include/s3/*.h $(MGAHAL)/include/nvidia/mode.h \

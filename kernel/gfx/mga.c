@@ -43,6 +43,7 @@
 #include "mga/crtc.h"
 #include "mga/sys.h"
 #include "rg/settle.h"
+#include "rg/vramres.h"
 #include "pci.h"
 #include "ndm.h"
 
@@ -199,6 +200,10 @@ static void give(void) { gpu_give(); }
 
 void mga_display_init(const struct bootinfo *bi)
 {
+#ifdef GLOS_RG_MGA_HOOKS
+    rg_settle_mga_install();                    /* (RetroGPU a30547b's split: the Matrox's settle and VRAM measure */
+    rg_vram_mga_install();                      /* behind settle.c's and vramres.c's hooks, the kernel's Matrox's) */
+#endif
     m.off = (bi->display_flags & BI_DISPLAY_NOACCEL) != 0;
     if (m.off || mga_find(&mga) != 0 || mga.family == MGA_FAMILY_G200E)
         return;
