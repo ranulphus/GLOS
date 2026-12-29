@@ -96,6 +96,7 @@ int display_dos_own(u32 num);
 int display_dos_regs(struct rmregs *r);
 void display_dos_off(void);
 void display_cfg_settled(void);
+void display_gfx_came(void);            /* (K5a) kmod's graphics turn over: the modes listed again */
 int display_text(u32 cols, u32 rows);           /* (M10) the PC's text screen at that size (a thread that may wait) */
 int display_text_wide(void);                    /* (M10) a text mode GLOS set other than 80x25 is on */
 void display_text_session(int keep);            /* (M10) a program's start: 80x25 again unless it keeps the mode */                 /* (M7) GLOS.CFG read: with no desktop, the modes listed once */

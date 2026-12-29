@@ -81,36 +81,51 @@ static void own_unmap(int mine)
         pm2_unmap();
 }
 
-static int own_check(const struct hal_timing *t, u32 bpp, u32 pitch_px, const char **why)
-{
-    int mine, r;
-    if (own_map(why, &mine) != 0)
-        return -1;
-    r = pm2_own_check(t, bpp, pitch_px, why);
-    own_unmap(mine);
-    return r;
-}
+#define PM2_OWN_MAX_KHZ 230000u
 
-static int own_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 *pclk_khz, const char **why)
+/* (K5a: own.c's F_PM2 branch as it was, here) No zoom: pm2_own_set sets a whole mode, from text mode. */
+static int own_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pclk_khz)
 {
     uint32_t k = 0;
+    const char *why = "";
     int r, mine;
-    if (own_map(why, &mine) != 0)
+    if (zoom > 1)
         return -1;
-    r = pm2_own_set(t, bpp, pitch_px, &k, why);
-    own_unmap(mine);
+    if (own_map(&why, &mine) != 0)
+        r = -1;
+    else {
+        r = pm2_own_set(t, bpp, pitch_px, &k, &why);
+        own_unmap(mine);
+    }
+    if (r != 0) {
+        kprintf("GLOS-OWN 3dlabs refused %ux%u bpp=%u pitch=%u pclk=%u why=%s\n", t->h_active, t->v_active, bpp,
+                pitch_px, t->pclk_khz, why ? why : "?");
+        return -1;
+    }
     *pclk_khz = k;
-    return r;
+    return 0;
 }
 
-static u32 own_width(u32 px)
+static int own_found(void) { return 1; }       /* (the start found the card by its ids) */
+static u32 own_max(void) { return PM2_OWN_MAX_KHZ; }
+static int own_depth(u32 bpp) { return bpp == 16 || bpp == 32; }  /* (DOS-GL: its desktop's, and windowed GL's) */
+static int own_clock(u32 pclk_khz, u32 bpp, u32 zoom) { (void)bpp; return zoom <= 1 && pclk_khz <= PM2_OWN_MAX_KHZ; }
+
+static u32 own_width(u32 px, u32 bpp)          /* (TI's widths: sums of three of 0, 32, 64 ... 1024) */
 {
     uint32_t pp;
+    (void)bpp;
     return pm2_width_pp(px, &pp);
 }
 
-/* (12-23) The screen's aperture: pm2_find's BAR2, the card found first (no map needed) */
-static u32 own_fb(void) { return pm2.fb_phys || pm2_find() == 0 ? pm2.fb_phys : 0; }
+/* (12-23) The screen's aperture: pm2_find's BAR2, the card found first (no map needed). Its own modes need no BIOS
+   mode beneath (own_nobase). */
+static int own_nobase(u32 *fb_phys)
+{
+    if (fb_phys)
+        *fb_phys = pm2.fb_phys || pm2_find() == 0 ? pm2.fb_phys : 0;
+    return 1;
+}
 
 static void own_start(u32 off)
 {
@@ -134,7 +149,9 @@ static void own_text(void)                      /* (its restore list; the BIOS's
     }
 }
 
-static const struct gfx_mod ops = { sizeof ops, attach, detach, 8, 0, 0, 2048, pitch_ok, 0,
-                                    own_check, own_set, own_width, own_fb, own_start, 230000, own_text };
+static const struct own_ops own = { sizeof own, "3dlabs", own_found, own_max, own_depth, own_clock, own_width,
+                                    own_set, own_start, own_nobase, own_text, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+
+static const struct gfx_mod ops = { sizeof ops, attach, detach, 8, 0, 0, 2048, pitch_ok, 0, &own };
 
 const struct kmod glos_kmod = { KMOD_MAGIC, KMOD_ABI, KMOD_GFX, 2, 0, "3dlabs", start, &ops };

@@ -43,5 +43,6 @@ void own_bios_mode_before(u32 ax);              /* (2026-12-17) before every BIO
 void own_bios_mode_done(u32 ax, u32 bx);
 
 u32 display_pll_ref(void);              /* (display.c) Matrox's pixel PLL's reference, measured once */
+void own_gfx_settle(void);              /* (K5a, kmod.c's runner) the linked graphics module's family settled */
 
 #endif

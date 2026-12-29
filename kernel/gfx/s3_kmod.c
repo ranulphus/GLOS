@@ -5,7 +5,8 @@
  * the 5631, which the attach refuses); attach hands it the screen GLOS set (the attach calls no BIOS, sets no mode
  * and writes no PCI configuration); detach leaves its engine idle. The engine's rules for a surface (DOS-GL,
  * 2026-12-17: its first byte 8-byte aligned, its pitch a multiple of 8 and at most 4088, coordinates below 2048),
- * which its hooks can't refuse themselves, are this module's limits for rgdesk.c. */
+ * which its hooks can't refuse themselves, are this module's limits for rgdesk.c. (K5a) The family's own modes too
+ * (s3_own.c, with RetroGPU's s3/mode.c): the 5631 is claimed for them (its 2D refused by the attach: the CPU's). */
 #include <string.h>
 
 #include "gfxmod.h"
@@ -19,7 +20,7 @@ static int start(void)
     struct pci_dev *p;
     int i;
     for (i = 0; (p = pci_at(i)) != 0; i++)
-        if (p->class == 0x03 && rg_s3_pci_match(p->vendor, p->device))
+        if (p->class == 0x03 && (rg_s3_pci_match(p->vendor, p->device) || (p->vendor == 0x5333 && p->device == 0x5631)))
             return 0;
     return -1;
 }
@@ -42,6 +43,7 @@ static void detach(void)
     rg_s3_detach();
 }
 
-static const struct gfx_mod ops = { sizeof ops, attach, detach, 8, 8, 4088, 2048, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+extern const struct own_ops s3_own_ops;
+static const struct gfx_mod ops = { sizeof ops, attach, detach, 8, 8, 4088, 2048, 0, 0, &s3_own_ops };
 
 const struct kmod glos_kmod = { KMOD_MAGIC, KMOD_ABI, KMOD_GFX, 1, 0, "s3", start, &ops };

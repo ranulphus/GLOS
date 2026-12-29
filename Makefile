@@ -1142,7 +1142,7 @@ build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/ker
 # kernel (docs/milestones-m7.md step C). Its objects are built here; RetroGPU's tree is only read.
 MGAHAL := $(RETROGPU)/hal
 HAL_SRCS := $(addprefix $(MGAHAL)/src/,pci.c chip.c fifo.c engine.c blit.c cursor.c vram.c clocks.c crtc.c mode/edid.c \
-            mode/timing.c s3/mode.c nvidia/mode.c radeon/mode.c rage/mode.c rg/settle.c rg/vramres.c) \
+            mode/timing.c rg/settle.c rg/vramres.c) \
             $(MGAHAL)/port/glos.c
 HAL_OBJS := $(patsubst $(MGAHAL)/%.c,build/mgahal/%.o,$(HAL_SRCS))
 build/mgahal/%.o: $(MGAHAL)/%.c $(wildcard $(MGAHAL)/include/mga/*.h $(MGAHAL)/include/mode/*.h \
@@ -1276,12 +1276,17 @@ $(foreach k,$(SND_KMODS),$(eval $(call SND_KMOD,$(word 1,$(subst :, ,$(k))),$(wo
 # (KMOD_<NAME>_SRCS, DOS-GL's list of its files, built here with the kernel's flags into build/kmod/obj/rgpu: never by
 # RetroGPU's own `make kmod-s3`, which writes into its tree) and GLOS's glue, kernel/gfx/NAME_kmod.c (its struct
 # gfx_mod: start by PCI ids, attach, detach, the engine's limits). Linked when the PC's card is the family's.
-GFX_KMODS := s3:1 3dlabs:2 radeon:3 sis:4
-KMOD_S3_SRCS := hal/src/rg/s3_attach.c hal/src/s3/chip.c hal/src/s3/cursor.c hal/src/s3/engine2d.c
+GFX_KMODS := s3:1 3dlabs:2 radeon:3 sis:4 nvidia:5 rage:6
+# (K5a, 2026-12-29: each family's own modes in its module: GLOS's kernel/gfx/NAME_own.c with RetroGPU's mode.c; the
+# nvidia and rage modules own modes alone, no 2D yet)
+KMOD_S3_SRCS := hal/src/rg/s3_attach.c hal/src/s3/chip.c hal/src/s3/cursor.c hal/src/s3/engine2d.c hal/src/s3/mode.c
 KMOD_3DLABS_SRCS := hal/src/rg/3dlabs_attach.c hal/src/3dlabs/chip.c hal/src/3dlabs/wait.c hal/src/3dlabs/fifo.c \
                     hal/src/3dlabs/dma.c hal/src/3dlabs/width.c hal/src/3dlabs/engine2d.c hal/src/3dlabs/cursor.c \
                     hal/src/3dlabs/mode.c hal/src/3dlabs/mclk.c     # (12-21: GLOS's own modes, RetroGPU's kmod-3dlabs-modes)
-KMOD_RADEON_SRCS := hal/src/rg/radeon_attach.c hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/nocp.c
+KMOD_RADEON_SRCS := hal/src/rg/radeon_attach.c hal/src/radeon/chip.c hal/src/radeon/engine2d.c hal/src/radeon/nocp.c \
+                    hal/src/radeon/mode.c
+KMOD_NVIDIA_SRCS := hal/src/nvidia/mode.c
+KMOD_RAGE_SRCS := hal/src/rage/mode.c hal/src/radeon/mode.c     # (the BIOS PLL table: the Radeon layout)
 KMOD_SIS_SRCS := hal/src/rg/sis_attach.c hal/src/sis/chip.c hal/src/sis/queue.c hal/src/sis/engine2d.c \
                  hal/src/sis/cursor.c hal/src/sis/recover.c hal/src/sis/no3d.c
 build/kmod/obj/rgpu/%.c.o: $(RETROGPU)/%.c build/kflags
@@ -1289,7 +1294,8 @@ build/kmod/obj/rgpu/%.c.o: $(RETROGPU)/%.c build/kflags
 	$(Q)echo "  KMODCC  $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -DMGA_GLOS=1 -fno-common -MMD -MP -c -o $@ $<
 build/kmod/obj/gfx/s3_kmod.c.o: KCFLAGS += -DMGA_GLOS=1
-build/kmod/s3.o: $(KMOD_S3_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/s3_kmod.c.o
+build/kmod/obj/gfx/s3_own.c.o: KCFLAGS += -DMGA_GLOS=1
+build/kmod/s3.o: $(KMOD_S3_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/s3_kmod.c.o build/kmod/obj/gfx/s3_own.c.o
 	$(Q)echo "  KMODLD  $@"
 	$(Q)ld -m elf_i386 -r -S -o $@ $^
 -include $(KMOD_S3_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
@@ -1299,7 +1305,9 @@ build/kmod/3dlabs.o: $(KMOD_3DLABS_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/ob
 	$(Q)ld -m elf_i386 -r -S -o $@ $^
 -include $(KMOD_3DLABS_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
 build/kmod/obj/gfx/radeon_kmod.c.o: KCFLAGS += -DMGA_GLOS=1
-build/kmod/radeon.o: $(KMOD_RADEON_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/radeon_kmod.c.o
+build/kmod/obj/gfx/radeon_own.c.o: KCFLAGS += -DMGA_GLOS=1
+build/kmod/radeon.o: $(KMOD_RADEON_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/radeon_kmod.c.o \
+                     build/kmod/obj/gfx/radeon_own.c.o
 	$(Q)echo "  KMODLD  $@"
 	$(Q)ld -m elf_i386 -r -S -o $@ $^
 -include $(KMOD_RADEON_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
@@ -1308,6 +1316,16 @@ build/kmod/sis.o: $(KMOD_SIS_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/
 	$(Q)echo "  KMODLD  $@"
 	$(Q)ld -m elf_i386 -r -S -o $@ $^
 -include $(KMOD_SIS_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
+build/kmod/obj/gfx/nv_own.c.o: KCFLAGS += -DMGA_GLOS=1
+build/kmod/nvidia.o: $(KMOD_NVIDIA_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/nv_own.c.o
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
+-include $(KMOD_NVIDIA_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
+build/kmod/obj/gfx/rage_own.c.o: KCFLAGS += -DMGA_GLOS=1
+build/kmod/rage.o: $(KMOD_RAGE_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/rage_own.c.o
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
+-include $(KMOD_RAGE_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
 KMOD_OBJS := $(foreach k,$(NET_KMODS) $(SND_KMODS) $(GFX_KMODS),build/kmod/$(word 1,$(subst :, ,$(k))).o)
 KMOD_ARGS := $(foreach k,$(NET_KMODS),$(word 1,$(subst :, ,$(k))):net:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o) \
              $(foreach k,$(SND_KMODS),$(word 1,$(subst :, ,$(k))):sound:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o) \

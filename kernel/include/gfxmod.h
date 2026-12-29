@@ -23,9 +23,37 @@ struct gfx_attach {
     u32 vram_bytes;                             /* the card's memory, as GLOS measured it (0: the family's own) */
 };
 
-/* A KMOD_GFX module's ops (struct kmod's ops): its start, in kmod's thread at the start, says by PCI ids alone
-   whether its family's card is the PC's (0) and stays linked; attach then puts its 2D on the screen. */
+/* (K5a, 2026-12-29) A family's own modes: own.h's calls, the family's own code (kernel/gfx/own.c dispatches to the
+   linked graphics module's table; the Matrox's are the kernel's until K5c). found, at own.c's first ask once the
+   modules have had their turn, maps and reads the card's registers: 1 if the family's setter has this card. An entry
+   0: the family has none (own.c's default: none, 0, or as before for all). */
 struct hal_timing;
+struct own_ops {
+    u32 size;                                   /* sizeof (struct own_ops): grows at its end */
+    const char *family;                         /* own_family's answer ("s3", "nvidia", "radeon", "rage", "3dlabs") */
+    int (*found)(void);
+    u32 (*max_khz)(void);                       /* the largest pixel clock at 8 bits, zoom 1 */
+    int (*depth_ok)(u32 bpp);
+    int (*clock_ok)(u32 pclk_khz, u32 bpp, u32 zoom);  /* (own.c asks depth_ok first) */
+    u32 (*pitch_px)(u32 w, u32 bpp);
+    int (*set)(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pclk_khz);
+    void (*start)(u32 off);
+    int (*nobase)(u32 *fb_phys);                /* its modes need no BIOS mode beneath (the Permedia 2's): 1 */
+    void (*text)(void);                         /* ... and back to text before the BIOS's mode 3 */
+    int (*text_clock)(u32 khz, u8 misc, u32 *got);     /* (M10) 0 entry: own_text_ok 0 */
+    u32 (*ref_khz)(void);
+    int (*panel)(struct hal_timing *native);
+    u32 (*regs)(char *buf, u32 max);
+    void (*lfb_fix)(u8 *info, u32 vram_bytes);
+    u32 (*bios_bx)(u32 bx);
+    void (*bios_mode_before)(u32 ax);
+    void (*bios_mode_done)(u32 ax, u32 bx);
+    volatile u8 *(*nv_regs)(u16 dev);           /* (W3) the NV card's BAR0 as the family mapped it */
+};
+
+/* A KMOD_GFX module's ops (struct kmod's ops): its start, in kmod's thread at the start, says by PCI ids alone
+   whether its family's card is the PC's (0) and stays linked; attach then puts its 2D on the screen. A family with
+   own modes and no 2D yet (NV's, the Rage 128's) has attach 0. */
 struct gfx_mod {
     u32 size;                                   /* sizeof (struct gfx_mod) */
     const rg_device *(*attach)(const struct gfx_attach *screen);   /* the family's device set up there, or 0 */
@@ -43,18 +71,9 @@ struct gfx_mod {
        lists a BIOS's 24-bit modes for the desktop only where the linked family's has 24 (rgdesk_takes). 0, or a
        module built before this field (its size says so): 8, 16 and 32. */
     u32 depths;
-    /* (2026-12-21, K5's first own modes: the Permedia 2, whose BIOS has no linear mode) GLOS's own mode set by the
-       family's code from text mode, no BIOS call (own.c's F_PM2): own_check t at bpp with lines pitch_px wide (0, or
-       -1 with *why); own_set the same, *pclk_khz the clock it gave; own_width the CRTC's line width for px pixels;
-       own_fb the screen's physical address after a set (offset 0 there); own_start the display start, in bytes;
-       own_max_khz its largest pixel clock. 0 (or a module built before these fields: its size says so): none. */
-    int (*own_check)(const struct hal_timing *t, u32 bpp, u32 pitch_px, const char **why);
-    int (*own_set)(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 *pclk_khz, const char **why);
-    u32 (*own_width)(u32 px);
-    u32 (*own_fb)(void);
-    void (*own_start)(u32 off);
-    u32 own_max_khz;
-    void (*own_text)(void);                     /* back to text before the BIOS's mode 3 (pm2_text_mode_ex(0)) */
+    /* (K5a) The family's own modes (the Permedia 2's since 2026-12-21, whose BIOS has no linear mode; the ViRGE's,
+       the Radeon's, NV's and the Rage 128's since K5a), or 0: none. */
+    const struct own_ops *own;
 };
 
 /* The adapter (rgdesk.c): struct gfx_dev over an attached rg_device. */

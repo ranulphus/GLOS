@@ -63,6 +63,7 @@
 #include "gpucard.h"
 #include "rage/r128.h"
 #include "radeon/radeon.h"
+#include "kmod.h"
 
 void gfx_testcard(struct gfx_surface *s);
 
@@ -150,6 +151,7 @@ static struct {
     /* (M10) The PC's own text screen at a size of [shell] text_mode's (the console's, with no desktop). */
     volatile u32 text_ask;                      /* columns << 16 | rows asked for (0: none) */
     u8 prelist;                                 /* (M7) list_ask is the start's own, with no desktop: it gives way */
+    u8 cfg_settled;                             /* (K5a) GLOS.CFG read: display_cfg_settled has run */
     u8 text_have;                               /* (M10) the BIOS's VESA text modes: 132x25 1, 132x43 2, 132x50 4 */
     u8 text_bad;                                /* ... those the monitor refused (their rate measured): the same bits;
                                                    8: native, 16: 80x30 and 80x60 (GLOS's timings) */
@@ -3120,16 +3122,59 @@ int display_ask(int what, u32 w, u32 h, u32 bpp)
     return r;
 }
 
-int display_vm_pending(void) { return d.ask || d.list_ask || d.power_ask || d.app_ask || d.edid_ask || d.text_ask; }
+/* (K5a) The graphics modules' turn under way (kmod's thread linking the PC's family: its own modes, its 2D): a
+   listing or a desktop's mode set waits for it, two seconds at most from the first such ask, so that the first list
+   has the family's modes (a module's family's card: none known before the turn; centre-bf6-virge-640, its boot
+   desktop's 640x480 listed 20 ms after the s3 module's link, before its family was settled). The VM thread goes on
+   with DOS meanwhile (the pack's own reads may need it: kfile waits for the system VM's drives) and is kicked when
+   the turn ends (display_gfx_came). Never on a Matrox the kernel drives: its family is the kernel's. */
+static u32 gfx_since;
+
+static int gfx_deferring(void)
+{
+    if (kmod_gfx_over() || mga_own_max_khz())
+        return 0;
+    if (!gfx_since)
+        gfx_since = timer_ticks() | 1;
+    return timer_ticks() - gfx_since < 2048u;
+}
+
+int display_vm_pending(void)
+{
+    int held = (d.ask || d.list_ask) && gfx_deferring();
+    return (!held && (d.ask || d.list_ask)) || d.power_ask || d.app_ask || d.edid_ask || d.text_ask;
+}
 
 /* (display modes M7) GLOS.CFG read (the settings thread): with no desktop, the modes are listed all the same, once
    (by the VM thread, idle), so that DPMI programs' VBE has GLOS's own; a card without GLOS's mode setter has none. */
 void display_cfg_settled(void)
 {
-    u32 f = irq_save();
-    if (!d.listed && !d.on && !d.ask && own_max_khz()) {
+    u32 own = own_max_khz(), f = irq_save();
+    d.cfg_settled = 1;
+    if (!d.listed && !d.on && !d.ask && own) {
         d.list_ask = 1;
         d.prelist = 1;
+        vm_kick();
+    }
+    irq_restore(f);
+}
+
+/* (K5a) The graphics modules have had their turn (kmod.c's runner, own.c's family settled): a list made before it
+   had no own modes of a module's family (a boot desktop's, an early `glos display`): listed again by the VM thread.
+   None yet, GLOS.CFG read: the start's own list as display_cfg_settled would have made it, the setter known then. */
+void display_gfx_came(void)
+{
+    u32 own, f;
+    if (!kmod_ops(KMOD_GFX))
+        return;                                 /* (no module's family: the list as it was; the Matrox's is the kernel's.
+                                                   A module may change it without own modes: its depths, 24-bit BIOS
+                                                   modes, rgdesk_takes) */
+    own = own_max_khz();
+    f = irq_save();
+    if (d.listed || (d.cfg_settled && !d.on && !d.ask && own)) {
+        if (!d.listed)
+            d.prelist = 1;
+        d.list_ask = 1;
         vm_kick();
     }
     irq_restore(f);
@@ -3527,7 +3572,7 @@ void display_vm_turn(void)
     int what;
     /* (M7: the start's own listing, with no desktop, after the jobs that wait: its EDID read and its descriptions
        take seconds, which a first command shouldn't wait for) */
-    int defer = d.list_ask && d.prelist && agent_vm_wake_pending();
+    int defer = (d.list_ask && d.prelist && agent_vm_wake_pending()) || ((d.list_ask || d.ask) && gfx_deferring());
     if (d.text_ask) {                           /* (M10: the console's text screen) */
         u32 f;
         /* (not over the desktop: going from one of its modes to another passes through text mode 3, where the
@@ -3575,7 +3620,7 @@ void display_vm_turn(void)
         app_turn();
         screen_leave();
     }
-    if (!d.ask)
+    if (!d.ask || gfx_deferring())              /* (K5a: a mode set after the graphics modules' turn) */
         return;
     d.turning = 1;                              /* (set before the asking is taken: never neither) */
     d.ask = 0;

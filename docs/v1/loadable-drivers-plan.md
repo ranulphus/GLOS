@@ -12,7 +12,8 @@
 ## Why
 
 GLOSK.BIN holds every driver GLOS has, and the whole image is loaded on every PC whatever is in it. The image
-(code, data and zeroed data) is mapped at the start by one page table, C0100000h-C03FFFFFh: 768 pages, of which
+(code, data and zeroed data) was mapped at the start by one page table, C0100000h-C03FFFFFh (two since
+2026-12-25: 1,792 pages): 768 pages, of which
 about 717 are used (docs/v1/n6g6-plan.md's diet, the 12-14 reset at 770). Today's drivers of those families are
 about 25 pages (network cards ~33 KB for eleven, sound cards ~42 KB for ten, the Matrox's and the own modes' code
 ~25-30 KB), and the seven card families' 2D would be about 40 more. A PC uses one of each.
@@ -76,6 +77,41 @@ about 25 pages (network cards ~33 KB for eleven, sound cards ~42 KB for ten, the
    the 2D families as DOS-GL's attaches land, the ViRGE first (Loop A's s3_virge_375, then bench C), then the slowest
    PCs first.
 7. **The image after K3-K5:** about 25 pages smaller, and the 2D families never in it.
+
+## K5's rest (2026-12-29)
+
+Where it stood (main 97899bfb): the 2D of the ViRGE (906797b9), the Permedia 2, the Radeons and the SiS 6326 are
+modules (s3, 3dlabs, radeon, sis), and the Permedia 2's own modes (7e40d0ce). In the image still: the Matrox's code
+(mga.c and the HAL objects GLOS compiles, ~36 KB of code and 22 KB of zeroed data, every Matrox PC's from the start),
+the other families' own modes (own.c's ViRGE, NV, Radeon and Rage 128 parts and RetroGPU's s3, nvidia, radeon and rage
+mode.c, ~28 KB), and per-family code the steps above don't name (RetroGPU's settle.c and vramres.c, display.c's
+families' guards, ~27 KB). The image's ceiling, this plan's first reason, is 1,792 pages since 73d64618 (2026-12-25);
+the owner chose K5 whole anyway (2026-12-29, the question tool: "Matrox too, as planned"): one family's code in a PC.
+
+- **A family's module claims only the PC's display card** (the one its BIOS started, as mga_display_init's choice is
+  today): bench C's PCI G450 beside its ViRGE is never the Matrox module's, so one graphics module per PC holds.
+- **Own modes as a family's table** (struct own_ops: every entry own.h has, the family's own), in its module's
+  gfx_mod; own.c stays in the kernel as the dispatcher over the linked module's table (and the Matrox's until K5c).
+  Modes are listed again when the graphics module comes (kmod_gfx_over): a list made before it (a boot desktop's)
+  had BIOS modes alone.
+- **A desktop up before its module** (a boot desktop, or a `glos display on` before the boot volume is up) is drawn by
+  the CPU, and given its family's engine when the module comes, with no mode set (today: at the next one).
+- **The Matrox behind its own calls:** mgadisp.h's functions stay the kernel's, each passing on to the module's table
+  once it is linked (the defaults before: no card), so display.c, gpu.c, present.c, api2*.c, config.c, v86.c, ndm.c
+  and devlist.c are unchanged; its gpu_card and present_card tables come from the module. RetroGPU's settle.c and
+  vramres.c name the Matrox's HAL state (engine_reset, mga_mmio, mga, mga_fb, mga_probe_vram): DOS-GL's split, so
+  that those files stay in the kernel for every family while the Matrox's HAL goes. The setup floppy's, CD's and
+  stick's pack gains the Matrox module beside the network cards' (an install on a Matrox PC keeps its engine).
+
+Steps, each behind a full gate:
+- **K5a, own modes:** struct own_ops; the ViRGE's (own.c's, s3/mode.c with the 24-bit streams; its match 5631 too,
+  as own.c's) into the s3 module, the Radeon's into radeon, NV's and the Rage 128's into own-mode modules of their
+  own (nvidia, rage: no 2D yet; NV's own_nv_regs W3's); the modes listed again at the module's coming.
+- **K5b, the late engine:** a desktop drawn by the CPU before its module gets the engine when it comes.
+- **K5c, the Matrox:** its module (mga.c, the HAL objects, its own modes), mgadisp.h's calls through its table, the
+  exports it needs (gpu_take/give, kmap, pmm_alloc/free, pci_write8, ndm_agp_sysvm_drop, ...), DOS-GL's settle.c and
+  vramres.c split, the setup media's pack.
+- **K5d, the rest:** settle.c's and display.c's per-family code into the families' modules where it can go.
 
 Each step behind a full gate (the start and the drivers' probes are shared ground), K3-K5 one family at a time.
 Before K3 too: every network driver checked for static DMA buffers whose physical address it takes from the image's
