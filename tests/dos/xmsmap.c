@@ -122,18 +122,35 @@ int main(int argc, char **argv)
             }
             snprintf(d, sizeof d, "lin=%08lx wrong=%lu", lin, bad);
             say("map", bad == 0, d);
-            {                                           /* (DRAW CACHE: write-combining by the PAT, or this CPU can't) */
-                unsigned ans = 99, ans2 = 99;
-                int rc = glos_cache(lin, KB * 1024u, 1, 0), rq, rb, rq2;
+            {                                           /* (DRAW CACHE: write-combining by the PAT; 2.45 write-through
+                                                           without it, the other refused) */
+                unsigned ans = 99, ans2 = 99, wrong = 0;
+                int rc = glos_cache(lin, KB * 1024u, 1, 0), rq, rb, rq2, rt;
                 if (rc == 0) {
                     rq = glos_cache(lin, KB * 1024u, 0x100, &ans);
+                    rt = glos_cache(lin, KB * 1024u, 4, 0);     /* (WT with the PAT: refused, WC is the one) */
                     rb = glos_cache(lin, KB * 1024u, 6, 0);
                     rq2 = glos_cache(lin, KB * 1024u, 0x100, &ans2);
-                    snprintf(d, sizeof d, "wc then wb: query %u then %u (rc %d %d %d)", ans, ans2, rq, rb, rq2);
-                    say("cache", rq == 0 && ans == 1 && rb == 0 && rq2 == 0 && ans2 == 0, d);
+                    snprintf(d, sizeof d, "wc then wb: query %u then %u, wt rc %d (rc %d %d %d)", ans, ans2, rt, rq, rb,
+                             rq2);
+                    say("cache", rq == 0 && ans == 1 && rt == 1 && rb == 0 && rq2 == 0 && ans2 == 0, d);
                 } else {
-                    snprintf(d, sizeof d, "rc=%d (%s)", rc, rc == 1 ? "this CPU can't: no PAT" : "refused");
+                    snprintf(d, sizeof d, "wc rc=%d (%s)", rc, rc == 1 ? "this CPU can't: no PAT" : "refused");
                     say("cache", rc == 1, d);
+                    rt = glos_cache(lin, KB * 1024u, 4, 0);
+                    rq = glos_cache(lin, KB * 1024u, 0x100, &ans);
+                    for (i = 0; i < KB * 1024u; i += 1024)  /* (its bytes kept across the new mapping, and written there) */
+                        if (_farpeekl(sel, i) != pattern(i))
+                            wrong++;
+                    _farpokel(sel, 64, 0x57525445ul);
+                    if (_farpeekl(sel, 64) != 0x57525445ul)
+                        wrong++;
+                    _farpokel(sel, 64, pattern(64));
+                    rb = glos_cache(lin, KB * 1024u, 6, 0);
+                    rq2 = glos_cache(lin, KB * 1024u, 0x100, &ans2);
+                    snprintf(d, sizeof d, "wt then wb: rc %d query %u then %u wrong=%u (rc %d %d)", rt, ans, ans2, wrong,
+                             rq, rb);
+                    say("cache-wt", rt == 0 && rq == 0 && ans == 4 && wrong == 0 && rb == 0 && rq2 == 0 && ans2 == 0, d);
                 }
             }
             __dpmi_free_ldt_descriptor(sel);

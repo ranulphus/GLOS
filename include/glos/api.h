@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 44           /* (2.44: DRAW_VRAM's op 2, GLOS_VRAM_OP_SCREEN: a block the card's 2D engine and display
+#define GLOS_MINOR 45           /* (2.45: DRAW CACHE's GLOS_CACHE_WT, write-through, for a locked XMS block on a CPU
+                                   without the PAT: a ring a card fetches by AGP on bench A's PII, DOS-GL's.
+                                   2.44: DRAW_VRAM's op 2, GLOS_VRAM_OP_SCREEN: a block the card's 2D engine and display
                                    reach (W5: the SiS 6326's low 4 MB), and windowed GL on the SiS 6326 and the
                                    Permedia 2.
                                    2.43: DRAW's PRESENT_RECTS, several rectangles to the screen in one call and one
@@ -756,7 +758,15 @@ struct glos_monitor {
    Care: writes to a write-combining page reach the card late, gathered, and two to the same address may arrive
    as one; registers that are not such a window stay on their uncached pages. GLOS_E_ARGUMENT: not such a range
    (an older GLOS says so for any address above the first megabyte); GLOS_E_FUNCTION: this CPU can't;
-   GLOS_E_REFUSED: another program has a range, or the CPU's own ranges don't allow it. */
+   GLOS_E_REFUSED: another program has a range, or the CPU's own ranges don't allow it.
+
+   Since 2.44, also memory of the program's own locked XMS block that it has mapped (DPMI 0800h, as a card's DMA
+   ring there, DOS-GL's): whole pages, up to 1 MB, any of them, in the block. GLOS_CACHE_WC with the PAT (a
+   Pentium III or later: else GLOS_E_FUNCTION), GLOS_CACHE_UC or GLOS_CACHE_WB on any CPU; since 2.45
+   GLOS_CACHE_WT on a CPU without the PAT (with it, GLOS_E_FUNCTION: ask for WC there). WC and WT both reach
+   memory without the CPU's caches holding the writes back: a device that doesn't snoop (AGP) fetches what was
+   written; WT writes go one by one, WC's gathered. The block's free (XMS 0Ah) or resize is refused while it is
+   mapped. The query answers GLOS_CACHE_WT too, for such pages. */
 struct glos_cache {
     unsigned size;
     unsigned address;           /* the linear address: its real-mode segment times 16 (or a card's mapped page) */
@@ -765,6 +775,7 @@ struct glos_cache {
 };
 #define GLOS_CACHE_UC 0         /* uncached: a card's memory as it is mapped (2.11) */
 #define GLOS_CACHE_WC 1         /* write-combining */
+#define GLOS_CACHE_WT 4         /* write-through (2.45): a locked XMS block's, on a CPU without the PAT */
 #define GLOS_CACHE_WB 6         /* write-back */
 /* (2.19) A query, for any whole pages of a video card's memory the program has mapped (no 64 KB cap): `type`
    GLOS_CACHE_QUERY, answered in `type` as the program's mapping has them: GLOS_CACHE_WC if every page is

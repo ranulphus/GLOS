@@ -32,22 +32,27 @@ static int own_xms_block(u32 phys, u32 bytes)
 /* (2026-12-25) DRAW CACHE for memory of the program's own locked XMS block that it has mapped (0800h): its pages
    write-combining by the PAT (its entry 1: MM_PAT_WC in the program's own entries), or write-back again. A card's
    DMA ring there (DOS-GL's WARP rings in XMS, when DOS memory is short): write-combining, the card may fetch it by
-   AGP, which isn't snooped (DOS-GL turns AGP on only for such a ring). Only with the PAT: an MTRR's range over RAM
-   would meet the BIOS's write-back ranges (bench A's PII has no PAT: refused, DOS-GL's rings stay cached, fetched by
-   PCI). Every cache emptied first, so that neither the card's snooped reads nor the CPU meet old lines. */
+   AGP, which isn't snooped (DOS-GL turns AGP on only for such a ring). WC only with the PAT: an MTRR's range over
+   RAM would meet the BIOS's write-back ranges, and WC over WB is undefined (SDM 11.11.4.1).
+   (2.45, the owner's choice 12-29) Write-through for a CPU without the PAT (bench A's PII, a Pentium, a 486): PWT
+   alone in the program's entries, as every CPU since the 486 has it. Each write goes to memory, so a fetch that
+   isn't snooped (the G400's AGP) finds the ring as written; the writes aren't gathered into bursts as WC's are.
+   With the PAT, PWT alone is GLOS's WC (its entry 1), so WT there is refused: WC is the one to ask for. Uncached
+   and write-back on any CPU. Every cache emptied first, so that neither the card's snooped reads nor the CPU
+   meet old lines. */
 static u32 cache_xms(u32 lin, u32 phys, u32 bytes, u32 type)
 {
-    u32 n = bytes >> 12, i, pte;
-    if (!mtrr_pat_wc())
+    u32 n = bytes >> 12, i, pte, bits;
+    if ((type == GLOS_CACHE_WC && !mtrr_pat_wc()) || (type == GLOS_CACHE_WT && mtrr_pat_wc()))
         return GLOS_E_FUNCTION;
+    bits = type == GLOS_CACHE_WC ? MM_PAT_WC : type == GLOS_CACHE_WT ? MM_PWT : type == GLOS_CACHE_UC ? MM_UC : 0;
     cpu_caches_flush();
     for (i = 0; i < n; i++) {
         pte = mm_lookup(lin + (i << 12));
-        mm_map(lin + (i << 12), phys + (i << 12), (pte & (MM_W | MM_U | MM_MAPPED))
-               | (type == GLOS_CACHE_WC ? MM_PAT_WC : type == GLOS_CACHE_UC ? MM_UC : 0));
+        mm_map(lin + (i << 12), phys + (i << 12), (pte & (MM_W | MM_U | MM_MAPPED)) | bits);
     }
-    kprintf("GLOS-CACHE xms %s phys=%08x bytes=%x psp=%04x\n", type == GLOS_CACHE_WC ? "wc" : type == GLOS_CACHE_UC
-            ? "uc" : "wb", phys, bytes, dctx->psp);
+    kprintf("GLOS-CACHE xms %s phys=%08x bytes=%x psp=%04x\n", type == GLOS_CACHE_WC ? "wc" : type == GLOS_CACHE_WT
+            ? "wt" : type == GLOS_CACHE_UC ? "uc" : "wb", phys, bytes, dctx->psp);
     return 0;
 }
 
@@ -55,7 +60,8 @@ static u32 cache_card(u32 lin, u32 bytes, u32 type)
 {
     u32 n = bytes >> 12, i, pte, phys;
     int r;
-    if ((type != GLOS_CACHE_WC && type != GLOS_CACHE_UC && type != GLOS_CACHE_WB) || (lin & 0xFFF) || bytes < 0x1000
+    if ((type != GLOS_CACHE_WC && type != GLOS_CACHE_UC && type != GLOS_CACHE_WB && type != GLOS_CACHE_WT)
+        || (lin & 0xFFF) || bytes < 0x1000
         || bytes > 0x100000
         || (bytes & 0xFFF) || lin < USER_BASE || lin + bytes < lin)
         return GLOS_E_ARGUMENT;
@@ -68,7 +74,8 @@ static u32 cache_card(u32 lin, u32 bytes, u32 type)
     }
     if (!pci_video_mem(phys, bytes))            /* (12-25: or the program's own locked XMS block: cache_xms) */
         return own_xms_block(phys, bytes) ? cache_xms(lin, phys, bytes, type) : GLOS_E_ARGUMENT;
-    if (type == GLOS_CACHE_WB || bytes > 0x10000 || (bytes & (bytes - 1)) || (phys & (bytes - 1)))
+    if (type == GLOS_CACHE_WB || type == GLOS_CACHE_WT || bytes > 0x10000 || (bytes & (bytes - 1))
+        || (phys & (bytes - 1)))
         return GLOS_E_ARGUMENT;                 /* (a card's: WC or UC, 4 to 64 KB, a power of two, aligned) */
     if (type == GLOS_CACHE_WC) {
         r = mtrr_wc_page(dctx, phys, bytes, 1);
@@ -91,7 +98,7 @@ static u32 cache_card(u32 lin, u32 bytes, u32 type)
    page is, GLOS_CACHE_UC if none, GLOS_CACHE_MIXED if some. 0, or GLOS_E_ARGUMENT (not such a range). */
 u32 glos_cache_query(u32 lin, u32 bytes, u32 *answer)
 {
-    u32 i, n, wc = 0;
+    u32 i, n, wc = 0, wt = 0;
     if ((lin & 0xFFF) || !bytes || (bytes & 0xFFF) || lin < USER_BASE || lin + bytes < lin)
         return GLOS_E_ARGUMENT;
     n = bytes >> 12;
@@ -99,17 +106,18 @@ u32 glos_cache_query(u32 lin, u32 bytes, u32 *answer)
         u32 pte = mm_lookup(lin + (i << 12)), phys = pte & ~0xFFFu;
         if ((pte & (1u | MM_U)) != (1u | MM_U))
             return GLOS_E_ARGUMENT;             /* (not mapped, or not the program's) */
-        if (!pci_video_mem(phys, 0x1000)) {     /* (12-25: or its own locked XMS block's: WC by the PAT) */
+        if (!pci_video_mem(phys, 0x1000)) {     /* (12-25: or its own locked XMS block's: WC by the PAT, 2.45 WT
+                                                   without it) */
             if (!own_xms_block(phys, 0x1000))
                 return GLOS_E_ARGUMENT;
-            if (mtrr_pat_wc() && (pte & 0x18u) == MM_PAT_WC)
-                wc++;
+            if ((pte & 0x18u) == MM_PAT_WC)
+                mtrr_pat_wc() ? wc++ : wt++;
             continue;
         }
         if ((pte & 0x18u) != 0x18u && mtrr_is_wc(phys))
             wc++;
     }
-    *answer = wc == n ? GLOS_CACHE_WC : wc ? GLOS_CACHE_MIXED : GLOS_CACHE_UC;
+    *answer = wc == n ? GLOS_CACHE_WC : wt == n ? GLOS_CACHE_WT : wc || wt ? GLOS_CACHE_MIXED : GLOS_CACHE_UC;
     return 0;
 }
 

@@ -86,6 +86,7 @@ void cpu_caches_flush(void);            /* (12-25) WBINVD: every cache written b
 int mtrr_fixed_ok(void);                /* (N6g.6c) the fixed ranges usable for WC (mtrr_set's) */
 void mtrr_release_range(u32 lin, u32 bytes);    /* (N6g.6c) those units as at boot, whoever had them */
 #define MM_PAT_WC 0x08u                 /* (... that PWT, in a 4 KB entry: mtrr_pat_wc() first) */
+#define MM_PWT 0x08u                    /* (2.45) PWT alone without the PAT: write-through (cache_xms) */
 
 /* kernel/dpmi: traps from a DPMI client (ring 3), and the way back to it */
 void dpmi_trap(struct trapframe *tf);

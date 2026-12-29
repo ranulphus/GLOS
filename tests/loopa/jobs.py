@@ -16501,6 +16501,44 @@ def ndos_vds_case(profile, card):
         not bad
 
 
+def ndos_xmsmap_case(profile, card):
+    """A card's DMA ring in XMS (tests/dos/xmsmap.c, 2026-12-25; DOS-GL's WARP rings when DOS memory is short), in a
+    machine and in the system VM, natively: an XMS block allocated, locked, mapped by DPMI 0800h and its bytes read
+    back by XMS's move; DRAW CACHE on it: write-combining by the PAT, or (2.45) write-through on a CPU without one
+    (the bf6's PII and the 486: XMS-MAP cache-wt, its bytes kept across the new mapping), then write-back again; in
+    the machine also the block's free refused while it is mapped (ABh). Nothing faults or panics."""
+    tag = "%s-%s" % (profile, card)
+    name = "ndxmsmap-" + tag
+    agent = Agent(name, profile, card, ["--file", "build/dj/XMSMAP.EXE=/TEST/XMSMAP.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def judged(key, r, want):
+        fails = re.findall(r"XMS-MAP (\S+) FAIL ?([^\r\n]*)", r[1])
+        need = list(want) + (["cache-wt"] if "no PAT" in r[1] else [])
+        ok = r[0] == 0 and "XMS-MAP end fails=0" in r[1] and not fails \
+            and all(re.search(r"XMS-MAP %s PASS" % w, r[1]) for w in need)
+        checks[key] = ok
+        if not ok:
+            nonlocal info
+            info += " %s(rc=%d %s %r)" % (key, r[0], "; ".join("%s %s" % f for f in fails[:6]),
+                                          r[1][-200:] if not fails else "")
+    try:
+        if checks["listen"]:
+            judged("machine", agent.ssh("C:\\TEST\\XMSMAP.EXE machine", timeout=300),
+                   ["lock", "map", "cache", "free-while-mapped-refused"])
+            judged("system-vm", agent.ssh("glos run C:\\TEST\\XMSMAP.EXE", timeout=300), ["lock", "map", "cache"])
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text \
+        and "GLOS-CRASH" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def ndos_ext_case(profile, card):
     """N6d (docs/v1/native-dos.md, N6): XMS and EMS in native machines, on a native boot. XMSTEST (its lines on
     stdout) in a machine: its lines the system VM's XMSTEST's (GLOS's own XMS there; free= and largest= aside, and
@@ -26614,6 +26652,8 @@ def main():
             return 0 if all(r[1] for r in matrix(ndos_timer_case, cases, a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "vds":        # (NDOS_ONLY=vds: VDS's case alone, natively)
             return 0 if all(r[1] for r in matrix(ndos_vds_case, cases, a.jobs)) else 1
+        if os.environ.get("NDOS_ONLY") == "xmsmap":     # (NDOS_ONLY=xmsmap: XMSMAP's case alone, natively)
+            return 0 if all(r[1] for r in matrix(ndos_xmsmap_case, cases, a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "drives":     # (NDOS_ONLY=drives: N6g.2's case alone, natively)
             return 0 if all(r[1] for r in matrix(ndos_drives_case, cases, a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "cmd":        # (NDOS_ONLY=cmd: N6g.3's case alone, natively)
@@ -26653,6 +26693,7 @@ def main():
         res += matrix(ndos_dgl_case, NDGL_CASES, a.jobs)    # (N6g.5: DOS-GL in machines, the Matrox cards)
         res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
         res += matrix(ndos_vds_case, cases, a.jobs)     # (VDS: a bus master's addresses of a machine's memory)
+        res += matrix(ndos_xmsmap_case, cases, a.jobs)  # (a card's DMA ring in XMS, DRAW CACHE WC/WT on it)
         res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)
         res += matrix(ndos_memcap_case, [c for c in cases if c[0] == "bf6"], a.jobs)   # (DOS programs' memory
                                             # caps, 2026-12-08: a 192 MB PC, the bf6's)
