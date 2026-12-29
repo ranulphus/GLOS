@@ -446,3 +446,30 @@ poweroff` turns 86Box's PIIX4 off (SLP_TYP 0, PM1a_CNT 4040h as the BF6's FADT g
 FLUSH CACHE: flushed=0/1); on the 486 C2 is refused and GLOS stops. QEMU's SeaBIOS PC turns off too (PM1a_CNT
 604h, flushed=1/1). `GLOS-POWER fadt ...` gives the FADT's blocks as found, for the benches' surveys.
 
+
+### AMD K8 P-states: the read-only survey (2026-12-29)
+
+The owner's plan "Cool'n'Quiet plan for bench H" (a Claude Docs doc, 12-29): GLOS may run an AMD family 0Fh CPU
+(revision F or G) in its lowest P-state while no DOS program runs and the CPU is nearly idle, on any such CPU that
+passes every check. Step 1, this one, only reads. Every number is from AMD's BKDG for NPT family 0Fh (publication
+32559 rev 3.08, kept at /srv/bulk/ref/amd-32559-bkdg-0fh.pdf), and `kernel/drv/k8pstate.c` decodes it (no I/O;
+`tests/host/k8pstate_test.c` checks it against the guide's tables).
+
+- **CPUID 8000_0007h EDX** bits 1 and 2: FID and VID control (both needed for any later step).
+- **FIDVID_STATUS (MSR C001_0042h)** read through try_rdmsr (a refused read is said so): the current, start and
+  maximum FID and VID, the maximum ramp VID, FidVidPending, the voltage step and intermediate-state support.
+- **AMD's recognition algorithm** (10.5.1.1, its first step): P[Max] = MaxFID at MaxVID + 2 (the maximum voltage less
+  50 mV), P[Min] = StartFID at StartVID (the power-up state); its special case (MaxFID 2Ah with a MaxVID) gives
+  start + 1 GHz and 1000 MHz. FID to MHz is 800 + 100 per step (tables 66, 67); VID to volts is table 71 (1.550 V
+  less 25 mV a code to 1Fh, then 0.7625 V less 12.5 mV).
+- **The BIOS's _PSS** from the DSDT and the SSDTs the RSDT lists: each "_PSS" the scan meets is looked at once the
+  scan is done (a package outgrows the scan's 64-byte margin). A Name() of a plain package of six-integer packages is
+  read (the first; a dual core's two are the same), its control fields decoded (FID, VID with bit 5 from the status
+  field, VST, MVS, RVO, IRT, PLL lock time, 10.6.2.1); a Method() is counted, not read (it needs AML).
+- **The PowerNow! PSB**: "AMDK7PNOW!" on a 16-byte boundary in F0000h-FFFFFh, and its version.
+
+`glos power` gives them as `p-states:`, `fidvid:`, `p-states by AMD's rule:`, `_pss:` (with "matches AMD's P[Max] and
+P[Min]: yes|no") and `psb:` lines; any other CPU with CPUID says `p-states: none GLOS reads (not an AMD family 0Fh
+CPU)`. The boot log has `GLOS-POWER k8 control= fidvid= pss= named= methods= psb=` on a K8. Nothing is written: no
+MSR, no ACPI register. Loop A's power case checks the Intel bf6's line and the 486's silence; QEMU's `-cpu
+Opteron_G2` (KVM refuses the MSR) checks the refused-read path. Bench H's own reading waits for the owner's OK.

@@ -3,6 +3,7 @@
 #define K_POWER_H
 #include "types.h"
 #include "io.h"
+#include "k8pstate.h"
 
 #define POWER_OTHER 0
 #define POWER_INTEL 1
@@ -30,6 +31,12 @@ struct power_info {
     u32 sci, smi_cmd, acpi_enable, pm1a_evt, pm1a_cnt, pm1b_cnt, pm2_cnt, pm_tmr, flags;
     u32 p_lvl2_lat, p_lvl3_lat;
     u32 p_blk, p_blk_len, cpus_aml, madt_cpus;
+    /* AMD family 0Fh P-states, read only (the owner's Cool'n'Quiet plan, 2026-12-29, step 1): CPUID 8000_0007h's
+       EDX, FIDVID_STATUS (read: k8_fidvid 1), the BIOS's _PSS (the first plain package; methods counted, not read
+       without AML) and the PowerNow! PSB's place in F0000h-FFFFFh */
+    u32 apm_edx, fidvid_lo, fidvid_hi, pss_at[4], psb_at;
+    u8 k8, k8_fidvid, pss_cands, pss_n, pss_methods, pss_named, psb_ver;
+    struct k8_pss pss[K8_PSS_MAX];
 };
 
 void power_survey(void);                        /* once, at the start: a GLOS-POWER line */

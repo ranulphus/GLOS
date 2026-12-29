@@ -25,6 +25,7 @@
 #include "ata.h"
 #include "ide.h"
 #include "io.h"
+#include "k8pstate.h"
 #include "kcfg.h"
 #include "kprintf.h"
 #include "mm.h"
@@ -98,6 +99,7 @@ static void survey_cpu(void)
     if (max_ext >= 0x80000007u) {
         cpuid(0x80000007u, r);
         pw.tsc_invariant = (r[3] >> 8) & 1;
+        pw.apm_edx = r[3];                      /* (bit 1 FID control, bit 2 VID control: AMD's P-states) */
     }
     if (pw.vendor == POWER_INTEL && pw.family == 6 && pw.model >= 0x0F) {     /* Core 2 and later */
         pw.c1e = msr(0x1FC, v) ? (v[0] & 2 ? POWER_C1E_ON : POWER_C1E_OFF) : POWER_C1E_UNREAD;
@@ -111,6 +113,11 @@ static void survey_cpu(void)
             pw.c1e_smi = (v[0] >> 27) & 1;
         } else
             pw.c1e = POWER_C1E_UNREAD;
+    }
+    if (pw.vendor == POWER_AMD && pw.family == 15) {          /* (K8: its FID/VID registers, read only) */
+        pw.k8 = 1;
+        if (msr(K8_MSR_FIDVID_STATUS, v))
+            pw.k8_fidvid = 1, pw.fidvid_lo = v[0], pw.fidvid_hi = v[1];
     }
 }
 
@@ -228,8 +235,11 @@ static void scan_aml(u32 phys, u32 len)
             if (b[i] == 0x5B && b[i + 1] == 0x83 && i + 48 <= k && processor_at(b + i, &pb, &pl)) {
                 if (!pw.cpus_aml++)
                     pw.p_blk = pb, pw.p_blk_len = pl;
-            } else if (b[i] == '_' && i + 16 <= k && !memcmp(b + i, "_S5_", 4) && !pw.s5 && s5_at(b + i, &sa, &sb))
+            } else if (b[i] == '_' && i + 16 <= k && !memcmp(b + i, "_S5_", 4) && !pw.s5 && s5_at(b + i, &sa, &sb)) {
                 pw.s5 = 1, pw.slp_typ_a = (u8)sa, pw.slp_typ_b = (u8)sb;
+            } else if (b[i] == '_' && i + 4 <= k && !memcmp(b + i, "_PSS", 4) && pw.k8 && pw.pss_cands < 4) {
+                pw.pss_at[pw.pss_cands++] = phys + at + i;  /* (read after the scan: a package outgrows the 64) */
+            }
         }
     }
 }
@@ -285,6 +295,47 @@ static void survey_madt(u32 phys, u32 len)
     }
 }
 
+/* Each "_PSS" the scan saw (K8s only): a Name() of a plain package is read (the first, kept: a dual core's two are
+   the same, BKDG 10.5.2), a Method() counted (its states need an AML interpreter, which GLOS hasn't). */
+static void survey_pss(void)
+{
+    static u8 b[8 + 384];
+    u32 c, j;
+    for (c = 0; c < pw.pss_cands; c++) {
+        if (phys_read(pw.pss_at[c] - 8, b, sizeof b))
+            continue;
+        if (b[7] == 0x08) {                     /* NameOp */
+            pw.pss_named++;
+            if (!pw.pss_n) {
+                int n = k8_aml_pss(b + 8, sizeof b - 8, pw.pss, K8_PSS_MAX);
+                pw.pss_n = (u8)(n > 0 ? n : 0);
+            }
+            continue;
+        }
+        for (j = 1; j <= 4; j++)                /* MethodOp, its PkgLength's j bytes, the name */
+            if (b[8 - 1 - j] == 0x14 && (u32)(b[8 - j] >> 6) == j - 1) {
+                pw.pss_methods++;
+                break;
+            }
+    }
+}
+
+/* AMD PowerNow!'s PSB (BKDG 10.8): "AMDK7PNOW!" on a 16-byte boundary in F0000h-FFFFFh, then its version. */
+static void survey_psb(void)
+{
+    static u8 b[4096];
+    u32 at, i;
+    for (at = 0xF0000; at < 0x100000; at += 4096) {
+        if (phys_read(at, b, sizeof b))
+            return;
+        for (i = 0; i + 11 <= sizeof b; i += 16)
+            if (!memcmp(b + i, "AMDK7PNOW!", 10)) {
+                pw.psb_at = at + i, pw.psb_ver = b[i + 10];
+                return;
+            }
+    }
+}
+
 static void survey_acpi(void)
 {
     u8 r[36], h[8];
@@ -319,6 +370,7 @@ static void survey_acpi(void)
         else if (!memcmp(h, "SSDT", 4))
             scan_aml(t, len);
     }
+    survey_pss();
 }
 
 static u32 pm_mask(void) { return pw.flags & 0x100 ? 0xFFFFFFFFu : 0xFFFFFFu; }   /* TMR_VAL_EXT: 32 bits */
@@ -387,6 +439,8 @@ void power_survey(void)
     memset(&pw, 0, sizeof pw);
     survey_cpu();
     survey_acpi();
+    if (pw.k8)
+        survey_psb();
     tsc_calibrate();
     surveyed = 1;
     kprintf("GLOS-POWER cpu=%s c1e=%s tsc=%s mwait=%u acpi=%s pm_tmr=%x/%s c2=%s c3=%s s5=%s\n",
@@ -394,6 +448,10 @@ void power_survey(void)
             power_c1e_word(pw.c1e), pw.tsc_invariant ? "invariant" : "varies", pw.mwait,
             pw.rsdp ? (pw.fadt ? "yes" : "no-fadt") : "no", pw.pm_tmr, pw.pm_tmr_ticks ? "ticks" : "still",
             power_c2_word(&pw), power_c3_word(&pw), pw.s5 ? "found" : "none");
+    if (pw.k8)
+        kprintf("GLOS-POWER k8 control=%u fidvid=%s%08x%08x pss=%u named=%u methods=%u psb=%x\n", (pw.apm_edx >> 1) & 3,
+                pw.k8_fidvid ? "" : "unread:", pw.fidvid_hi, pw.fidvid_lo, pw.pss_n, pw.pss_named, pw.pss_methods,
+                pw.psb_at);
     if (pw.tsc_q16)
         kprintf("GLOS-POWER tsc per_pm_tick=%u.%03u mhz=%u\n", pw.tsc_q16 >> 16, ((pw.tsc_q16 & 0xFFFF) * 1000) >> 16,
                 (u32)(((u64)pw.tsc_q16 * POWER_PM_HZ) >> 16) / 1000000u);   /* (u32 / u32 after the cast) */
@@ -633,6 +691,17 @@ const char *power_c3_word(const struct power_info *p)
 }
 
 /* glos power: the survey in lines (kernel/ssh/sshd.c). */
+/* A VID's voltage as glos power writes it: "1.300" (25 mV codes) or "0.7625" (12.5 mV codes), in v[8]. */
+static const char *volts(u32 vid, char *v)
+{
+    u32 t = k8_vid_mv10(vid);
+    if (t % 10)
+        ksnprintf(v, 8, "%u.%04u", t / 10000, t % 10000);
+    else
+        ksnprintf(v, 8, "%u.%03u", t / 10000, (t % 10000) / 10);
+    return v;
+}
+
 u32 power_text(char *b, u32 room)
 {
     const struct power_info *p = power_get();
@@ -646,6 +715,28 @@ u32 power_text(char *b, u32 room)
             p->stepping, p->mwait ? "yes" : "no", power_c1e_word(p->c1e),
             p->c1e == POWER_C1E_ON && p->c1e_smi ? " (and SMI on halt)" : "",
             p->tsc_invariant ? "invariant (runs on in every C-state)" : "may stop or slow when idle");
+    if (p->cpu_known && !p->k8)
+        PUT("p-states: none GLOS reads (not an AMD family 0Fh CPU)\n");
+    else if (p->k8) {                           /* (read only: the owner's Cool'n'Quiet plan, step 1) */
+        struct k8_fidvid s;
+        struct k8_pair hi, lo;
+        char v1[8], v2[8];
+        PUT("p-states: AMD family 0Fh; FID control %s, VID control %s (CPUID 8000_0007h EDX %x)\n",
+            p->apm_edx & 2 ? "yes" : "no", p->apm_edx & 4 ? "yes" : "no", p->apm_edx);
+        if (!p->k8_fidvid)
+            PUT("fidvid: FIDVID_STATUS (MSR C001_0042h) refused the read\n");
+        else {
+            k8_fidvid_decode(p->fidvid_lo, p->fidvid_hi, &s);
+            k8_pmax_pmin(&s, &hi, &lo);
+            PUT("fidvid: now %u MHz at %s V (fid %x vid %x)%s; start %u MHz at %s V; max fid %x vid %x, ramp vid %x; "
+                "voltage step %s; intermediate states %s\n", k8_fid_mhz(s.cur_fid), volts(s.cur_vid, v1), s.cur_fid,
+                s.cur_vid, s.pending ? ", a change pending" : "", k8_fid_mhz(s.start_fid), volts(s.start_vid, v2),
+                s.max_fid, s.max_vid, s.max_ramp_vid, s.pstate_step ? "50 mV" : "25 mV", s.int_pstate ? "yes" : "no");
+            PUT("p-states by AMD's rule: P[Max] %u MHz at %s V (fid %x vid %x), P[Min] %u MHz at %s V (fid %x vid %x)\n",
+                k8_fid_mhz(hi.fid), volts(hi.vid, v1), hi.fid, hi.vid, k8_fid_mhz(lo.fid), volts(lo.vid, v2), lo.fid,
+                lo.vid);
+        }
+    }
     if (p->mwait && p->mwait_states) {
         PUT("mwait sub-states:");
         for (i = 0; i < 8; i++)
@@ -676,6 +767,33 @@ u32 power_text(char *b, u32 room)
             p->flags & 4 ? "; C1 by HLT" : "");
     }
     PUT("processors: %u in the tables (Processor objects), %u in the MADT\n", p->cpus_aml, p->madt_cpus);
+    if (p->k8) {
+        char v1[8];
+        if (p->pss_n) {
+            struct k8_fidvid s;
+            struct k8_pair hi, lo;
+            PUT("_pss: %u states (of %u named), each MHz mW: fid vid at volts, vst mvs rvo irt pll:", p->pss_n,
+                p->pss_named);
+            for (i = 0; i < p->pss_n; i++)
+                PUT(" %u %u: %x %x at %s V, %u us %u mV %u mV %u us %u us;", p->pss[i].mhz, p->pss[i].mw,
+                    p->pss[i].fid, p->pss[i].vid, volts(p->pss[i].vid, v1), p->pss[i].vst_us, p->pss[i].mvs_mv,
+                    p->pss[i].rvo_mv, p->pss[i].irt_us, p->pss[i].pll_us);
+            if (p->k8_fidvid) {
+                k8_fidvid_decode(p->fidvid_lo, p->fidvid_hi, &s);
+                k8_pmax_pmin(&s, &hi, &lo);
+                PUT(" matches AMD's P[Max] and P[Min]: %s\n", p->pss[0].fid == hi.fid && p->pss[0].vid == hi.vid
+                    && p->pss[p->pss_n - 1].fid == lo.fid && p->pss[p->pss_n - 1].vid == lo.vid ? "yes" : "no");
+            } else
+                PUT("\n");
+        } else if (p->pss_methods)
+            PUT("_pss: %u as methods (their states need AML, which GLOS doesn't run)\n", p->pss_methods);
+        else
+            PUT("_pss: none in the tables (the BIOS declares no P-states: Cool'n'Quiet off in its setup?)\n");
+        if (p->psb_at)
+            PUT("psb: PowerNow! block at %x, version %x\n", p->psb_at, p->psb_ver);
+        else
+            PUT("psb: none\n");
+    }
     if (p->tsc_q16) {
         const char *why = 0;
         int ok = power_deep_allowed(&why);

@@ -2703,9 +2703,13 @@ def power_case(profile, card):
                            and "c-states: c2 yes (latency 90 us) c3 yes (latency 900 us); p_blk 4010/6" in out
                            and "power off: \\_S5 SLP_TYP " in out
                            and line is not None and line.group(5) == "yes" and line.group(7) == "yes")
+        # (the P-state survey, the owner's Cool'n'Quiet plan step 1, 12-29: an Intel CPU, none read, no K8 lines)
+        checks["no-pstates"] = ("\np-states: none GLOS reads (not an AMD family 0Fh CPU)\n" in out
+                                and "\n_pss: " not in out and "GLOS-POWER k8 " not in log)
     else:                                       # (the HOT-433A's 486: no CPUID, no ACPI)
         checks["found"] = (out.startswith("cpu: no CPUID ") and "acpi: none " in out
-                           and line is not None and line.group(1) == "none" and line.group(5) == "no")
+                           and line is not None and line.group(1) == "none" and line.group(5) == "no"
+                           and "p-states:" not in out)
     if any(not v for v in checks.values()):
         print("    %s: %r" % (name, out[:600]))
     bad = [k for k, v in checks.items() if not v]
