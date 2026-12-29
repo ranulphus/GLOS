@@ -201,6 +201,9 @@ static void say_settle(const char *when, int s, int reset)
 
 /* (DOS-GL 12-19, as a switch-away's: display_card_drain) The engine taken from a claimant: what it queued drained
    first (rg_engine_drain, nothing written, ~1 s at most), the CP settled only if it's still busy after. */
+static u32 pm2_out;                             /* (DOS-GL 12-29) words the last settle read out of a Permedia 2's
+                                                   output FIFO: a killed program's Sync tag (RetroGPU e5f9cd2) */
+
 static int take_from_claimant(void)
 {
     int i, s;
@@ -208,6 +211,7 @@ static int take_from_claimant(void)
         ;
     drains = i;                                       /* (drained: the settle below finds it idle and only stops its CP) */
     s = rg_engine_settle(r.c.vendor, r.c.device, r.c.regs, r.c.bus_master);
+    pm2_out = r.c.vendor == 0x104C || r.c.vendor == 0x3D3D ? rg_settle_pm2_out : 0;
     if (s == RG_SETTLE_RESET && (r.c.vendor == 0x104C || r.c.vendor == 0x3D3D) && display_pm2_reset_back() < 0)
         s = RG_SETTLE_DEAD;                     /* (W5: a Permedia 2's reset leaves MemConfig, BootAddress and the memory
                                                    clock at the chip's values: put back, or it is dead to us) */
@@ -230,6 +234,9 @@ static int g_handover(int kernel, int reset, int from_app)
     s = take_from_claimant();
     if (s == RG_SETTLE_RESET || s == RG_SETTLE_DEAD)
         say_settle("handover", s, reset);
+    if (pm2_out)                                /* (a word left: a program killed inside its Sync; read out now, so no
+                                                   later Sync comes back one early) */
+        kprintf("GLOS-DISPLAY 3dlabs out-fifo words=%u when=handover\n", pm2_out);
     if (!kernel && r.c.vendor == 0x1039 && s != RG_SETTLE_DEAD)
         display_sis_seq(1);                     /* (W5: an app's after another app's: set again after the settle) */
     if (kernel && r.c.vendor == 0x1039 && s != RG_SETTLE_DEAD)
@@ -358,7 +365,7 @@ static int settled_how;                         /* ... and what rg_engine_settle
 /* (12-20, DOS-GL: t42pro's kill said settle=-1 and nothing else) The engine as the release found it, before its first
    drain (RBBM_STATUS, CP_RB_RPTR, CP_RB_WPTR, CP_CSQ_STAT: reads only), and RBBM_STATUS after the settle, said with
    the release line (its program's end is a trap's context: no line from there) */
-static u32 rel_rbbm, rel_rptr, rel_wptr, rel_csq, rel_after, rel_drains;
+static u32 rel_rbbm, rel_rptr, rel_wptr, rel_csq, rel_after, rel_drains, rel_pm2_out;
 
 static void g_release(u32 id, int was_owner, int final)
 {
@@ -370,7 +377,7 @@ static void g_release(u32 id, int was_owner, int final)
         rel_rbbm = radeon ? R[0x0E40 / 4] : 0, rel_rptr = radeon ? R[0x0710 / 4] : 0;
         rel_wptr = radeon ? R[0x0714 / 4] : 0, rel_csq = radeon ? R[0x07FC / 4] : 0;
         settled_how = take_from_claimant();
-        rel_after = radeon ? R[0x0E40 / 4] : 0, rel_drains = drains;
+        rel_after = radeon ? R[0x0E40 / 4] : 0, rel_drains = drains, rel_pm2_out = pm2_out;
         settled_for = id;
         if (settled_how == RG_SETTLE_DEAD && final)
             say_settle("release", settled_how, 0);
@@ -382,6 +389,8 @@ static void g_release(u32 id, int was_owner, int final)
                 id, settled_how, at_exit ? " at-exit" : "", id == r.claimant ? " claim-end" : "",
                 kill_id == id && kill_note ? " kill=" : "", kill_id == id && kill_note ? kill_note : "", rel_drains,
                 rel_rbbm, rel_after, rel_rptr, rel_wptr, rel_csq);
+    if (mine && rel_pm2_out)
+        kprintf("GLOS-DISPLAY 3dlabs out-fifo words=%u when=release app=%u\n", rel_pm2_out, id);
     if (settled_for == id)
         settled_for = 0;
     if (id && id == r.claimant) {
