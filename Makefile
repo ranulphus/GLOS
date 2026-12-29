@@ -1634,6 +1634,11 @@ build/dj/VDSTEST.EXE: tests/dos/vdstest.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
+# RMCBBENCH (tests/dos/rmcbbench.c): a real-mode callback's cost from real mode (12-29).
+build/dj/RMCBBENCH.EXE: tests/dos/rmcbbench.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
 # XMSMAP (tests/dos/xmsmap.c): an XMS block locked and mapped by 0800h, a card's DMA ring's way (12-25).
 build/dj/XMSMAP.EXE: tests/dos/xmsmap.c
 	@mkdir -p $(dir $@)
