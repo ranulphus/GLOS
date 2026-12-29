@@ -189,7 +189,12 @@ try_wr_cr4:
         ret
 
 /* u32 ucopy(void *dst, const void *src, u32 n): a copy to or from a DPMI
-   client's memory, which may not be mapped: 0, or 1 + the fault's vector. */
+   client's memory, which may not be mapped: 0, or 1 + the fault's vector.
+   By dwords, then the bytes left (a 486's REP MOVSB takes 3 clocks a byte,
+   its REP MOVSD as many a dword: a DOS/4GW game's file reads through the
+   host's transfer buffer, a callback's registers). A fault part way leaves
+   a part copied, as before; a page still to be backed (mem.c) restarts the
+   string instruction where it stopped. */
         .globl  ucopy
 ucopy:
         pushl   %esi
@@ -198,6 +203,11 @@ ucopy:
         movl    16(%esp), %esi
         movl    20(%esp), %ecx
         movl    $7f, fixup_eip
+        movl    %ecx, %edx
+        shrl    $2, %ecx
+        rep movsl
+        movl    %edx, %ecx
+        andl    $3, %ecx
         rep movsb
         movl    $0, fixup_eip
         xorl    %eax, %eax

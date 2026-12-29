@@ -153,19 +153,26 @@ static void get(u16 sel, u32 *lo, u32 *hi)
         *hi = 0;
 }
 
+static u32 desc_base(u32 lo, u32 hi) { return (lo >> 16) | ((hi & 0xFF) << 16) | (hi & 0xFF000000u); }
+
+static u32 desc_limit(u32 lo, u32 hi)
+{
+    u32 l = (lo & 0xFFFF) | (hi & 0xF0000);
+    return (hi & (1u << 23)) ? (l << 12) | 0xFFF : l;
+}
+
 u32 sel_base(u16 sel)
 {
     u32 lo, hi;
     get(sel, &lo, &hi);
-    return (lo >> 16) | ((hi & 0xFF) << 16) | (hi & 0xFF000000u);
+    return desc_base(lo, hi);
 }
 
 u32 sel_limit(u16 sel)
 {
-    u32 lo, hi, l;
+    u32 lo, hi;
     get(sel, &lo, &hi);
-    l = (lo & 0xFFFF) | (hi & 0xF0000);
-    return (hi & (1u << 23)) ? (l << 12) | 0xFFF : l;
+    return desc_limit(lo, hi);
 }
 
 void sel_set_base(u16 sel, u32 base)
@@ -201,14 +208,15 @@ int sel_set_desc(u16 sel, u32 lo, u32 hi)
 void sel_get_desc(u16 sel, u32 *lo, u32 *hi) { get(sel, lo, hi); }
 
 /* sel:off and the len bytes after it, inside the segment (expand-down data
-   segments included): the linear address. */
+   segments included): the linear address. (The descriptor read once: every
+   copy to or from a client comes this way.) */
 int sel_lin(u16 sel, u32 off, u32 len, u32 *lin)
 {
     u32 lo, hi, limit, end = off + (len ? len - 1 : 0);
     get(sel, &lo, &hi);
     if (!(hi & 0x8000) || !(hi & 0x1000) || end < off)  /* not present, not code or data, or wraps */
         return -1;
-    limit = sel_limit(sel);
+    limit = desc_limit(lo, hi);
     if ((hi & 0x0C00) == 0x0400) {              /* expand-down data */
         u32 top = (hi & (1u << 22)) ? 0xFFFFFFFFu : 0xFFFF;
         if (off <= limit || end > top)
@@ -216,7 +224,7 @@ int sel_lin(u16 sel, u32 off, u32 len, u32 *lin)
     } else if (end > limit) {
         return -1;
     }
-    *lin = sel_base(sel) + off;
+    *lin = desc_base(lo, hi) + off;
     return 0;
 }
 

@@ -5903,8 +5903,6 @@ void ndm_exception(struct trapframe *tf)
         }
         return;
     }
-    if (tf->vec == 6 && m->ch.at && cmdcom_call_in(&m->ch, tf))
-        return;                                 /* (GLOS's COMMAND.COM asks what next: N6g.3) */
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && ip == BIOS_RESET)
         end(m, 0, "reboot");                    /* (FFFF:0000: a program that restarts the PC ends its machine) */
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && (m->dpmi || ip == BIOS_DPMI || ip == BIOS_TERM)
@@ -5915,6 +5913,10 @@ void ndm_exception(struct trapframe *tf)
                                                    comes back through PSP:0Ah, to its parent's terminate address
                                                    (the host's term[]): a DPMI program run by COMMAND.COM in a
                                                    machine faulted there, f000:f006, N6g.5's bench A, 2026-12-09) */
+    if (tf->vec == 6 && m->ch.at && cmdcom_call_in(&m->ch, tf))
+        return;                                 /* (GLOS's COMMAND.COM asks what next: N6g.3. After the DPMI host's
+                                                   stops, which a real-mode callback reaches hundreds of times a
+                                                   frame: COMMAND.COM's code is never in the BIOS's segment) */
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == C23_SEG && ip == MEV_OFF && m->ms.in_handler) {
         mouse_back(m, tf);                      /* (its event routine's RETF) */
         return;
