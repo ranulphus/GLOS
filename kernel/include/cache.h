@@ -30,6 +30,8 @@ int cache_kread(u32 dl, struct ata_dev *dev, u32 lba, u32 n, u8 *buf);
 int cache_kwrite(u32 dl, struct ata_dev *dev, u32 lba, u32 n, const u8 *buf);
 u32 cache_stat(char *b, u32 max);       /* glos cache: a line of JSON */
 u32 cache_irq_line(char *b, u32 max);   /* (glos irq) the BIOS call the cache is inside, if any */
+int disk_busy(void);                    /* (12-30, cnq.c) a disk command may be in flight: a BIOS INT 13h call or GLOS's
+                                           IDE driver's; any context, interrupts off too */
 u32 cache_lbas(char *b, u32 max);       /* glos cache lbas: count mode's sectors */
 u32 cache_kb(void);
 void cache_counts(u32 *hits, u32 *misses);      /* (2.33) the reads found and not found */
