@@ -21,6 +21,7 @@
 #include "vm.h"
 #include "own.h"
 #include "display.h"
+#include "mgamod.h"
 
 #define MAX_LINKED 24
 
@@ -171,6 +172,7 @@ static void runner(void *arg)
     if (pack && kmod_probe(KMOD_GFX) == 0)     /* (K5: the PC's own card family's 2D, linked and kept; its start
                                                    looks at PCI ids alone: gfxmod.h) */
         kprintf("GLOS-KMOD gfx family linked\n");
+    mga_shim_attach();                          /* (K5c: the Matrox's table, if the module is the Matrox's) */
     own_gfx_settle();                           /* (K5a: its own modes' card found, here alone, before gfx_done) */
     gfx_done = 1;
     display_gfx_came();                         /* (K5a: a mode list made before: again, with the family's modes) */

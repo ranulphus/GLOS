@@ -104,3 +104,30 @@ vds_lock_pages
 vds_unlock_pages
 vds_lock_life
 vds_exit
+
+# the Matrox family as a graphics module (K5c, kernel/gfx/mga.c): the GPU lock's and apps' (gpu.c, app.c), the frames
+# and windows it maps, its PCI writes, the system VM's AGP, the settles (RetroGPU's settle.c, the kernel's), the 2D
+# adapter's line, the kernel's VRAM manager (RetroGPU's vram.c: radeon_gpu.c's too), and the kernel's mga_dev (one
+# device: mgashim.c's, its hooks the module's)
+app_kill_id
+gpu_give
+gpu_take
+gpu_take_force
+gpu_views_out
+kmap
+kunmap
+pmm_alloc
+pmm_free
+pci_write8
+ndm_agp_sysvm_drop
+rg_engine_settle
+rgdesk_stat
+vram_alloc
+vram_free
+vram_free_bytes
+vram_init
+vram_owned_bytes
+vram_reserve
+mga_dev
+rg_settle_mga_hook
+rg_vram_mga_hook

@@ -50,6 +50,6 @@ static void detach(void)
 static int pitch_ok(u32 pitch_bytes, u32 bpp) { return rg_radeon_pitch_ok(pitch_bytes, bpp); }
 
 extern const struct own_ops radeon_own_ops;
-static const struct gfx_mod ops = { sizeof ops, attach, detach, 1024, 64, 16320, 8191, pitch_ok, 0, &radeon_own_ops };
+static const struct gfx_mod ops = { sizeof ops, attach, detach, 1024, 64, 16320, 8191, pitch_ok, 0, &radeon_own_ops, 0 };
 
 const struct kmod glos_kmod = { KMOD_MAGIC, KMOD_ABI, KMOD_GFX, 3, 0, "radeon", start, &ops };

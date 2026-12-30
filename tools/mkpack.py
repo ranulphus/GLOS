@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Loadable drivers' pack (docs/v1/loadable-drivers-plan.md K1; kernel/include/kmod.h).
 
-  mkpack.py pack OUT [--kinds net,sound,gfx] [--exports LIST] NAME:KIND:ORDER:OBJECT ...
+  mkpack.py pack OUT [--kinds net,sound,gfx] [--names NAME,...] [--exports LIST] NAME:KIND:ORDER:OBJECT ...
       The pack: its header (KPAK, count, bytes, Adler-32 of all after it), an entry a driver (name, kind, order,
       offset, length, Adler-32), then the objects, each at a 4-byte boundary. --kinds: only those kinds (the setup
-      floppy's and the stick's GLOSK.PAK carry the network cards' alone). --exports: kernel/kexports.list, every
+      floppy's and the stick's GLOSK.PAK carry the network cards' alone); --names: these drivers too, whatever their
+      kind (K5c: the Matrox's graphics module in GLOSK.PAK, so that an install on a Matrox PC keeps its engine and
+      own modes, the kernel's before K5c). --exports: kernel/kexports.list, every
       object's undefined symbols wanted in it (a driver naming one the kernel doesn't export fails the build here,
       not its start on a PC: GLOS-KMOD refuse why=unresolved).
   mkpack.py append KERNEL PACK IMAGE
@@ -63,9 +65,12 @@ def exported(listfile):
 
 def pack(out, args):
     kinds = exports = None
-    while args and args[0] in ("--kinds", "--exports"):
+    names = set()
+    while args and args[0] in ("--kinds", "--names", "--exports"):
         if args[0] == "--kinds":
             kinds = {KINDS[k] for k in args[1].split(",")}
+        elif args[0] == "--names":
+            names = set(args[1].split(","))
         else:
             exports = exported(args[1])
         args = args[2:]
@@ -74,7 +79,7 @@ def pack(out, args):
         name, kind, order, obj = a.split(":", 3)
         if kind not in KINDS:
             sys.exit("mkpack: %s: kind %s is not net, sound or gfx" % (a, kind))
-        if kinds is not None and KINDS[kind] not in kinds:
+        if kinds is not None and KINDS[kind] not in kinds and name not in names:
             continue
         if not 0 < len(name) < 12:
             sys.exit("mkpack: %s: a name of 1 to 11 characters" % a)

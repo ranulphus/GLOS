@@ -3222,6 +3222,11 @@ static void late_engine(void)
 {
     if (!d.on || d.held || d.fb.dev || (d.half && d.fb.pix == d.half))
         return;
+    if (mga_display_up(d.fb.pix, d.phys, d.fb.pitch, d.fb.fmt.bpp, d.h)) {   /* (K5c: the Matrox's, its module's) */
+        d.fb.dev = &mga_dev;
+        kprintf("GLOS-DISPLAY 2d late: its module came after the mode set; the engine draws from now\n");
+        return;
+    }
     if (rgdesk_up(d.fb.pix, d.phys, d.fb.pitch, d.fb.fmt.bpp == 16 && d.fb.fmt.gsize == 5 ? 15 : d.fb.fmt.bpp, d.w,
                   d.h)) {
         d.fb.dev = &rgdesk_dev;

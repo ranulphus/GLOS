@@ -115,6 +115,6 @@ static int kstart(void)
     return -1;
 }
 
-static const struct gfx_mod ops = { sizeof ops, 0, 0, 0, 0, 0, 0, 0, 0, &own };
+static const struct gfx_mod ops = { sizeof ops, 0, 0, 0, 0, 0, 0, 0, 0, &own, 0 };
 
 const struct kmod glos_kmod = { KMOD_MAGIC, KMOD_ABI, KMOD_GFX, 5, 0, "nvidia", kstart, &ops };

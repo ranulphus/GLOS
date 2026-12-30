@@ -1098,7 +1098,7 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c \
          kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/rgdesk.c kernel/gfx/vdsrefuse.c \
          kernel/gfx/own.c kernel/gfx/radeon.c kernel/gfx/radeon_gpu.c \
-         kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/mixer.c \
+         kernel/gfx/timing.c kernel/gfx/mgashim.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/mixer.c \
          kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c \
          kernel/drv/fmtab.c kernel/drv/softopl.c kernel/drv/softfm.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c \
          kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c kernel/wm/deskdrv.c kernel/wm/drvwords.c kernel/wm/deskcrash.c kernel/wm/crashwords.c kernel/wm/deskupd.c kernel/wm/updwords.c \
@@ -1143,16 +1143,8 @@ build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/ker
 # The Matrox HAL (RetroGPU's checkout, RETROGPU), the part without FPU code, with its port for this
 # kernel (docs/milestones-m7.md step C). Its objects are built here; RetroGPU's tree is only read.
 MGAHAL := $(RETROGPU)/hal
-HAL_SRCS := $(addprefix $(MGAHAL)/src/,pci.c chip.c fifo.c engine.c blit.c cursor.c vram.c clocks.c crtc.c mode/edid.c \
-            mode/timing.c rg/settle.c rg/vramres.c) \
-            $(MGAHAL)/port/glos.c
-# (RetroGPU a30547b, 2026-12-29: the Matrox's settle and VRAM measure split out of settle.c and vramres.c behind
-# hooks, for K5c's Matrox module. Until that module: built here with the Matrox's HAL and installed at the start,
-# mga_display_init; a RetroGPU before the split has neither file and needs neither. Without the hooks the Matrox's
-# settle would answer "unknown" and its WARPs go unsuspended.)
-HAL_MGA_HOOKS := $(wildcard $(MGAHAL)/src/rg/settle_mga.c)
-HAL_SRCS += $(if $(HAL_MGA_HOOKS),$(MGAHAL)/src/rg/settle_mga.c $(MGAHAL)/src/rg/vramres_mga.c)
-KCFLAGS += $(if $(HAL_MGA_HOOKS),-DGLOS_RG_MGA_HOOKS=1)
+HAL_SRCS := $(addprefix $(MGAHAL)/src/,vram.c mode/edid.c mode/timing.c rg/settle.c rg/vramres.c) \
+            $(MGAHAL)/port/glos.c                # (K5c: the Matrox's HAL is its module's, KMOD_MGA_SRCS)
 HAL_OBJS := $(patsubst $(MGAHAL)/%.c,build/mgahal/%.o,$(HAL_SRCS))
 build/mgahal/%.o: $(MGAHAL)/%.c $(wildcard $(MGAHAL)/include/mga/*.h $(MGAHAL)/include/mode/*.h \
                                  $(MGAHAL)/include/s3/*.h $(MGAHAL)/include/nvidia/mode.h \
@@ -1285,7 +1277,13 @@ $(foreach k,$(SND_KMODS),$(eval $(call SND_KMOD,$(word 1,$(subst :, ,$(k))),$(wo
 # (KMOD_<NAME>_SRCS, DOS-GL's list of its files, built here with the kernel's flags into build/kmod/obj/rgpu: never by
 # RetroGPU's own `make kmod-s3`, which writes into its tree) and GLOS's glue, kernel/gfx/NAME_kmod.c (its struct
 # gfx_mod: start by PCI ids, attach, detach, the engine's limits). Linked when the PC's card is the family's.
-GFX_KMODS := s3:1 3dlabs:2 radeon:3 sis:4 nvidia:5 rage:6
+GFX_KMODS := mga:0 s3:1 3dlabs:2 radeon:3 sis:4 nvidia:5 rage:6
+# (K5c: the Matrox family, mga.c with RetroGPU's Matrox HAL; its turn first, as the kernel's Matrox came first before.
+# vram.c stays the kernel's: radeon_gpu.c's too)
+KMOD_MGA_SRCS := hal/src/pci.c hal/src/chip.c hal/src/fifo.c hal/src/engine.c hal/src/blit.c hal/src/cursor.c \
+                 hal/src/clocks.c hal/src/crtc.c hal/src/rg/settle_mga.c hal/src/rg/vramres_mga.c
+# (RetroGPU a30547b's split: the Matrox's settle and VRAM measure behind settle.c's and vramres.c's hooks, the kernel's;
+# installed by the module's start, mga_display_init)
 # (K5a, 2026-12-29: each family's own modes in its module: GLOS's kernel/gfx/NAME_own.c with RetroGPU's mode.c; the
 # nvidia and rage modules own modes alone, no 2D yet)
 KMOD_S3_SRCS := hal/src/rg/s3_attach.c hal/src/s3/chip.c hal/src/s3/cursor.c hal/src/s3/engine2d.c hal/src/s3/mode.c
@@ -1302,6 +1300,11 @@ build/kmod/obj/rgpu/%.c.o: $(RETROGPU)/%.c build/kflags
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KMODCC  $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -DMGA_GLOS=1 -fno-common -MMD -MP -c -o $@ $<
+build/kmod/obj/gfx/mga.c.o: KCFLAGS += -DMGA_GLOS=1 -DGLOS_RG_MGA_HOOKS=1
+build/kmod/mga.o: $(KMOD_MGA_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/mga.c.o
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
+-include $(KMOD_MGA_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
 build/kmod/obj/gfx/s3_kmod.c.o: KCFLAGS += -DMGA_GLOS=1
 build/kmod/obj/gfx/s3_own.c.o: KCFLAGS += -DMGA_GLOS=1
 build/kmod/s3.o: $(KMOD_S3_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/s3_kmod.c.o build/kmod/obj/gfx/s3_own.c.o
@@ -1342,7 +1345,7 @@ KMOD_ARGS := $(foreach k,$(NET_KMODS),$(word 1,$(subst :, ,$(k))):net:$(word 2,$
 build/kernel/kpack.bin: $(KMOD_OBJS) tools/mkpack.py kernel/kexports.list
 	$(Q)python3 tools/mkpack.py pack $@ --exports kernel/kexports.list $(KMOD_ARGS) >/dev/null
 build/kernel/kpack-net.bin: $(KMOD_OBJS) tools/mkpack.py kernel/kexports.list
-	$(Q)python3 tools/mkpack.py pack $@ --kinds net --exports kernel/kexports.list $(KMOD_ARGS) >/dev/null
+	$(Q)python3 tools/mkpack.py pack $@ --kinds net --names mga --exports kernel/kexports.list $(KMOD_ARGS) >/dev/null
 -include $(wildcard build/kmod/obj/drv/*.d)
 
 # Touched only when the build id (git describe) changes, so the loader is

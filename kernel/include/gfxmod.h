@@ -51,6 +51,8 @@ struct own_ops {
     volatile u8 *(*nv_regs)(u16 dev);           /* (W3) the NV card's BAR0 as the family mapped it */
 };
 
+struct mga_ops;                                 /* (K5c: mgamod.h) */
+
 /* A KMOD_GFX module's ops (struct kmod's ops): its start, in kmod's thread at the start, says by PCI ids alone
    whether its family's card is the PC's (0) and stays linked; attach then puts its 2D on the screen. A family with
    own modes and no 2D yet (NV's, the Rage 128's) has attach 0. */
@@ -74,6 +76,8 @@ struct gfx_mod {
     /* (K5a) The family's own modes (the Permedia 2's since 2026-12-21, whose BIOS has no linear mode; the ViRGE's,
        the Radeon's, NV's and the Rage 128's since K5a), or 0: none. */
     const struct own_ops *own;
+    /* (K5c) The Matrox family's table (mgamod.h: mgadisp.h's calls, which the kernel passes on), or 0 */
+    const struct mga_ops *mga;
 };
 
 /* The adapter (rgdesk.c): struct gfx_dev over an attached rg_device. */

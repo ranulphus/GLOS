@@ -46,6 +46,8 @@
 #include "rg/vramres.h"
 #include "pci.h"
 #include "ndm.h"
+#include "kmod.h"
+#include "mgamod.h"
 
 #define OWN_SCREEN 1u                           /* (VRAM owners) */
 #define OWN_CURSOR 2u
@@ -851,11 +853,11 @@ static int gc_vram(u32 id, u32 min, u32 max, u32 align, int screen, u32 *off, u3
     return mga_app_vram(id, min, max, align, off, bytes);
 }
 
-const struct gpu_card mga_gpu_card = { gc_info, mga_desktop_card, mga_handover, gc_vram, mga_app_vram_free,
-                                       mga_app_block, mga_app_next, mga_app_gone, mga_vram_size, 0, 0 };
+static const struct gpu_card gpu_tab = { gc_info, mga_desktop_card, mga_handover, gc_vram, mga_app_vram_free,
+                                         mga_app_block, mga_app_next, mga_app_gone, mga_vram_size, 0, 0 };
 
-const struct present_card mga_present_card = { pc_up, pc_desk, pc_surface, pc_taken, pc_block, mga_vram_ptr, 0x102B, 0x4000,
-                                               mga_engine_lend, mga_engine_lent, 1 };
+static const struct present_card present_tab = { pc_up, pc_desk, pc_surface, pc_taken, pc_block, mga_vram_ptr, 0x102B,
+                                                 0x4000, mga_engine_lend, mga_engine_lent, 1 };
 
 /* ---- the desktop's windows' pixels (step E) */
 
@@ -1023,4 +1025,28 @@ static void dev_sync(const struct gfx_surface *s)
     mga_display_sync();
 }
 
-const struct gfx_dev mga_dev = { dev_fill, dev_copy, dev_mono, dev_sync };
+static const struct gfx_dev engine_dev = { dev_fill, dev_copy, dev_mono, dev_sync };
+
+/* ---- (K5c, loadable-drivers-plan.md) The family as a loadable graphics module: its table (mgamod.h), whose calls the
+   kernel's mgadisp.h passes on (kernel/gfx/mgashim.c); mga_dev, mga_gpu_card and mga_present_card the kernel's objects,
+   these the hooks behind them (mga_dev by name above: the kernel's, one device). Its start does mga_display_init's
+   work (the card found, placed, not refused: bench C's unplaced PCI G450 beside its ViRGE isn't claimed) and claims
+   the PC for the Matrox, first of the graphics modules (order 0: the kernel's Matrox came first before K5c too). */
+static const struct mga_ops ops_tab = {
+    sizeof ops_tab, mga_own_max_khz, mga_own_mode, mga_dos_start, mga_zoomed, mga_zoom_reset, mga_own_read,
+    mga_display_up, mga_clocks_config, mga_clocks_leave, mga_clocks_now, mga_engine_quiet, mga_display_down,
+    mga_display_on, mga_display_sync, mga_cursor_image, mga_cursor, mga_cursor_state, mga_store_alloc, mga_store_free,
+    mga_store_dev, mga_store_limit, mga_card, mga_desktop_card, mga_regs_phys, mga_engine_lend, mga_engine_lent,
+    mga_handover, mga_display_stat, mga_text_clock, mga_is, mga_app_vram, mga_app_vram_free, mga_app_block,
+    mga_app_gone, mga_vram_ptr, mga_scanout, mga_scanout_phys, mga_mode_begin, mga_mode_end, mga_vram_size,
+    mga_app_next, &engine_dev, &gpu_tab, &present_tab };
+
+static int kstart(void)
+{
+    mga_display_init(boot_info());
+    return m.found ? 0 : -1;
+}
+
+static const struct gfx_mod gops = { sizeof gops, 0, 0, 0, 0, 0, 0, 0, 0, 0, &ops_tab };
+
+const struct kmod glos_kmod = { KMOD_MAGIC, KMOD_ABI, KMOD_GFX, 0, 0, "mga", kstart, &gops };

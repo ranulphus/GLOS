@@ -152,6 +152,6 @@ static void own_text(void)                      /* (its restore list; the BIOS's
 static const struct own_ops own = { sizeof own, "3dlabs", own_found, own_max, own_depth, own_clock, own_width,
                                     own_set, own_start, own_nobase, own_text, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
-static const struct gfx_mod ops = { sizeof ops, attach, detach, 8, 0, 0, 2048, pitch_ok, 0, &own };
+static const struct gfx_mod ops = { sizeof ops, attach, detach, 8, 0, 0, 2048, pitch_ok, 0, &own, 0 };
 
 const struct kmod glos_kmod = { KMOD_MAGIC, KMOD_ABI, KMOD_GFX, 2, 0, "3dlabs", start, &ops };
