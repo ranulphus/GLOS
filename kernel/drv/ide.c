@@ -129,6 +129,27 @@ static void k_hold(void *ctx, int on)
 
 void ide_hold(int on) { k_hold(0, on); }
 
+/* (2026-12-30, athlon64: glos reboot --force hung for good in power_flush's ata_flush, its hold never came: the
+   cache's BIOS call (an INT 13h stuck retrying, a DMA command whose transfer never ran) held it) The hold within ms:
+   0 held (ide_hold(0) lets it go; a call within it passes, the same thread), -1 another thread's still. Thread
+   context. */
+int ide_hold_for(unsigned ms)
+{
+    u32 f = irq_save();
+    u32 end = timer_ticks() + ms * 1024u / 1000u;
+    if (!end)
+        end = 1;                                /* (0 would be no end to it) */
+    while (holder && holder != current)
+        if (!thread_wait(&holdq, end) && holder && holder != current) {
+            irq_restore(f);
+            return -1;
+        }
+    holder = current;
+    held++;
+    irq_restore(f);
+    return 0;
+}
+
 /* A command that timed out (ata.c's transfer: a reset, then the sectors again a sector a block) said in the log, the
    first 16 times: until 2026-12-05 nothing told of them, and the P3's writes took ten seconds each, unseen, for
    days (its ALi M5229 and Maxtor 6L020J1). */

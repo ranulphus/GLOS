@@ -20,6 +20,7 @@ void ide_wait_hook(void (*fn)(void), void (*nap)(void));
    INT 13h on a hard disk (kernel/drv/cache.c), so that no thread's command of GLOS's is in the middle of one on
    the same channel meanwhile (N6a: native machines read their disks from their own threads). Counted. */
 void ide_hold(int on);
+int ide_hold_for(unsigned ms);              /* (12-30) the hold within ms: 0 held (ide_hold(0) ends it), -1 not */
 void ide_note(const struct ata_dev *d, unsigned resets0, int writing, unsigned long lba, unsigned long n);
                                                 /* after a call: a timeout it had, in the log */
 unsigned ide_hold_depth(void);           /* (diagnostics) the hold's depth; bit 31: this thread's */
