@@ -3692,7 +3692,7 @@ static const char *const fold_words[] = {
     "--exclusive", "--direct", "--app", "--profile",
     "usual", "drop", "lbas", "eject", "pair", "real", "usb", "rerate", "bench", "clear", "demo", "sync", "cable",
     "client", "resolve", "server", "linger", "set", "line", "get", "unset", "describe", "sections", "stop", "start",
-    "on", "off", "storm",
+    "on", "off", "storm", "latency",
 };
 
 static char lower_ch(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
@@ -4390,6 +4390,41 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                 say(ch, e < 0, t);
                 ssh_chan_exit(ch, e < 0);
             }
+        }
+    } else if (!strncmp(cmd, "glos pci latency ", 17)) {
+        /* (2026-12-30, athlon64's disk stalls: the NIC's receive DMA beside the BIOS's SATA DMA through a VIA
+           southbridge, DOS-GL's lead) glos pci latency BUS:DEV.FN [N]: that function's PCI latency timer (its
+           configuration byte 0Dh, in PCI clocks) said, or set to N (0-255, logged): to find whether a bus master's
+           shorter bursts let the other through. */
+        const char *p = cmd + 17;
+        u32 v[3] = { 0, 0, 0 }, k, lat = 0, has = 0, was;
+        char t[96];
+        for (k = 0; k < 3; k++) {
+            u32 digits = 0;
+            for (; (*p >= '0' && *p <= '9') || ((*p | 32) >= 'a' && (*p | 32) <= 'f'); p++, digits++)
+                v[k] = v[k] * 16 + (u32)(*p <= '9' ? *p - '0' : (*p | 32) - 'a' + 10);
+            if (!digits || (k < 2 && *p++ != (k ? '.' : ':')))
+                break;
+        }
+        if (k == 3 && *p == ' ') {
+            for (p++; *p >= '0' && *p <= '9' && lat < 1000; p++)
+                lat = lat * 10 + (u32)(*p - '0'), has = 1;
+        }
+        if (k < 3 || *p || v[0] > 255 || v[1] > 31 || v[2] > 7 || lat > 255
+            || (pci_read32(v[0], v[1], v[2], 0) & 0xFFFF) == 0xFFFF) {
+            say(ch, 1, "glos pci latency BUS:DEV.FN [N] (the function as glos pci lists it; N 0-255 PCI clocks)\n");
+            ssh_chan_exit(ch, 2);
+        } else {
+            was = (pci_read32(v[0], v[1], v[2], 0x0C) >> 8) & 0xFF;
+            if (has) {
+                pci_write8(v[0], v[1], v[2], 0x0D, lat);
+                kprintf("GLOS-PCI latency %02x:%02x.%u was=%u now=%u (glos pci latency)\n", v[0], v[1], v[2], was,
+                        (pci_read32(v[0], v[1], v[2], 0x0C) >> 8) & 0xFF);
+            }
+            ksnprintf(t, sizeof t, "pci %02x:%02x.%u latency=%u%s\n", v[0], v[1], v[2],
+                      (pci_read32(v[0], v[1], v[2], 0x0C) >> 8) & 0xFF, has ? "" : " (glos pci latency ... N: set)");
+            say(ch, 0, t);
+            ssh_chan_exit(ch, 0);
         }
     } else if (!strncmp(cmd, "glos pci ", 9)) {
         /* glos pci BUS:DEV.FN: that function's configuration space, its 256 bytes as they read now. */
