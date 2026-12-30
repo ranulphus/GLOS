@@ -517,3 +517,18 @@ CPU nearly idle; on any K8 that passes every check). Off by default; at the next
   cnq_test.c` (cnq.c on a simulated K8 that checks every FIDVID_CTL write against AMD's rules: down, up, the policy,
   a fault, a wedge, each refusal); Loop A `cnq-bf6` (refused on Intel, C2's clock as ever); QEMU's Opteron (no FID/VID
   control: refused). The real proof is bench H, with the owner's OK.
+- **Bench H's live test (12-30)**, the owner's OK: switching worked first time (every step's read-back matched,
+  under 1 ms a switch), and it found three things, fixed on branch cnqsafe:
+  - the low time's TSC wasn't made good: one pm_since across seconds or hours, and the 24-bit PM timer wraps every
+    4.68 s ("72 s low, 0 ms lost"). Now the outermost deep time's PM ticks are summed in a u64 (`power_deep_tick`,
+    from cnq's look every ~100 ms) and `power_tsc_lost64` does the sum (days without overflow);
+  - glos power's "fidvid: now" was the start's survey: FIDVID_STATUS is read now when asked;
+  - two VIA SATA stalls (bench H's 4th and 5th) came with switches during the BIOS's disk DMA (each FID step keeps
+    bus masters from memory a moment, BKDG 10.6.2.1.5; the drive never finished, GLOS's capture). No switch now
+    while a disk command may be in flight: the IDE hold taken around each switch (`ide_hold_for`) and `disk_busy()`
+    0 with it held; a down-switch that can't have them is put off (glos power counts them), an up-switch waits 200 ms
+    at most, then goes anyway (" disk=busy"; a program's TSC rate first).
+- **The end's disk flush is bounded** (`power_flush`): it takes the IDE hold within 2 s (`ide_hold_for(2000)`), else
+  `GLOS-END flush ... disks=skipped why=busy holder=`. Before, a BIOS INT 13h stuck under the hold made a forced
+  reboot wait for ever (bench H, 12-30: it needed the owner's power cycle). A warm reset keeps the drive's power,
+  and a BSY drive takes no FLUSH CACHE anyway.

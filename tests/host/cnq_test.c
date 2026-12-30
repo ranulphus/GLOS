@@ -75,6 +75,12 @@ int power_pm_wait_us(u32 us) { (void)us; return 1; }
 void power_deep_enter(void) { deep++, deep_in++; }
 void power_deep_leave(void) { deep--, deep_out++; }
 void power_deep_tick(void) {}
+static int disk_on, hold_fail, holds, holding;
+int disk_busy(void) { return disk_on; }
+int ide_hold_for(unsigned ms) { (void)ms; if (hold_fail) return -1; holds++, holding++; return 0; }
+void ide_hold(int on) { if (!on && holding) holding--; }
+const char *ide_holder(void) { return "-"; }
+void thread_sleep_until_at(u32 tick, const char *why) { (void)tick, (void)why; }
 int power_deep_allowed(const char **why) { if (why) *why = allowed ? 0 : "program"; return allowed; }
 int kcfg_get(const char *s, const char *k, char *v, u32 n)
 {
@@ -131,6 +137,7 @@ static void reset(void)
     cpu_fid = 0x12, cpu_vid = 9, cpu_pending = 0;
     writes = bad_writes = 0, fault_at = wedge_at = -1, why_bad[0] = 0;
     deep = deep_in = deep_out = 0;
+    disk_on = hold_fail = holds = holding = 0;
     allowed = 1;
     snprintf(cfg_pstates, sizeof cfg_pstates, "low");
     survey();
@@ -212,6 +219,26 @@ int main(void)
     wedge_at = 2;
     to_low();
     CHECK(!ps.on && ps.failed && ps.last_err % 10 == 3, "wedge: on %u err %u", ps.on, ps.last_err);
+
+    /* (12-30) The disk guard: no down-switch with a disk command in flight or the IDE hold taken; an up-switch
+       still made (a program's TSC rate first), said so; the hold let go every time */
+    reset();
+    cnq_config();
+    disk_on = 1;
+    to_low();
+    CHECK(!ps.low && writes == 0 && ps.deferred == 1, "disk busy: no down-switch (%d writes)", writes);
+    disk_on = 0, hold_fail = 1;
+    to_low();
+    CHECK(!ps.low && writes == 0 && ps.deferred == 2, "IDE hold not had: no down-switch");
+    hold_fail = 0;
+    to_low();
+    CHECK(ps.low && writes == 6 && holds == 1 && holding == 0, "quiet disk: down, the hold let go (%d holds, %d held)",
+          holds, holding);
+    disk_on = 1;
+    cnq_full("job");
+    CHECK(!ps.low && cpu_fid == 0x12 && ps.unquiet == 1 && holding == 0, "disk busy: up all the same (unquiet %u, %d held)",
+          ps.unquiet, holding);
+    CHECK(!bad_writes, "guarded switches by AMD's rules (%s)", why_bad);
 
     /* Each check refuses */
     {

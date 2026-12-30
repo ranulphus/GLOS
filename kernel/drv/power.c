@@ -677,6 +677,13 @@ void power_flush(const char *why)
     cnq_full("end");                            /* (the BIOS's boot state before DOS or the BIOS has the PC again) */
     vols = vdos_flush_now(2000);
     disks_flushed = disks = 0;
+    if (ide_hold_for(2000)) {                   /* (12-30: bench H's BIOS stuck in an INT 13h under the IDE hold, a
+                                                   forced reboot waited on ata_flush's hold for ever. Bounded: an
+                                                   ordinary command waited out, a stuck one given up; a warm reset
+                                                   keeps the drive's power, and a BSY drive takes no FLUSH CACHE) */
+        kprintf("GLOS-END flush why=%s volumes=%d disks=skipped why=busy holder=%s\n", why, vols, ide_holder());
+        return;
+    }
     for (i = 0; (d = ide_dev(i)) != 0; i++)
         if (d->present && !d->atapi) {          /* (a drive without FLUSH CACHE aborts it: ATA-3's and older, and
                                                    86Box's, which keep no write cache) */
@@ -684,6 +691,7 @@ void power_flush(const char *why)
             if (ata_flush(d) == 0)
                 disks_flushed++;
         }
+    ide_hold(0);
     kprintf("GLOS-END flush why=%s volumes=%d disks=%d/%d\n", why, vols, disks_flushed, disks);
 }
 

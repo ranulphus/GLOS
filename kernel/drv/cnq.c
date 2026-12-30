@@ -15,6 +15,8 @@
 #include <string.h>
 
 #include "arch.h"
+#include "cache.h"
+#include "ide.h"
 #include "k8pstate.h"
 #include "kcfg.h"
 #include "kprintf.h"
@@ -33,7 +35,7 @@
 static struct {
     u8 on, low, failed, boot_fid, boot_vid, min_fid, min_vid, max_vid, max_ramp;
     struct k8_timing t;
-    u32 stpgnt, switches, low_ticks, low_t0, last_err;
+    u32 stpgnt, switches, low_ticks, low_t0, last_err, deferred, unquiet;
     const char *why_off, *last_why;
 } ps;
 static volatile u8 ps_busy;                     /* (a transition under way: one at a time) */
@@ -117,13 +119,38 @@ static void failed(int e, const char *what)
 
 /* (Preemption off before the claim and until it's let go: a switch is never left half done by a thread switch, so
    only an IRQ's caller can find one under way. GLOS's review, 12-29: a cnq line says how long each took.) */
+/* (12-30, bench H's stalls 4 and 5: each FID step keeps bus masters from memory for a moment, BKDG 10.6.2.1.5, and
+   two VIA SATA stalls came with switches during the BIOS's disk DMA; GLOS's disk_busy and ide_hold_for) No switch
+   while a disk command may be in flight: the IDE hold taken around it (no BIOS INT 13h of the cache's or IDE
+   command of GLOS's starts meanwhile), and disk_busy() 0 with it held (a floppy's BIOS call). A down-switch that
+   can't have them is put off to the next look; an up-switch waits for them 200 ms at most, then goes anyway (a
+   program's TSC rate comes first). Taken before preemption goes off: ide_hold_for may sleep. */
+static int disk_quiet(unsigned ms)
+{
+    u32 i;
+    if (in_irq() || ide_hold_for(ms))
+        return 0;
+    for (i = 0; disk_busy() && i < ms / 10; i++)
+        thread_sleep_until(timer_ticks() + 10);
+    if (disk_busy()) {
+        ide_hold(0);
+        return 0;
+    }
+    return 1;
+}
+
 static void to_low(void)
 {
     u32 f, t0 = timer_ticks();
     int e;
+    if (disk_busy() || !disk_quiet(20)) {
+        ps.deferred++;
+        return;
+    }
     preempt_disable();
     if (!claim()) {
         preempt_enable();
+        ide_hold(0);
         return;
     }
     if (ps.on && !ps.low) {
@@ -142,6 +169,7 @@ static void to_low(void)
     }
     ps_busy = 0;
     preempt_enable();
+    ide_hold(0);
 }
 
 /* (It may yield, bounded, if a switch is under way: never from a thread, as preemption is off through each, so
@@ -151,16 +179,22 @@ static void to_low(void)
 void cnq_full(const char *why)
 {
     u32 f, i, t0 = timer_ticks();
-    int e;
+    int e, quiet;
     if (!ps.on || !ps.low)
         return;
+    quiet = disk_quiet(200);
+    if (!quiet)
+        ps.unquiet++;
     for (i = 0;; i++) {
         preempt_disable();
         if (claim())
             break;
         preempt_enable();
-        if (in_irq() || i > 1000)
+        if (in_irq() || i > 1000) {
+            if (quiet)
+                ide_hold(0);
             return;
+        }
         thread_yield();
     }
     if (ps.on && ps.low) {
@@ -172,12 +206,14 @@ void cnq_full(const char *why)
             f = irq_save();
             power_deep_leave();
             irq_restore(f);
-            kprintf("GLOS-POWER pstate=full why=%s fid=%x vid=%x ms=%u\n", why, ps.boot_fid, ps.boot_vid,
-                    (timer_ticks() - t0) * 1000u / TICKS_HZ);
+            kprintf("GLOS-POWER pstate=full why=%s fid=%x vid=%x ms=%u%s\n", why, ps.boot_fid, ps.boot_vid,
+                    (timer_ticks() - t0) * 1000u / TICKS_HZ, quiet ? "" : " disk=busy");
         }
     }
     ps_busy = 0;
     preempt_enable();
+    if (quiet)
+        ide_hold(0);
 }
 
 /* The policy: a look about every 100 ms (policy_look; the halted share of the last 100 ms and of the last 2 s, by
@@ -316,10 +352,11 @@ u32 cnq_text(char *b, u32 room)
 #define PUT(...) (n += (u32)ksnprintf(b + n, room > n ? room - n : 0, __VA_ARGS__))
     if (ps.on || ps.failed)
         PUT("p-state switching: %s ([power] pstates = low); now %s; full = the BIOS's %u MHz (fid %x vid %x), low = "
-            "%u MHz (fid %x vid %x); %u switches, %u s low in all%s%s\n", ps.on ? "on" : "off after a fault",
+            "%u MHz (fid %x vid %x); %u switches, %u s low in all; %u down-switches put off and %u up-switches "
+            "made with a disk busy%s%s\n", ps.on ? "on" : "off after a fault",
             ps.low ? "low" : "full", k8_fid_mhz(ps.boot_fid), ps.boot_fid, ps.boot_vid, k8_fid_mhz(ps.min_fid),
-            ps.min_fid, ps.min_vid, ps.switches, low / TICKS_HZ, ps.last_why ? "; last up for: " : "",
-            ps.last_why ? ps.last_why : "");
+            ps.min_fid, ps.min_vid, ps.switches, low / TICKS_HZ, ps.deferred, ps.unquiet,
+            ps.last_why ? "; last up for: " : "", ps.last_why ? ps.last_why : "");
     else if (ps.why_off)
         PUT("p-state switching: off ([power] pstates = low asked; why: %s)\n", ps.why_off);
     return n;
