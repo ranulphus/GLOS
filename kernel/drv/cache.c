@@ -1313,8 +1313,15 @@ u32 cache_writes(void) { return c.writes; }                     /* (2.38: MEMORY
    BIOS DMA command whose transfer never ran, the fourth during a P-state switch) 1 while a disk command may be in
    flight: the BIOS inside an INT 13h call the cache made (a floppy's too), or GLOS's IDE driver holding the channels
    (a command of its own, or a hard disk's BIOS call's hold). Any context, interrupts off too: two reads. (Not
-   cache_busy: that one is the VM thread's own nesting inside such a call, for kills and posted work.) */
-int disk_busy(void) { return c.inside || (ide_hold_depth() & 0x7FFFFFFFu) != 0; }
+   cache_busy: that one is the VM thread's own nesting inside such a call, for kills and posted work.)
+   Another thread's hold only: a caller holding it itself (cnq.c's disk_quiet, ide_hold_for first, then this) has no
+   command of its own in flight, and no other thread's can start (2026-12-30: its own hold counted, every switch
+   was put off). */
+int disk_busy(void)
+{
+    unsigned h = ide_hold_depth();
+    return c.inside || ((h & 0x7FFFFFFFu) && !(h & 0x80000000u));
+}
 
 /* (2026-12-30, athlon64's fourth disk stall: its SSD left busy, the system VM stuck, the BIOS waiting) glos irq's
    line: whether the cache is inside a BIOS call now (the VM in it: the BIOS's command is the one the drive holds),
