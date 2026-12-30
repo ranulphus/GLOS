@@ -11531,6 +11531,15 @@ def glwin_case(profile, vcard, card, desk):
             print("    %s %s" % (tag, glwin_line))
         if bad_rc:
             print("    %s windowed: %s" % (tag, " ".join(bad_rc)))
+        if tests:                               # (2026-12-30, DOS-GL's run.py on bench A: glos run --app made FW an app
+            # from its start, its window's mark passed over, its own asking refused, "no drawing engine". A program
+            # with GLOS's marks is left to its own way: it runs as without --app)
+            rc, o, e = agent.ssh("glos run --app C:\\TEST\\%s --noexit" % tests[0], timeout=900)
+            lg = agent.log()
+            checks["app-hint"] = rc == 0 and "GLOS-SESSION app-hint off prog=" in lg and "why=already" not in lg
+            if not checks["app-hint"]:
+                print("    %s run --app: rc=%d %r" % (tag, rc, [l for l in lg.splitlines()
+                                                             if "app-hint" in l or "GLOS-APP refuse" in l][-3:]))
         gpu = agent.ssh("glos display")[1]
         m = re.search(r"gpu owner=\S+ turns=(\d+)", gpu)
         checks["turns"] = bool(m) and int(m.group(1)) > len(tests)

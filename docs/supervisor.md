@@ -1736,7 +1736,9 @@ place where nothing else is in DOS by construction.
   session (§11) runs in direct mode (§9.7) or takes GLOS.CFG's `[program NAME]` profile instead of its program's
   own. That works for a batch file too, whose session's program is COMMAND.COM. A program becomes a GLOS app
   when it asks to (§12.5): `--exclusive` has that refused, so it stays a session, and `--app` is what happens
-  without it, and makes an app of a program that never asks, too (§12.5). An unknown profile and a missing
+  without it, and makes an app of a program that never asks, too (§12.5). Only a plain one: a program whose file
+  carries libglos's or DOS-GL's mark (it asks itself, or opens its own window of the desktop's) or the GLOSAPP mark
+  runs as without `--app` (`GLOS-SESSION app-hint off`; 2026-12-30, FW made an app before it asked lost its window). An unknown profile and a missing
   command are refused with status 2. The agent hands the options to the session code before each EXEC the job
   makes (`session_job()`), and the session that begins takes them. `--cwd DIR` starts the job in that drive and
   folder (the system VM's, which stays there after it, as an app's RUN's); a folder that isn't there leaves the job

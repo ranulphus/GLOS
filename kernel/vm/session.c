@@ -746,7 +746,7 @@ void session_exec(const struct trapframe *tf)
     struct rmregs r;
     u16 psp = vm_current_psp();
     u32 path = vm_lin(tf->v86_ds, tf->edx), i, b = 0, cap;
-    int hint, mark, kind;
+    int hint, mark, kind, forced;
     if (ses.active && psp == ses.parent)
         end("next-exec");                       /* the last one's EXEC failed */
     if (ses.active && !dctx && (tf->eax & 0xFF) == 0) {
@@ -775,7 +775,25 @@ void session_exec(const struct trapframe *tf)
        the new program's start, which nothing ends early: a 100 Hz timer of an app's lost 30 interrupts in
        400 on the 486 one time in five when another app started beside it. */
     mark = marked(tf);
-    hint = (psp == vm.loader_psp && job.app) || mark;
+    /* (2026-12-30, DOS-GL's run.py on bench A: glos run --app FWHEEL.EXE, the session an app from its start, its
+       DOS-GL window's mark (glw) passed over: FW's own asking refused twice as a second (why=already), and DOS-GL
+       "no drawing engine for the program") glos run --app makes an app of a plain program, one that never asks. A
+       program with libglos's or DOS-GL's mark in its file (kind 1, 2, 3: exe.h) is left to its own way, as one
+       with the GLOSAPP mark already is: it asks to be an app itself, or opens its window of the desktop's. */
+    forced = psp == vm.loader_psp && job.app && !mark;
+    if (forced) {
+        char name[128];
+        int k;
+        for (i = 0; i < sizeof name - 1 && vm_rd8(path + i); i++)
+            name[i] = (char)vm_rd8(path + i);
+        name[i] = 0;
+        if ((k = vdos_exe_kind(name)) > 0) {
+            forced = 0;
+            kprintf("GLOS-SESSION app-hint off prog=%s kind=%d (it asks itself, or opens its own window)\n", name,
+                    k);
+        }
+    }
+    hint = forced || mark;
     {                                           /* (its memory's cap: its profile's, else its kind's, read from its
                                                    file natively: now, as its mark is, for the same reason) */
         struct sys_kind q;
@@ -866,7 +884,7 @@ void session_exec(const struct trapframe *tf)
     ses.exclusive = psp == vm.loader_psp && job.exclusive;
     /* (A program marked as an app asks to be one by itself, with API 2.0's init: made one before it asked, its
        own asking was refused as a second one and it ended. A service is started so, marked or not: services.c.) */
-    ses.app = psp == vm.loader_psp && job.app && !mark;
+    ses.app = (u8)forced;
     ses.env_seg = 0;
     {                                           /* TZ (M10), the profile's strings, then the job's own (M9) over */
         static char add[128 + BI_PROF_ENV + sizeof job.env];         /* them */
