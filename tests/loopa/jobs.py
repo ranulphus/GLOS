@@ -10526,13 +10526,21 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
             # first is the mixer's thread against the network's probe). Either way both drivers end on the line.
             # (2026-12-21, gateacpi: the driver takes the line when it finds the chip, "GLOS-ES found", not at its
             # first playback's "GLOS-ES start": found before the card, started after it, failed this as neither.)
+            # (2026-12-30, K5c's gate: the network's turn later, after the Matrox module's start. The sound driver took
+            # the line first, the network card still DOS's ("GLOS-DEV shares <the card> keeper=dos", its take's), then
+            # was mid-probe (its codec's look, marked taking: dev.c 12-18) when the network card took it: nothing made
+            # quiet, and its "found" after the card's line. That order too, by the card shared before it was claimed.)
             lg = agent.log()
             m_sh = re.search(r"GLOS-PCI shareirq irq=(\d+) was=\d+", lg)
             es_first = "GLOS-ES found " in lg and "GLOS-NET card=" in lg \
                 and lg.index("GLOS-ES found ") < lg.index("GLOS-NET card=")
+            m_dos = m_sh and re.search(r"GLOS-DEV shares \S+ id=10ec:8029 \S+ irq=%s keeper=dos" % m_sh.group(1), lg)
+            m_nic = re.search(r"GLOS-PCI claim=\S+ id=10ec:8029 ", lg)
+            es_claimed = bool(m_dos and m_nic and m_dos.start() < m_nic.start()
+                              and re.search(r"GLOS-PCI claim=\S+ id=1274:1371 ", lg))
             checks["share"] = (m_sh is not None
                                and (re.search(r"GLOS-DEV quiet \S+ id=1274:1371 class=es1371 irq=%s how="
-                                              % m_sh.group(1), lg) is not None or es_first)
+                                              % m_sh.group(1), lg) is not None or es_first or es_claimed)
                                and "GLOS-DEV line irq=%s drivers=2" % m_sh.group(1) in lg)
             if not checks["share"]:
                 print("    %s share: %r" % (tag, re.findall(r"GLOS-(?:PCI shareirq|DEV)[^\n]*", lg)[:8]))

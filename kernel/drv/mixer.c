@@ -165,7 +165,9 @@ static void late(void)
         kmod_sound_done();
         return;
     }
-    kmod_wait_read(5000);                       /* (the loadable drivers' pack: kmod's thread reads it at the start) */
+    kmod_wait_read(30000);                      /* (the loadable drivers' pack: kmod's thread reads it at the start;
+                                                   30 s: a 486 reads and unpacks it from a floppy in more than 5,
+                                                   2026-12-30, K5c's gate) */
     /* The loadable cards (docs/v1/loadable-drivers-plan.md K4), in the order the chain had them: OPTi's 82C929 and
        the Crystal chips first (one module: opti.c works its codec through crystal.c; [sound] crystal read there),
        then BLASTER's ESS AudioDrive (built in: ess.c, its PnP look below too), then the PCI cards: the CMI8738, the

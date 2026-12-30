@@ -22,6 +22,7 @@
 #include "own.h"
 #include "display.h"
 #include "mgamod.h"
+#include "io.h"
 
 #define MAX_LINKED 24
 
@@ -193,6 +194,8 @@ int kmod_wait_read(u32 ms)
     u32 t0 = timer_ticks();
     while (!pack_read && timer_ticks() - t0 < ms * 1024u / 1000u)
         thread_sleep_until(timer_ticks() + 64);
+    if (!pack_read)                             /* (the probes after it find no pack: kmod_probe_range) */
+        kprintf("GLOS-KMOD pack not read after %u ms: the loadable drivers left out of this turn\n", ms);
     return pack_read ? 0 : -1;
 }
 
@@ -274,17 +277,58 @@ static void read_pack(const struct bootinfo *bi)
 int kmod_probe(u8 kind) { return kmod_probe_range(kind, 0, 255); }
 
 /* ... those whose turn is lo to hi alone (K4: the mixer's chain has built-in cards between the loadable ones) */
+/* (2026-12-30, K5c's gate: nfloppy-486dx2 and three others, GLOS-PANIC #PF in kmod_probe_range reading a pack entry,
+   the panic before "GLOS-KMOD pack file=") The mixer's wait for the read (kmod_wait_read) had a bound, 5 s, and
+   probed after it all the same: a 486 reading the pack from a floppy (larger with the Matrox's module) was still
+   reading or unpacking it, pack the stored copy, and the probe walked that. So a probe has the pack only once it is
+   read (pack_read). And counted while it walks it, so that its free (kmod_done, kmod_net_settled: other threads')
+   waits for the last probe. */
+static u32 pack_users;
+static u8 pack_free_owed;
+
+static void pack_free_now(const char *why);
+
+static int pack_get(void)
+{
+    u32 f = irq_save();
+    int ok = pack_read && pack != 0;
+    if (ok)
+        pack_users++;
+    irq_restore(f);
+    return ok;
+}
+
+static void pack_put(void)
+{
+    u32 f = irq_save();
+    int last = !--pack_users && pack_free_owed;
+    irq_restore(f);
+    if (last)
+        pack_free_now("(its last probe over)");
+}
+
+static int probe_range(u8 kind, u32 lo, u32 hi);
+
 int kmod_probe_range(u8 kind, u32 lo, u32 hi)
 {
-    const struct kpack_head *h = (const struct kpack_head *)pack;
-    u32 order, i;
+    u32 i;
+    int r;
     for (i = 0; i < nlinked; i++)               /* (linked already: its card claimed before, the network turned off
                                                    and on since; the pack may have gone) */
         if (linked[i].im.head->kind == kind && linked[i].im.head->order >= lo && linked[i].im.head->order <= hi
             && linked[i].im.head->start() == 0)
             return 0;
-    if (!pack)
+    if (!pack_get())
         return -1;
+    r = probe_range(kind, lo, hi);
+    pack_put();
+    return r;
+}
+
+static int probe_range(u8 kind, u32 lo, u32 hi)
+{
+    const struct kpack_head *h = (const struct kpack_head *)pack;
+    u32 order, i;
     for (order = lo; order <= hi && order < 256; order++)
         for (i = 0; i < h->count; i++) {
             const struct kpack_entry *e = kpack_entry(pack, i);
@@ -331,18 +375,33 @@ void kmod_done(void)
         kprintf("GLOS-KMOD pack kept bytes=%u (the USB card's fallback may want a network driver)\n", pack_len);
         return;
     }
-    kfree(pack);
+    pack_free_now("");
+}
+
+/* The pack freed now, or by its last probe if one is walking it */
+static void pack_free_now(const char *why)
+{
+    u32 f = irq_save();
+    u8 *p = (u8 *)pack;
+    if (pack_users) {
+        pack_free_owed = 1;
+        irq_restore(f);
+        return;
+    }
     pack = 0;
-    kprintf("GLOS-KMOD pack freed bytes=%u\n", pack_len);
+    pack_free_owed = 0;
+    irq_restore(f);
+    if (!p)
+        return;
+    kfree(p);
+    kprintf("GLOS-KMOD pack freed bytes=%u%s%s\n", pack_len, *why ? " " : "", why);
 }
 
 void kmod_net_settled(void)                     /* (net.c: the USB card has its address, or the fallback ran) */
 {
     if (!pack)
         return;
-    kfree(pack);
-    pack = 0;
-    kprintf("GLOS-KMOD pack freed bytes=%u (the network settled)\n", pack_len);
+    pack_free_now("(the network settled)");
 }
 
 /* glos kmod: the pack, what was linked, the last refusals. */
