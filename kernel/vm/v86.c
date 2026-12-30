@@ -653,9 +653,24 @@ u32 vm_irq_report(char *b, u32 max)
             }
             bm = (d->progif & 0x80) && (d->bar[4] & 1) ? d->bar[4] & ~3u : 0;
             bms[0] = bm ? inb((u16)(bm + 2)) : 0xFF, bms[1] = bm ? inb((u16)(bm + 10)) : 0xFF;
-            n += (u32)ksnprintf(b + n, max - n, "ide %02x:%02x.%u alt=%02x/%02x bm=%02x/%02x ports=%x/%x bm_at=%x\n",
+            n += (u32)ksnprintf(b + n, max - n, "ide %02x:%02x.%u alt=%02x/%02x bm=%02x/%02x ports=%x/%x bm_at=%x",
                                 d->bus, d->dev, d->fn, alt[0], alt[1], bms[0], bms[1], cmd[0], cmd[1], bm);
+            /* (12-30) A drive left busy: its task file as the last command left it, error, count, LBA 0-7, 8-15,
+               16-23, device (reads with no side effect: not the status register, which clears its interrupt) */
+            for (ch = 0; ch < 2 && n + 60 < max; ch++)
+                if (cmd[ch] && alt[ch] != 0xFF && alt[ch] != 0x7F)
+                    n += (u32)ksnprintf(b + n, max - n, " tf%u=%02x/%02x/%02x/%02x/%02x/%02x", ch, inb((u16)(cmd[ch] + 1)),
+                                        inb((u16)(cmd[ch] + 2)), inb((u16)(cmd[ch] + 3)), inb((u16)(cmd[ch] + 4)),
+                                        inb((u16)(cmd[ch] + 5)), inb((u16)(cmd[ch] + 6)));
+            n += (u32)ksnprintf(b + n, max - n, "\n");
         }
+    }
+    if (n + 160 < max) {                        /* (12-30) where the system VM is, the cache's BIOS call, the IDE hold */
+        struct trapframe *tf = vm_frame();
+        n += (u32)ksnprintf(b + n, max - n, "vm at=%04x:%04x vm86=%u vif=%u ", (u32)tf->cs & 0xFFFF, (u32)tf->eip & 0xFFFF,
+                            (tf->eflags & FL_VM) != 0, vm.thread ? vm.thread->vif : 0);
+        n += cache_irq_line(b + n, max - n);
+        n += (u32)ksnprintf(b + n, max - n, " ide_hold=%u holder=%s\n", ide_hold_depth() & 0x7FFFFFFFu, ide_holder());
     }
     return n;
 }

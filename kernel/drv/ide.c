@@ -143,6 +143,9 @@ void ide_note(const struct ata_dev *d, unsigned resets0, int writing, unsigned l
     }
 }
 
+/* (glos irq, 12-30) the hold's holder thread's name, or "-" */
+const char *ide_holder(void) { return holder ? (holder->name ? holder->name : "?") : "-"; }
+
 /* (a failure's log line: how deep the channels' hold is, 0 none, and whether this thread has it) */
 unsigned ide_hold_depth(void) { return held | (holder == current ? 0x80000000u : 0); }
 

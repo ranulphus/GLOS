@@ -23,6 +23,7 @@ void ide_hold(int on);
 void ide_note(const struct ata_dev *d, unsigned resets0, int writing, unsigned long lba, unsigned long n);
                                                 /* after a call: a timeout it had, in the log */
 unsigned ide_hold_depth(void);           /* (diagnostics) the hold's depth; bit 31: this thread's */
+const char *ide_holder(void);            /* (diagnostics) its holder thread's name, or "-" */
 /* Every channel's drive interrupt given back (device control 0: nIEN off), for a restart: GLOS's driver holds it
    off, and a keyboard controller's reset restarts the CPU alone, so the BIOS's own INT 13h, which waits for the
    drive's interrupt, would wait for ever on the warm start after (the P3, 2026-12-01). */

@@ -94,6 +94,8 @@ struct hent { u32 key, reads; };
 
 static struct {
     u8 mode, trapped, direct, inside, ready, ports_on;
+    u8 bios_ah, bios_dl;                        /* (12-30, glos irq) the BIOS call made now or last: its AH, its drive */
+    u32 bios_at;                                /* ... when it began */
     u8 want;                                    /* a mode asked for while the BIOS was busy (0xFF: none) */
     u8 driver, want_driver;                     /* 1: GLOS's IDE driver, 2: its reads only (writes the BIOS's);
                                                    asked for (the same: nothing to do) */
@@ -420,6 +422,7 @@ static u32 bios(const struct call *k, struct rmregs *r)
         c.ide_held = 1;
     }
     ports(0);
+    c.bios_ah = (u8)(r->eax >> 8), c.bios_dl = (u8)r->edx, c.bios_at = timer_ticks();
     c.inside = 1;
     c.busy_at = rm_nesting_vm() + 1;          /* (the VM thread's nesting: its BIOS calls, N6d) */
     rc = rm_call(k->from, r, k->kind, 0x13, 0, 0);
@@ -1305,6 +1308,16 @@ u32 cache_kb(void) { return c.frames * 4; }
 void cache_counts(u32 *hits, u32 *misses) { *hits = c.hits, *misses = c.misses; }       /* (2.33: reads) */
 
 u32 cache_writes(void) { return c.writes; }                     /* (2.38: MEMORY's cache_writes) */
+
+/* (2026-12-30, athlon64's fourth disk stall: its SSD left busy, the system VM stuck, the BIOS waiting) glos irq's
+   line: whether the cache is inside a BIOS call now (the VM in it: the BIOS's command is the one the drive holds),
+   the call's AH and drive and how long ago it began, the BIOS calls and GLOS's IDE driver's so far. */
+u32 cache_irq_line(char *b, u32 max)
+{
+    return (u32)ksnprintf(b, max, "cache inside=%u ah=%02x dl=%02x since=%ums calls=%u ide_calls=%u driver=%u",
+                          c.inside, c.bios_ah, c.bios_dl, c.bios_at ? (timer_ticks() - c.bios_at) * 1000u / 1024u : 0,
+                          c.calls, c.ide_calls, c.driver);
+}
 
 u32 cache_stat(char *b, u32 max)
 {
