@@ -74,6 +74,7 @@ const struct power_info *power_get(void) { return &info; }
 int power_pm_wait_us(u32 us) { (void)us; return 1; }
 void power_deep_enter(void) { deep++, deep_in++; }
 void power_deep_leave(void) { deep--, deep_out++; }
+void power_deep_tick(void) {}
 int power_deep_allowed(const char **why) { if (why) *why = allowed ? 0 : "program"; return allowed; }
 int kcfg_get(const char *s, const char *k, char *v, u32 n)
 {

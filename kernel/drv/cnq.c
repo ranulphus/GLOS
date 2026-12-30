@@ -195,6 +195,7 @@ static void policy_reset(void)
 static void policy_look(void)
 {
     u32 now = timer_ticks(), idle = sched_idle_ticks(), d, di, sh = 0, ss = 0, k;
+    power_deep_tick();                          /* (the low time's PM ticks, past the 24-bit timer's wraps: 12-30) */
     if (!primed) {
         last = now, last_idle = idle, primed = 1;
         return;

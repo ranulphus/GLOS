@@ -29,6 +29,24 @@ int main(void)
     q = power_tsc_q16(80000000ull, 71591u);
     CHECK(q / 65536 == 1117, "4 GHz q16 %u", q);
     if (!fails)
-        printf("powermath_test: 9 checks, 0 failures\n");
+        /* (12-30) Long low times by a 64-bit PM tick count: bench H, the TSC at 2599 MHz (726.27 a tick) but 72 s at
+       1000 MHz (the TSC slows with the clock): 72 s of PM ticks, the TSC counting 1000/2600 of them */
+    {
+        u32 qh = (u32)(726.27 * 65536.0);
+        u64 pm = 72ull * 3579545u, tsc = (u64)(72.0 * 1000e6), want = (u64)(72.0 * 2599e6) - tsc, got;
+        got = power_tsc_lost64(pm, tsc, qh);
+        CHECK(got > want - want / 200 && got < want + want / 200, "72 s at P[Min]: lost %llu, want ~%llu",
+              (unsigned long long)got, (unsigned long long)want);
+        /* ten hours low: no overflow (a 32-bit count would have wrapped 7,690 times) */
+        pm = 36000ull * 3579545u, tsc = 36000ull * 1000000000ull;
+        got = power_tsc_lost64(pm, tsc, qh);
+        want = 36000ull * 2599000000ull - tsc;
+        CHECK(got > want - want / 200 && got < want + want / 200, "10 h at P[Min]: lost %llu, want ~%llu",
+              (unsigned long long)got, (unsigned long long)want);
+        /* the 32-bit form is the same on short ones */
+        CHECK(power_tsc_lost(3580u, 180000ull, q) == power_tsc_lost64(3580u, 180000ull, q), "32 and 64 agree");
+        CHECK(power_tsc_lost64(pm, (u64)(36000.0 * 2599e6), qh) == 0, "TSC at full speed throughout: none");
+    }
+    printf("powermath_test: 9 checks, 0 failures\n");
     return fails != 0;
 }

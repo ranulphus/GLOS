@@ -11,4 +11,5 @@ u32 power_div64(u64 n, u32 d);                  /* n / d for a 32-bit quotient (
 u32 power_tsc_q16(u64 tsc_el, u32 pm_el);
 /* The TSC's cycles an idle lost (the TSC stopped in it: C3, C1E) by the PM timer's count of it: 0 if it ran. */
 u64 power_tsc_lost(u32 pm_el, u64 tsc_el, u32 q16);
+u64 power_tsc_lost64(u64 pm_el, u64 tsc_el, u32 q16);   /* ... over a 64-bit count of PM ticks (long low times) */
 #endif

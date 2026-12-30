@@ -468,12 +468,32 @@ static u64 deep_t0;
    with interrupts off.) */
 static u32 deep_depth;
 
+static u32 deep_pm_last;
+static u64 deep_pm_acc;                         /* (the PM ticks since the outermost enter, summed past its wraps) */
+
 void power_deep_enter(void)
 {
     if (!pw.tsc_q16 || deep_depth++)
         return;
-    deep_pm0 = pm_read();
+    deep_pm0 = deep_pm_last = pm_read();
+    deep_pm_acc = 0;
     deep_t0 = rdtsc();
+}
+
+/* (12-30) A deep time's PM ticks summed so far: called at least every 4.68 s while it lasts (the 24-bit timer's wrap;
+   cnq.c's policy every ~100 ms), else a long one (a P-state's low time) would lose whole wraps. */
+void power_deep_tick(void)
+{
+    u32 f, now;
+    if (!pw.tsc_q16 || !deep_depth)
+        return;
+    f = irq_save();
+    if (deep_depth) {
+        now = pm_read();
+        deep_pm_acc += pm_since(deep_pm_last, now);
+        deep_pm_last = now;
+    }
+    irq_restore(f);
 }
 
 void power_deep_leave(void)
@@ -484,7 +504,8 @@ void power_deep_leave(void)
         return;
     t1 = rdtsc();
     pm1 = pm_read();
-    lost = power_tsc_lost(pm_since(deep_pm0, pm1), t1 - deep_t0, pw.tsc_q16);
+    deep_pm_acc += pm_since(deep_pm_last, pm1);
+    lost = power_tsc_lost64(deep_pm_acc, t1 - deep_t0, pw.tsc_q16);
     power_deep_measured++;
     if (lost) {
         power_tsc_adj += lost;
@@ -747,7 +768,11 @@ u32 power_text(char *b, u32 room)
         if (!p->k8_fidvid)
             PUT("fidvid: FIDVID_STATUS (MSR C001_0042h) refused the read\n");
         else {
-            k8_fidvid_decode(p->fidvid_lo, p->fidvid_hi, &s);
+            u32 v[2];
+            if (msr(K8_MSR_FIDVID_STATUS, v))    /* (now: read now, not the start's survey; 12-30's live test) */
+                k8_fidvid_decode(v[0], v[1], &s);
+            else
+                k8_fidvid_decode(p->fidvid_lo, p->fidvid_hi, &s);
             k8_pmax_pmin(&s, &hi, &lo);
             PUT("fidvid: now %u MHz at %s V (fid %x vid %x)%s; start %u MHz at %s V; max fid %x vid %x, ramp vid %x; "
                 "voltage step %s; intermediate states %s\n", k8_fid_mhz(s.cur_fid), volts(s.cur_vid, v1), s.cur_fid,
