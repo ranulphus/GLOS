@@ -153,6 +153,9 @@ static struct {
     u8 prelist;                                 /* (M7) list_ask is the start's own, with no desktop: it gives way */
     u8 cfg_settled;                             /* (K5a) GLOS.CFG read: display_cfg_settled has run */
     u8 late_ask;                                /* (K5b) a module came after the desktop's mode set: its engine now */
+    u8 fell_back;                               /* (K5c) a mode set before the modules fell back from fell_w x fell_h */
+    u8 gfx_followup;                            /* (K5c) the modules came during a mode set: gfx_followup after it */
+    u16 fell_w, fell_h, fell_bpp;
     u8 text_have;                               /* (M10) the BIOS's VESA text modes: 132x25 1, 132x43 2, 132x50 4 */
     u8 text_bad;                                /* ... those the monitor refused (their rate measured): the same bits;
                                                    8: native, 16: 80x30 and 80x60 (GLOS's timings) */
@@ -3143,7 +3146,8 @@ static int gfx_deferring(void)
 int display_vm_pending(void)
 {
     int held = (d.ask || d.list_ask) && gfx_deferring();
-    return (!held && (d.ask || d.list_ask)) || d.power_ask || d.app_ask || d.edid_ask || d.text_ask || d.late_ask;
+    return (!held && (d.ask || d.list_ask)) || d.power_ask || d.app_ask || d.edid_ask || d.text_ask || d.late_ask
+        || (d.gfx_followup && !d.turning);
 }
 
 /* (display modes M7) GLOS.CFG read (the settings thread): with no desktop, the modes are listed all the same, once
@@ -3163,9 +3167,12 @@ void display_cfg_settled(void)
 /* (K5a) The graphics modules have had their turn (kmod.c's runner, own.c's family settled): a list made before it
    had no own modes of a module's family (a boot desktop's, an early `glos display`): listed again by the VM thread.
    None yet, GLOS.CFG read: the start's own list as display_cfg_settled would have made it, the setter known then. */
+static int gfx_followup(void);
+
 void display_gfx_came(void)
 {
     u32 own, f;
+    int refit = 0;
     if (!kmod_ops(KMOD_GFX))
         return;                                 /* (no module's family: the list as it was; the Matrox's is the kernel's.
                                                    A module may change it without own modes: its depths, 24-bit BIOS
@@ -3178,11 +3185,33 @@ void display_gfx_came(void)
         d.list_ask = 1;
         vm_kick();
     }
-    if (d.on && !d.fb.dev) {                    /* (K5b: a desktop up before its module, drawn by the CPU) */
+    if (d.turning || d.ask) {                   /* (K5c: a mode set under way (its d.on 0 meanwhile: a fallback's,
+                                                   virgeown's) or asked: the follow-up after it, display_vm_turn) */
+        d.gfx_followup = 1;
+        vm_kick();
+    } else {
+        refit = gfx_followup();
+    }
+    irq_restore(f);
+    if (refit)
+        kprintf("GLOS-DISPLAY refit %ux%ux%u (its family's module came)\n", d.fell_w, d.fell_h, d.fell_bpp);
+}
+
+/* (K5b, K5c) After the modules came, the desktop as it is: a mode set that fell back for want of the module's modes
+   asked again (the mode asked for; its own attach with it): 1; or the module's engine for a desktop the CPU draws
+   (late_ask). Interrupts off. */
+static int gfx_followup(void)
+{
+    if (d.on && d.fell_back) {
+        d.fell_back = 0;
+        take(DISPLAY_ON, d.fell_w, d.fell_h, d.fell_bpp);
+        return 1;
+    }
+    if (d.on && !d.fb.dev) {
         d.late_ask = 1;
         vm_kick();
     }
-    irq_restore(f);
+    return 0;
 }
 
 /* (K5b) The family's engine given to a desktop already on, drawn by the CPU since its mode set came before the
@@ -3608,6 +3637,15 @@ void display_vm_turn(void)
         thread_wake(&d.asked);
         irq_restore(f);
     }
+    if (d.gfx_followup && !d.turning && !d.ask) {      /* (K5c: the modules came as a mode set ended) */
+        u32 f = irq_save();
+        int refit;
+        d.gfx_followup = 0;
+        refit = gfx_followup();
+        irq_restore(f);
+        if (refit)
+            kprintf("GLOS-DISPLAY refit %ux%ux%u (its family's module came)\n", d.fell_w, d.fell_h, d.fell_bpp);
+    }
     if (d.late_ask) {                           /* (K5b) */
         d.late_ask = 0;
         if (!d.ask) {                           /* (a mode set asked: its own attach) */
@@ -3657,12 +3695,18 @@ void display_vm_turn(void)
     screen_leave();
     {
         u32 f = irq_save();
+        int refit = 0;
         d.turning = 0;
         if (d.next) {                           /* (what was asked for meanwhile: the next turn's) */
             take(d.next - 1, d.next_w, d.next_h, d.next_bpp);
             d.next = 0;
+        } else if (d.gfx_followup && !d.ask) {  /* (K5c: the modules came during this mode set) */
+            d.gfx_followup = 0;
+            refit = gfx_followup();
         }
         irq_restore(f);
+        if (refit)
+            kprintf("GLOS-DISPLAY refit %ux%ux%u (its family's module came)\n", d.fell_w, d.fell_h, d.fell_bpp);
     }
 }
 
@@ -3707,6 +3751,11 @@ static void turn(int what)
             /* (a size the card hasn't, 800x600 on a card of 512 KB, say: 640x480 at the depth asked, as the
                default promised; then at 8 bits) */
             kprintf("GLOS-DISPLAY fallback 640x480 (no %ux%ux%u)\n", d.w, d.h, d.bpp);
+            if (!kmod_gfx_over()) {             /* (K5c: perhaps a module's family's mode, its module not come:
+                                                   asked again when it has, display_gfx_came) */
+                d.fell_back = 1;
+                d.fell_w = d.w, d.fell_h = d.h, d.fell_bpp = (u16)d.bpp;
+            }
             d.w = 640, d.h = 480;
             if (mode_set() != 0) {
                 if (d.mode || d.bpp == 8)
