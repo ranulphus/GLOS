@@ -7877,7 +7877,10 @@ def sess_agent(profile, card):
     """SESSTEST and the checks as agent jobs, through ssh: each job is a session (the agent EXECs a program
     directly, trying each place along PATH; only the one found begins a session). Then glos run (E4):
     --direct runs ENABLE at IOPL 3, --profile gives NOPROF.EXE PROFCHK's profile, --exclusive and --app
-    run it as plain does, and an unknown profile and no command are refused with status 2."""
+    run it as plain does, and an unknown profile and no command are refused with status 2. --env and --cwd
+    (2026-12-30, DOS-GL's run.py: an app's job had neither but by a batch file, and an app can't be one's child):
+    COMMAND.COM's SET shows the strings over what the job inherits (the name upper-cased, the value as typed),
+    its CD the folder; a folder that isn't there is not run (126, said), a string without = refused (2)."""
     tag = "agent-%s-%s" % (profile, card)
     cfg = batfile("sess-%s/GLOS.CFG" % tag, PROF_CFG + ["[dos]", "machines = off"])  # (N6g.5: the system VM's
     agent = Agent("sess-" + tag, profile, card, SESS_FILES + [                       # sessions are this case's)
@@ -7901,6 +7904,21 @@ def sess_agent(profile, card):
         rc, _, err = agent.ssh("glos run --profile NOSUCH.EXE C:\\TEST\\ENABLE.EXE")
         checks["run-noprofile"] = rc == 2 and "NOSUCH.EXE" in err
         checks["run-usage"] = agent.ssh("glos run --direct")[0] == 2
+        rc, out, _ = agent.ssh("glos run --env GLOSRUN1=one --ENV glosrun2=Two/3 SET")
+        lines = out.replace("\r", "").splitlines()
+        checks["run-env"] = rc == 0 and "GLOSRUN1=one" in lines and "GLOSRUN2=Two/3" in lines \
+            and any(l.startswith("PATH=") for l in lines)
+        if not checks["run-env"]:
+            print("    run --env: rc=%d out=%r" % (rc, out[:400]))
+        rc, out, _ = agent.ssh("glos run --cwd C:\\TEST CD")
+        checks["run-cwd"] = rc == 0 and out.replace("\r", "").strip().upper() == "C:\\TEST"
+        if not checks["run-cwd"]:
+            print("    run --cwd: rc=%d out=%r" % (rc, out[:300]))
+        rc, _, err = agent.ssh("glos run --cwd C:\\NOSUCH CD")
+        checks["run-nocwd"] = rc == 126 and "no folder C:\\NOSUCH" in err.replace("\r", "")
+        if not checks["run-nocwd"]:
+            print("    run --cwd missing: rc=%d err=%r" % (rc, err[:300]))
+        checks["run-badenv"] = agent.ssh("glos run --env NOEQUALS SET")[0] == 2
         import time
         hang = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\SESSTEST.EXE hang"],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -7919,7 +7937,9 @@ def sess_agent(profile, card):
     checks.update(sess_checks(text))
     # (natively RUN.BAT's own lines are sessions too, before the case's: counted from AUTOEXEC.BAT's end)
     mine = text[text.find("GLOS-SHELL autoexec done"):]
-    checks["one-each"] = len(re.findall(r"GLOS-SESSION begin ", mine)) == len(SESS_STEPS) + 5   # no failed EXECs
+    checks["one-each"] = len(re.findall(r"GLOS-SESSION begin ", mine)) == len(SESS_STEPS) + 7   # no failed EXECs
+    # (+7: glos run's five, then --env's SET and --cwd's CD, COMMAND.COM's; the missing folder's and the bad string's
+    # never begin one)
     checks["kill-reason"] = bool(re.search(r"GLOS-KILL psp=\w+ at=\S+ ticks=\d+ reason=agent", text))
     checks["run-sessions"] = bool(re.search(r"GLOS-SESSION begin n=\d+ prog=ENABLE.EXE \S+ mode=03 direct=1", text)) \
         and bool(re.search(r"GLOS-SESSION begin n=\d+ prog=NOPROF.EXE \S+ mode=03 profile=PROFCHK.EXE\n", text)) \
@@ -26547,6 +26567,9 @@ def main():
         return 0 if all(r[1] for r in matrix(sess_prof, combos, a.jobs)) else 1
     if a.suite == "sess" and os.environ.get("SESS_ONLY") == "kill":     # (the kill's cases alone)
         return 0 if all(r[1] for r in matrix(sess_kill, combos, a.jobs)) else 1
+    if a.suite == "sess" and os.environ.get("SESS_ONLY") == "agent":    # (the agent's jobs and glos run alone)
+        return 0 if all(r[1] for r in matrix(sess_agent, [c for c in SESS_AGENT if not a.profile
+                                                          or c[0] in a.profile], a.jobs)) else 1
     if a.suite == "sess":
         res = matrix(sess, [(p, b, h) for p, b in combos for h in ("base", "run", "shell")], a.jobs)
         res += matrix(sess_prof, combos, a.jobs)

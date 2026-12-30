@@ -250,7 +250,7 @@ int agent_tables(void)
     return 0;
 }
 
-int agent_post(void *owner, const char *cmd) { return agent_post_run(owner, cmd, 0, 0, ""); }
+int agent_post(void *owner, const char *cmd) { return agent_post_run(owner, cmd, 0, 0, "", "", 0); }
 
 /* (`glos ssh reset`, its hotkey) No queued job begins meanwhile: the reset finishes its connections one at a time,
    and killing the first's running job let the VM begin the second's queued one before the reset reached it
@@ -265,7 +265,8 @@ void agent_pause(int on)
     irq_restore(f);
 }
 
-int agent_post_run(void *owner, const char *cmd, int direct, int exclusive, const char *profile)
+int agent_post_run(void *owner, const char *cmd, int direct, int exclusive, const char *profile, const char *dir,
+                   const char *env)
 {
     struct agent_job *j = take_slot();
     u32 f, i;
@@ -293,8 +294,14 @@ int agent_post_run(void *owner, const char *cmd, int direct, int exclusive, cons
     j->told = 0xFF;
     j->app_owner = NULL;
     j->notify = 0;
-    j->dir[0] = 0;
-    j->env[0] = j->env[1] = 0;
+    for (i = 0; dir && dir[i] && i < sizeof j->dir - 1; i++)    /* (glos run --cwd, --env: 12-30) */
+        j->dir[i] = dir[i];
+    j->dir[i] = 0;
+    for (i = 0; env && i < sizeof j->env - 2 && (env[i] || (i && env[i - 1])); i++)
+        j->env[i] = env[i];                     /* (to its double NUL) */
+    j->env[i] = 0;
+    j->env[i + 1 < sizeof j->env ? i + 1 : i] = 0;
+    j->env_base = 0;                            /* (over what it inherits, as an app's RUN's) */
     j->kh = j->kt = 0;
     j->nleft = 0;
     j->keep = j->in_pipe = j->in_eof = j->hidden = j->debug = 0;
@@ -1241,6 +1248,8 @@ static void finish(struct agent_job *j)
         kick_ssh();
 }
 
+static void put(int stream, u8 c);
+
 static int dir_call(struct agent_job *j, struct agent_exec *x)
 {
     memset(&x->dos, 0, sizeof x->dos);
@@ -1277,6 +1286,15 @@ int agent_vm_next(u32 result, const char *comspec, struct agent_exec *x)
         if (!c->app)
             finish(c);
         j = running;                            /* (NULL: the next job) */
+    } else if (j && j->dir_step == 2 && result == 0xFFFFFFFEu && ans_cf) {   /* (12-30) its folder isn't there: */
+        char m[128];                            /* not run (126), and said, not run in another (glos run --cwd's) */
+        const char *c;
+        kprintf("GLOS-AGENT folder seq=%u error=%u dir=%s: not run\n", j->seq, ans_ax, j->dir);
+        ksnprintf(m, sizeof m, "glos: no folder %s (DOS error %u): not run\r\n", j->dir, ans_ax);
+        for (c = m; *c; c++)
+            put(1, (u8)*c);
+        j->dir_step = 0;
+        result = 0x1001F;
     } else if (j && j->dir_step && result == 0xFFFFFFFEu) {     /* its drive or folder set: the next, or its EXEC */
         j->dir_step++;
         if (j->dir_step <= 2 && dir_call(j, x) == 3)

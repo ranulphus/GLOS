@@ -14,7 +14,8 @@ void agent_init(void (*kick_ssh)(void));       /* kick_ssh: output or an end is 
 int agent_tables(void);                         /* the job table from the heap (vm_start, once): 0, or -1 (no jobs) */
 int agent_post(void *owner, const char *cmd);   /* 0, or -1 when every job slot is taken */
 void agent_pause(int on);                       /* (glos ssh reset) no queued job begins while on */
-int agent_post_run(void *owner, const char *cmd, int direct, int how, const char *profile);    /* glos run's
+int agent_post_run(void *owner, const char *cmd, int direct, int how, const char *profile, const char *dir,
+                   const char *env);    /* glos run's
                                                    (how: 0, 1 --exclusive, 2 --app) */
 void agent_drop(void *owner);                   /* the channel has gone */
 void agent_service(u32 (*write)(void *owner, int stream, const u8 *d, u32 n),

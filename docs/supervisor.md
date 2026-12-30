@@ -1731,13 +1731,21 @@ place where nothing else is in DOS by construction.
   `glos restart` leaves the same way with ERRORLEVEL 200 (AGENT_RESTART), for AUTOEXEC.BAT to start GLOS
   again on (`:glos` / `C:\GLOS\GLOS.EXE` / `IF ERRORLEVEL 200 GOTO glos`): new GLOS files copied over SFTP
   take effect in seconds, with no reset (bench-g400, 2026-11-05).
-- **`glos run [--exclusive|--app] [--direct] [--profile NAME] COMMAND`** (M4e) posts COMMAND as a job whose
+- **`glos run [--exclusive|--app] [--direct] [--profile NAME] [--cwd DIR] [--env NAME=VALUE]... COMMAND`** (M4e;
+  `--cwd` and `--env` 2026-12-30) posts COMMAND as a job whose
   session (§11) runs in direct mode (§9.7) or takes GLOS.CFG's `[program NAME]` profile instead of its program's
   own. That works for a batch file too, whose session's program is COMMAND.COM. A program becomes a GLOS app
   when it asks to (§12.5): `--exclusive` has that refused, so it stays a session, and `--app` is what happens
   without it, and makes an app of a program that never asks, too (§12.5). An unknown profile and a missing
   command are refused with status 2. The agent hands the options to the session code before each EXEC the job
-  makes (`session_job()`), and the session that begins takes them.
+  makes (`session_job()`), and the session that begins takes them. `--cwd DIR` starts the job in that drive and
+  folder (the system VM's, which stays there after it, as an app's RUN's); a folder that isn't there leaves the job
+  unrun, with status 126 and `glos: no folder DIR (DOS error N): not run` on its error stream (`GLOS-AGENT folder`
+  in the log), never run in another. `--env NAME=VALUE`, given as often as needed, adds a string to the job's
+  environment over what it inherits (TZ, COMSPEC, BLASTER and the profile's included), its name upper-cased as
+  COMMAND.COM's SET makes it, its value as typed, to the next space; a string without `=` is refused with status 2.
+  Together they start a GLOS app as a batch file would have set it up: an app must be the loader's own child, not
+  COMMAND.COM's (`GLOS-APP refuse why=parent`), so a batch file can't start one.
 - **Ending a job:** `glos kill`, or its client going away, kills it: every half second the program in front
   gets the kill of §9.6 (innermost first) until the job has ended, with exit status 255; its output is dropped.
 - Not yet: stdin for jobs (the client's input is dropped), and DOS commands while `/RUN` or `/SHELL` keeps DOS

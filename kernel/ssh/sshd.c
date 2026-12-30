@@ -3689,7 +3689,7 @@ static int has_ops(const char *p)
    sub-command word goes into fold_words too. */
 static const char *const fold_words[] = {
     "--check", "--force", "--end-dos", "--update", "--follow", "--stub", "--raw", "--text", "--fps", "--seconds",
-    "--exclusive", "--direct", "--app", "--profile",
+    "--exclusive", "--direct", "--app", "--profile", "--env", "--cwd",
     "usual", "drop", "lbas", "eject", "pair", "real", "usb", "rerate", "bench", "clear", "demo", "sync", "cable",
     "client", "resolve", "server", "linger", "set", "line", "get", "unset", "describe", "sections", "stop", "start",
     "on", "off", "storm", "latency",
@@ -3736,7 +3736,8 @@ static const char *fold_cmd(const char *cmd, char *buf, u32 room)
         if (fold_known(buf + w, i - w)) {
             for (k = w; k < i; k++)
                 buf[k] = lower_ch(buf[k]);
-            if (run && i - w == 9 && !memcmp(buf + w, "--profile", 9)) {    /* (its name as given) */
+            if (run && ((i - w == 9 && !memcmp(buf + w, "--profile", 9))      /* (its name as given; --env's and */
+                        || (i - w == 5 && (!memcmp(buf + w, "--env", 5) || !memcmp(buf + w, "--cwd", 5))))) {   /* --cwd's too) */
                 for (; buf[i] == ' '; i++) ;
                 for (; buf[i] && buf[i] != ' '; i++) ;
             }
@@ -3788,11 +3789,14 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         return 0;
     }
     if (!strncmp(cmd, "glos run", 8) && (cmd[8] == ' ' || !cmd[8])) {
-        const char *p = cmd + 8;                /* glos run [--exclusive|--app] [--direct] [--profile NAME] COMMAND */
-        char prof[16];
+        const char *p = cmd + 8;                /* glos run [--exclusive|--app] [--direct] [--profile NAME]
+                                                   [--cwd DIR] [--env NAME=VALUE]... COMMAND */
+        char prof[16], dir[80];
+        static char env[512];                   /* (one ssh thread: its strings, NUL after each, one more) */
         int direct = 0, excl = 0;
-        u32 n;
-        prof[0] = 0;
+        u32 n, ne = 0;
+        prof[0] = dir[0] = 0;
+        env[0] = env[1] = 0;
         for (;;) {
             while (*p == ' ')
                 p++;
@@ -3805,6 +3809,41 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             } else if (!strncmp(p, "--app", 5) && (p[5] == ' ' || !p[5])) {
                 excl = 2;                       /* an app, though the program never asks to be one (M6 B) */
                 p += 5;
+            } else if (!strncmp(p, "--cwd ", 6)) {
+                /* (2026-12-30, DOS-GL's run.py: an app's job had no folder but a batch file's CD, and GLOS's apps
+                   must be the loader's children, not COMMAND.COM's: GLOS-APP refuse why=parent) The drive and
+                   folder it starts in (a folder that isn't there: the job not run, 126, and said) */
+                for (p += 6; *p == ' '; p++) ;
+                for (n = 0; p[n] && p[n] != ' ' && n < sizeof dir - 1; n++)
+                    dir[n] = p[n];
+                dir[n] = 0;
+                if (!n || (p[n] && p[n] != ' ')) {
+                    say(ch, 1, "glos run: --cwd DIR (a drive and folder, no spaces, 79 characters at most)\n");
+                    ssh_chan_exit(ch, 2);
+                    return 0;
+                }
+                p += n;
+            } else if (!strncmp(p, "--env ", 6)) {
+                /* (... and no environment but a batch file's SET) NAME=VALUE added to the job's environment, over
+                   what it inherits (its value to the next space; its name upper-cased, as SET makes it) */
+                const char *e;
+                u32 k;
+                for (p += 6; *p == ' '; p++) ;
+                for (e = p; *e && *e != ' ' && *e != '='; e++) ;
+                for (n = 0; p[n] && p[n] != ' '; n++) ;
+                if (e == p || *e != '=' || ne + n + 2 > sizeof env) {
+                    say(ch, 1, ne + n + 2 > sizeof env && e != p && *e == '='
+                                   ? "glos run: --env: the strings are 510 characters at most in all\n"
+                                   : "glos run: --env NAME=VALUE (the value to the next space)\n");
+                    ssh_chan_exit(ch, 2);
+                    return 0;
+                }
+                for (k = 0; k < n; k++)
+                    env[ne + k] = p + k < e && p[k] >= 'a' && p[k] <= 'z' ? (char)(p[k] - 32) : p[k];
+                ne += n;
+                env[ne++] = 0;
+                env[ne] = 0;
+                p += n;
             } else if (!strncmp(p, "--profile ", 10)) {
                 for (p += 10; *p == ' '; p++) ;
                 for (n = 0; p[n] && p[n] != ' ' && n < sizeof prof - 1; n++)
@@ -3823,9 +3862,10 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             }
         }
         if (!*p || *p == '-') {
-            say(ch, 1, "glos run: usage: glos run [--exclusive|--app] [--direct] [--profile NAME] COMMAND\n");
+            say(ch, 1, "glos run: usage: glos run [--exclusive|--app] [--direct] [--profile NAME] [--cwd DIR] "
+                       "[--env NAME=VALUE]... COMMAND\n");
             ssh_chan_exit(ch, 2);
-        } else if (agent_post_run(ch, p, direct, excl, prof) != 0) {
+        } else if (agent_post_run(ch, p, direct, excl, prof, dir, env) != 0) {
             say(ch, 1, "glos: busy\n");
             ssh_chan_exit(ch, 126);
         }
