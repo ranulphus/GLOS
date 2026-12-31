@@ -1,8 +1,10 @@
 /* uhci_control_tds (kernel/drv/uhcitd.c, docs/gamepad.md J2): the TDs of a control transfer, as Intel's UHCI design
- * guide lays them out and the USB 1.1 specification orders them. */
+ * guide lays them out and the USB 1.1 specification orders them. And (2026-12-31) usb_idle_step (usbidle.h): when a
+ * controller's schedule stops, nothing on its ports for a second, and starts again (every kind's: uhci.c's idle_look). */
 #include <stdio.h>
 #include <string.h>
 #include "usb.h"
+#include "usbidle.h"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { fails++; printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -92,6 +94,32 @@ int main(void)
         CHECK((s[1].ctrl & UHCI_TD_IOC) && s[1].link == UHCI_LP_T);
         tg = 0, tds = 0;
         CHECK(uhci_send_tds(s, 1, 0x4000, at, len, 3, 9, 2, 64, &tg, &tds) == 0 && tds == 0 && tg == 0);
+    }
+    /* usb_idle_step: a second with nothing on its ports, then stopped, once; started at the first sign of a device */
+    {
+        u8 st = 0;
+        u32 since = 100, t;
+        int r;
+        CHECK(usb_idle_step(&st, &since, 0, 100 + 1023) == USB_IDLE_KEEP && !st);      /* (begun at 100: not yet) */
+        CHECK(usb_idle_step(&st, &since, 0, 100 + 1024) == USB_IDLE_STOP && st);
+        CHECK(usb_idle_step(&st, &since, 0, 100 + 5000) == USB_IDLE_KEEP && st);       /* (stopped once, not again) */
+        CHECK(usb_idle_step(&st, &since, 1, 6000) == USB_IDLE_START && !st && since == 6000);  /* a stick plugged in */
+        for (r = 0, t = 6100; t < 6000 + 30 * 1024; t += 102)      /* attached half a minute (GLOS's 100 ms looks): a
+                                                   stick on the port, mounted or not, keeps it running */
+            r |= usb_idle_step(&st, &since, 1, t);
+        CHECK(r == USB_IDLE_KEEP && !st);
+        t = 6000 + 30 * 1024;                   /* pulled out after the look at t: a second later stopped again */
+        CHECK(usb_idle_step(&st, &since, 1, t) == USB_IDLE_KEEP);
+        CHECK(usb_idle_step(&st, &since, 0, t + 1023) == USB_IDLE_KEEP && !st);
+        CHECK(usb_idle_step(&st, &since, 0, t + 1024) == USB_IDLE_STOP && st);
+        st = 0, since = 0;                      /* busy a moment within the second: the second counts again from it */
+        CHECK(usb_idle_step(&st, &since, 0, 1000) == USB_IDLE_KEEP);
+        CHECK(usb_idle_step(&st, &since, 1, 1010) == USB_IDLE_KEEP && since == 1010);
+        CHECK(usb_idle_step(&st, &since, 0, 2000) == USB_IDLE_KEEP && !st);
+        CHECK(usb_idle_step(&st, &since, 0, 1010 + 1024) == USB_IDLE_STOP);
+        st = 0, since = 0xFFFFFF00u;            /* the tick count's wrap (48 days at 1024 Hz) */
+        CHECK(usb_idle_step(&st, &since, 0, 0x000002FFu) == USB_IDLE_KEEP);
+        CHECK(usb_idle_step(&st, &since, 0, 0x00000300u) == USB_IDLE_STOP);
     }
     printf("uhci_test: %d failures\n", fails);
     return fails != 0;

@@ -610,11 +610,19 @@ static void ehci_intr_on(struct hc *h, int on)
     x->e->op[OP_USBINTR / 4] = on ? 0x13u : 0;  /* (USBINT, USBERRINT, host system error) */
 }
 
+/* (2026-12-31, usbidle.h) Its asynchronous schedule off: running with it on the controller walks the list without
+   end, the head's QH read again and again, a bus master at work all the time; off (and no periodic schedule:
+   GLOS has none) it reads nothing, its ports' PORTSC kept. On again as a transfer has it (async_on). */
+static void ehci_run(struct hc *h, int on)
+{
+    async_on(h->priv, on);
+}
+
 static const struct hcd_ops ehci_ops = {
     "ehci", ehci_control, ehci_intr_arm, ehci_intr_done, ehci_intr_off, ehci_intr_out, ehci_bulk_ready, ehci_bulk,
     ehci_port_changed, ehci_port_connected, ehci_port_reset, ehci_drive_leave, ehci_stat, ehci_detail,
     ehci_keeps, ehci_give_away, 1, ehci_intr, ehci_intr_on, 0, 0, 0, 0, 0,  /* (no serial adapters: full speed) */
-    ehci_stream_start, ehci_stream_done, ehci_stream_off, ehci_stream_send,
+    ehci_stream_start, ehci_stream_done, ehci_stream_off, ehci_stream_send, ehci_run,
 };
 
 int ehci_drive(struct hc *h, int i)

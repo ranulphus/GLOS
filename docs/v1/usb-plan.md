@@ -525,6 +525,22 @@ shared with the e100), and a USB keyboard's or pad's latency.
     frame per transfer, at the polled pace). The check now needs no interrupt taken between its looks (main
     d39fc7b7); with it kept, down 4750 KB/s and up 1296 KB/s. The T42's EHCI (line 11) showed the same.
 
+### Controllers stopped while nothing is plugged in (2026-12-31, for C3)
+
+A running controller reads memory every frame whether or not anything is plugged in (UHCI its frame list, OHCI
+writes its frame number to the HCCA, EHCI walks its asynchronous list without end), and to the chipset that's a bus
+master at work: `[power] idle = c3` took C2 at every idle on t42pro (docs/devices.md, the power section). The owner
+chose all three kinds: a controller GLOS keeps with nothing on its root ports a second stops its schedule (UHCI's
+Run/Stop cleared, OHCI to USBSUSPEND, EHCI's asynchronous schedule off: `hcd_ops.run`), the rule in
+`kernel/include/usbidle.h` (host test: uhci_test), applied by uhci.c's `idle_look` at the thread's 100 ms look at the
+ports. Their registers keep the ports' status stopped (UHCI's PORTSC with Run/Stop clear, OHCI's HcRhPortStatus in
+suspend, EHCI's PORTSC with the schedule off), so a connection is seen there and the controller started before the
+port's 100 ms settle and its reset, as ever (U6's ITE timing unchanged). Busy, and kept running: a root port
+connected (found, being found, or failed), a device of it (a hub's child; a stick, mounted or not), a transfer of its
+going. EHCI: its ports' owner bit decides who wakes (a full-speed device handed to a companion connects there).
+`glos usb`: `schedule=running|stopped stops=N`. QEMU (loopa-qemu-usb): the stick pulled out, `schedule=stopped`
+within seconds on each of UHCI, OHCI and EHCI; put back, `schedule=running` and mounted as before.
+
 ### Later, not in this plan
 
 Split transactions (full- and low-speed devices behind a USB 2.0 hub), xHCI (USB 3, modern PCs), a stick GLOS

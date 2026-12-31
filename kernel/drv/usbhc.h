@@ -69,6 +69,10 @@ struct hcd_ops {
     int (*stream_done)(struct hc *h, struct usb_dev *d, int which, u8 *out, u32 room, u32 *got);
     void (*stream_off)(struct hc *h);
     int (*stream_send)(struct hc *h, struct usb_dev *d, const u8 *const *frame, const u16 *len, u32 n);
+    /* (2026-12-31, for C3: usbidle.h) Its schedule stopped (0: no memory read or written frame by frame, its root
+       ports' registers still kept) or started again (1), as uhci.c's idle_look says: nothing on its ports a second,
+       or something there now. */
+    void (*run)(struct hc *h, int on);
 };
 #define STREAM_BUF 2048                 /* (a frame of 1514 bytes, and room) */
 #define STREAM_SENDS 8                  /* (U10.5) frames a send at most: lwIP's TCP_SND_BUF is 8 segments */
@@ -130,6 +134,10 @@ struct hc {
     u32 stream_n[2];                    /* each stream's TDs in its transfer now (0: none) */
     u32 stream_len[2];                  /* ... and its bytes (a send's: all its frames') */
     u8 stream_tog;                      /* (EHCI's send) the OUT toggle after its last packet */
+    /* (2026-12-31, usbidle.h) its schedule stopped for want of anything on its ports; the tick it last had
+       something (or began); how many times it has stopped */
+    u8 stopped;
+    u32 idle_since, stops;
 };
 #define BULK_TDS 256
 #define BULK_BUF 16384                  /* (256 packets of 64) */
