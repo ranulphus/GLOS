@@ -8349,7 +8349,8 @@ def gdb_case(profile, card):
 def gdbshl_case(profile, card):
     """(The shared toolkit's S6, plan 11.1) A gdb write into GUI.SHL's shared code goes to a page of the debugged
     program's own (kernel/dbg/gdbprog.c's prog_write, mem.c's lin_private). SHLTEST in its own mode (it waits for
-    SHLSTOP.TXT) under glos gdb, run to main (its stub has mapped GUI.SHL by then; main's address from its link map):
+    SHLSTOP.TXT) under glos gdb, run to main (GUI.SHL mapped by then: SHLTEST's own constructor asks the stub for it,
+    __gui_bind, where an app's first toolkit call maps it since lazy-map; main's address from its link map):
     gdb reads a code byte in the library's window, writes CC there (a software breakpoint's byte) and reads CC back;
     GLOS's log says `GLOS-GDB private page lin=...`, once. Meanwhile a second SHLTEST, map mode (its code compared
     with GUI.SHL's file, byte for byte), passes: the shared frames untouched. The byte written back, gdb detaches,
@@ -10710,7 +10711,9 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
         if not checks["player-said"]:
             print("    %s player: rc=%d %r" % (tag, rc_p, o_p[-400:]))
         # PLAYER -time: no window, each file's sound made as fast as the PC can and the time said (86Box's own speed:
-        # the line's shape is what is looked at, not its numbers).
+        # the line's shape is what is looked at, not its numbers). (lazy-map, 2026-12-31) No toolkit call, so GUI.SHL
+        # never asked for: neither loaded nor mapped while it ran.
+        time_mark = len(agent.log())
         rc_t, o_t, _ = agent.ssh("C:\\TEST\\PLAYER.EXE -time -rate 22050 C:\\TEST\\PSONG.MOD C:\\TEST\\PS3M.S3M C:\\TEST\\PXM.XM "
                                  "C:\\TEST\\NONE.MOD", timeout=900)
         o_t = o_t.replace("\r", "")
@@ -10719,6 +10722,10 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
             for t in (("PSONG.MOD", "MOD", r"7\.6"), ("PS3M.S3M", "S3M", r"3\.0"), ("PXM.XM", "XM", r"3\.0")))
         if not checks["player-time"]:
             print("    %s player -time: rc=%d %r" % (tag, rc_t, o_t[-400:]))
+        tried = shlib_tried(agent.log()[time_mark:])
+        checks["player-time-no-shlib"] = not tried
+        if tried:
+            print("    %s player -time: %r" % (tag, tried[:6]))
         # MIDI Studio (phase F; apps/studio), the real one: a MIDI file of its command line opened as a song (a
         # track, a note), played by F5 through the card's FM chip to its end; its tone is in the recording.
         stu = start("C:\\TEST\\STUDIO.EXE C:\\TEST\\STUNE.MID")
@@ -21380,6 +21387,7 @@ def https_case(profile, card):
         if not internet:
             notes.append("no internet from the guest: GitHub and the FreeDOS mirror not asked")
         # The Web Reader: a page read over TLS, as text a line a block
+        web_mark = len(agent.log())             # (lazy-map: WEB -dump calls nothing of the toolkit)
         for name, path in (("web-page", "page.html"), ("web-latin", "latin.html")):
             base = "https://test.glos:%d" % good
             rc, o, e = agent.ssh("C:\\TEST\\WEB.EXE -dump %s/%s -resolve test.glos:10.0.2.2" % (base, path), timeout=600)
@@ -21444,6 +21452,12 @@ def https_case(profile, card):
         checks["gopher-requests"] = "/search\tdos games" in gopher.seen and "" in gopher.seen
         gem.close()
         gopher.close()
+        # (lazy-map, 2026-12-31) every WEB -dump above (an app, INIT, for its network) with GUI.SHL never loaded nor
+        # mapped: the stub maps at a program's first toolkit call, and -dump makes none
+        tried = shlib_tried(agent.log()[web_mark:])
+        checks["web-dump-no-shlib"] = not tried
+        if tried:
+            notes.append("web-dump-no-shlib: %r" % tried[:6])
         # Chat's connection and IRC, against IRC servers on the host
         import socket
         irc = {"tls": IrcServer(pki, "good"), "plain": IrcServer(), "name": IrcServer(pki, "name")}
@@ -22179,6 +22193,7 @@ def backup_case(profile, vcard, card, bits):
     dk = None
     try:
         agent.ssh("mkdir C:\\DATA\\EMPTY")
+        headless_mark = len(agent.log())        # (lazy-map: DISKS -backup and -restore call nothing of the toolkit)
         rc, o, _ = agent.ssh(disks + "-backup C:\\DATA Box glos-backups/DATA")
         l1 = line(o, "DISKS backup set=")
         first = l1.split()[2][4:] if l1 else ""
@@ -22226,6 +22241,12 @@ def backup_case(profile, vcard, card, bits):
         checks["thin-sets"] = line(o, "DISKS sets ").startswith("DISKS sets 2 newest=")
         checks["thin-restore"] = rc == 0 and " files=3 copied=3 failed=0 " in line(o, "DISKS restored set=") + " " \
             and fetch("C:\\BACK4\\SUB\\DEEP\\C.BIN", os.path.join(out, "c4.got")) == big
+        # (lazy-map, 2026-12-31) Disk Tools headless, eight times: GUI.SHL never loaded nor mapped (the stub maps at a
+        # program's first toolkit call, and these make none), nothing refused
+        tried = shlib_tried(agent.log()[headless_mark:])
+        checks["headless-no-shlib"] = not tried
+        if tried:
+            notes.append("headless: %r" % tried[:6])
         # The window: Back Up a Folder, then Restore a Backup
         checks["on"] = agent.ssh("glos display on 640x480x%d" % bits)[0] == 0
         t0 = time.time()
@@ -23134,10 +23155,14 @@ def pkg_case(profile, vcard, card):
         "--cmd", "SERSAY HX-START pkg", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=3600)
     checks, notes = {"listen": agent.listening()}, []
 
+    shlib_said = []                             # (lazy-map: PKG's commands that loaded or mapped GUI.SHL: none should)
+
     def pkg(args, timeout=600):
+        mark = len(agent.log())
         rc, o, e = agent.ssh("C:\\TEST\\PKG.EXE --resolve test.glos:10.0.2.2 " + args, timeout=timeout)
         o = (o + e).replace("\r", "")
         open(os.path.join(out, "pkg.log"), "a").write("> PKG %s (rc %d)\n%s\n" % (args, rc, o))
+        shlib_said.extend("%s: %s" % (args, l) for l in shlib_tried(agent.log()[mark:]))
         return rc, o
 
     def fetch(path):
@@ -23267,6 +23292,11 @@ def pkg_case(profile, vcard, card):
             checks["sources-back"] = put(os.path.join(out, "SOURCES.TXT"), "C:\\TEST\\PKG\\SOURCES.TXT")
         else:
             notes.append("no internet: the FreeDOS source not asked")
+        # (lazy-map, 2026-12-31) PKG's commands (each an app, glos_init) never loaded nor mapped GUI.SHL: the stub
+        # maps at a program's first toolkit call, and the commands make none (the window, next, does)
+        checks["commands-no-shlib"] = not shlib_said
+        if shlib_said:
+            notes.append("commands-no-shlib: %r" % shlib_said[:6])
         # the window: NOTES chosen (the signed source's rows come first), installed, removed
         srv.root = repos["one"]
         agent.ssh("glos display on 640x480x16")
@@ -24412,7 +24442,9 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
         checks["shlib-refuse"] = "GLOS-SHLIB refuse" not in text
         info += " (GUI.SHL mapped %d times)" % maps if maps else ""
         # (S8) ... and every start of a shared app mapped it: an app moved into SHARED_APPS that ran static here (its
-        # EXE not linked again) or started without the library would show only in the count above
+        # EXE not linked again) or started without the library would show only in the count above. (lazy-map) Every
+        # start that INITs mapped before its INIT (its first toolkit call, gui_init's, maps); a program with no INIT
+        # and no map (headless) is no start, and passes
         starts, unmapped = shlib_starts(text, shared_apps())
         checks["shlib-apps"] = not unmapped
         if starts:
@@ -24437,14 +24469,29 @@ def shared_apps():
             if f.endswith(".link") and open(os.path.join(d, f)).read().strip() == "shared"}
 
 
+def shlib_tried(text):
+    """(lazy-map, 2026-12-31) GLOS's log lines in `text` of a MAP of GUI.SHL asked for (loaded, mapped, refused or
+    fallen back to GUI.PRV): a headless program's run must have none (the stub maps at the first toolkit call). An
+    earlier program's unmap, free or idle may come in the same stretch of the log, and isn't one."""
+    return [l for l in text.split("\n") if re.search(r"GLOS-SHLIB (load|map|refuse|fallback) ", l)]
+
+
 def shlib_starts(text, shared):
     """(S8) The starts of the shared apps (programs' names in `shared`) in GLOS's log `text`, and those that mapped no
-    GUI.SHL: ({prog: starts}, [(prog, line)]). The stub maps before main, so before the app's INIT: in a machine
-    between the machine's start (`GLOS-NDOS start prog=P psp=X ... id=M`) and its app's (`GLOS-APP start id= prog=P
-    machine=M`), a map of PSP X, taken by the earliest such start still waiting for one (every machine's program has
-    the same PSP); in the system VM before its app's start (`GLOS-APP start id= prog=P psp=X thread=`), a map of PSP X
-    that no machine's start took (and for a session's child in a machine, not its first program, any such map). Only
-    shared apps' starts wait for a map, so a static app started beside one never takes its map."""
+    GUI.SHL: ({prog: starts}, [(prog, line)]). A start is an app's INIT (`GLOS-APP start`): every one must have mapped
+    before it. The stub maps at the program's first toolkit call (lazy-map, 2026-12-31: before main until then), and an
+    app's first is gui_init, whose library makes it an app: so the map comes before the INIT, from the same thread: in a
+    machine between the machine's start (`GLOS-NDOS start prog=P psp=X ... id=M`) and its app's (`GLOS-APP start id=
+    prog=P machine=M`), a map of PSP X, taken by the earliest such start still waiting for one (every machine's program
+    has the same PSP); in the system VM before its app's start (`GLOS-APP start id= prog=P psp=X thread=`), a map of PSP
+    X that no machine's start took (and for a session's child in a machine, not its first program, any such map). Only
+    shared apps' starts wait for a map, so a static app started beside one never takes its map. A program that calls
+    nothing of the toolkit and never INITs (DISKS -backup, PLAYER -time) maps nothing and is no start here: it passes.
+    Not for the headless ways that INIT with no toolkit call (WEB -dump, PKG's commands: glos_init, then no map), nor
+    for an app that INITs (glos_init, or a machine's implicit INIT for a NET or AUDIO call) before its first toolkit
+    call: those map after their INIT or never, and would be counted unmapped. None of the 22 shared apps INITs before
+    gui_init on a way that opens a window (checked 2026-12-31), and the suites that call this run none of those
+    headless ways (the https, pkg, sshc and audio suites do, and check that they map nothing)."""
     starts, unmapped, waiting, vm_maps = {}, [], [], {}     # waiting: [machine, prog, psp, mapped]
     for n, line in enumerate(text.split("\n"), 1):
         m = re.search(r"GLOS-NDOS start prog=(\S+) psp=(\w+) .* id=(\d+)", line)
@@ -24513,7 +24560,10 @@ def shlib_case(profile, card):
       copy alone (LOADED), MAP GLOS_E_NOT_FOUND; then SHLTEST stop: own still sees V, own2 its own; one load, a
       map for each program, one free after the last;
     - none loaded again: SHLMACH map first, in a machine (the copy read through the machine's own DOS), freed at
-      its end; the file away: SHLTEST refused (the stub's line, gui_init -1) and APITEST mods' NOT_FOUND."""
+      its end; (lazy-map) SHLTEST lazy, the stub's own way (SHLTEST's other modes have it map before main): nothing
+      mapped at its main, its first toolkit call (not gui_init) maps the library, one load and one map, another
+      function's first call none; the file away: SHLTEST refused (the stub's line, gui_init -1) and APITEST mods'
+      NOT_FOUND."""
     tag = "%s-%s" % (profile, card)
     name = "shlib-" + tag
     hdr = shl_header()
@@ -24689,6 +24739,16 @@ def shlib_case(profile, card):
             agent.ssh("glos shlib linger 0")
             checks["linger-freed"] = until(lambda: "GLOS-SHLIB free name=GUI" in since(mark), 30) \
                 and stat()[1] == []
+            # (lazy-map, 2026-12-31) The stub's own way, SHLTEST lazy (no early __gui_bind): nothing at GLOS_MOD_AT at
+            # its main; its first toolkit call (gfx_text_width, not gui_init) loads and maps GUI.SHL, once, the call
+            # right; another function's first call (gfx_px) and gui_init after, no second MAP.
+            mark = len(agent.log())
+            typed("C:\\TEST\\SHLTEST.EXE lazy", "SHLTEST lazy ok before=unmapped after=mapped users=1 ", "lazy")
+            t = since(mark)
+            checks["lazy-one-map"] = len(lines(t, "GLOS-SHLIB load name=GUI")) == 1 \
+                and len(lines(t, "GLOS-SHLIB map ")) == 1 and "GLOS-SHLIB refuse" not in t
+            if not checks["lazy-one-map"]:
+                notes.append("lazy: %r" % lines(t, "GLOS-SHLIB"))
             # No file, none loaded: the stub's refusal and APITEST's NOT_FOUND.
             checks["ren-away2"] = agent.ssh("REN C:\\TEST\\GUI.SHL GUI.SAV")[0] == 0
             out = typed("C:\\TEST\\SHLTEST.EXE refused", "SHLTEST refused gui_init=-1", "no-file-stub")
@@ -25835,9 +25895,10 @@ def shlib_gdb_case(profile, vcard, card, bits):
     On a desktop (each app in a machine of its own), CALC copied as CALCDBG.EXE (another program's name, the same
     CALC: glos stat tells the two apart):
     - glos gdb armed, CALCDBG started over SSH: stopped in its start-up code; the host's gdb (ssh -W, as the gdb suite's)
-      runs it to its main (from CALC.EXE's symbols: by then the stub's constructor has mapped GUI.SHL), then sets a
-      breakpoint at the library's gui_button (from build/sdk/GUI.COF) and continues: CALCDBG stops there (SIGTRAP:
-      gdb's "Breakpoint 2" at that address), and the private page's line is in GLOS's log once;
+      runs it to the stub's __gui_bound (from CALC.EXE's symbols: the debugger's hook, called once GUI.SHL is mapped
+      and started; since lazy-map, 2026-12-31, at the program's first toolkit call, CALC's gui_init, not before main),
+      then sets a breakpoint at the library's gui_button (from build/sdk/GUI.COF) and continues: CALCDBG stops there
+      (SIGTRAP: gdb's "Breakpoint 2" at that address), and the private page's line is in GLOS's log once;
     - while it is held there (gdb waits in a shell command of its own): CALC (the second app with buttons) started,
       its window up and its keys clicked (7, 5, +, 4, =: "CALC = 79", as calc.txt's), no fault and no stop; SHLTEST map
       (another program): its code the file's, byte for byte (the shared frames untouched); glos stat: one copy,
@@ -25854,7 +25915,7 @@ def shlib_gdb_case(profile, vcard, card, bits):
     os.makedirs(out, exist_ok=True)
     import shlex
     lib, app = coff_syms("build/sdk/GUI.COF"), coff_syms("build/apps/CALC.EXE")
-    button, main_ = lib["_gui_button"], app["_main"]
+    button, bound_ = lib["_gui_button"], app["___gui_bound"]     # (bound_: the stub's hook, the library mapped by then)
     agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/apps/CALC.EXE=/TEST/CALC.EXE",
                                         "--file", "build/apps/CALC.EXE=/TEST/CALCDBG.EXE",
                                         "--file", "build/dj/SHLTEST.EXE=/TEST/SHLTEST.EXE"]
@@ -25902,7 +25963,7 @@ def shlib_gdb_case(profile, vcard, card, bits):
                 shlex.quote(stopped_flag), shlex.quote(go_flag))
             script = ["set architecture i386", "set pagination off", "set confirm off",
                       "target remote | " + " ".join(shlex.quote(x) for x in fwd),
-                      "break *0x%x" % main_, "continue", "info registers eip",     # (main: the library mapped by now)
+                      "break *0x%x" % bound_, "continue", "info registers eip",    # (the library mapped by now)
                       "break *0x%x" % button, "continue", "info registers eip",   # (its INT3: into GUI.SHL's code)
                       "shell " + hold, "delete", "detach"]
             gl = open(os.path.join(out, "gdb.log"), "w")
@@ -25949,7 +26010,7 @@ def shlib_gdb_case(profile, vcard, card, bits):
             gl.close()
             glog = open(os.path.join(out, "gdb.log"), encoding="latin-1").read()     # (all of it: gdb has ended)
             eips = [int(x, 16) for x in re.findall(r"^eip\s+0x([0-9a-f]+)", glog, re.M)]
-            checks["at-main"] = eips[:1] == [main_]
+            checks["at-bound"] = eips[:1] == [bound_]   # (was at-main: main came before the map until lazy-map)
             if not skipped:
                 checks["at-button"] = bool(re.search(r"Breakpoint 2, 0x0*%x in" % button, glog)) and eips[1:2] == [button]
             notes.append("gdb: eips=%r %r" % ([hex(x) for x in eips], [l for l in glog.split("\n")
