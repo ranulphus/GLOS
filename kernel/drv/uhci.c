@@ -52,6 +52,7 @@
 #include "usbline.h"
 #include "usbnet.h"
 #include "usbser.h"
+#include "usbidle.h"
 #include "vdos.h"
 #include "vm.h"
 #include "xpad.h"
@@ -2053,11 +2054,50 @@ static void hub_poll(struct hc *h, int hi)
     }
 }
 
+/* (2026-12-31, for C3: usbidle.h) A controller GLOS keeps with nothing on its ports a second: its schedule stopped
+   (else it reads memory every frame, and every idle is C2 for a bus master: power_idle_c3); something there now,
+   on a root port (whether its device is yet found, is being found, or failed to be) or as a device of it (a
+   hub's child, a stick: a disk mounted or not), or one of its transfers going: started again. From the thread's
+   look at the ports every 100 ms, before it looks for what connected: a device's 100 ms settle and its port's
+   reset come after the start, as ever. hc[] holds only controllers GLOS took and drives (one left to DOS, by
+   [devices] or to the BIOS for a stick it started from, is never in it, and none goes back while GLOS runs: an
+   EHCI's pci keeper isn't marked, so that's not asked); one that died is left as it is. */
+static int hc_busy(struct hc *h, int i)
+{
+    int p, k;
+    if (h->ctrl_busy || h->bulk_busy)
+        return 1;
+    for (p = 0; p < h->ports && p < MAX_PORTS; p++)
+        if (h->port_dev[p] || h->ops->port_connected(h, p))
+            return 1;
+    for (k = 0; k < MAX_DEV; k++)
+        if (dev[k].used && dev[k].hc_i == i)
+            return 1;
+    return 0;
+}
+
+static void idle_look(struct hc *h, int i)
+{
+    int r;
+    if (!h->ops->run || h->died)
+        return;
+    r = usb_idle_step(&h->stopped, &h->idle_since, hc_busy(h, i), timer_ticks());
+    if (r == USB_IDLE_KEEP)
+        return;
+    h->ops->run(h, r == USB_IDLE_START);
+    if (r == USB_IDLE_STOP)
+        h->stops++;
+    kprintf("GLOS-USB %s %02x:%02x.%u schedule=%s stops=%u\n", h->ops->name, h->pci->bus, h->pci->dev, h->pci->fn,
+            r == USB_IDLE_START ? "running" : "stopped", h->stops);
+}
+
 static void usb_thread(void *arg)
 {
     int i, p;
     u32 last_scan = timer_ticks() - 1024, last_hubs = timer_ticks();
     (void)arg;
+    for (i = 0; i < nhc; i++)                   /* (each begins its second now: what connects is seen first) */
+        hc[i].idle_since = timer_ticks();
     for (;;) {
         u32 gen = usb_gen();                    /* (before the pipes are looked at: an interrupt after it ends the
                                                    wait below at once) */
@@ -2119,6 +2159,8 @@ static void usb_thread(void *arg)
         for (i = 0; i < nhc; i++)
             irq_check(&hc[i]);
         for (i = 0; i < nhc; i++)
+            idle_look(&hc[i], i);
+        for (i = 0; i < nhc; i++)
             for (p = 0; p < hc[i].ports && p < MAX_PORTS; p++) {
                 if (hc[i].ops->port_changed(&hc[i], p)) {   /* a change: whatever was there is gone, attempts
                                                                start again */
@@ -2179,11 +2221,26 @@ static void uhci_intr_on(struct hc *h, int on)
         pci_write32(h->pci->bus, h->pci->dev, h->pci->fn, UHCI_LEGSUP, LEGSUP_CLEAR | (on ? LEGSUP_PIRQ : 0));
 }
 
+/* (2026-12-31, usbidle.h) Run/Stop: stopped, the controller halts at the end of its frame and reads no more of its
+   frame list (HCHalted); its root ports keep their status (PORTSC) all the while. Started, from the frame it
+   stopped at, the frame list where it was: as take() left it. */
+static void uhci_run(struct hc *h, int on)
+{
+    int i;
+    if (!on) {
+        stop(h);
+        return;
+    }
+    outw((u16)(h->io + USBCMD), CMD_RS | CMD_CF | CMD_MAXP);
+    for (i = 0; i < 20 && (inw((u16)(h->io + USBSTS)) & STS_HCH); i++)
+        wait_ms(1);
+}
+
 static const struct hcd_ops uhci_ops = {
     "uhci", uhci_control, uhci_intr_arm, uhci_intr_done, uhci_intr_off, uhci_intr_out, uhci_bulk_ready, uhci_bulk,
     uhci_port_changed, uhci_port_connected, uhci_port_reset, uhci_leave, uhci_stat, uhci_detail, 0, 0, 0,
     uhci_intr, uhci_intr_on, uhci_out_start, uhci_out_done, uhci_out_off, uhci_in_start, uhci_in_done,
-    uhci_stream_start, uhci_stream_done, uhci_stream_off, uhci_stream_send,
+    uhci_stream_start, uhci_stream_done, uhci_stream_off, uhci_stream_send, uhci_run,
 };
 
 static int take(struct pci_dev *pd)
@@ -2459,6 +2516,9 @@ int usb_stat(char *b, u32 room)
         if (n && n < room && b[n - 1] == '\n')    /* (U8) its interrupt: its line and how many, or polled */
             n += (u32)(hc[i].irq_on ? ksnprintf(b + n - 1, room - n + 1, " irq=%u irqs=%u\n", hc[i].pci->irq, hc[i].irqs)
                                     : ksnprintf(b + n - 1, room - n + 1, " irq=polled\n")) - 1;
+        if (n && n < room && b[n - 1] == '\n' && hc[i].ops->run)     /* (usbidle.h: its schedule, and its stops) */
+            n += (u32)ksnprintf(b + n - 1, room - n + 1, " schedule=%s stops=%u\n",
+                                hc[i].stopped ? "stopped" : "running", hc[i].stops) - 1;
     }
     for (i = 0; i < MAX_DEV && n < room; i++)
         if (dev[i].used) {

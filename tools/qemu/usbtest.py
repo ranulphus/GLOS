@@ -11,9 +11,10 @@ stick's file read (TYPE); 1 MB put on C: by SFTP, copied to the stick and back, 
 copy's speed); the stick pulled out (QEMU's monitor, device_del): its letter gone; put back (device_add): its
 letter again and the copied file still there; the drive events (APITEST drivewatch's HX-DRIVE lines) and the
 desktop's notices of them (GLOS-DESK drive lines: came, safe, went, unclean, pulled-lost: GLOS.CFG gets a
-[display] mode, so that the desktop is there from the start). ehci: the image's GLOS.CFG gets [usb] ehci = on first (off by
-default, docs/v1/usb-storage.md U4). USBTEST_IRQ=off: [usb] irq = off too (the controllers polled, as before U8's
-interrupts). USBTEST_TRACE=usb_ohci_die,usb_ohci_td_*: QEMU's trace events, into qemu-usb-HOW.out. USBTEST_MEM=MB:
+[display] mode, so that the desktop is there from the start). Pulled out, the controller's schedule stops a second
+later (2026-12-31, for C3: glos usb's schedule=stopped) and starts again for the stick put back. ehci: the
+image's GLOS.CFG gets [usb] ehci = on first (off by default, docs/v1/usb-storage.md U4). USBTEST_IRQ=off: [usb]
+irq = off too (the controllers polled, as before U8's interrupts). USBTEST_TRACE=usb_ohci_die,usb_ohci_td_*: QEMU's trace events, into qemu-usb-HOW.out. USBTEST_MEM=MB:
 the PC's memory (256 unless set). WORKDIR
 (default ./build/qemu) holds the copies, the logs, the test key."""
 import hashlib
@@ -261,6 +262,18 @@ def main():
             rc, o = ssh("dir %s:\\" % letter)
             rc2, o2 = ssh("dir %s:\\" % letter)
             checks["letter-gone"] = rc != 0 or rc2 != 0
+            # (2026-12-31, usbidle.h) nothing on its ports a second: its schedule stopped (else it reads memory every
+            # frame, and C3 never comes: power_idle_c3); glos usb says so, the log too
+            stopped, o = False, ""
+            t0 = time.time()
+            while time.time() - t0 < 10 and not stopped:
+                rc, o = ssh("glos usb")
+                stopped = re.search(r"^%s \S+ .*schedule=stopped stops=[1-9]" % how, o, re.M) is not None
+                if not stopped:
+                    time.sleep(1)
+            checks["stopped"] = stopped and re.search(r"GLOS-USB %s \S+ schedule=stopped" % how, log()) is not None
+            if not checks["stopped"]:
+                info.append("usb=%r" % o.strip()[:200])
             n0 = log().count("GLOS-DISK xdisk attach")
             monitor("drive_add 0 if=none,id=stk2,file=%s,format=raw,file.locking=off" % stick)   # (device_del took the
             # first, and may hold its lock on the file a while: the locking off)
@@ -269,6 +282,9 @@ def main():
             while time.time() - t0 < 120 and log().count("GLOS-DISK xdisk attach") <= n0:
                 time.sleep(1)
             checks["back"] = log().count("GLOS-DISK xdisk attach") > n0
+            lg = log()                          # (usbidle.h: put back while stopped, its schedule started before the
+            k = lg.rfind("schedule=stopped")    # port's reset; found, mounted as ever: back)
+            checks["restarted"] = k >= 0 and re.search(r"GLOS-USB %s \S+ schedule=running" % how, lg[k:]) is not None
             checks["no-unclean"] = "GLOS-DISK xdisk unclean" not in log()   # (U7: and GLOS said nothing at its mount)
             rc, o = ssh("dir %s:\\" % letter)
             checks["kept"] = rc == 0 and "BIG" in o
