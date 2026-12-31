@@ -4788,3 +4788,180 @@ What it settles for R3:
 4. **Glyphs: no fixed-point filler for now:** a first rasterising is ~2 ms, so a page's ~300 new glyphs cost ~0.6 s
    once and the cache serves after (4,800-9,300 a second). Revisit only if first paint of a page is found slow in use.
 
+
+## As built (R3, 2026-12-31)
+
+Step R3 on branch r3 (from main 6e132367 with RTBENCH and the section above), a commit each for the split, the layout
+a block at a time with its damage, gui_rtext's paragraphs' index, a gui_rtext shown in the view, the tests, the runs'
+owed shift, RTBENCH and this section. sdk/gui/rich.c (the view, 1,227 lines; it was 1,391 with the document),
+rdoc.c (new, 267: the document and what of it changed), rlay.c (new, 547: the layout model and a gui_rdoc's blocks),
+rtview.c (new, 587: a gui_rtext shown), richint.h (new, 167: the view's insides); rtext.c, rtint.h and rtfile.c (the
+index, the runs' shift, the view's hook: +189 -21); include/glos/gui.h; Makefile; tests/host/richlay_test.c (new),
+damage_test.c, rtext_test.c; tests/dos/rtbench.c; docs/v1/toolkit-2.md.
+
+**The split** (the plan's "block source"): rdoc.c is gui_rdoc and its calls; rlay.c the layout; rich.c the view
+(drawing, the mouse and keys, the API, what a change damages). The view reaches a document of another kind through
+`struct rv_src` (lay a block out, draw a line, a block's text, a piece's font and bytes, numbers' changes):
+rtview.c's, for a gui_rtext, a file of its own that only a program calling `gui_richview_set_rtext` links (no
+static program does: CHAT, CONTROLS and WEB link rlay.o, none rtview.o or rtext.o).
+
+**The cache** (richint.h): each block keeps its own lines and pieces, placed from its own top, and its advance (what
+it adds to the height, its gaps in it). A block's top is the running total of the advances before it, kept for the
+blocks below `yvalid` and summed on from there when one is asked for: an advance that changed forgets the tops after
+it; a key that changes no height sums nothing. The block at a y is found by halves over the tops. Each line keeps its
+look (a hash, gui_look's: its pieces' kinds, places, widths, words and formats, its height, extent, mark, frame and
+baseline, whether it is its block's first or last, its block's kind and number) and its first byte. A gui_rdoc's
+blocks are laid out as rich.c's layout() laid them out in turn (flow and table, the same code, a block or a table's
+rows at a time from their own tops): the same lines, pieces and advances. A line is measured as it is filled by
+adding each character's advance to the width so far (gfx_text_width is the sum of its characters' advances, a group
+of bytes no decoding crosses), where layout() measured the line from its start again at each character: the same
+breaks, a line's work its length rather than its square. A table's gap after it is its last row's.
+
+**What changed, laid out again:**
+- **A gui_rdoc** marks what each call changes (rdoc.c): a block added, text added to the last, the last dropped (and
+  the one before it: a table's rows measured again), the first dropped (a count, the view's records dropped with
+  them, and the blocks that were held in what was dropped: their indent and whether they show changed), a block
+  opened or closed with all it holds (the view's press, a find into it, gui_richview_show), a link's words
+  replaced. `gui_richview_changed` stays the apps' one call (Chat's, gui_chat_line's): it reads the marks. No app
+  changed.
+- **A gui_rtext** tells its view after each change, undone and redone ones too (rtint.h's `lay_fn`, a hook of the
+  view's beside the app's gui_rtext_watch): paragraphs [para, para + gone) were made `made`. The first min(gone,
+  made) records are kept and marked, the rest spliced in fresh or out; a load is every paragraph told.
+- Either way the view owes a comparison before its window is next drawn (core.c's `gui_owe`, as code.c's and
+  vlist.c's finer damage: several changes between two paints are one), or does it at once when anything places it
+  (an event, set_pos, show, find). Then the blocks marked are laid out again (a table's rows together), their old
+  lines kept aside to compare.
+
+**What is damaged:** a line whose look, place, height or frame differs (and its first byte, where the choice or a
+tint is drawn by it), 3 pixels above it and 4 under (code's shading, a heading's rule, a picture's frame, a row's
+frame); in a block whose height changed, everything under its first differing line to the view's bottom (the toolkit
+has no scroll by blit: the moved region is drawn again); the bar if the height of it all changed; all of the view if
+it scrolled (a chat kept at its end) or its first blocks went; the block with the link Tab reached, whole; a
+gui_rtext's paragraph whose list changed, everything under it (the numbers after it). A change of width lays every
+block out again, as the plan says: positions stay exact (the bar's picture, a #name's block at the top, find's
+scrolling); a lazy layout with estimated heights would move the bar in every golden. It is 6.5 times faster than
+before by the measure alone.
+
+**gui_rtext's index** (rtext.c, rtint.h): each paragraph's start is kept (`pst`, beside `paras`); a start is read, an
+offset's paragraph found by halves; gui_rtext_para_start, _para_of and every change's own lookups go through it. The
+two primitives every change, undo and redo go through keep it: bytes put in move the starts after their paragraph
+and add their paragraphs' starts; taken out, the reverse. The move is owed: the starts from paragraph `from` on are
+`shift` more than kept, so typing on in one paragraph changes the shift alone; a change elsewhere first settles the
+starts between the two places; a change of the paragraphs' count settles them all (the array's memmove is that much
+anyway). The host's numbers showed what the 486's 19 ms a character at the start was: not the paragraph's lookup
+(0.018 us at the start before) but the runs' starts after the edit, every one written again (17.1 us at the start,
+8.8 in the middle, 0.6 at the end on the host). So **the runs' starts have an owed shift too** (`rfrom`, `rshift`,
+`rt_run_at`): a character typed in a run of its format, or deleted inside a run, makes and takes no run and moves the
+shift; a change that makes or takes runs settles them first.
+
+**A gui_rtext shown** (rtview.c; `gui_richview_set_rtext`): a block is a paragraph. Its text is cut into atoms (a
+word's part in one format, spaces, a tab, a picture); lines are filled a word at a time, broken after spaces (a word
+wider than the line by its characters), each line as high as its tallest format times the paragraph's line spacing,
+its baseline the tallest ascent; aligned left, centred, right or justified (the room spread over its spaces, but on
+the paragraph's last line). Indents and the space above and below in pixels; a list's mark (a bullet, or 1. a. A. i.
+I., numbered on from the list before at the same depth, deeper items passed over, or from `start`) in the room a
+hanging first line leaves, else before it; a quote's bar and code's shading as a gui_rdoc's. Characters in their
+format's family, size, bold and italic (gui_font_scaled; without PDFFONTS.DAT the bitmap faces at the nearest of
+their sizes), colour and highlight, underlined, struck, raised and lowered (two thirds the size, above or below). A
+picture is its shown size on the baseline: its pixels when it has them at that size, else its frame. Tabs go to
+the paragraph's stops, else every 48 pixels from its left indent. Scrolled, chosen with the mouse, copied, found and
+tinted as a gui_rdoc's (a block a paragraph, its bytes from the paragraph's start); a choice moves with its
+paragraphs and goes when one it ends in is remade; tints go at a change. Read-only: the editor is R4's.
+
+**The API** (shared-toolkit-plan.md 5.4):
+
+| Call or structure | Rule |
+|---|---|
+| `gui_richview_set_rtext(view, d)`: the view shows d (the app's, never freed by the view; NULL none); a gui_rdoc set, another gui_rtext, another view given it, or d freed: shown no more | new function; exports.list 1.0 by `mkshlib.py --append-exports` (633 slots, was 632) |
+| `gui_richview_changed` | the same call; lays out only what the document marked |
+| `struct gui_rtext` | opaque, the toolkit's: its new fields (the index, the runs' shift, the view's hook) at its end; abi.txt unchanged (`--write-abi`: abi.c's already); `--check` PASS |
+
+**Measured on the host** (RTBENCH: build/host/rtbench, the dev container on one CPU, a Xeon E5-2690 v2 at 3 GHz; the
+base is d8c96797's own build; best/median, two runs each, the better):
+
+| What | before | R3 |
+|---|---|---|
+| The whole 307 KB document laid out (1,064 blocks, 600 px) | 64.7 ms | 9.96 ms (a change of width's now) |
+| One 70-word paragraph laid out | 52.0 us | 14.4 us |
+| The page drawn (626x400, 8 bits, in memory) | 0.80 ms | 0.58 ms |
+| Offscreen, a character added to the gui_rdoc, changed, laid out, the page drawn whole | 65.4 ms | 0.6 ms |
+| ... its damage alone drawn (rdoc_key_end, new) | | 0.032/0.052 ms (a line: 14,053 pixels) |
+| gui_rtext: a paragraph found by offset (start / middle / end) | 0.018 / 10.3 / 22.6 us | 0.029 / 0.028 / 0.028 us |
+| gui_rtext: typing (start / middle / end) | 17.1 / 8.8 / 0.6 us a character | 0.6 / 0.6 / 0.5 us |
+| The gui_rtext laid out whole with its formats (rtview_layout_whole, new) | | 9.8 ms |
+| A key into the gui_rtext shown (start / middle / end): the insert, its paragraph laid out again, its damage drawn | | 0.066 / 0.062 / 0.052 ms median (the layout's part 0.016 / 0.011 / 0.017; a line's 13,442 pixels drawn) |
+| Typing in a window, the whole gui_rdoc (insert, changed, gui_step) | 65.5/65.7 ms | 0.1/0.1 ms |
+| ... a one-screen gui_rdoc | 1.5/1.6 ms | 0.1/0.1 ms |
+| Typing into the gui_rtext shown in a window (end / start / one screen; gui_step: the shim's `said` reads its output each turn) | | 0.08 / 0.09 / 0.08 ms median |
+
+**The 486, estimated** (owed: bench C's RTBENCH, which runs exactly these paths: `rtview_key_*`, `rdoc_key_end`,
+`typing_rtext_*`): the section above's ratios of bench C to the host for the same work (layout 290 times, one
+paragraph 250, the page 288, the document's typing at its end 730) put a key into a gui_rtext at about 4-5 ms of
+layout, about 10 ms for its line (13,442 of the page's 250,400 pixels at 190 ms a page) and 0.5 ms in the document,
+wherever it is typed: some 15-20 ms and the present, under the 50 ms target. A key that grows its paragraph by a line
+draws everything under it (up to the page's 190 ms). The whole layout (a change of width) about 2.9 s for 307 KB
+(18.9 s before).
+
+**Pictures** (`make gui-goldens` with GUI_DAMAGE_CHECK=1, against d8c96797's run from a copy of it under build/):
+3,768 at 8, 16 and 32 bits each the same; all byte for byte the base's but grip.txt's 6 (its files' times, 19:35 and
+20:27: the test drive's copy is made at each run). The damage check: the base's 9 places and no other (the Monitor's
+two at each depth, Ski's one).
+
+**Tests:**
+- **tests/host/richlay_test.c** (make host-test, with the scaled fonts, then 120 changes with the bitmap faces): a
+  view in a shown window given random changes, a gui_rdoc's (blocks of every kind, rows of tables, pictures with and
+  without pixels, blocks that open and close; text added to the last; the first dropped as a chat's limit drops them;
+  the last dropped; a block opened or closed; a link's words replaced) or a gui_rtext's (characters, words, tabs and
+  paragraph ends typed anywhere; paragraphs put in; ranges deleted; formats; paragraph formats; pictures; undo and
+  redo; saved and loaded again), scrolled, resized and made tight now and then. After each: its damage drawn alone
+  is the window drawn whole (damagecheck.h), and the layout it left is, block by block, the one made whole (each
+  block's top and advance; each line's place, height, extent, mark, frame, baseline, first byte, look; each piece's
+  kind, place, width, bytes, run, format). Then a character typed draws less than a fifth of the view in both kinds,
+  a paragraph's end more than a third. 4 seeds of 250 changes of each kind, 8,024 checks; longer by hand (700
+  changes, 12 seeds: 67,256 checks) and under AddressSanitizer (300 and 6: 14,432), clean.
+- **damage_test:** a character typed onto a gui_rdoc's last paragraph draws a line's band; into a gui_rtext's
+  paragraph, the same; that paragraph grown by a line, more than half the view; a chat's line added while it is
+  scrolled back, its bar alone.
+- **rtext_test:** at every step of the fixed cases and the fuzz (undo and redo too) the index is the text's
+  (`rt_index_sound`) and 18 offsets (the ends and a fixed spread: the fuzz's own draws as they were) are found in the
+  paragraph the model finds by reading its bytes; the runs sound by `rt_run_at`. RTEXT_FUZZ_SEEDS and _OPS make a
+  longer run by hand: 150 seeds of 800 operations under AddressSanitizer, 200,970 checks, clean (the model's pictures
+  are now each run's own: 8,192 were too few for that many).
+- **What they found:** the layout's own fault (the blocks held in a block a drop took out weren't marked) and two old
+  ones: gui_rdoc_block read the block before it through a pointer from before its array's realloc
+  (AddressSanitizer), and gui_rdoc_drop_last left a dropped open block's index as the block the next ones are in,
+  so the next block held itself (hidden() and the indent looped for ever). Both fixed.
+- `make all apps dos-tests build/apps/PKG.EXE`, `shared-statics`, `mkshlib.py --check`, `host-test-run` and
+  `gui-goldens-run` pass.
+
+**Sizes** (DJGPP -O2, the objects' text, against the base's sources built the same way): rich.o 20,896 bytes before;
+rich.o 19,376, rdoc.o 3,952 and rlay.o 9,424 now (+11,856: the cache, the comparison, the damage, the view's source
+hooks); rtview.o 9,840 (new); rtext.o 18,352 to 21,520 (+3,168: the index, the runs' shift, the hook). GUI.COF's
+code 717,616 bytes. CHAT, CONTROLS and WEB, static, grow by the layout's part (rlay.o, rdoc.o).
+
+**What the plan got wrong or left open:**
+- **"600 changed, 3 KB":** 2,795 lines in the five files (rich.c's 1,391 before) and 25 KB of code, rtview.c's 587
+  lines and 9.8 KB among them: the gui_rtext's block source the plan's split names, which its cost left out.
+- **"The running total is made again lazily, when drawn or scrolled":** as built; no tree was needed (one sum from the
+  first changed block on, at a height's change).
+- **"Today's whole-document layout stays for a change of width":** kept, not lazy (above), and faster.
+- **What a change damages:** the plan didn't say. Built as code.c's finer damage (owed, compared by looks), by lines.
+  No scroll by blit: the toolkit has none (core.c draws and presents one region); a line grown draws everything under
+  it.
+- **gui_rtext's index:** the 486's 19 ms at the start was the runs' starts, not the paragraphs' lookup; both now owe
+  their shift.
+- **A gui_rtext shown:** the plan gave the view a gui_rtext source but no call: `gui_richview_set_rtext`, read-only;
+  R4's editor builds on it. No golden shows one yet (the host tests draw it; Controls' Rich text page gets the
+  editor in R4).
+- **RTBENCH:** a change no longer lays everything out, so `layout_whole` asks for the whole with gui_richview_tight
+  (as it was), as a change of width asks; the incremental paths are measured by `rtview_key_*`, `rdoc_key_end` and
+  `typing_rtext_*` (rv_settle_now, rich.c's, does offscreen what a window's paint does before it draws).
+- **No fixed-point glyph filler** (the section above, 4).
+
+**Left for R4 (the editor widget):** the caret and the choice by the document's offsets (the view's choice is a
+paragraph and a byte, gone when its paragraph is remade) and their own finer damage (the caret and the choice in a
+line's look, as code.c's rows); the keys, the mouse and the clipboard over gui_rtext with this incremental path; a
+scroll by blit (a line grown, or a chat kept at its end, draws all under it: up to a page, about 190 ms on the 486 at
+8 bits); wrapping to a page's width (the ruler's); a picture at its shown size, and links (R7); a lazy layout at a
+change of width if Write's documents find it slow on the 486 (about 3 s for 300 KB, estimated); bench C's numbers
+for these paths.

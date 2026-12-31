@@ -739,7 +739,11 @@ Each part with GUITEST pages and scripts that drive the dialogs by keys alone, o
   lists, quotes, fenced and indented code, rules, tables, emphasis, code spans, strike-through, links, autolinks,
   pictures (the app's function finds their pixels) and escapes, and `<details>`, `<summary>` alone on their lines.
   `gui_rdoc_describe` writes a block as a line, for tests. Owed: italic as such (no italic font yet: drawn dimmed),
-  the HTML subset (with the browser, phase F), pictures inline in a line.
+  the HTML subset (with the browser, phase F), pictures inline in a line. (2026-12-31, the parity plan's R3: rdoc.c
+  the document, rlay.c the layout, rich.c the view) `gui_richview_changed` lays out again only the blocks the
+  document marked (added, changed, taken from its start) and draws again only what of them looks otherwise (and
+  everything under a block whose height changed): a chat's line, or a character added, is a line's work, not the
+  document's.
 - **Test** `rich` (GUITEST's Markdown page: its blocks as lines, a link by Tab and Enter, text chosen by the mouse,
   a block opened), host and Loop A.
 - **C8k, the chat view** (in `sdk/gui/rich.c`): `gui_chatview` is a rich-text view that keeps to its end as lines
@@ -1292,6 +1296,15 @@ sdk/gui/rtext.c, rtfile.c, rtint.h): Write's and the rich-text editor's (R4). Th
   first character's format and the `GUI_RF_` bits that differ in it, its '\n's not counted), `gui_rtext_get_para`.
 - **R3's layout:** `gui_rtext_run` (the run an offset is in, its format), `gui_rtext_para_start`, `_para_of`,
   `_read`; `gui_rtext_watch` says after each change which paragraphs were remade (`para`, `gone`, `made`).
+  (2026-12-31, R3) `_para_start` and `_para_of` read an index of the paragraphs' starts that every change keeps (a
+  start read, an offset's paragraph found by halves), not the text.
+- **Shown** (2026-12-31, R3): `gui_richview_set_rtext(view, d)` shows the document in a rich-text view, its
+  paragraphs laid out with their formats (fonts at their sizes, colours, highlight, underline, strike, raised and
+  lowered; alignment, indents, spacing, line spacing, tabs, lists' marks, a quote's bar, code's shading; a picture its
+  shown size, its pixels when it has them at that size, else its frame). The document tells the view what changed:
+  only those paragraphs are laid out again, and only what of them looks otherwise is drawn again. Scrolled, chosen,
+  copied, found and tinted as a gui_rdoc's; read-only (the editor is R4's). The document stays the app's; freed, its
+  view shows nothing.
 - **Copy and paste:** `gui_rtext_copy(d, from, to)` is a document of a range (formats, paragraphs, pictures shared);
   `gui_rtext_paste(d, at, src)` puts one in. The clipboard's GLOS rich text is a copy saved as GRT (R4).
 - **Undo:** every change is a step of the document's history, the toolkit's (`gui_rtext_undo`: `gui_undo`, `gui_redo`,
