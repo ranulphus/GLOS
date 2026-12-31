@@ -840,24 +840,42 @@ static void status_destroy(struct gui_widget *w)
 
 const struct gui_class gui_status_class = { "status", 0, status_draw, NULL, status_measure, NULL, status_destroy };
 
+/* (2026-12-31) Where status_draw puts section i: from its line, *x, to where the section after it begins, *right (the
+   bar's end, short of the size grip, for the last); section 0's from the bar's start to the first drawn section's line.
+   0 for a section not drawn (a narrow window: the sections that fit, from the right end). */
+static int status_place(struct gui_widget *w, int i, int *x, int *right)
+{
+    struct status *t = (struct status *)w;
+    struct gfx_rect room = w->r;
+    int k, end;
+    gui_grip_cut(w->win, &room);
+    end = room.x + room.w;
+    for (k = t->n; k >= 1; k--) {
+        int at = end - t->sec[k].width;
+        if (at < w->r.x + 40)
+            break;
+        if (k == i) {
+            *x = at, *right = end;
+            return 1;
+        }
+        end = at;
+    }
+    if (i)
+        return 0;
+    *x = w->r.x, *right = end;
+    return 1;
+}
+
 /* (2026-12-21) A status bar's own text (section 0) in the theme's look, as status_draw draws it: from 6 pixels in, in
    what the sections that fit leave; not when either text is cut there with "..." (gui_text_fit's). */
 static int status_text_damage(struct gui_widget *w, const char *was, const char *now)
 {
     struct status *t = (struct status *)w;
-    struct gfx_rect room = w->r;
     struct line ln;
-    int right, i, fit;
+    int x, right, fit;
     if (!plain_look(w))
         return 0;
-    gui_grip_cut(w->win, &room);
-    right = room.x + room.w;
-    for (i = t->n; i >= 1; i--) {
-        int x = right - t->sec[i].width;
-        if (x < w->r.x + 40)
-            break;
-        right = x;
-    }
+    status_place(w, 0, &x, &right);
     fit = right - w->r.x - 12;
     if (gfx_text_width(gui_font, was, -1) > fit || gfx_text_width(gui_font, now, -1) > fit)
         return 0;
@@ -865,6 +883,76 @@ static int status_text_damage(struct gui_widget *w, const char *was, const char 
     ln.y = t->n ? w->r.y + 1 + (w->r.h - 1 - gui_font->height) / 2 : w->r.y + 3;
     ln.in = w->r;
     return line_damage(w, &ln, was, now);
+}
+
+/* (2026-12-31) Section i (from 1) changed (gui_status_set, gui_status_progress) from its text was (NULL: none), its
+   icon was_icon, and its progress bar's was_value and was_max (0: none, the text shown) to what it has now: damaged
+   where status_draw draws it, not the whole bar (Notepad's encoding and kind, told again at each change of its title;
+   Paint's size and zoom, as a picture is drawn on or zoomed). Nothing if the section isn't drawn (a narrow window) or
+   shows what it did: the same text and icon (but the icon's square, whose pixels may have changed in place), the same
+   bar's fill. A new text with the same icon, what of its line can differ (line_damage, as section 0's: from 6 pixels
+   in, after the icon); the whole section (from its line to the next's, and as far as the font's glyphs reach past
+   the text's room) where its icon or bar changed or either text is cut there with "...". The whole bar, as before,
+   while it has a style or is drawn in a styled scope (plain_look), or the font's reach isn't known (a scaled font).
+   Sections are as wide as they were made (gui_status_section), never as their texts: a section's text moves no other
+   section, nor the bar's own text's room. */
+static void status_sec_damage(struct gui_widget *w, int i, const char *was, const unsigned char *was_icon,
+                              int was_value, int was_max)
+{
+    struct status *t = (struct status *)w;
+    const char *now = t->sec[i].text;
+    const unsigned char *icon = t->sec[i].icon;
+    struct gfx_rect sec, sq;
+    struct line ln;
+    int x, right, tx, x1, before, after, wv, nv, bw;
+    if (!w->win || !gui_visible_in(w) || !plain_look(w) || gui_font_overhang(gui_font, &before, &after) != 0) {
+        gui_damage(w);
+        return;
+    }
+    if (!status_place(w, i, &x, &right))
+        return;
+    tx = x + 6;
+    sec.x = tx - before - 1 < x ? tx - before - 1 : x;  /* (a glyph's reach, as line_damage widens its ends) */
+    x1 = right - 4 + after + 1 > right ? right - 4 + after + 1 : right;
+    sec.y = w->r.y, sec.w = x1 - sec.x, sec.h = w->r.h;
+    if (!gfx_rect_cut(&sec, &w->r))
+        return;
+    if (was_max > 0 || t->sec[i].max > 0) {    /* (a progress bar, before or now: its fill, as status_draw's) */
+        if (was_max > 0 && t->sec[i].max > 0) {
+            bw = t->sec[i].width - 12 - 2;
+            wv = was_value < 0 ? 0 : was_value > was_max ? was_max : was_value;
+            nv = t->sec[i].value < 0 ? 0 : t->sec[i].value > t->sec[i].max ? t->sec[i].max : t->sec[i].value;
+            if (bw * wv / was_max == bw * nv / t->sec[i].max)
+                return;
+        }
+        gui_damage_rect(w->win, &sec);
+        return;
+    }
+    if (icon != was_icon) {
+        gui_damage_rect(w->win, &sec);
+        return;
+    }
+    if (icon) {                                 /* (its pixels, told again: drawn again) */
+        sq.x = tx, sq.y = w->r.y + 1 + (w->r.h - 1 - GUI_ICON_W) / 2, sq.w = sq.h = GUI_ICON_W;
+        if (gfx_rect_cut(&sq, &sec))
+            gui_damage_rect(w->win, &sq);
+        tx += GUI_ICON_W + 4;
+    }
+    if (!was)
+        was = "";
+    if (!now)
+        now = "";
+    if (!strcmp(was, now))
+        return;
+    if (gfx_text_width(gui_font, was, -1) > right - tx - 4 || gfx_text_width(gui_font, now, -1) > right - tx - 4) {
+        gui_damage_rect(w->win, &sec);
+        return;
+    }
+    ln.f = gui_font, ln.amp = 0, ln.right = 0, ln.x = tx;
+    ln.y = w->r.y + 1 + (w->r.h - 1 - gui_font->height) / 2;
+    ln.in = sec;
+    if (!line_damage(w, &ln, was, now))
+        gui_damage_rect(w->win, &sec);
 }
 
 int gui_text_damage(struct gui_widget *w, const char *was, const char *now)
@@ -900,26 +988,33 @@ int gui_status_section(struct gui_widget *w, int width)
 void gui_status_set(struct gui_widget *w, int section, const char *text, const unsigned char *icon)
 {
     struct status *t = (struct status *)w;
+    const unsigned char *was_icon;
+    char *was;
+    int was_max;
     if (section == 0) {
         gui_set_text(w, text ? text : "");
         return;
     }
     if (section < 1 || section > t->n)
         return;
-    free(t->sec[section].text);
+    was = t->sec[section].text, was_icon = t->sec[section].icon, was_max = t->sec[section].max;
     t->sec[section].text = text ? strdup(text) : NULL;
     t->sec[section].icon = icon;
     t->sec[section].max = 0;
-    gui_damage(w);
+    status_sec_damage(w, section, was, was_icon, t->sec[section].value, was_max);     /* (2026-12-31: that section's) */
+    free(was);
 }
 
 void gui_status_progress(struct gui_widget *w, int section, int value, int max)
 {
     struct status *t = (struct status *)w;
+    int was_value, was_max;
     if (section < 1 || section > t->n)
         return;
+    was_value = t->sec[section].value, was_max = t->sec[section].max;
     t->sec[section].value = value, t->sec[section].max = max;
-    gui_damage(w);
+    if (was_max > 0 || max > 0)                 /* (no bar before nor now: its text, as it was) */
+        status_sec_damage(w, section, t->sec[section].text, t->sec[section].icon, was_value, was_max);
 }
 
 /* ---- separators */

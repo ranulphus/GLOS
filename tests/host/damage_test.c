@@ -25,7 +25,9 @@
  * PRESENTs or one PRESENT_RECTS. Each time every damaged rectangle inside what was presented. (2026-12-21) A line's new
  * text, what of it can differ: a label aligned left with the same start, its end (a figure as wide as it was, that
  * figure); one aligned right with the same end, its start; a mnemonic's mark kept, after it; moved, from the start; a
- * status line's, its end; a centred label, all of it; a label fitted to its width, all of it. */
+ * status line's, its end; a centred label, all of it; a label fitted to its width, all of it. (2026-12-31) A status
+ * bar's section told a text, that section alone: its tail, the same text nothing, an icon or a text cut with "..."
+ * the section; a progress bar's fill, the section, the same fill nothing. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -424,6 +426,76 @@ static void line_damage(void)
     done(win);
 }
 
+/* (2026-12-31) A status bar's section told a text (gui_status_set) or a progress bar's value (gui_status_progress):
+   the damage's bounds before it is drawn inside x0 .. x1 of the bar (NOTHING: nothing damaged; exact: from x0 to x1,
+   the whole section), then drawn alone and compared with the window drawn whole. */
+#define NOTHING 0, 0, 0
+static void sec_check(struct gui_window *win, struct gui_widget *st, int x0, int x1, int exact, const char *what)
+{
+    struct gfx_rect b;
+    gfx_region_bounds(&win->dirty, &b);
+    if (x0 == x1)
+        CHECK(!win->dirty.n, "%s: damaged %d,%d %dx%d, nothing wanted", what, b.x, b.y, b.w, b.h);
+    else
+        CHECK(win->dirty.n && b.x >= x0 && b.x + b.w <= x1 && b.y >= st->r.y && b.y + b.h <= st->r.y + st->r.h
+              && (!exact || (b.x == x0 && b.x + b.w == x1)), "%s: damaged %d,%d %dx%d, %s %d .. %d of the bar %d,%d "
+              "%dx%d wanted", what, b.x, b.y, b.w, b.h, exact ? "all of" : "inside", x0, x1, st->r.x, st->r.y,
+              st->r.w, st->r.h);
+    settled(win, what);
+}
+
+static void sec_told(struct gui_window *win, struct gui_widget *st, int i, const char *now, const unsigned char *icon,
+                     int x0, int x1, int exact, const char *what)
+{
+    gui_status_set(st, i, now, icon);
+    sec_check(win, st, x0, x1, exact, what);
+}
+
+/* A section's text with the same start: its end alone, inside the section (a figure as wide as it was, that figure;
+   grown, to the end of the wider); the same text again, nothing; an icon given, the section from its line to the next
+   one's; the same icon with a new text, inside the section; a text cut there with "...", the section; a progress bar
+   in place of its text, the section, its fill changed, the section, the same fill, nothing, and its text again, the
+   section. The bar's own text, with sections, its end. A section is as wide as it was made (gui_status_section), never
+   as its text: no change moves another section, so none damages past its own. */
+static void status_sections(void)
+{
+    struct gui_window *win = gui_window("sections", 420, 160, GUI_W_FIXED);    /* (no size grip: the bar's end) */
+    struct gui_widget *above = gui_label(win->root, "A label above the bar"), *st = gui_status(win);
+    static unsigned char icon[GUI_ICON_W * GUI_ICON_W];
+    int size, zoom, end, zx, sx, edge = 4;      /* (the font's reach past a glyph's advance, and a pixel more) */
+    gui_grow(above, 1);                         /* (the bar at the window's foot) */
+    icon[3 * GUI_ICON_W + 3] = 9;
+    gui_set_text(st, "Ready");
+    size = gui_status_section(st, 90);          /* (Paint's: the picture's size, then its zoom at the bar's end) */
+    zoom = gui_status_section(st, 60);
+    gui_status_set(st, size, "640 x 480", NULL);
+    gui_status_set(st, zoom, "50%", NULL);
+    gui_show(win, 1);
+    settled(win, "a status bar with two sections shown");
+    end = st->r.x + st->r.w, zx = end - 60, sx = zx - 90;
+    sec_told(win, st, size, "640 x 400", NULL, sx + 6 + gui_text_w(gui_font, "640 x 4") - edge,
+             sx + 6 + gui_text_w(gui_font, "640 x 40") + edge, 0, "a section's tail, a figure as wide as it was");
+    sec_told(win, st, size, "640 x 400", NULL, NOTHING, "a section told the text it has");
+    sec_told(win, st, zoom, "100%", NULL, zx + 6 - edge, zx + 6 + gui_text_w(gui_font, "100%") + edge, 0,
+             "the last section's figure grown");
+    sec_told(win, st, zoom, "100%", icon, zx, end, 1, "the last section given an icon");
+    sec_told(win, st, zoom, "200%", icon, zx, end, 0, "the same icon, a new text");
+    sec_told(win, st, size, "640 x 400 pixels, 256 colours", NULL, sx, zx, 1, "a section's text cut with ...");
+    sec_told(win, st, size, "640 x 480", NULL, sx, zx, 1, "a section's text no longer cut");
+    gui_status_progress(st, size, 10, 100);
+    sec_check(win, st, sx, zx, 1, "a progress bar in a section's place");
+    gui_status_progress(st, size, 50, 100);
+    sec_check(win, st, sx, zx, 1, "its fill changed");
+    gui_status_progress(st, size, 50, 100);
+    sec_check(win, st, NOTHING, "the same fill");
+    gui_status_progress(st, size, 0, 0);
+    sec_check(win, st, sx, zx, 1, "the section's text again");
+    gui_set_text(st, "Ready 2");
+    sec_check(win, st, st->r.x + 6 + gui_text_w(gui_font, "Ready") - edge,
+              st->r.x + 6 + gui_text_w(gui_font, "Ready 2") + edge, 0, "the bar's own text, with sections");
+    done(win);
+}
+
 /* (2026-12-20) Finer damage in lists: a list filled again (gui_list_clear, gui_list_add) with the same rows draws
    nothing, with one figure changed that cell alone (the Task Manager's lists, each second); a row chosen, its row, and
    another, the two; a grid's cell changed, that cell; an icon's pixels changed in place, the cells that show it. */
@@ -694,6 +766,7 @@ int main(void)
     rich_focus();
     hidden_page();
     line_damage();
+    status_sections();
     list_finer();
     code_finer();
     presents();

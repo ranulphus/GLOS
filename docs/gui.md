@@ -26,9 +26,11 @@ A change to a widget marks its rectangle damaged (`gui_damage`). Before the app 
 down, clipped to the rectangle and to its parents. Nothing else is drawn. Some changes damage less than the whole
 widget: a list's or a grid's the cells that changed, a code view's its rows, and a label's or a status line's new
 text the part of its line that can differ (from the first character that differs to the last, where the text before
-and after them stays put; a centred label, one fitted to its width or one with a style, all of it). The window
-manager keeps a window's pixels (M6), so nothing has to be drawn because another window moved or a menu closed over
-it.
+and after them stays put; a centred label, one fitted to its width or one with a style, all of it). A status bar's
+section (`gui_status_set`, `gui_status_progress`) damages that section alone: of a new text, the part that can differ,
+as the bar's own text; the same text again, nothing; a new icon, a text cut with "..." or a progress bar's new fill,
+the whole section. The window manager keeps a window's pixels (M6), so nothing has to be drawn because another window
+moved or a menu closed over it.
 
 **Drawing goes into a back buffer** of the window's size and format, then each damaged rectangle is copied into
 the window's pixels and presented (`GLOS_FN_PRESENT`, a rectangle a call, four at most, merged where a call costs
