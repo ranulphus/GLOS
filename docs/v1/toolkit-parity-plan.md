@@ -4755,3 +4755,36 @@ owner's "a better SETUP is owed, not now" (2026-12-16) kept it to the checks.
   tz's code and strings, measured above); setup/ 54 new lines (fields.c, fields.h) and about 45 changed in setup.c and
   tui.c; cfgstrip.py's `--keep` about 30.
 - **Owed:** the SETUP text case natively (loopa-nboot's `nsetupt`), with the gate.
+
+## R3 measured on the 486 bench (2026-12-31)
+
+Bench C (486DX4-100, 32 MB, GLOS built 2026-12-17, API 2.36), the owner present; tests/dos/rtbench.c (RTBENCH.EXE,
+linked statically: this tree's toolkit on that kernel), a generated Help-like document of 307 KB (1,064 blocks), the
+scaled fonts from PDFFONTS.DAT, 8 bits. Every figure best/median; the full output in the commit's message history and
+/srv/bulk/gate-logs/r3-bench-c.
+
+| What | 486DX4-100 | the host (3 GHz Xeon) |
+|---|---|---|
+| A scaled glyph's first rasterising (Sans 14 / 18 / 22) | 1.8 / 2.2 / 2.5 ms | 5.6 / 6.7 / 8.3 µs |
+| Glyphs from the cache (14 / 18 / 22) | 9,300 / 6,400 / 4,800 a second | 1.6 M / 1.07 M / 0.79 M |
+| An 80-character line drawn (14 / 18 / 22) | 165 / 115 / 102 a second | 37 k / 24 k / 21 k |
+| The whole document laid out (rich.c, 600 px) | **18.9 s** (17.7 ms a block) | 65 ms |
+| One 70-word paragraph laid out alone | **13 ms** (1,431 times less) | 52 µs |
+| The view's page (626x400) drawn in memory | 190 ms | 0.66 ms |
+| gui_rtext: a paragraph found by offset (start / middle / end, one piece) | 0.004 / 20 / 41 ms | 0.02 / 10 / 23 µs |
+| gui_rtext typing at the start / middle / end (with undo, watch) | 19.4 / 9.3 / 0.44 ms a character | 17 / 8.8 / 0.6 µs |
+| Typing in a window, the whole document (insert, changed, layout, draw, present) | **20.1 s a key** | 66 ms |
+| Typing in a window, a one-screen document (10 blocks) | **455-478 ms a key** | 1.4 ms |
+
+What it settles for R3:
+1. **Incremental layout is required, not an optimisation:** today's view lays the whole document out at every change
+   (18.9 s for 307 KB on the 486); one paragraph is 13 ms.
+2. **So is drawing only what changed:** even a one-screen document costs ~0.46 s a key, most of it the whole page
+   drawn again (190 ms) and laid out again; a key must draw its line(s) only (an 80-character line: 6-10 ms).
+   Target: under 50 ms a key on the 486 (13 ms layout + a line or two + present).
+3. **gui_rtext wants a paragraph index:** finding a paragraph reads the text from its start (41 ms at 300 KB), and
+   typing near the start of a big document costs 19 ms a character in the model alone; an index of paragraph
+   offsets (updated by the splice) makes both near-constant.
+4. **Glyphs: no fixed-point filler for now:** a first rasterising is ~2 ms, so a page's ~300 new glyphs cost ~0.6 s
+   once and the cache serves after (4,800-9,300 a second). Revisit only if first paint of a page is found slow in use.
+
