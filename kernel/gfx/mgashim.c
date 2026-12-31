@@ -128,7 +128,9 @@ u32 mga_display_stat(char *buf, u32 max)
     if (boot && (boot->display_flags & BI_DISPLAY_NOACCEL))
         return (u32)ksnprintf(buf, max, "accel off (GLOS.CFG)\n");
     n = rgdesk_stat(buf, max);                  /* (K5: a loadable family's engine, if one is linked) */
-    return n ? n : (u32)ksnprintf(buf, max, "accel none (no Matrox card)\n");
+    /* (12-31, p4cuda's 7600 GT: "no Matrox card" read as if a Matrox were wanted, since K5 any family's module may
+       draw; none here claimed the card) */
+    return n ? n : (u32)ksnprintf(buf, max, "accel none (no 2D driver for this card: the CPU draws)\n");
 }
 int mga_text_clock(u32 khz, u8 misc, u32 ref_khz, u32 *got) { return mops ? mops->text_clock(khz, misc, ref_khz, got) : -1; }
 int mga_is(u32 bus, u32 dev, u32 fn) { return mops ? mops->is(bus, dev, fn) : 0; }
