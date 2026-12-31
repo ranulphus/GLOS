@@ -617,6 +617,39 @@ tour-pictures:
 	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) tour-pictures-run
 tour-pictures-run: gui-goldens-run build/host/wm-desk-32.png
 	$(Q)python3 tools/mktourpics.py
+# The games dashboard's mock screens (docs/v1/apps/dashboard-plan.md, step D0: a proposal, nothing of it shipped): a
+# host-only prototype, tests/host/dashmock.c, drawn by the real toolkit on the shim, its scripts tests/host/dashmock/.
+# `make dash-mock` (the dev container's, as gui-goldens) draws the Library and the Store at 640x480x8 (the flat look),
+# 800x600x16 and 1024x768x32 (the full one) into build/host/dashmock-shots/, and tests/host/dashmock/pack.py writes them,
+# packed, into docs/v1/apps/dashboard-mock/ (committed: the plan shows them). Not in APPS, not in gui-goldens or Loop
+# A's suites, never built for GLOS: nothing of it is in GLOS's image.
+DASHMOCK_SCREENS := 640:480:8:flat 800:600:16:full 1024:768:32:full
+.PHONY: dash-mock dash-mock-run
+dash-mock:
+	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) dash-mock-run
+build/host/dashmock: tests/host/dashmock.c $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h \
+                     include/glos/glos.h tests/host/glosshim.c $(LIBGLOS_GFX) kernel/wm/theme.c kernel/include/theme.h \
+                     $(GUI_WM_DEPS) kernel/include/keymap.h $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h \
+                     sdk/config/assoc.c
+	@mkdir -p build/host
+	$(Q)$(GUI_HOST) -Dmain=app_main -c -o build/host/dashmock-app.o tests/host/dashmock.c
+	$(Q)$(GUI_HOST) -o $@ build/host/dashmock-app.o tests/host/glosshim.c $(GUI_SRCS) $(LIBGLOS_GFX) kernel/lib/png.c \
+	  $(CFG_SRCS) $(CP_SRCS) sdk/config/assoc.c -lm
+dash-mock-run: build/host/dashmock build/apps/PDFFONTS.DAT
+	@rm -rf build/host/dashmock-shots && mkdir -p build/host/dashmock-shots
+	@set -e; for z in $(DASHMOCK_SCREENS); do set -- $$(echo $$z | tr : ' '); w=$$1 h=$$2 b=$$3 look=$$4; \
+	  for t in library store; do d=build/host/dashmock-shots/$$t-$${w}x$${h}x$$b; mkdir -p $$d; \
+	    rm -rf build/host/dashmock-drives; cp -r tests/gui/drives build/host/dashmock-drives; \
+	    cp sdk/gui/fonts/SMOOTH.DAT sdk/gui/fonts/FONTS.DAT sdk/gui/fonts/ICONS.DAT build/apps/PDFFONTS.DAT \
+	      build/host/dashmock-drives/C/GLOS/; \
+	    { echo "screen $$w $$h"; [ $$look = flat ] || echo "config display font_smoothing on"; \
+	      cat tests/host/dashmock/$$t.txt; } > $$d/script.txt; \
+	    GLOS_HOST_DRIVES=build/host/dashmock-drives build/host/dashmock $$d/script.txt $$d $$b > $$d/run.log \
+	      || { echo "dash-mock: $$t at $${w}x$${h}x$$b:"; cat $$d/run.log; exit 1; }; \
+	    grep -qx "DASHMOCK look $${w}x$${h}x$$b $$look" $$d/run.log \
+	      || { echo "dash-mock: $$t at $${w}x$${h}x$$b: not the $$look look"; cat $$d/run.log; exit 1; }; \
+	  done; done
+	$(Q)python3 tests/host/dashmock/pack.py build/host/dashmock-shots docs/v1/apps/dashboard-mock
 # GLOS's own wallpapers (owner, 2026-11-26): four synthwave scenes at 1600 by 1200, drawn by tools/mkwalls.py from
 # nothing (no outside picture), into GLOS's WALLS folder; the desktop's default stays the theme's colour.
 WALL_NAMES := SUNSET.PNG NIGHTCTY.PNG NEONROAD.PNG STARGRID.PNG
