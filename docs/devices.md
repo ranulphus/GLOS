@@ -539,6 +539,12 @@ CPU nearly idle; on any K8 that passes every check). Off by default; at the next
     while a disk command may be in flight: the IDE hold taken around each switch (`ide_hold_for`) and `disk_busy()`
     0 with it held; a down-switch that can't have them is put off (glos power counts them), an up-switch waits 200 ms
     at most, then goes anyway (" disk=busy"; a program's TSC rate first).
+    **Not the cause, 12-31:** with the guard in, a 6th stall came on the first upload after a pstates=low boot with
+    no switch for 4.4 s before it and the CPU at full speed throughout; then, in DOS-GL's separating test (the
+    owner's OK), two more with **pstates off** (each boot checked), both on the first SFTP upload after a boot (21 s
+    and 14.6 min after it), the same LBA region. The trigger is bench H's first heavy write after a boot; the
+    switches were coincident (/srv/bulk/sep-test/RESULTS.md). The guard stays: a FID step's bus-master hold during
+    a transfer is still best avoided.
 - **The end's disk flush is bounded** (`power_flush`): it takes the IDE hold within 2 s (`ide_hold_for(2000)`), else
   `GLOS-END flush ... disks=skipped why=busy holder=`. Before, a BIOS INT 13h stuck under the hold made a forced
   reboot wait for ever (bench H, 12-30: it needed the owner's power cycle). A warm reset keeps the drive's power,
