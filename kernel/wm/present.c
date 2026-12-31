@@ -185,6 +185,14 @@ static int front_fits(const struct present_card *c, u32 app, u32 off, u32 pitch,
            && c->block(app, off, pitch * (u32)(h - 1) + row);
 }
 
+/* (12-31) The present card's own address of an offset in its memory (the base a front's pixels are taken from), 0
+   with none up */
+void *present_vram_ptr(u32 off)
+{
+    const struct present_card *c = card(0);
+    return c ? c->ptr(off) : 0;
+}
+
 void *present_front_ptr(u32 app, u32 off, u32 pitch, s32 w, s32 h, u32 bpp)
 {
     const struct present_card *c = card(0);
