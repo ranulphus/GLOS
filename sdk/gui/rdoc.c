@@ -5,12 +5,42 @@
  * numbered lists (nested by depth), quotes, code, rules, the rows of simple tables, pictures, and blocks that open
  * and close (their summary shown, what they hold below it while open). A block's text is runs, each with a style
  * (bold, italic, code, a link to somewhere). Markdown (sdk/gui/markdown.c) and the app build documents; the view
- * keeps the one it is given. */
+ * keeps the one it is given.
+ *
+ * (R3) Each change marks the blocks it changed (or the count taken from the start), which the view reads at
+ * gui_richview_changed and lays out again alone: a line added to a chat lays out that line, not the chat. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "richint.h"
+
+/* ---- what changed */
+void rdoc_mark(struct gui_rdoc *d, int i)
+{
+    if (i < 0 || i >= d->n)
+        return;
+    d->b[i].changed = 1;
+    if (d->lo >= d->hi)
+        d->lo = i, d->hi = i + 1;
+    else if (i < d->lo)
+        d->lo = i;
+    else if (i >= d->hi)
+        d->hi = i + 1;
+}
+
+void rdoc_mark_held(struct gui_rdoc *d, int i) /* (what a block holds follows it: the blocks added while it was open) */
+{
+    int k, p;
+    rdoc_mark(d, i);
+    for (k = i + 1; k < d->n; k++) {
+        for (p = d->b[k].parent; p >= 0 && p != i; p = d->b[p].parent)
+            ;
+        if (p != i)
+            break;
+        rdoc_mark(d, k);
+    }
+}
 
 /* ---- the document */
 struct gui_rdoc *gui_rdoc_new(void)
@@ -81,7 +111,7 @@ static struct rblock *last(struct gui_rdoc *d) { return d->n ? &d->b[d->n - 1] :
 
 void gui_rdoc_block(struct gui_rdoc *d, int kind, int depth)
 {
-    struct rblock *b, *prev = last(d);
+    struct rblock *b, *prev;
     if (d->n == d->room) {
         int room = d->room * 2 + 16;
         struct rblock *nb = realloc(d->b, (size_t)room * sizeof *nb);
@@ -89,6 +119,7 @@ void gui_rdoc_block(struct gui_rdoc *d, int kind, int depth)
             return;
         d->b = nb, d->room = room;
     }
+    prev = last(d);                             /* (R3: after the realloc, which may move it: AddressSanitizer) */
     b = &d->b[d->n++];
     memset(b, 0, sizeof *b);
     b->kind = kind, b->depth = depth < 0 ? 0 : depth > 7 ? 7 : depth;
@@ -102,6 +133,7 @@ void gui_rdoc_block(struct gui_rdoc *d, int kind, int depth)
     }
     if (kind == GUI_RB_ROW)
         b->table = prev && prev->kind == GUI_RB_ROW ? prev->table : ++d->tables;
+    rdoc_mark(d, d->n - 1);
 }
 
 void gui_rdoc_text(struct gui_rdoc *d, const char *text, int n, unsigned style, const char *link)
@@ -112,6 +144,7 @@ void gui_rdoc_text(struct gui_rdoc *d, const char *text, int n, unsigned style, 
         gui_rdoc_block(d, GUI_RB_PARA, 0), b = last(d);
     if (!b || !text)
         return;
+    rdoc_mark(d, d->n - 1);
     n = n < 0 ? (int)strlen(text) : n;
     if (b->nrun && !link && !b->run[b->nrun - 1].link && b->run[b->nrun - 1].style == style && !(style & GUI_RS_CELL)
         && b->run[b->nrun - 1].rgb == d->rgb) {
@@ -195,12 +228,21 @@ void gui_rdoc_drop_last(struct gui_rdoc *d)    /* (markdown.c: a table's head ma
         free(b->run[k].text), free(b->run[k].link);
     free(b->run);
     d->n--;
+    if (d->in >= d->n)                          /* (R3: an open block dropped is open no more: the blocks added next
+                                                   aren't in it, nor in themselves, which looped hidden() and the
+                                                   layout's indent) */
+        d->in = d->in == d->n ? b->parent : -1;
+    if (d->hi > d->n)
+        d->hi = d->n;
+    rdoc_mark(d, d->n - 1);                     /* (a table's last row gone: the rows before it measured again) */
 }
 
 void gui_rdoc_drop_first(struct gui_rdoc *d, int n)    /* (the chat view's limit) the first n blocks go */
 {
     int i, k;
     n = n > d->n ? d->n : n;
+    if (n <= 0)
+        return;
     for (i = 0; i < n; i++) {
         for (k = 0; k < d->b[i].nrun; k++)
             free(d->b[i].run[k].text), free(d->b[i].run[k].link);
@@ -208,7 +250,18 @@ void gui_rdoc_drop_first(struct gui_rdoc *d, int n)    /* (the chat view's limit
     }
     memmove(d->b, d->b + n, (size_t)(d->n - n) * sizeof *d->b);
     d->n -= n;
+    d->dropped += n;
+    d->lo = d->lo > n ? d->lo - n : 0, d->hi = d->hi > n ? d->hi - n : 0;
+    for (i = 0; i < d->n; i++) {                /* (out of what held it, or held in what is: shown or hidden by what is
+                                                   left, and less indented; its parents' numbers not yet changed) */
+        for (k = d->b[i].parent; k >= n; k = d->b[k - n].parent)
+            ;
+        if (k >= 0)
+            rdoc_mark(d, i);
+    }
     for (i = 0; i < d->n; i++)
         d->b[i].parent = d->b[i].parent >= n ? d->b[i].parent - n : -1;
     d->in = d->in >= n ? d->in - n : -1;
+    if (d->n && d->b[0].kind == GUI_RB_ROW)
+        rdoc_mark(d, 0);                        /* (a table's first rows gone: the rest measured again) */
 }

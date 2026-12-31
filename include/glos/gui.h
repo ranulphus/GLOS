@@ -1820,7 +1820,9 @@ void gui_rdoc_drop_first(struct gui_rdoc *d, int n);   /* the first n blocks go 
 struct gui_widget *gui_richview(struct gui_widget *parent);
 void gui_richview_set(struct gui_widget *w, struct gui_rdoc *doc);
 struct gui_rdoc *gui_richview_doc(struct gui_widget *w);
-void gui_richview_changed(struct gui_widget *w);       /* (after the document grew) laid out again */
+void gui_richview_changed(struct gui_widget *w);       /* (after the document grew or changed) laid out again
+                                           where it did (R3: the blocks added, changed or taken from its start, alone),
+                                           what of it looks otherwise drawn again */
 void gui_richview_follow(struct gui_widget *w, int on);        /* kept at the end as the document grows */
 void gui_richview_tight(struct gui_widget *w, int on);         /* (phase F) its blocks a pixel apart, not a
                                            paragraph's gap: the lines of a log or of a chat */
