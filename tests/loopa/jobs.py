@@ -7925,6 +7925,21 @@ def sess_agent(profile, card):
         t0 = time.time()
         while time.time() - t0 < 120 and "HX-SESS armed" not in agent.log():
             time.sleep(0.5)
+        # (2026-12-31, DOS-GL on athlon64: a new SFTP session asked the system VM for its home and, with a job holding
+        # the VM, waited without a word.) Natively, on a fixed drive, the home comes from GLOS's DOS's tables: an SFTP
+        # session answers at once beside the hanging job.
+        t1 = time.time()
+        try:
+            p = subprocess.run(["sftp", "-P", str(agent.port)] + agent.base[3:] + ["-i", agent.key, "-b", "-",
+                                "glos@127.0.0.1"], input=b"pwd\n", capture_output=True, timeout=90)
+            o = p.stdout.decode(errors="replace")
+            checks["sftp-home-busy"] = p.returncode == 0 and "Remote working directory: /C" in o \
+                and time.time() - t1 < 30
+            if not checks["sftp-home-busy"]:
+                print("    sftp beside a job: rc=%d %.1f s %r" % (p.returncode, time.time() - t1, o[-200:]))
+        except subprocess.TimeoutExpired:
+            checks["sftp-home-busy"] = False
+            print("    sftp beside a job: no answer in 90 s")
         checks["kill"] = agent.ssh("glos kill")[0] == 0 and hang.wait(timeout=120) == 255
         checks["panic-refused"] = agent.ssh("glos panic")[0] == 2      # (the suites' own, under /SELFTEST alone)
         checks["exit"] = agent.ssh("glos exit")[0] == 0
