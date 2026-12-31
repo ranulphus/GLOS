@@ -90,6 +90,11 @@ struct gui_rtext {
     struct rt_cval base;                /* the base the file had (have_base), kept while some text has it */
     int have_base;
     char *lines;                        /* lines this version doesn't know, as read (with their '\n's), or NULL */
+    /* (R3) The paragraphs' index: paragraph i starts at pst[i], and `shift` more from paragraph `from` on (a shift
+       owed: typing in one place moves the starts after it by changing `shift` alone; another place settles the
+       starts between the two). pst has room for proom paragraphs, as paras has. */
+    long *pst;
+    long from, shift;
 };
 
 /* rtext.c's, for rtfile.c */
@@ -116,5 +121,8 @@ void rt_take(struct gui_rtext *d, struct gui_rtext *from);
 int rt_install(struct gui_rtext *d, char *text, unsigned long n, const struct rt_span *spans, int nspans,
                struct rt_pf **paras, long npara);
 int rt_utf8_ok(const unsigned char *s, unsigned long n);       /* UTF-8, no NUL, no surrogates or overlong forms */
+long rt_para_start(const struct gui_rtext *d, long p);  /* (R3: the index's) where paragraph p starts (p < npara) */
+long rt_para_of(const struct gui_rtext *d, unsigned long at);  /* the paragraph byte `at` is in (at <= the length) */
+int rt_index_sound(const struct gui_rtext *d); /* (rtext_test's) the index is the text's: 1 */
 
 #endif

@@ -256,8 +256,69 @@ static int range_ok(struct gui_rtext *d, long from, long to)
            && boundary(d, (unsigned long)to);
 }
 
-static long para_start(struct gui_rtext *d, long p) { return (long)pt_line_start(&d->t, (size_t)p); }
-static long para_of(struct gui_rtext *d, unsigned long at) { return (long)pt_line_of(&d->t, at); }
+/* ---- (R3) the paragraphs' index: each paragraph's start kept (rtint.h), so a paragraph's start is read and an
+   offset's paragraph found by halves, where the piece table's lines read the text from its piece's start (a loaded
+   document is one piece: 41 ms at 300 KB on the 486). A change moves the starts after it by a shift owed from there:
+   typing on in one paragraph changes the shift alone; a change elsewhere first settles the starts between. */
+long rt_para_start(const struct gui_rtext *d, long p) { return d->pst[p] + (p >= d->from ? d->shift : 0); }
+
+long rt_para_of(const struct gui_rtext *d, unsigned long at)
+{
+    long lo = 0, hi = d->npara - 1;
+    while (lo < hi) {
+        long mid = (lo + hi + 1) / 2;
+        if ((unsigned long)rt_para_start(d, mid) <= at)
+            lo = mid;
+        else
+            hi = mid - 1;
+    }
+    return lo;
+}
+
+static void pst_settle(struct gui_rtext *d)    /* the shift owed applied: none owed */
+{
+    long i;
+    if (d->shift)
+        for (i = d->from; i < d->npara; i++)
+            d->pst[i] += d->shift;
+    d->from = d->npara, d->shift = 0;
+}
+
+static void pst_shift(struct gui_rtext *d, long from, long delta)     /* paragraphs from `from` on start delta later */
+{
+    long i;
+    if (!delta || from >= d->npara)
+        return;
+    if (!d->shift)
+        d->from = from;
+    else if (from < d->from)                    /* (the starts between moved by delta now, the owed ones with them) */
+        for (i = from; i < d->from; i++)
+            d->pst[i] += delta;
+    else                                        /* (... by the shift owed now: owed from `from` on) */
+        for (i = d->from; i < from; i++)
+            d->pst[i] += d->shift;
+    if (from > d->from || !d->shift)
+        d->from = from;
+    d->shift += delta;
+}
+
+int rt_index_sound(const struct gui_rtext *d)
+{
+    long p = 1;
+    unsigned long at, n = tlen(d);
+    char c;
+    if (!d->pst || d->npara < 1 || rt_para_start(d, 0) != 0)
+        return 0;
+    for (at = 0; at < n; at++) {
+        c = (char)pt_byte((struct ptable *)&d->t, at);
+        if (c == '\n' && (p >= d->npara || rt_para_start(d, p++) != (long)at + 1))
+            return 0;
+    }
+    return p == d->npara;
+}
+
+static long para_start(struct gui_rtext *d, long p) { return rt_para_start(d, p); }
+static long para_of(struct gui_rtext *d, unsigned long at) { return rt_para_of(d, at); }
 
 static long count_ends(const char *s, unsigned long n)
 {
@@ -304,11 +365,14 @@ static int runs_room(struct gui_rtext *d, int more)
 static int paras_room(struct gui_rtext *d, long more)
 {
     if (d->npara + more > d->proom) {
-        long room = (d->npara + more) * 2 + 16;
+        long room = (d->npara + more) * 2 + 16, *ps;
         struct rt_pf **n = realloc(d->paras, (size_t)room * sizeof *n);
         if (!n)
             return -1;
-        d->paras = n, d->proom = room;
+        d->paras = n;
+        if (!(ps = realloc(d->pst, (size_t)room * sizeof *ps)))
+            return -1;                          /* (paras the larger: harmless, proom as it was) */
+        d->pst = ps, d->proom = room;
     }
     return 0;
 }
@@ -441,13 +505,23 @@ static int prim_put(struct gui_rtext *d, const struct rt_op *o)       /* a splic
     if (runs_room(d, o->runs.n + 2) || paras_room(d, o->np - 1) || pt_insert(&d->t, o->at, o->text, o->n))
         return -1;
     runs_replace(d, o->at, o->at, o->n, &o->runs, end);
-    if (o->np > 1)
+    if (o->np > 1) {                            /* (the index: the new paragraphs' starts, those after moved) */
+        const char *q = o->text, *e = o->text + o->n;
+        long k = p + 1;
+        pst_settle(d);
         memmove(&d->paras[p + o->np], &d->paras[p + 1], (size_t)(d->npara - p - 1) * sizeof *d->paras);
+        memmove(&d->pst[p + o->np], &d->pst[p + 1], (size_t)(d->npara - p - 1) * sizeof *d->pst);
+        while (q < e && (q = memchr(q, '\n', (size_t)(e - q))) != NULL)
+            d->pst[k++] = (long)o->at + (long)(++q - o->text);
+    }
     for (i = 0; i < o->np; i++) {
         d->paras[p + i] = o->pres[i];
         o->pres[i]->refs++;
     }
     d->npara += o->np - 1;
+    if (o->np > 1)
+        d->from = d->npara;
+    pst_shift(d, p + o->np, (long)o->n);
     rt_pf_put(d, was);
     told(d, p, 1, o->np);
     return 0;
@@ -464,9 +538,15 @@ static int prim_take(struct gui_rtext *d, const struct rt_op *o)      /* ... tak
     for (i = 0; i < o->np; i++)
         rt_pf_put(d, d->paras[p + i]);
     d->paras[p] = o->abs;
-    if (o->np > 1)
+    if (o->np > 1) {
+        pst_settle(d);
         memmove(&d->paras[p + 1], &d->paras[p + o->np], (size_t)(d->npara - p - o->np) * sizeof *d->paras);
+        memmove(&d->pst[p + 1], &d->pst[p + o->np], (size_t)(d->npara - p - o->np) * sizeof *d->pst);
+    }
     d->npara -= o->np - 1;
+    if (o->np > 1)
+        d->from = d->npara;
+    pst_shift(d, p + 1, -(long)o->n);
     told(d, p, o->np, 1);
     return 0;
 }
@@ -674,6 +754,7 @@ struct gui_rtext *rt_new(void)
         return NULL;
     }
     d->runs[0].at = 0, d->nruns = 1, d->npara = 1;
+    d->pst[0] = 0, d->from = 1, d->shift = 0;
     return d;
 }
 
@@ -691,9 +772,10 @@ static void contents_free(struct gui_rtext *d)
         free(d->pfs[i]->v.extra);
         free(d->pfs[i]);
     }
-    free(d->runs), free(d->paras), free(d->cfs), free(d->pfs), free(d->lines);
+    free(d->runs), free(d->paras), free(d->cfs), free(d->pfs), free(d->lines), free(d->pst);
     pt_free(&d->t);
-    d->runs = NULL, d->paras = NULL, d->cfs = NULL, d->pfs = NULL, d->lines = NULL;
+    d->runs = NULL, d->paras = NULL, d->cfs = NULL, d->pfs = NULL, d->lines = NULL, d->pst = NULL;
+    d->from = d->shift = 0;
     d->nruns = d->rroom = d->ncf = d->cfroom = d->npf = d->pfroom = 0, d->npara = d->proom = 0;
 }
 
@@ -712,11 +794,18 @@ int rt_install(struct gui_rtext *d, char *text, unsigned long n, const struct rt
                struct rt_pf **paras, long npara)
 {
     struct rt_run *runs = malloc((size_t)nspans * sizeof *runs);
+    long *ps = malloc((size_t)npara * sizeof *ps), np = 1;
+    const char *q = text, *e = text + n;
     unsigned long at = 0;
     int i;
     long k;
-    if (!runs)
+    if (!runs || !ps) {
+        free(runs), free(ps);
         return -1;
+    }
+    ps[0] = 0;                                  /* (the index: each '\n''s next byte) */
+    while (q < e && np < npara && (q = memchr(q, '\n', (size_t)(e - q))) != NULL)
+        ps[np++] = (long)(++q - text);
     for (i = 0; i < d->nruns; i++)
         rt_cf_put(d, d->runs[i].f);
     for (k = 0; k < d->npara; k++)
@@ -728,6 +817,8 @@ int rt_install(struct gui_rtext *d, char *text, unsigned long n, const struct rt
     }
     d->runs = runs, d->nruns = d->rroom = nspans;
     d->paras = paras, d->npara = d->proom = npara;
+    free(d->pst);
+    d->pst = ps, d->from = npara, d->shift = 0;
     pt_free(&d->t);
     pt_init(&d->t, text, n);
     return 0;
@@ -748,6 +839,7 @@ void rt_take(struct gui_rtext *d, struct gui_rtext *from)
     d->cfs = from->cfs, d->ncf = from->ncf, d->cfroom = from->cfroom;
     d->pfs = from->pfs, d->npf = from->npf, d->pfroom = from->pfroom;
     d->base = from->base, d->have_base = from->have_base, d->lines = from->lines;
+    d->pst = from->pst, d->from = from->from, d->shift = from->shift;
     free(from);
     d->state = ++d->serial;
     told(d, 0, gone, d->npara);
