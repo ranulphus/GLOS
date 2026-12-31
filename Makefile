@@ -2283,6 +2283,23 @@ build/dj/GUITEST.EXE: tests/dos/guitest.c build/sdk/libgui.a build/sdk/libglos.a
 	  -Wl,-Map,build/dj/GUITEST.map -Wl,--cref
 	$(Q)python3 tools/wrapcheck.py sdk/libglos/wrap.list build/dj/GUITEST.map
 	$(Q)python3 tools/glosmark.py $@
+# RTBENCH (tests/dos/rtbench.c): the parity plan's step R3 measured first on the 486 bench (scaled glyphs, rich.c's
+# layout of a 300 KB document, gui_rtext's inserts, typing in a window). Linked static with libgui.a, as GUITEST is, so
+# it runs on any GLOS 2.x kernel and measures this tree's toolkit; --wrap=gui_open_beside: PDFFONTS.DAT from -f PATH.
+build/dj/RTBENCH.EXE: tests/dos/rtbench.c build/sdk/libgui.a build/sdk/libglos.a build/sdk/gloswrap.opt tools/glosmark.py tools/wrapcheck.py
+	@mkdir -p build/dj
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) -O2 -Wall -Werror -Iinclude -o $@ $< build/sdk/libgui.a build/sdk/libglos.a @build/sdk/gloswrap.opt \
+	  -Wl,--wrap=gui_open_beside -Wl,-Map,build/dj/RTBENCH.map -Wl,--cref
+	$(Q)python3 tools/wrapcheck.py sdk/libglos/wrap.list build/dj/RTBENCH.map
+	$(Q)python3 tools/glosmark.py $@
+# ... and on the host with the shim (numbers to compare; `build/host/rtbench` runs it: a script of one `run` line)
+build/host/rtbench: tests/dos/rtbench.c $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h tests/host/glosshim.c $(LIBGLOS_GFX) \
+                    $(GUI_WM_DEPS) $(CFG_SRCS) $(CP_SRCS)
+	@mkdir -p build/host
+	$(Q)$(GUI_HOST) -O2 -Dmain=app_main -c -o build/host/rtbench-app.o tests/dos/rtbench.c
+	$(Q)$(GUI_HOST) -O2 -o $@ build/host/rtbench-app.o tests/host/glosshim.c $(GUI_SRCS) $(LIBGLOS_GFX) kernel/lib/png.c \
+	  $(CFG_SRCS) $(CP_SRCS) -Wl,--wrap=gui_open_beside
 # GUITESTS: the same program with the shared toolkit (docs/v1/shared-toolkit-plan.md S3): the stub, build/sdk/libguis.a,
 # in place of libgui.a, as SHARED_APPS are linked. The gui suite runs its scripts with it when GUI_SHARED=1, against
 # the same goldens.
