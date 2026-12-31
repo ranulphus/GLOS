@@ -515,7 +515,7 @@ GUI_WM_SRCS := kernel/wm/frame.c kernel/wm/theme.c
 GUI_WM_DEPS := $(GUI_WM_SRCS) kernel/include/frame.h kernel/include/wm.h kernel/include/theme.h kernel/include/gfx.h \
                kernel/include/types.h
 GUI_HOST := $(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude
-build/host/guitest: tests/dos/guitest.c $(GUI_SRCS) sdk/gui/guiint.h sdk/gui/vlistint.h sdk/gui/menuint.h include/glos/gui.h include/glos/api.h include/glos/glos.h \
+build/host/guitest: tests/dos/guitest.c $(GUI_SRCS) sdk/gui/guiint.h sdk/gui/vlistint.h sdk/gui/menuint.h sdk/gui/richint.h include/glos/gui.h include/glos/api.h include/glos/glos.h \
                     tests/host/glosshim.c kernel/include/keymap.h kernel/include/wmmenu.h $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h \
                     $(GUI_WM_DEPS) \
                     $(LIBGLOS_GFX) kernel/wm/theme.c kernel/include/theme.h
@@ -532,7 +532,7 @@ APP_MARK_term := --system               # (N6g.6b: the Terminal the system VM's:
 # shim runs the same interpreter and line editor for it: tests/host/shimshell.c.)
 APP_HOST_FLAGS := -Ithird_party/stb
 define app_host
-build/host/$(1): $$(wildcard apps/$(1)/*.c apps/$(1)/*.h) $$(GUI_SRCS) sdk/gui/guiint.h sdk/gui/vlistint.h sdk/gui/menuint.h include/glos/gui.h include/glos/api.h include/glos/glos.h tests/host/glosshim.c \
+build/host/$(1): $$(wildcard apps/$(1)/*.c apps/$(1)/*.h) $$(GUI_SRCS) sdk/gui/guiint.h sdk/gui/vlistint.h sdk/gui/menuint.h sdk/gui/richint.h include/glos/gui.h include/glos/api.h include/glos/glos.h tests/host/glosshim.c \
                  $$(LIBGLOS_GFX) kernel/wm/theme.c kernel/include/theme.h $$(GUI_WM_DEPS) \
                  kernel/include/keymap.h $$(CFG_SRCS) $$(CP_SRCS) include/glos/config.h include/glos/tz.h sdk/config/assoc.c $$(APP_HOST_LIBS_$(1))
 	@mkdir -p build/host
@@ -2137,7 +2137,8 @@ loopa-floppy: all native-loader $(GLOS_SHIPPED) build/kernel/GLOSK.PAK build/app
 # (sdk/config's templates, mask.c: the toolkit's fields', parity plan V2; the host's builds have it in CFG_SRCS)
 GUI_CFG_SRCS := sdk/config/mask.c
 build/sdk/libgui.a: $(GUI_SRCS) $(GUI_CFG_SRCS) $(GUI_WM_DEPS) sdk/gui/guiint.h sdk/gui/vlistint.h sdk/gui/menuint.h include/glos/gui.h include/glos/api.h \
-                    include/glos/glos.h include/glos/gfx.h include/glos/config.h include/glos/ttf.h sdk/gui/rtint.h sdk/gui/piece.h
+                    include/glos/glos.h include/glos/gfx.h include/glos/config.h include/glos/ttf.h sdk/gui/rtint.h sdk/gui/piece.h \
+                    sdk/gui/richint.h
 	@mkdir -p build/sdk/gui
 	$(Q)echo "  DJCC    sdk/gui"
 	$(Q)rm -f $@ build/sdk/gui/*.o
@@ -2181,6 +2182,7 @@ $(SHLIB_DIR)/gfx/%.o: kernel/gfx/fonts/%.c include/glos/gfx.h
 	$(Q)$(DJCC) -O2 -Wall -Werror -ffreestanding -fdata-sections -Iinclude -Ikernel/include -c -o $@ $<
 $(SHLIB_DIR)/gui/mdi.o: $(GUI_WM_DEPS)
 $(SHLIB_DIR)/gui/rtext.o $(SHLIB_DIR)/gui/rtfile.o $(SHLIB_DIR)/gui/code.o $(SHLIB_DIR)/gui/piece.o: sdk/gui/rtint.h sdk/gui/piece.h
+$(SHLIB_DIR)/gui/rich.o $(SHLIB_DIR)/gui/rdoc.o: sdk/gui/richint.h
 $(SHLIB_DIR)/wm/%.o: kernel/wm/%.c $(GUI_WM_DEPS) include/glos/gfx.h include/glos/api.h
 	@mkdir -p $(dir $@)
 	$(Q)$(DJCC) -O2 -Wall -Werror -fdata-sections -Iinclude -Ikernel/include -c -o $@ $<
@@ -2294,7 +2296,7 @@ build/dj/RTBENCH.EXE: tests/dos/rtbench.c build/sdk/libgui.a build/sdk/libglos.a
 	$(Q)python3 tools/wrapcheck.py sdk/libglos/wrap.list build/dj/RTBENCH.map
 	$(Q)python3 tools/glosmark.py $@
 # ... and on the host with the shim (numbers to compare; `build/host/rtbench` runs it: a script of one `run` line)
-build/host/rtbench: tests/dos/rtbench.c $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h tests/host/glosshim.c $(LIBGLOS_GFX) \
+build/host/rtbench: tests/dos/rtbench.c $(GUI_SRCS) sdk/gui/guiint.h sdk/gui/richint.h include/glos/gui.h tests/host/glosshim.c $(LIBGLOS_GFX) \
                     $(GUI_WM_DEPS) $(CFG_SRCS) $(CP_SRCS)
 	@mkdir -p build/host
 	$(Q)$(GUI_HOST) -O2 -Dmain=app_main -c -o build/host/rtbench-app.o tests/dos/rtbench.c
