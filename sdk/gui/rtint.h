@@ -52,7 +52,9 @@ struct rt_pf {
 #define RT_CF_FLAGS (GUI_RF_BOLD | GUI_RF_ITALIC | GUI_RF_UNDERLINE | GUI_RF_STRIKE | GUI_RF_RAISED | GUI_RF_LOWERED)
 
 /* ---- runs: each byte's format, and the end's. runs[i] covers [at, runs[i + 1].at), the last up to the length and 1
-   (the document's end, a paragraph mark of its own). Neighbours differ; runs[0].at is 0. */
+   (the document's end, a paragraph mark of its own). Neighbours differ; runs[0].at is 0. (R3) A run's start is
+   rt_run_at's: runs[i].at, and the document's `rshift` more from run `rfrom` on (a shift owed, as the paragraphs'
+   starts have one). */
 struct rt_run {
     unsigned long at;
     struct rt_cf *f;
@@ -99,7 +101,15 @@ struct gui_rtext {
        document is freed) */
     void (*lay_fn)(void *ctx, long para, long gone, long made);
     void *lay_ctx;
+    /* (R3) The runs' starts from run rfrom on are rshift more than runs[].at says (rt_run_at) */
+    int rfrom;
+    long rshift;
 };
+
+static inline unsigned long rt_run_at(const struct gui_rtext *d, int i)
+{
+    return d->runs[i].at + (unsigned long)(i >= d->rfrom ? d->rshift : 0);
+}
 
 /* rtext.c's, for rtfile.c */
 extern const struct rt_cval rt_default_cval;

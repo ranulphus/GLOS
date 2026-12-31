@@ -459,11 +459,11 @@ static void m_paste(struct model *m, long at, const struct model *src)
 static int runs_sound(struct gui_rtext *d)     /* (rtint.h's insides) sorted, covering, neighbours differing */
 {
     int i;
-    if (!d->nruns || d->runs[0].at != 0 || d->runs[d->nruns - 1].at > (unsigned long)d->t.length
+    if (!d->nruns || rt_run_at(d, 0) != 0 || rt_run_at(d, d->nruns - 1) > (unsigned long)d->t.length
         || d->npara != (long)pt_lines(&d->t))
         return 0;
     for (i = 1; i < d->nruns; i++)
-        if (d->runs[i].at <= d->runs[i - 1].at || d->runs[i].f == d->runs[i - 1].f)
+        if (rt_run_at(d, i) <= rt_run_at(d, i - 1) || d->runs[i].f == d->runs[i - 1].f)
             return 0;
     return 1;
 }
@@ -1246,6 +1246,8 @@ static int fuzz(unsigned seed, int ops)
     memset(&z, 0, sizeof z);
     z.seed = seed, z.d = gui_rtext_new(), z.u = gui_rtext_undo(z.d), z.nh = 1;
     z.h = malloc((size_t)(ops * 3 + 2) * sizeof *z.h);
+    nmpics = 1;                                 /* (the model's pictures each run's own: a long run by hand made more
+                                                   than MAXPIC, and shared the last) */
     rnd_state = seed;
     last_at = 0;
     m_init(&z.m);
@@ -1300,9 +1302,11 @@ static void doc_tests(void)
 {
     unsigned seed;
     int f0 = fails, c0 = checks;
+    unsigned seeds = getenv("RTEXT_FUZZ_SEEDS") ? (unsigned)atoi(getenv("RTEXT_FUZZ_SEEDS")) : 12;
+    int ops = getenv("RTEXT_FUZZ_OPS") ? atoi(getenv("RTEXT_FUZZ_OPS")) : 400;
     doc_fixed();
-    for (seed = 1; seed <= 12 && fails == f0; seed++)
-        fuzz(seed * 2654435761u, 400);
+    for (seed = 1; seed <= seeds && fails == f0; seed++)   /* (RTEXT_FUZZ_SEEDS and _OPS: a longer run by hand) */
+        fuzz(seed * 2654435761u, ops);
     printf("rtext_test: the document: %d checks, %d failed\n", checks - c0, fails - f0);
 }
 

@@ -95,9 +95,9 @@ static int cut(struct gui_rtext *d, long start, const char *t, int n)
         const struct rt_cf *cf;
         const struct gfx_font *f;
         int e;
-        while (ri + 1 < d->nruns && d->runs[ri + 1].at <= (unsigned long)(start + i))
+        while (ri + 1 < d->nruns && rt_run_at(d, ri + 1) <= (unsigned long)(start + i))
             ri++;
-        re = ri + 1 < d->nruns ? d->runs[ri + 1].at : d->t.length + 1;
+        re = ri + 1 < d->nruns ? rt_run_at(d, ri + 1) : d->t.length + 1;
         e = re - (unsigned long)start < (unsigned long)n ? (int)(re - (unsigned long)start) : n;
         cf = d->runs[ri].f, f = cf_font(&cf->v);
         while (i < e) {

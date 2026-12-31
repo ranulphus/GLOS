@@ -335,7 +335,7 @@ int rt_run_index(const struct gui_rtext *d, unsigned long at)
     int lo = 0, hi = d->nruns - 1;
     while (lo < hi) {
         int mid = (lo + hi + 1) / 2;
-        if (d->runs[mid].at <= at)
+        if (rt_run_at(d, mid) <= at)
             lo = mid;
         else
             hi = mid - 1;
@@ -345,7 +345,37 @@ int rt_run_index(const struct gui_rtext *d, unsigned long at)
 
 static unsigned long run_end(const struct gui_rtext *d, int i)
 {
-    return i + 1 < d->nruns ? d->runs[i + 1].at : tlen(d) + 1;
+    return i + 1 < d->nruns ? rt_run_at(d, i + 1) : tlen(d) + 1;
+}
+
+/* (R3) The runs' starts moved by a shift owed, as the paragraphs' (pst_shift): a character typed in a run of its
+   format, or one deleted inside a run, makes and takes no run, and moved every run after it (19 ms a character at the
+   start of a 300 KB document on the 486, its runs' starts written again); now it moves the shift. */
+static void runs_settle(struct gui_rtext *d)
+{
+    int i;
+    if (d->rshift)
+        for (i = d->rfrom; i < d->nruns; i++)
+            d->runs[i].at = (unsigned long)((long)d->runs[i].at + d->rshift);
+    d->rfrom = d->nruns, d->rshift = 0;
+}
+
+static void runs_shift(struct gui_rtext *d, int from, long delta)
+{
+    int i;
+    if (!delta || from >= d->nruns)
+        return;
+    if (!d->rshift)
+        d->rfrom = from;
+    else if (from < d->rfrom)
+        for (i = from; i < d->rfrom; i++)
+            d->runs[i].at = (unsigned long)((long)d->runs[i].at + delta);
+    else
+        for (i = d->rfrom; i < from; i++)
+            d->runs[i].at = (unsigned long)((long)d->runs[i].at + d->rshift);
+    if (from > d->rfrom || !d->rshift)
+        d->rfrom = from;
+    d->rshift += delta;
 }
 
 static struct rt_cf *cf_at(struct gui_rtext *d, unsigned long at) { return d->runs[rt_run_index(d, at)].f; }
@@ -413,6 +443,25 @@ static void runs_replace(struct gui_rtext *d, unsigned long from, unsigned long 
     int i, j, k, m = l ? l->n : 0, n0;
     long delta = (long)newlen - (long)(to - from);
     unsigned long at;
+    if (from == to && m == 1 && l->s[0].len == newlen) {       /* (R3: bytes put in in the format before them, or of
+                                                   the run they are in: no run made, those after moved) */
+        i = rt_run_index(d, from);
+        if (rt_run_at(d, i) == from && i > 0 && d->runs[i - 1].f == l->s[0].f) {
+            runs_shift(d, i, delta);
+            return;
+        }
+        if (d->runs[i].f == l->s[0].f) {
+            runs_shift(d, i + 1, delta);
+            return;
+        }
+    } else if (!m && !newlen && to > from) {    /* (... bytes taken out of one run, which keeps some) */
+        i = rt_run_index(d, from);
+        if (to <= run_end(d, i) && !(from == rt_run_at(d, i) && to == run_end(d, i))) {
+            runs_shift(d, i + 1, delta);
+            return;
+        }
+    }
+    runs_settle(d);                             /* (runs made or taken: the starts written first) */
     j = to >= end ? d->nruns : split(d, to);
     n0 = d->nruns;
     i = split(d, from);
@@ -448,12 +497,12 @@ static int runs_get(struct gui_rtext *d, unsigned long from, unsigned long to, s
     if (from >= to)
         return 0;
     i = rt_run_index(d, from);
-    for (k = i; k < d->nruns && d->runs[k].at < to; k++)
+    for (k = i; k < d->nruns && rt_run_at(d, k) < to; k++)
         n++;
     if (!(l->s = malloc((size_t)n * sizeof *l->s)))
         return -1;
     for (k = i; k < i + n; k++) {
-        unsigned long s = d->runs[k].at > from ? d->runs[k].at : from, e = run_end(d, k) < to ? run_end(d, k) : to;
+        unsigned long s = rt_run_at(d, k) > from ? rt_run_at(d, k) : from, e = run_end(d, k) < to ? run_end(d, k) : to;
         l->s[l->n].len = e - s, l->s[l->n++].f = d->runs[k].f;
         d->runs[k].f->refs++;
     }
@@ -757,6 +806,7 @@ struct gui_rtext *rt_new(void)
     }
     d->runs[0].at = 0, d->nruns = 1, d->npara = 1;
     d->pst[0] = 0, d->from = 1, d->shift = 0;
+    d->rfrom = 1, d->rshift = 0;
     return d;
 }
 
@@ -777,7 +827,7 @@ static void contents_free(struct gui_rtext *d)
     free(d->runs), free(d->paras), free(d->cfs), free(d->pfs), free(d->lines), free(d->pst);
     pt_free(&d->t);
     d->runs = NULL, d->paras = NULL, d->cfs = NULL, d->pfs = NULL, d->lines = NULL, d->pst = NULL;
-    d->from = d->shift = 0;
+    d->from = d->shift = 0, d->rfrom = 0, d->rshift = 0;
     d->nruns = d->rroom = d->ncf = d->cfroom = d->npf = d->pfroom = 0, d->npara = d->proom = 0;
 }
 
@@ -819,7 +869,7 @@ int rt_install(struct gui_rtext *d, char *text, unsigned long n, const struct rt
         runs[i].at = at, runs[i].f = spans[i].f;
         at += spans[i].len;
     }
-    d->runs = runs, d->nruns = d->rroom = nspans;
+    d->runs = runs, d->nruns = d->rroom = nspans, d->rfrom = nspans, d->rshift = 0;
     d->paras = paras, d->npara = d->proom = npara;
     free(d->pst);
     d->pst = ps, d->from = npara, d->shift = 0;
@@ -838,7 +888,7 @@ void rt_take(struct gui_rtext *d, struct gui_rtext *from)
         gui_undo_clear(d->undo);
     contents_free(d);
     d->t = from->t;
-    d->runs = from->runs, d->nruns = from->nruns, d->rroom = from->rroom;
+    d->runs = from->runs, d->nruns = from->nruns, d->rroom = from->rroom, d->rfrom = from->rfrom, d->rshift = from->rshift;
     d->paras = from->paras, d->npara = from->npara, d->proom = from->proom;
     d->cfs = from->cfs, d->ncf = from->ncf, d->cfroom = from->cfroom;
     d->pfs = from->pfs, d->npf = from->npf, d->pfroom = from->pfroom;
@@ -1230,8 +1280,8 @@ int gui_rtext_get_format(struct gui_rtext *d, long from, long to, struct gui_rfo
     if (from == to)
         typing_value(d, (unsigned long)from, &first);
     for (pass = 0; from < to && pass < 2 && !found; pass++)    /* (the characters but '\n's; else the '\n's) */
-        for (i = rt_run_index(d, (unsigned long)from); i < d->nruns && d->runs[i].at < (unsigned long)to; i++) {
-            unsigned long s = d->runs[i].at > (unsigned long)from ? d->runs[i].at : (unsigned long)from;
+        for (i = rt_run_index(d, (unsigned long)from); i < d->nruns && rt_run_at(d, i) < (unsigned long)to; i++) {
+            unsigned long s = rt_run_at(d, i) > (unsigned long)from ? rt_run_at(d, i) : (unsigned long)from;
             unsigned long e = run_end(d, i) < (unsigned long)to ? run_end(d, i) : (unsigned long)to;
             if (!pass && only_ends(d, s, e))
                 continue;
@@ -1313,7 +1363,7 @@ long gui_rtext_run(struct gui_rtext *d, long at, long *end, struct gui_rformat *
     e = run_end(d, i);
     if (end)
         *end = (long)(e > len ? len : e);
-    return (long)d->runs[i].at;
+    return (long)rt_run_at(d, i);
 }
 
 /* ---- pictures */

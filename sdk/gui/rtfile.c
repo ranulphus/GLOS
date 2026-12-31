@@ -191,7 +191,7 @@ static void choose_base(struct gui_rtext *d, struct rt_cval *base)
         return;
     for (i = 0; i < d->nruns; i++) {
         struct rt_cf *f = d->runs[i].f;
-        unsigned long n = (i + 1 < d->nruns ? d->runs[i + 1].at : len + 1) - d->runs[i].at;
+        unsigned long n = (i + 1 < d->nruns ? rt_run_at(d, i + 1) : len + 1) - rt_run_at(d, i);
         if (f->v.pic || f->v.extra)
             continue;
         for (k = 0; k < nc && c[k].f != f; k++)
@@ -290,7 +290,7 @@ static char *save_grt(struct gui_rtext *d, long *len)
         if (e > s || !is_base(&d->runs[rt_run_index(d, e)].f->v, &base))
             puts0(&o, " ");
         while (at < e) {                        /* (its runs, a mark where the format changes) */
-            unsigned long re = r + 1 < d->nruns && d->runs[r + 1].at < e ? d->runs[r + 1].at : e;
+            unsigned long re = r + 1 < d->nruns && rt_run_at(d, r + 1) < e ? rt_run_at(d, r + 1) : e;
             mark_to(&o, d->runs[r].f, &cur, &base);
             put_text(&o, buf + (at - s), re - at, re == e);
             at = re, r++;
