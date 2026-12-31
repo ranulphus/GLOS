@@ -1469,7 +1469,8 @@ loopa-apps: all dos-tests djtst build/dj/APPTEST.EXE build/apps/REPORT.EXE check
 loopa-display: all dos-tests build/dj/APPTEST.EXE host-test check-deps
 	$(Q)python3 tests/loopa/jobs.py display -j $(JOBS)
 # The desktop (M6 step D): the demonstration's windows on the S3 and the G200 against the host's composition.
-loopa-desk: all dos-tests apps host-test check-deps
+# (2026-12-31) WINTEST: a window shown blank.
+loopa-desk: all dos-tests apps host-test build/dj/WINTEST.EXE check-deps
 	$(Q)python3 tests/loopa/jobs.py desk -j $(JOBS)
 # Windows, input and the API (M6 steps E and F): WINTESTs on the desktop, driven with glos key and glos mouse.
 loopa-win: all dos-tests build/dj/WINTEST.EXE build/apps/CONTROL.EXE build/apps/MIXER.EXE check-deps

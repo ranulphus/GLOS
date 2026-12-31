@@ -9442,11 +9442,13 @@ def desk_case(profile, vcard, card):
     """The desktop (kernel/wm): the demonstration's windows, task bar and pointer composed on the real screen at
     640x480 in 8, 16 and 32 bits, each screenshot equal to the host's composition (tests/host/wm_test.c wrote
     build/host/wm-desk-N.png). A DOS program (a session) takes the screen and the desktop is back after it as
-    it was, from the windows' own pixels; the windows taken down leave the bare desktop and its bar."""
+    it was, from the windows' own pixels; the windows taken down leave the bare desktop and its bar. (2026-12-31) A
+    window an app shows before drawing in it (WINTEST's blank) is white in the next picture, with effects on, never
+    the demonstration's window under it."""
     import time
     tag = "%s-%s" % (profile, vcard)
     agent = Agent("desk-" + tag, profile, card, ["--card", vcard,
-        "--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE",
+        "--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE", "--file", "build/dj/WINTEST.EXE=/TEST/WINTEST.EXE",
         "--cmd", "SERSAY HX-START desk", "--cmd", "VECCHK save", "--cmd", "C:\\TEST\\GLOS.EXE",
         "--cmd", "VECCHK check", "--cmd", "VMODE", "--cmd", "SERSAY HX-DONE 0"], timeout=1800)
     agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
@@ -9540,6 +9542,42 @@ def desk_case(profile, vcard, card):
         ground = golden(32, line)[2][:3]        # (the theme's desk colour, as the host drew it at 0,0: 2026-12-13,
         checks["bare"] = bool(bare) and bare[:2] == (640, 480) and bare[2][:3] * 640 == bare[2][:640 * 3] \
             and bare[2][:3] == ground           # not the old built-in look's 0x666666)
+        # (2026-12-31, p4cuda: Notepad shown over TEXCUBE's window was on the task bar but not drawn for seconds, the
+        # composer, bottom up with effects on, drawing the window beneath it first) A window shown by an app that
+        # hasn't drawn in it: its client area its own pixels (white, a new window's), not the demonstration's Pictures
+        # under it, with effects on (the composer's top-down pass). Clear of the pointer (300,130 after the demo).
+        agent.ssh("glos config set desktop effects on")
+        agent.ssh("glos desk demo")
+        blank = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\WINTEST.EXE show Z 300 340 200 200 120 32"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        area, t0 = None, time.time()
+        while not area and time.time() - t0 < 60:
+            st = agent.ssh("glos desk")[1].replace("\r", "")
+            w = re.search(r'^window (\d+) shown(?: \w+)? at (-?\d+),(-?\d+) (\d+)x(\d+) "WINTEST Z"$', st, re.M)
+            f = w and re.search(r"^frame %s (\d+),(\d+)$" % w.group(1), st, re.M)
+            if f:                               # (its client area: inside the border, below the title bar)
+                b = int(f.group(1))
+                area = (int(w.group(2)) + b, int(w.group(3)) + 2 * b + int(f.group(2)), int(w.group(4)), int(w.group(5)))
+            else:
+                time.sleep(0.5)
+        checks["blank-up"] = bool(area) and area[2:] == (200, 120)
+        white = False
+        for i in range(6 if area else 0):       # (the composer has its own thread: a moment)
+            pic = shot("blank-%d" % i)
+            x, y, bw, bh = area
+            white = bool(pic) and pic[:2] == (640, 480) and all(
+                pic[2][((y + j) * 640 + x) * 3:((y + j) * 640 + x + bw) * 3] == b"\xff" * (3 * bw) for j in range(bh))
+            if white:
+                break
+            time.sleep(1)
+        checks["blank-white"] = white
+        agent.ssh("glos key 0x38:down,0x3E,0x38:up")    # (Alt-F4: it closes, 40; or its time runs out, 41)
+        try:
+            blank.communicate(timeout=360)
+        except subprocess.TimeoutExpired:
+            blank.kill()
+        checks["blank-end"] = blank.returncode in (40, 41)
+        agent.ssh("glos config set desktop effects auto")
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False

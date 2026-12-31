@@ -1,7 +1,8 @@
 /* WINTEST: a GLOS app with a window (M6 steps E and F; the "win" suite of
  * tests/loopa/jobs.py). DJGPP, with libglos.
  *
- *   WINTEST show NAME SECONDS [X Y W H [FLAGS]]   (FLAGS: 1 fixed, 2 bare, 4 anywhere, 8 a pop-up, 16 the desktop)
+ *   WINTEST show NAME SECONDS [X Y W H [FLAGS]]   (FLAGS: 1 fixed, 2 bare, 4 anywhere, 8 a pop-up, 16 the desktop,
+ *                              32 blank: nothing drawn in it, its pixels as GLOS made them, the desk suite's)
  *                              a window with a picture of its own in it (a
  *                              colour by NAME's first letter, a white line
  *                              round it, the name and the size written in
@@ -110,7 +111,10 @@ static void paint(void)
     glos_present(win.id, 0, 0, 0, 0);
 }
 
-/* flags as the suite gives them: 1 fixed, 2 bare, 4 anywhere, 8 a pop-up, 16 the desktop. */
+/* flags as the suite gives them: 1 fixed, 2 bare, 4 anywhere, 8 a pop-up, 16 the desktop, 32 blank (2026-12-31:
+   a window shown before its app has drawn in it, the desk suite's "blank": white, never what was under it). */
+static int blank;
+
 static void window(int x, int y, int w, int h, unsigned flags)
 {
     char title[64];
@@ -124,7 +128,9 @@ static void window(int x, int y, int w, int h, unsigned flags)
         say("WIN-FAIL %s window error=%d\n", name, glos_error());
         exit(1);
     }
-    paint();
+    blank = (flags & 32) != 0;
+    if (!blank)
+        paint();
     glos_show(win.id, GLOS_WS_NORMAL);
     glos_get(win.id, GLOS_PROP_WIN_ID, &id);
     glos_get(win.id, GLOS_PROP_WIN_X, &wx);
@@ -137,7 +143,8 @@ static int again(void)
 {
     if (pixels() != 0)
         return -1;
-    paint();
+    if (!blank)
+        paint();
     return 0;
 }
 
