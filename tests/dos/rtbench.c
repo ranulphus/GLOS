@@ -15,9 +15,17 @@
  *       3. gui_rtext (R2's document) holding the same document as GRT: loaded; gui_rtext_para_of at the start,
  *          middle and end of the one-piece loaded text; the first insert after a load and steady typing (with its
  *          undo grouping and a watch) at the start, middle and end
+ *       4. (R3) the incremental path, offscreen: the same gui_rtext shown in a rich view (gui_richview_set_rtext),
+ *          laid out whole once; then keys typed at the start, middle and end of it, each: the insert (the document
+ *          tells the view), its paragraph laid out again and what of it changed damaged (rv_settle_now: what the
+ *          view does before its window is next drawn), and only the damage drawn; the layout's part, the drawing's,
+ *          and the pixels drawn. And the gui_rdoc's (a character added to its last block, gui_richview_changed),
+ *          the same way
  *   RTBENCH typing       needs the desktop: a window with the rich view of the same document, keys typed at its
  *                        end: insert + gui_richview_changed + gui_step (laid out, drawn, presented), ms a key; then
- *                        the same with a one-screen document (what an incremental layout's key would cost at most)
+ *                        the same with a one-screen document. (R3) Then the view showing the gui_rtext itself:
+ *                        gui_rtext_insert + gui_step (the paragraph laid out again, its damage drawn, presented) at
+ *                        the end and at the start of the whole document, and in the one-screen one
  *   RTBENCH all          nodesk, then typing
  *
  *   Options: -f PATH  PDFFONTS.DAT (else beside RTBENCH.EXE, else GLOS's folder)
@@ -45,6 +53,8 @@
 
 void gui_fonts_start(const char *argv0);        /* (fonts.c's, linked static: the fonts without gui_init) */
 unsigned gui_scaled_filled(void);               /* (scaled.c's) the glyph cache's bytes in use */
+void rv_settle_now(struct gui_widget *w);       /* (rich.c's, R3) what a view does before its window is drawn: laid out
+                                                   where it changed, that damaged */
 
 static int samples = 5, min_ms = 200, keys = 50, doc_kb = 300, budget_s = 60;
 static long reps_cap;                           /* (measure's batches no longer than this: 0, no limit) */
@@ -518,19 +528,21 @@ static struct gen G;
 static unsigned char *ppix;
 static struct gfx_surface page;
 
-/* (Laid out again unchanged: a character typed changes nothing of the work, today's view lays it all out, and the
-   document doesn't grow over thousands of calls. typing_offscreen_* below types for real.) */
+/* (Laid out again unchanged: a character typed changes nothing of the work, the view before R3 laid it all out, and
+   the document doesn't grow over thousands of calls. typing_offscreen_* below types for real. Since R3 a change lays
+   out only its blocks: the whole is asked for as a change of width asks for it, gui_richview_tight (as it was) laying
+   it all out again.) */
 static void relayout_whole(void *c)
 {
     (void)c;
-    gui_richview_changed(rv);
+    gui_richview_tight(rv, 0);
     gui_richview_set_pos(rv, 0);
 }
 
 static void relayout_one(void *c)
 {
     (void)c;
-    gui_richview_changed(rv1);
+    gui_richview_tight(rv1, 0);
     gui_richview_set_pos(rv1, 0);
 }
 
@@ -570,7 +582,7 @@ static void sect_layout(void)
     gui_richview_set_pos(rv, 0);
     say("layout_first %.1f ms (the first layout, its arrays grown); heap +%ld KB", ms_now() - t0, heap_kb() - kb0);
     r = measure(relayout_whole, NULL);
-    say_time("layout_whole", r, 1, "ms (gui_richview_changed + laid out: what today's view does at every change)");
+    say_time("layout_whole", r, 1, "ms (all of it laid out: what every change cost before R3; a change of width now)");
     say("layout_per_block %.4f/%.4f ms (%d blocks)", r.min / nb, r.med / nb, nb);
 
     memset(&g1, 0, sizeof g1);                  /* one paragraph alone: what an incremental layout lays out */
@@ -616,8 +628,8 @@ static void sect_layout(void)
             t[k] = ms_now() - t0;
         }
         r = stats(t, nk);
-        say("typing_offscreen_whole %.1f/%.1f ms max %.1f (n=%d: append + changed + whole layout + page drawn)", r.min,
-            r.med, r.max, nk);
+        say("typing_offscreen_whole %.1f/%.1f ms max %.1f (n=%d: append + changed + layout (R3: its block) + page drawn "
+            "whole)", r.min, r.med, r.max, nk);
         draw_w = rv1;
         nk = keys < 10 ? keys : 10;
         for (k = 0; k < nk; k++) {
@@ -726,7 +738,97 @@ static void sect_rtext(void)
     say("mem_heap %ld KB after rtext", heap_kb());
 }
 
-/* ---- 4. typing in a window on the desktop */
+/* ---- 4. (R3) the incremental path, offscreen: a key typed, its paragraph laid out again, its damage drawn */
+static double key_layout[64], key_draw[64];
+static unsigned long key_px[64];
+
+/* One key into view w (rtext: typed at *at in rt; else a character added to doc's last block): the work timed in
+   two parts, the layout's (to the damage) and the drawing's (the damage alone, into the page in memory). */
+static void key_offscreen(struct gui_widget *w, int k, long *at)
+{
+    const char *c = typed + k % (sizeof typed - 1);
+    struct gfx_rect b;
+    double t0;
+    win->dirty.n = 0, win->dirty.rough = 0;
+    t0 = us_now();
+    if (at) {
+        if (gui_rtext_insert(rt, *at, c, 1, NULL) == 0)
+            ++*at;
+    } else {
+        gui_rdoc_text(doc, c, 1, 0, NULL);
+        gui_richview_changed(w);
+    }
+    rv_settle_now(w);
+    key_layout[k] = (us_now() - t0) / 1000;
+    gfx_region_bounds(&win->dirty, &b);
+    key_px[k] = b.w > 0 && b.h > 0 ? (unsigned long)b.w * (unsigned long)b.h : 0;
+    t0 = us_now();
+    if (key_px[k]) {
+        gfx_clip(&page, &b);
+        w->cls->draw(w, &page);
+    }
+    key_draw[k] = (us_now() - t0) / 1000;
+}
+
+static void say_keys(const char *name, int nk, const char *notes)
+{
+    struct res a = stats(key_layout, nk), b = stats(key_draw, nk), t, px;
+    double tot[64], pix[64];
+    int k;
+    for (k = 0; k < nk; k++)
+        tot[k] = key_layout[k] + key_draw[k], pix[k] = (double)key_px[k];
+    t = stats(tot, nk), px = stats(pix, nk);
+    say("%s %.3f/%.3f ms max %.3f (n=%d: %s; layout %.3f/%.3f, drawing %.3f/%.3f; pixels drawn %.0f/%.0f, at most %.0f)",
+        name, t.min, t.med, t.max, nk, notes, a.min, a.med, b.min, b.med, px.min, px.med, px.max);
+}
+
+static void sect_incremental(void)
+{
+    static const char *const where[3] = { "start", "middle", "end" };
+    struct gui_widget *iv;
+    double t0;
+    long at;
+    int w, k, nk = keys < 64 ? keys : 64;
+    if (!win || !page.pix) {
+        say("incremental skipped: no layout section run");
+        return;
+    }
+    if (!rt) {
+        rt = gui_rtext_new();
+        gui_rtext_watch(rt, on_watch, NULL);
+    }
+    if (rt_load(NULL) != 0)
+        return;
+    iv = gui_richview(win->root);
+    view_width(iv);
+    t0 = ms_now();
+    gui_richview_set_rtext(iv, rt);
+    gui_richview_set_pos(iv, 0);
+    say("rtview_layout_whole %.1f ms (the gui_rtext's %ld paragraphs laid out with their formats at 600 px, once)",
+        ms_now() - t0, gui_rtext_paras(rt));
+    for (w = 0; w < 3; w++) {
+        char name[48];
+        long p = w == 0 ? 1 : w == 1 ? gui_rtext_paras(rt) / 2 : gui_rtext_paras(rt) - 1;
+        at = w == 2 ? gui_rtext_length(rt) : gui_rtext_para_start(rt, p) + 2;
+        gui_richview_show(iv, (int)p);
+        rv_settle_now(iv);
+        for (k = 0; k < nk; k++)
+            key_offscreen(iv, k, &at);
+        snprintf(name, sizeof name, "rtview_key_%s", where[w]);
+        say_keys(name, nk, "gui_rtext_insert + its paragraph laid out again + its damage drawn");
+    }
+    draw_w = rv;
+    gui_richview_follow(rv, 1);
+    gui_richview_set_pos(rv, 1 << 30);
+    rv_settle_now(rv);
+    for (k = 0; k < nk; k++)
+        key_offscreen(rv, k, NULL);
+    say_keys("rdoc_key_end", nk, "a character added to the gui_rdoc's last block + gui_richview_changed + the damage drawn");
+    gui_richview_set_rtext(iv, NULL);
+    say("mem_heap %ld KB after incremental", heap_kb());
+}
+
+/* ---- 5. typing in a window on the desktop */
 static void sect_typing(int argc, char **argv)
 {
     struct gui_window *tw;
@@ -780,6 +882,38 @@ static void sect_typing(int argc, char **argv)
         say("%s %.1f/%.1f ms max %.1f (n=%d: rtext insert + rdoc append + changed + gui_step: layout, draw, present)",
             pass ? "typing_screen_doc" : "typing_whole_doc", r.min, r.med, r.max, k);
     }
+    for (pass = 0; pass < 3; pass++) {          /* (R3) the view showing the gui_rtext: typed into it alone */
+        static const char *const names[3] = { "typing_rtext_whole_end", "typing_rtext_whole_start", "typing_rtext_screen" };
+        char err[160];
+        long at;
+        gen_doc(&gt, NULL, pass == 2 ? 3000 : (long)doc_kb * 1024, 0);
+        if (gui_rtext_load(rt, gt.grt.p, gt.grt.n, GUI_RT_GRT, err, sizeof err) != 0)
+            say("rtext load refused: %s", err);
+        free(gt.grt.p);
+        t0 = ms_now();
+        gui_richview_set_rtext(v, rt);
+        gui_richview_follow(v, pass != 1);
+        gui_richview_set_pos(v, pass == 1 ? 0 : 1 << 30);
+        for (k = 0; k < 40; k++)
+            gui_step(k < 20 ? 0 : 10);
+        say("%s window: shown + 40 turns %.0f ms; %ld paragraphs", names[pass], ms_now() - t0, gui_rtext_paras(rt));
+        at = pass == 1 ? gui_rtext_para_start(rt, 1) + 2 : gui_rtext_length(rt);
+        start = ms_now();
+        for (k = 0; k < nk; k++) {
+            const char *c = typed + k % (sizeof typed - 1);
+            if (k >= 5 && ms_now() - start > budget_s * 1000.0)
+                break;
+            t0 = ms_now();
+            if (gui_rtext_insert(rt, at, c, 1, NULL) == 0)
+                at++;
+            gui_step(0);                        /* its paragraph laid out again, its damage drawn, presented */
+            t[k] = ms_now() - t0;
+        }
+        r = stats(t, k);
+        say("%s %.2f/%.2f ms max %.2f (n=%d: gui_rtext_insert + gui_step: the paragraph laid out, its damage drawn, "
+            "presented)", names[pass], r.min, r.med, r.max, k);
+    }
+    gui_richview_set_rtext(v, NULL);
     say("mem_heap %ld KB after typing", heap_kb());
     gui_close(tw);
 }
@@ -829,6 +963,7 @@ int main(int argc, char **argv)
         sect_glyphs();
         sect_layout();
         sect_rtext();
+        sect_incremental();
     }
     if (!strcmp(what, "typing") || !strcmp(what, "all"))
         sect_typing(argc, argv);

@@ -157,6 +157,8 @@ void rv_lay_rdoc(struct rview *v, int lo, int hi);     /* (rlay.c) a gui_rdoc's 
 void rv_rdoc_unit(struct rview *v, int *lo, int *hi);
 void rv_changed(struct rview *v);       /* (rich.c) the document changed: laid out again where it did before it is
                                            next drawn, what looks otherwise damaged */
+void rv_settle_now(struct gui_widget *w);       /* (tests/dos/rtbench.c's) laid out where it changed, that damaged:
+                                           what is done before its window is next drawn */
 void rv_reset(struct rview *v);         /* every block laid out again, the choice, the link and the tints gone */
 const struct gfx_font *rv_font_of(int kind, unsigned style);  /* a gui_rdoc's run's font */
 char *rv_buf(struct rview *v, int n);   /* the scratch buffer, n bytes at least (NULL: no memory) */

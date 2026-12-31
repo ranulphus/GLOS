@@ -290,6 +290,8 @@ static void rv_settle(struct gui_widget *w)    /* (the comparison owed, core.c's
         place(RV(w), 1);
 }
 
+void rv_settle_now(struct gui_widget *w) { place(RV(w), 1); }     /* (RTBENCH's: what the owed comparison does) */
+
 void rv_changed(struct rview *v)
 {
     if (!v->w.win || gui_owe(&v->w, rv_settle) != 0)
