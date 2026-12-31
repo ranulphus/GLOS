@@ -17,7 +17,9 @@ and the library itself, GUI.SHL, and its stub's tables (2.1, 3.2, 4.3, 5.2 and 7
                                 window, the exported variables' places), jtab.s (the jump table: slot 0
                                 __gui_lib_start, then exports.list's functions, 8 bytes each), imps.s (the import
                                 stubs, `jmp *slot`, the slots, the fallbacks' table, the counts), abs.s (the stub's
-                                absolute symbols) and guishl.h (the stub's import list and minor)
+                                absolute symbols: the slots, the variables), thunks/NAME.s (the stub's thunk of each
+                                exported function but gui_init, an archive member of its own) and guishl.h (the
+                                stub's import list and minor)
   mkshlib.py --link OBJECT...   the library linked from the toolkit's objects (built with -fdata-sections; make
                                 shlib) by sdk/gui/shlib.ld with what --generate makes, the fallbacks and libgcc, into
                                 --shl's .COF (with its .map); the link checked as --check does; then packed into
@@ -805,7 +807,7 @@ VAR_ROOM = {
 }
 # What the header (include/glos/shlib.h's struct glos_shl_header) has to say; its other fields are written 0.
 HEADER_FIELDS = ("magic", "name", "major", "minor", "at", "code", "data", "bss", "exports", "imports", "stamp", "crc")
-GENERATED = ("layout.ld", "ro.ld", "rw.ld", "jtab.s", "imps.s", "abs.s", "guishl.h")
+GENERATED = ("layout.ld", "ro.ld", "rw.ld", "jtab.s", "imps.s", "abs.s", "guishl.h")   # (and thunks/NAME.s each)
 
 
 def shl_constants(dj, root):
@@ -926,15 +928,27 @@ def generated(lay):
     for e in lay.imports:
         t.append("___imp_%s:\n\t.long 0\n" % e.name)
     out["imps.s"] = "".join(t)
-    t = ["# %s\n# The stub's symbols (build/sdk/libguis.a, plan 5.2): each export at its absolute address in GUI.SHL's "
-         "window,\n# a function at its slot, a variable at its place; gui_init's slot by another name (the stub's "
-         "own gui_init calls it).\n" % head]
+    t = ["# %s\n# The stub's absolute symbols (build/sdk/libguis.a, plan 5.2): each slot of GUI.SHL's jump table at "
+         "its address in the\n# window, by the slot's name (__gui_slot_NAME: what a function's thunk, thunks/NAME.s, "
+         "binds to), and each exported\n# variable at its place, by its own name.\n" % head]
     for i, name in enumerate(lay.slots):
-        sym = "___gui_slot_" + name if i == 0 or name == "gui_init" else "_" + name
-        t.append("\t.globl %s\n%s = 0x%08x\n" % (sym, sym, lay.slot(i)))
+        t.append("\t.globl ___gui_slot_%s\n___gui_slot_%s = 0x%08x\n" % (name, name, lay.slot(i)))
     for name, _, addr, _ in lay.vars:
         t.append("\t.globl _%s\n_%s = 0x%08x\n" % (name, name, addr))
     out["abs.s"] = "".join(t)
+    # (lazy-map) Each exported function but gui_init (the stub's own) is a thunk in the app, an archive member of its
+    # own, so that an app links only those it calls: `jmp *` its word, which leads to the stub until the function's
+    # first call and to its slot from then on (sdk/gui/stub.c's __gui_resolve: GUI.SHL is mapped at the program's first
+    # toolkit call, and each word bound at its function's first). 16 bytes of code and 8 of data.
+    for name in lay.slots[1:]:
+        if name == "gui_init":
+            continue
+        out["thunks/%s.s" % name] = (
+            "# %s\n# %s's thunk (sdk/gui/stub.c): its word leads to the stub's resolver until its first call (GUI.SHL "
+            "mapped\n# if it isn't yet, the word bound), then straight to its slot.\n"
+            "\t.text\n\t.globl _%s\n_%s:\n\tjmp *___gui_word_%s\n___gui_lazy_%s:\n\tpushl $___gui_word_%s\n"
+            "\tjmp ___gui_resolve\n\t.data\n\t.p2align 2\n___gui_word_%s:\n\t.long ___gui_lazy_%s\n"
+            "\t.long ___gui_slot_%s\n" % ((head, name) + (name,) * 8))
     t = ["/* %s */\n#define GUI_SHL_NAME \"%s\"\n#define GUI_SHL_MAJOR %d\n#define GUI_SHL_MINOR %d   /* the lists' "
          "latest: what an app built now needs */\n#define GUI_SHL_SLOTS %d\n#define GUI_SHL_IMPORTS %d\n"
          "#define GUI_SHL_IMPORT_LIST(X) \\\n" % (head, SHL_NAME, lay.minor[0], lay.minor[1], len(lay.slots),
@@ -945,15 +959,20 @@ def generated(lay):
 
 
 def write_generated(lay, gen):
-    os.makedirs(gen, exist_ok=True)
+    os.makedirs(os.path.join(gen, "thunks"), exist_ok=True)
     changed = 0
-    for name, text in generated(lay).items():
+    files = generated(lay)
+    for name, text in files.items():
         path = os.path.join(gen, name)
         if os.path.exists(path) and open(path).read() == text:
             continue
         with open(path, "w") as f:
             f.write(text)
         changed += 1
+    for f in os.listdir(os.path.join(gen, "thunks")):     # (one of a function no list has, and its object: never in a
+        if f[-2:] in (".s", ".o") and "thunks/" + f[:-2] + ".s" not in files:      # libguis.a, which takes thunks/*.o)
+            os.remove(os.path.join(gen, "thunks", f))
+            changed += f.endswith(".s")
     return changed
 
 
@@ -1175,8 +1194,8 @@ def cmd_generate(args, dj, root, work):
     gen = os.path.abspath(args.out or os.path.join(root, "build/sdk/shlib"))
     n = write_generated(lay, gen)
     print("mkshlib --generate: %s: %d of %d files written (%d slots, %d variables, %d imports; %d.%d)" % (
-        os.path.relpath(gen, root), n, len(GENERATED), len(lay.slots), len(lay.vars), len(lay.imports),
-        lay.minor[0], lay.minor[1]))
+        os.path.relpath(gen, root), n, len(GENERATED) + len(lay.slots) - 2, len(lay.slots), len(lay.vars),
+        len(lay.imports), lay.minor[0], lay.minor[1]))
     return 0
 
 

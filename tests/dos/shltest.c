@@ -1,8 +1,11 @@
 /* SHLTEST: the shared toolkit as an app has it (docs/v1/shared-toolkit-plan.md, step S2's tests; API 2.32's
  * MODULES). Linked with build/sdk/libguis.a, the stub, in place of libgui.a (plan 7: with libglos's lock,
- * @build/sdk/gloswrap.opt, and its map checked by tools/wrapcheck.py), so the stub's constructor has mapped GUI.SHL
- * from GLOS's folder before main. Run by tests/loopa/jobs.py's shlib suite (make loopa-shlib) over SSH; it writes
- * on stdout, a line `SHLTEST MODE ...` at its end, and its exit code is 0 when every check held.
+ * @build/sdk/gloswrap.opt, and its map checked by tools/wrapcheck.py). The stub maps GUI.SHL at a program's first
+ * toolkit call (since 2026-12-31: lazy-map); SHLTEST asks it to before main (its constructor's __gui_bind), as the stub
+ * did for every program before, in every mode but lazy: its modes read the library's variables and code before
+ * gui_init, and the gdbshl case's gdb writes into its code at main. Run by tests/loopa/jobs.py's shlib suite (make
+ * loopa-shlib) over SSH; it writes on stdout, a line `SHLTEST MODE ...` at its end, and its exit code is 0 when every
+ * check held.
  *
  *   SHLTEST map        the library's data as the file has it before gui_init (gui_theme "slate", gui_font the
  *                      library's gfx_font_ui), its code at GLOS_MOD_AT the file's byte for byte; gui_init through
@@ -52,9 +55,21 @@
  *                      dereference does it. `SHLTEST crash faulting now in=gui_checked slot=ADDRESS app=N` first; a
  *                      program that comes back says `SHLTEST crash FAIL still-here`, code 1
  *
- * Every mode first says what MODULES' INFO says (`SHLTEST start ...`), and every one but stop, refused and refuse
- * checks that the library is there (its first page read at GLOS_MOD_AT, a fault caught): one whose constructor couldn't
- * map it says `SHLTEST MODE FAIL not-mapped`, code 1. */
+ * The stub's own way (lazy-map, 2026-12-31):
+ *   SHLTEST lazy       nothing mapped before main (no __gui_bind of SHLTEST's own): at main GUI.SHL's window isn't
+ *                      there (the limits opened, as the stub opens them, its first page read: a fault caught); then
+ *                      the program's first toolkit call, not gui_init (gfx_text_width of gfx_font_ui: the variable's
+ *                      address alone, the library reads it) maps it and binds that function: the window there, its
+ *                      code the file's, INFO's users counting this program, the width right; the same call again
+ *                      (straight through its bound word) the same width; another function's first call (gfx_px)
+ *                      bound with no second MAP (the shlib suite counts the program's maps in GLOS's log: one);
+ *                      then gui_init through the library: `SHLTEST lazy ok before=unmapped after=mapped users=N
+ *                      width=W`
+ *
+ * Every mode first says what MODULES' INFO says (`SHLTEST start ...`), and every one but stop, refused, refuse and lazy
+ * checks that the library is there (its first page read at GLOS_MOD_AT, a fault caught): one whose early __gui_bind
+ * couldn't map it says `SHLTEST MODE FAIL not-mapped`, code 1. */
+#include <crt0.h>
 #include <dpmi.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -76,6 +91,17 @@
 
 #define STOP_FILE "SHLSTOP.TXT"
 #define OWN2_VALUE 0x0BADF00Du
+
+int __gui_bind(void);           /* (the stub's: GUI.SHL mapped and started now, if not yet; 0, or -1) */
+int __glos_open_limits(void);   /* (libglos's: CS, DS and the alias opened as far as they go, as the stub opens them) */
+
+/* GUI.SHL mapped before main, as the stub mapped it for every program before it waited for the first toolkit call:
+   every mode but lazy, the stub's own way. A refusal is said by gui_init (refused, refuse) or found by mapped(). */
+__attribute__((constructor)) static void shltest_early(void)
+{
+    if (!(__crt0_argc > 1 && !strcmp(__crt0_argv[1], "lazy")))
+        __gui_bind();
+}
 
 static int fails;
 static char home[84] = "C:\\TEST";
@@ -162,14 +188,14 @@ static void on_segv(int sig)
     longjmp(caught_at, 1);
 }
 
-/* The library's first page readable at GLOS_MOD_AT (the stub's constructor mapped it and opened the limits): 1, or
-   0 with a line (a read there faults otherwise: caught). */
-static int mapped(void)
+/* The library's first page read at GLOS_MOD_AT, the limits open (the stub opens them before MAP): 1 if read, 0 if the
+   read faulted (caught: nothing mapped there) or the limits are shut; what was seen in why. */
+static int readable(char *why, size_t room)
 {
     unsigned long lim = __dpmi_get_segment_limit(_my_ds());
     volatile unsigned w = 0;
     if (lim < GLOS_MOD_AT + GLOS_MOD_SIZE - 1) {
-        check("mapped", 0, "ds_limit=%lx", lim);
+        snprintf(why, room, "ds_limit=%lx", lim);
         return 0;
     }
     caught = 0;
@@ -177,8 +203,17 @@ static int mapped(void)
     if (!setjmp(caught_at))
         w = *(volatile const unsigned *)GLOS_MOD_AT;
     signal(SIGSEGV, SIG_DFL);
-    check("mapped", !caught, "ds_limit=%lx sig=%d first=%x", lim, caught, w);
+    snprintf(why, room, "ds_limit=%lx sig=%d first=%x", lim, caught, w);
     return !caught;
+}
+
+/* The library there (SHLTEST's early __gui_bind mapped it and opened the limits): 1, or 0 with a line. */
+static int mapped(void)
+{
+    char why[80];
+    int ok = readable(why, sizeof why);
+    check("mapped", ok, "%s", why);
+    return ok;
 }
 
 static int mod_info(struct glos_mod_info *in)
@@ -390,7 +425,7 @@ static int next_mode(void)
     int r = mod_info(&in), fallback;
 
 #ifdef SHLTEST_NEXT
-    probe = gui_next_probe;                     /* (its stub's abs.s: the slot's address, by name) */
+    probe = gui_next_probe;                     /* (its stub's thunk, by name: bound to the slot at the call) */
 #else
     /* An app built before the export came doesn't know it: the first slot past its own, 8 bytes each (plan 5.2),
        there when the library says it has more slots than the app's stub was made with. */
@@ -453,6 +488,8 @@ static int refuse_mode(int argc, char **argv)
 
 /* ---- step S6: a crash inside the library */
 
+extern const char __gui_slot_gui_checked[];     /* (abs.s: its slot; gui_checked itself is the app's thunk) */
+
 static int crash_mode(int argc, char **argv)
 {
     struct gui_widget *volatile bad = (struct gui_widget *)0x40;  /* (in the null page: uncommitted, 0507h) */
@@ -462,12 +499,44 @@ static int crash_mode(int argc, char **argv)
         printf("SHLTEST crash FAIL gui_init=%d\n", r);
         return 1;
     }
-    printf("SHLTEST crash faulting now in=gui_checked slot=%x app=%u\n", (unsigned)&gui_checked, glos_app());
+    printf("SHLTEST crash faulting now in=gui_checked slot=%x app=%u\n", (unsigned)__gui_slot_gui_checked, glos_app());
     fflush(stdout);
     __djgpp_exception_toggle();                 /* its handlers back to the host: the fault is the host's to report */
     r = gui_checked(bad);                       /* (the library's gui_checked reads bad->cls: a page fault there) */
     printf("SHLTEST crash FAIL still-here r=%d\n", r);
     return 1;
+}
+
+/* ---- lazy-map (2026-12-31): the stub's own way, GUI.SHL mapped at the program's first toolkit call */
+
+static int lazy_mode(int argc, char **argv)
+{
+    struct glos_mod_info before, after;
+    char why[80];
+    unsigned checked = 0;
+    int was, is, w1, w2, r;
+
+    __glos_open_limits();               /* (so that a read of the window faults for want of a page, not the limit) */
+    was = readable(why, sizeof why);
+    check("before-unmapped", !was, "%s", why);
+    mod_info(&before);
+    w1 = gfx_text_width(&gfx_font_ui, "SHLTEST", 7);           /* (the first toolkit call: MAP, bound) */
+    is = readable(why, sizeof why);
+    check("after-mapped", is, "%s", why);
+    check("code", is && code_same(8192, &checked), "bytes=%u", checked);
+    r = mod_info(&after);
+    check("info", r == 0 && (after.flags & GLOS_MODF_LOADED) && after.users == before.users + 1,
+          "r=%d flags=%x users=%u before=%u", r, after.flags, after.users, before.users);
+    w2 = gfx_text_width(&gfx_font_ui, "SHLTEST", 7);           /* (straight through the bound word) */
+    check("width", w1 > 20 && w2 == w1, "first=%d again=%d", w1, w2);
+    check("px", gfx_px(&gfx_fmt888, 0x123456) == 0x123456, 0);  /* (another function's first call: no second MAP) */
+    r = gui_init(argc, argv);
+    check("gui-init", r == 0, "r=%d", r);
+    if (fails)
+        printf("SHLTEST lazy FAIL before=%s after=%s\n", was ? "mapped" : "unmapped", is ? "mapped" : "unmapped");
+    else
+        printf("SHLTEST lazy ok before=unmapped after=mapped users=%u width=%d\n", after.users, w1);
+    return fails != 0;
 }
 
 int main(int argc, char **argv)
@@ -484,6 +553,8 @@ int main(int argc, char **argv)
         return refused_mode(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "refuse"))
         return refuse_mode(argc, argv);
+    if (argc > 1 && !strcmp(argv[1], "lazy"))
+        return lazy_mode(argc, argv);
     if (argc > 1 && strcmp(argv[1], "stop") && !mapped()) {
         printf("SHLTEST %s FAIL not-mapped\n", argv[1]);
         return 1;
@@ -512,6 +583,7 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcmp(argv[1], "crash"))
         return crash_mode(argc, argv);
-    printf("SHLTEST: map | own V | own2 | stop | wcode | guard | nested | refused | next | refuse | prv | crash\n");
+    printf("SHLTEST: map | own V | own2 | stop | wcode | guard | nested | refused | next | refuse | prv | crash | "
+           "lazy\n");
     return 2;
 }

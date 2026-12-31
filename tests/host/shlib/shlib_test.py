@@ -30,18 +30,20 @@ Step S1's (the library's link, with the objects make shlib built, by tools/mkshl
     it, its one call glos_call's import stub, `jmp *` the app's slot;
   - --link refuses: a fallback that reads the C library's state (strtod: errno); an import taken out of the list (an
     undefined symbol); a constructor; a member of an archive other than libgcc's (the C library's);
-  - GUITEST links with build/sdk/libguis.a in place of libgui.a: its toolkit calls and variables at the library's
-    absolute addresses, gui_init the stub's own, no object of the toolkit's linked.
+  - GUITEST links with build/sdk/libguis.a in place of libgui.a: its variables and slots at the library's absolute
+    addresses, each toolkit function it calls a thunk of its own (lazy-map: `jmp *` its word, whose way in is the
+    stub's resolver and whose slot the library's), only those it calls, gui_init the stub's own, no object of the
+    toolkit's linked, and the stub with no constructor (nothing mapped before main: at the first toolkit call).
 Step S5's (versions: the test library 1.(n+1), build/sdk/next, as make shlib-next built it from tests/dos/shlib):
   - its file: one minor past the toolkit's GUI.SHL, one slot and one import more, the same window, another stamp;
   - every address an app built for 1.n links (the tree's abs.s: each slot, each variable) is the same in it, and its
-    one new symbol, gui_next_probe, is at the first slot past them, a jump to the export;
+    one new symbol, gui_next_probe's slot, is the first slot past them, a jump to the export;
   - its import table is the tree's with glos_time appended (guishl.h's list), and its fallbacks' table has 0 for
     each of the tree's imports and the library's own __gui_fb_glos_time for the new one, whose one call is
     glos_call's import stub (`jmp *` the app's slot); gui_next_probe's one call is glos_time's import stub;
   - SHLTEST linked with each stub: with the tree's it needs 1.n and has no gui_next_probe; with the test library's
-    (SHLNEXT, SHLTEST_NEXT) it needs 1.(n+1) and calls gui_next_probe at its slot, its other exports where the tree's
-    stub has them.
+    (SHLNEXT, SHLTEST_NEXT) it needs 1.(n+1) and calls gui_next_probe through a thunk bound to its slot, its other
+    exports where the tree's stub has them.
 The tree itself is checked by `tools/mkshlib.py --check`, run before this."""
 import glob
 import os
@@ -496,23 +498,51 @@ def link_cases(work):
     lib = mkshlib.link_symbols(dj, os.path.join(ROOT, "build/sdk/GUI.COF"))
     app = mkshlib.link_symbols(dj, exe)
     wrong = []
-    for name, want in (("_gui_window", lib["___gui_slot_gui_window"]), ("_gui_theme", lib["_gui_theme"]),
-                       ("_gfx_fill", lib["___gui_slot_gfx_fill"]), ("_gfx_font_ui", lib["_gfx_font_ui"]),
+    for name, want in (("___gui_slot_gui_window", lib["___gui_slot_gui_window"]), ("_gui_theme", lib["_gui_theme"]),
+                       ("___gui_slot_gfx_fill", lib["___gui_slot_gfx_fill"]), ("_gfx_font_ui", lib["_gfx_font_ui"]),
                        ("___gui_slot_gui_init", lib["___gui_slot_gui_init"])):
         if app.get(name, (None, None)) != ("A", want[1]):
             wrong.append("%s is %r, not the library's %08x" % (name[1:], app.get(name), want[1]))
     if app.get("_gui_init", ("?",))[0] != "T":
         wrong.append("gui_init isn't the stub's own function")
+    # (lazy-map) each function it calls a thunk: `jmp *` its word, the word's way in the stub's resolver (the thunk's
+    # own next instruction, pushing the word and jumping there), its slot the library's
+    resolver = app.get("___gui_resolve", (None, None))[1]
+    for name in ("_gui_window", "_gfx_fill"):
+        t = thunk(dj, exe, app, name)
+        if t is None or t[1] != app[name][1] + 6 or t[2] != lib["___gui_slot_" + name[1:]][1] or resolver is None \
+                or exe_word(dj, exe, t[1]) != (0x68 | t[0] << 8) & 0xFFFFFFFF \
+                or (exe_word(dj, exe, t[1] + 5) or 0) & 0xFF != 0xE9 \
+                or (t[1] + 10 + (exe_word(dj, exe, t[1] + 6) or 0)) & 0xFFFFFFFF != resolver:
+            wrong.append("%s isn't a thunk bound to its slot through the resolver: %r" % (name[1:], t))
     members = mkshlib.map_members(mp)
     toolkit = ["%s(%s)" % (os.path.basename(a), m) for a, m in members if os.path.basename(a) == "libgui.a" or
-               re.fullmatch(r"(gfx_\w+|cp|cp_tables)\.o", m)]
+               (os.path.basename(a) == "libglos.a" and re.fullmatch(r"(gfx_\w+|cp|cp_tables)\.o", m))]
     if toolkit:
         wrong.append("the toolkit's own objects linked: " + ", ".join(toolkit))
+    # ... only those it calls: one thunk for each exported function its object names (gui_init the stub's own)
+    funcs = {l.split()[0] for l in open(os.path.join(ROOT, "sdk/gui/exports.list"))
+             if l.strip() and not l.startswith("#") and l.split()[1] == "function"} - {"gui_init"}
+    obj = os.path.join(work, "guitest.o")
+    p = subprocess.run([dj.tool("gcc"), "-O2", "-Iinclude", "-c", "-o", obj, "tests/dos/guitest.c"], env=dj.env,
+                       capture_output=True, text=True, cwd=ROOT)
+    called = {l.split()[-1][1:] for l in dj.run("nm", ["-u", obj], "nm").splitlines() if l.strip()} & funcs \
+        if p.returncode == 0 else None
+    thunks = {m[:-2] for a, m in members if os.path.basename(a) == "libguis.a" and m not in ("abs.o", "stub.o")}
+    if called is None or thunks != called:
+        wrong.append("thunks linked %d, functions called %r (the difference: %s)" % (
+            len(thunks), None if called is None else len(called), sorted((thunks ^ (called or set())))[:8]))
+    # ... and nothing mapped before main: the stub has no constructor (the first toolkit call maps)
+    secs = dj.run("objdump", ["-h", os.path.join(ROOT, "build/sdk/shlib/stub.o")], "objdump")
+    if re.search(r"\s\.ctors?\b", secs):
+        wrong.append("the stub has a constructor")
     if wrong:
         bad("stub", "GUITEST with libguis.a: " + "; ".join(wrong), [])
     else:
-        print("shlib_test: stub: GUITEST links with libguis.a (%d bytes; libglos.a's %s), its calls at the slots"
-              % (os.path.getsize(exe), " ".join(m for a, m in members if os.path.basename(a) == "libglos.a")))
+        print("shlib_test: stub: GUITEST links with libguis.a (%d bytes; libglos.a's %s), its %d toolkit functions "
+              "thunks bound to their slots, the stub with no constructor"
+              % (os.path.getsize(exe), " ".join(m for a, m in members if os.path.basename(a) == "libglos.a"),
+                 len(thunks)))
 
 
 
@@ -555,8 +585,23 @@ def calls(dj, cof, syms, name):
 def exe_word(dj, exe, addr):
     """the 32-bit word at addr in a linked program (objdump -s), or None"""
     out = dj.run("objdump", ["-s", "--start-address=0x%x" % addr, "--stop-address=0x%x" % (addr + 4), exe], "objdump")
-    m = re.search(r"^ [0-9a-f]+ ([0-9a-f]{8})", out, re.M)
-    return int.from_bytes(bytes.fromhex(m.group(1)), "little") if m else None
+    data = b""                                  # (its hex in up to four groups, split where the address is 4-aligned)
+    for line in out.splitlines():
+        m = re.match(r"^ [0-9a-f]+ (.{35})", line)
+        if m and re.fullmatch(r"[0-9a-f ]+", m.group(1)):
+            data += bytes.fromhex(m.group(1).replace(" ", ""))
+    return int.from_bytes(data[:4], "little") if len(data) >= 4 else None
+
+
+def thunk(dj, exe, syms, name):
+    """(lazy-map) a function's thunk in a program linked with the stub (thunks/NAME.s): (its word's address, the word
+    as linked: its way into the stub's resolver, the slot it binds the word to), or None when `name` isn't code that
+    begins `jmp *word`"""
+    kind, at = syms.get(name, (None, None))
+    if kind not in ("T", "t") or at is None or (exe_word(dj, exe, at) or 0) & 0xFFFF != 0x25FF:
+        return None
+    word = exe_word(dj, exe, at + 2)
+    return (word, exe_word(dj, exe, word), exe_word(dj, exe, word + 4)) if word is not None else None
 
 
 def next_cases(work):
@@ -595,12 +640,12 @@ def next_cases(work):
     syms = mkshlib.link_symbols(dj, cof)
     data, secs = mkshlib.coff(cof)
     jumps = None
-    if new == ["_gui_next_probe"] and na[new[0]] == slot and word(data, secs, slot) is not None:
+    probe = "___gui_slot_gui_next_probe"        # (abs.s has the slots: lazy-map's thunks bind to them)
+    if new == [probe] and na[new[0]] == slot and word(data, secs, slot) is not None:
         rel = word(data, secs, slot + 1)
         jumps = (slot + 5 + rel - (1 << 32 if rel >= 1 << 31 else 0)) & 0xFFFFFFFF \
             if word(data, secs, slot) & 0xFF == 0xE9 else None
-    if moved or new != ["_gui_next_probe"] or na.get("_gui_next_probe") != slot \
-            or jumps != syms.get("_gui_next_probe", (None, None))[1]:
+    if moved or new != [probe] or na.get(probe) != slot or jumps != syms.get("_gui_next_probe", (None, None))[1]:
         bad("next-places", "moved: %s; new: %s at %s (want the first slot past the toolkit's, %08x, jumping to "
             "gui_next_probe: %s)" % (moved[:5] or "none", new, ["%08x" % na[k] for k in new], slot,
                                      None if jumps is None else "%08x" % jumps), [])
@@ -664,9 +709,12 @@ def next_cases(work):
         probe = app.get("_gui_next_probe")
         if label == "tree" and probe:
             wrong.append("it has gui_next_probe (%r): the toolkit's stub has no such export" % (probe,))
-        if label == "next" and probe != ("A", slot):
-            wrong.append("its gui_next_probe is %r, not the test library's slot %08x" % (probe, slot))
-        for k in ("_gui_window", "_gui_theme", "___gui_slot_gui_init"):
+        if label == "next":                     # (lazy-map: its thunk, bound to the test library's slot)
+            t = thunk(dj, exe, app, "_gui_next_probe")
+            if t is None or t[2] != slot:
+                wrong.append("its gui_next_probe is %r, thunk %r, not one bound to the test library's slot %08x" % (
+                    probe, t, slot))
+        for k in ("___gui_slot_gui_window", "_gui_theme", "___gui_slot_gui_init"):
             if app.get(k, (None, None))[1] != ta.get(k):
                 wrong.append("%s at %r, not %r" % (k[1:], app.get(k), ta.get(k)))
         if wrong:
@@ -674,7 +722,7 @@ def next_cases(work):
         else:
             print("shlib_test: next-stub-%s: SHLTEST%s needs 1.%d%s" % (
                 label, " (SHLNEXT)" if label == "next" else "", minor,
-                ", gui_next_probe at %08x" % slot if label == "next" else ", no gui_next_probe"))
+                ", gui_next_probe a thunk bound to %08x" % slot if label == "next" else ", no gui_next_probe"))
 
 
 if __name__ == "__main__":

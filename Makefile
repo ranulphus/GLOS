@@ -488,10 +488,18 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	@python3 tests/host/pkgtool_test.py
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/shlib_test tests/host/shlib_test.c \
 	  sdk/gui/shlib.c && build/host/shlib_test build/sdk/GUI.SHL
-	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -Itests/host/shlib -I$(SHLIB_DIR) -o build/host/shlib_stub_test \
-	  tests/host/shlib_stub_test.c && build/host/shlib_stub_test build/sdk/GUI.SHL=bound build/sdk/next/GUI.SHL=bound
-	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -Itests/host/shlib -I$(SHLNEXT_DIR)/shlib \
-	  -o build/host/shlib_stub_next_test tests/host/shlib_stub_test.c \
+	@# (lazy-map) ... and through real thunks: the generated thunks/gui_quit.s four times, with ELF's names (the leading
+	@# underscore off), the function's renamed host_thunk_a ... _d, each bound to a slot of the test's own, and its word
+	@# made global for the test to look at.
+	@for t in a b c d; do sed -e 's/\b_\([_A-Za-z]\)/\1/g' -e "s/gui_quit/host_thunk_$$t/g" \
+	  -e "s/^\(__gui_word_host_thunk_$$t\):/\t.globl \1\n\1:/" $(SHLIB_DIR)/thunks/gui_quit.s \
+	  > build/host/shlib_thunk_$$t.s || exit 1; done
+	@$(HOST_CC) -m32 -no-pie -pthread -Wa,--noexecstack -O1 -g -Wall -Wextra -Werror -Iinclude -Itests/host/shlib \
+	  -I$(SHLIB_DIR) -o build/host/shlib_stub_test tests/host/shlib_stub_test.c build/host/shlib_thunk_[abcd].s \
+	  && build/host/shlib_stub_test build/sdk/GUI.SHL=bound build/sdk/next/GUI.SHL=bound
+	@$(HOST_CC) -m32 -no-pie -pthread -Wa,--noexecstack -O1 -g -Wall -Wextra -Werror -Iinclude -Itests/host/shlib \
+	  -I$(SHLNEXT_DIR)/shlib -o build/host/shlib_stub_next_test tests/host/shlib_stub_test.c \
+	  build/host/shlib_thunk_[abcd].s \
 	  && build/host/shlib_stub_next_test build/sdk/GUI.SHL=refused build/sdk/next/GUI.SHL=bound
 
 # The toolkit (sdk/gui, M9) and the apps on the host, against tests/host/glosshim.c: each test script
@@ -2143,11 +2151,12 @@ build/sdk/libgui.a: $(GUI_SRCS) $(GUI_CFG_SRCS) $(GUI_WM_DEPS) sdk/gui/guiint.h 
 # The shared toolkit (docs/v1/shared-toolkit-plan.md 3.2 and 7; step S1). build/sdk/GUI.SHL, the library GLOS maps
 # into apps (its header, include/glos/shlib.h, then its code and initialised data), and build/sdk/GUI.COF, the same
 # link with its symbols (gdb's add-symbol-file, symcrash.py); build/sdk/libguis.a, the stub an app links in place of
-# libgui.a (abs.o: each export's absolute address; stub.o: the import table, the constructor that maps and binds,
-# gui_init). The library's objects: libgui.a's sources and libglos's drawing and code pages compiled as for those, with
-# -fdata-sections (each exported variable a section of its own, which sdk/gui/shlib.ld puts at its place), and
-# sdk/gui/shlib.c. tools/mkshlib.py generates the tables and the link's fragments from sdk/gui/exports.list and
-# imports.list (--generate), links, checks the link and packs (--link). `make shlib`, in make all; SHARED_APPS and
+# libgui.a (abs.o: each slot's and exported variable's absolute address; each exported function's thunk, a member of
+# its own, thunks/NAME.o; stub.o: the import table, the binding at the program's first toolkit call, the thunks'
+# resolver, gui_init). The library's objects: libgui.a's sources and libglos's drawing and code pages compiled as for
+# those, with -fdata-sections (each exported variable a section of its own, which sdk/gui/shlib.ld puts at its
+# place), and sdk/gui/shlib.c. tools/mkshlib.py generates the tables and the link's fragments from sdk/gui/exports.list
+# and imports.list (--generate), links, checks the link and packs (--link). `make shlib`, in make all; SHARED_APPS and
 # GUITESTS link the stub (S3). (The plan's "As built (S1)" and "As built (S3)" say what was decided on the way.)
 SHLIB_DIR := build/sdk/shlib
 # (GUI_PRIVATE_SRCS: libglos's settings' schema and checks, linked into the library as its own private code, in neither
@@ -2199,8 +2208,10 @@ build/sdk/libguis.a: sdk/gui/stub.c $(SHLIB_DIR)/gen.stamp build/sdk/GUI.SHL inc
 	$(Q)echo "  DJCC    sdk/gui/stub.c"
 	$(Q)$(DJCC) -c -o $(SHLIB_DIR)/abs.o $(SHLIB_DIR)/abs.s
 	$(Q)$(DJCC) -O2 -Wall -Wextra -Werror -Iinclude -I$(SHLIB_DIR) -c -o $(SHLIB_DIR)/stub.o sdk/gui/stub.c
+	$(Q)cd $(SHLIB_DIR)/thunks && $(DJCC) -c *.s
 	$(Q)rm -f $@
-	$(Q)$(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-ar rcs $@ $(SHLIB_DIR)/abs.o $(SHLIB_DIR)/stub.o
+	$(Q)$(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-ar rcs $@ $(SHLIB_DIR)/abs.o $(SHLIB_DIR)/stub.o \
+	  $(SHLIB_DIR)/thunks/*.o
 # The shared toolkit's step S5 (versions): a test library 1.(n+1), build/sdk/next/GUI.SHL (with GUI.COF and GUI.map),
 # one minor past the toolkit's lists whatever they are: the same objects as GUI.SHL's plus one export
 # (tests/dos/shlib/next.c: gui_next_probe) and one import with its fallback (glos_time, libglos's: the library's own
@@ -2231,8 +2242,10 @@ $(SHLNEXT_DIR)/libguis.a: sdk/gui/stub.c $(SHLNEXT_DIR)/GUI.SHL include/glos/gui
 	$(Q)echo "  DJCC    sdk/gui/stub.c (the test library 1.(n+1)'s)"
 	$(Q)$(DJCC) -c -o $(SHLNEXT_DIR)/shlib/abs.o $(SHLNEXT_DIR)/shlib/abs.s
 	$(Q)$(DJCC) -O2 -Wall -Wextra -Werror -Iinclude -I$(SHLNEXT_DIR)/shlib -c -o $(SHLNEXT_DIR)/shlib/stub.o sdk/gui/stub.c
+	$(Q)cd $(SHLNEXT_DIR)/shlib/thunks && $(DJCC) -c *.s
 	$(Q)rm -f $@
-	$(Q)$(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-ar rcs $@ $(SHLNEXT_DIR)/shlib/abs.o $(SHLNEXT_DIR)/shlib/stub.o
+	$(Q)$(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-ar rcs $@ $(SHLNEXT_DIR)/shlib/abs.o $(SHLNEXT_DIR)/shlib/stub.o \
+	  $(SHLNEXT_DIR)/shlib/thunks/*.o
 build/dj/PMVGA.EXE: tests/dos/pmvga.c
 	@mkdir -p build/dj
 	$(Q)echo "  DJCC    $<"
@@ -2330,8 +2343,10 @@ APP_DEPS_$(1) += build/sdk/gloswrap.opt tools/wrapcheck.py
 # shared code (pdffont.c's TrueType reader, rpane.c's tasks), for a static link. Shared, the stub's abs.o defines every
 # export, so nothing of libgui.a is linked today; left on the line, a toolkit function the library doesn't export,
 # called from that code, would be linked from it, a second copy with data of its own beside the library's. Without it
-# that is an undefined symbol and the link stops.
-APP_SLIBS_$(1) = $$(filter-out build/sdk/libgui.a,$$(APP_LIBS_$(1)))
+# that is an undefined symbol and the link stops. (lazy-map, 2026-12-31) And the stub after them again: each exported
+# function's thunk is a member of its own, linked by a call, so one called only by that code (pdffont.c's ttf_*) is
+# found there, not nowhere, nor (a gfx_ or cp_ one) in libglos.a: a second copy of the library's code in the app.
+APP_SLIBS_$(1) = $$(filter-out build/sdk/libgui.a,$$(APP_LIBS_$(1))) build/sdk/libguis.a
 ifeq ($$(findstring gloswrap.opt,$$(APP_LINK_$(1))),)
 APP_LINK_$(1) += @build/sdk/gloswrap.opt -Wl,-Map,build/apps/$(2).map -Wl,--cref
 APP_AFTER_$(1) := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/$(2).map

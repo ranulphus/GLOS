@@ -387,14 +387,20 @@ python3 tools/glosmark.py APP.EXE
 
 No libgui.a anywhere on the line (a toolkit function the library doesn't export would be linked from it, a second
 copy with data of its own); the Makefile's `SHARED_APPS` link GLOS's apps so (`build/apps/NAME.link` says which way
-each was linked). The SDK ships both libraries.
+each was linked). The SDK ships both libraries. `libguis.a` after every object that calls the toolkit, as for any
+archive: each exported function is a small thunk of its own in it, linked only when called (an object after it on
+the line would find a toolkit function nowhere, or a `gfx_` or `cp_` one in libglos.a, a second copy).
 
 **The rules an app keeps:**
 
-- **`gui_init` first.** The stub's constructor maps the library before `main`; `gui_init` (the stub's own function)
-  says whether that worked. A toolkit function called before it, from a constructor of the app's own, or on a way
-  through `main` that skips it (a command with no window: Disk Tools' scheduled backup) is a jump into a window that
-  may have nothing in it. Such a way calls nothing of the toolkit.
+- **`gui_init` first.** The stub maps the library at the program's first toolkit call (since 2026-12-31; before
+  `main` until then): for an app, `gui_init` (the stub's own function), which says whether that worked. A program that
+  calls nothing of the toolkit (a command with no window: Disk Tools' scheduled backup, PKG's commands) never maps it:
+  nothing loaded, and it runs with GUI.SHL missing or damaged. A first call that isn't `gui_init` maps it too; refused,
+  it says the same line `gui_init` would and ends the program (exit code 1), having nothing to call.
+- **The exported variables are there from the first toolkit call:** read `gui_theme`, `gui_font` or `gfx_fmt888` only
+  after `gui_init` (or another toolkit call); a program that must read one before calls `__gui_bind()` first (the
+  stub's: 0 when the library is mapped and bound, -1 when it can't be, nothing said), as SHLTEST does before `main`.
 - **`gui_init` may say -1** where the static toolkit's said 0: no GLOS, a GLOS older than shared libraries or than
   the app's toolkit, GUI.SHL missing or damaged, no memory. The stub has said why already, on the program's output
   and as a notice ("NOTES needs GLOS's toolkit 1.5 or later; this GLOS has 1.3. Update GLOS."): the app ends, as
@@ -418,16 +424,19 @@ each was linked). The SDK ships both libraries.
     `gui_class`) are frozen as they are: a later toolkit that wants more has a new structure and a new function;
   - `gui_node`, `gui_dir`, `gui_menu`, `gui_task` and `gui_cmd` are opaque;
   - nothing of `sdk/gui`'s own headers (`guiint.h` and the like).
-- **A toolkit function's address** in the app is its slot in the library's jump table, not the function: hand it on
-  and call it (`gui_fopen` to the app's own code), but don't compare it with a pointer the toolkit gives back.
+- **A toolkit function's address** in the app is its thunk in the app (lazy-map: `jmp *` a word bound to its slot in
+  the library's jump table at its first call), not the function: hand it on and call it (`gui_fopen` to the app's own
+  code), but don't compare it with a pointer the toolkit gives back.
 - **The exported variables** (`gui_theme`, `gui_font`, `gui_bold`, `gui_mono`, `gfx_fmt888` and the other formats,
-  the fonts) are at fixed places in the library's window: use them as before.
+  the fonts) are at fixed places in the library's window: use them as before, once the library is mapped (above).
 - **Threads:** the toolkit's tasks run the library's code on the app's own worker threads, its calls into the C
   library through the app's lock, as the static toolkit's did.
 
 **Debugging.** The library's link, `build/sdk/GUI.COF`, has its symbols: a crash in it is the app's, its report has
 the library's line, and `tools/symcrash.py REPORT --exe APP.EXE` names the library's addresses from GUI.COF beside
-the app's (supervisor.md §19.1); a DJGPP gdb takes `add-symbol-file build/sdk/GUI.COF` (§19.2). An app linked with
+the app's (supervisor.md §19.1); a DJGPP gdb takes `add-symbol-file build/sdk/GUI.COF` (§19.2), and the library's
+code is there from the stub's `__gui_bound`, called once it is mapped and started (`break __gui_bound`, then a
+breakpoint in the library's code). An app linked with
 libgui.a instead is the same program with its own copy: the way to tell a fault of the library's from the app's.
 
 **The static library stays** (`build/sdk/libgui.a`): for a program that must run on any GLOS, one before MODULES or

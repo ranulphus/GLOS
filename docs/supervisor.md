@@ -1467,9 +1467,12 @@ owner's "shared library, mapped once", 2026-12-14). The format is GLOS's own (`i
 header, then the code and the initialised data), a fixed-address link made at build time (`tools/mkshlib.py`):
 `build/sdk/GUI.SHL`, in GLOS's folder, and `GUI.COF`, its unstripped link, which stays on the build host.
 
-- **MAP** (MODULES 12h, 0; `struct glos_mod_map`) is asked by an app's stub before its `main` (the toolkit's
-  constructor, `sdk/gui/stub.c`), with the minor its SDK had. Any 32-bit program at its own level may ask, an app
-  or not yet one, in the system VM or a machine: it is answered before `api2_call()`'s app checks.
+- **MAP** (MODULES 12h, 0; `struct glos_mod_map`) is asked by an app's stub at the program's first toolkit call
+  (`sdk/gui/stub.c`; before `main` until 2026-12-31): for an app its `gui_init`, so before the library's INIT, from
+  the same thread; a program that calls nothing of the toolkit never asks. With the minor its SDK had. Any 32-bit
+  program at its own level may ask, an app or not yet one, in the system VM or a machine: it is answered before
+  `api2_call()`'s app checks. The window isn't kept from the DPMI allocator meanwhile: its blocks grow up from 4 MB,
+  and the memory caps keep them far below 7F400000h.
   - **Refused** (GLOS_E_REFUSED, `GLOS-SHLIB refuse psp= why= need= have=`): a 16-bit client, a child inside its
     parent's context (level 2), CS and DS of different bases, a CS or DS limit short of the window's end (the stub
     opens them first), the window not free, a second MAP, and a call inside DOS (the system VM's InDOS set: an INT
@@ -2320,7 +2323,9 @@ gdb -ex 'set architecture i386' -ex 'target remote | ssh -W localhost:2345 pc'
     `i586-pc-msdosdjgpp` has the symbols.
 - **The shared toolkit** (§12.8) is at the same addresses in every program, its link's own: a DJGPP gdb takes
   its symbols with `add-symbol-file build/sdk/GUI.COF` and no offset (the program's addresses are offsets in its
-  segments, and so are the library's); a Linux gdb works by address, `nm` of GUI.COF. The window's code is
+  segments, and so are the library's); a Linux gdb works by address, `nm` of GUI.COF. The library is there from
+  the program's first toolkit call (the stub maps it then): break at the stub's `__gui_bound` (the app's symbol,
+  called once it is mapped and started) before setting one in its code. The window's code is
   read-only and shared by every program mapping that copy: gdb's INT3 is a memory write (`M`), so the kernel first
   makes each page it touches the debugged program's own copy (a frame of its own, still read-only to it, freed with
   its memory; logged once a page, `GLOS-GDB private page lin= psp=`), writes there and answers OK; every other

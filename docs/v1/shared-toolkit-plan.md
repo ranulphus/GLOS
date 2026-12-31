@@ -36,7 +36,8 @@ not changed by it.
   reads the file the first time through the caller's own DOS, as a crash report is written, keeps one copy per
   version in memory while any program maps it, and frees it after the last. (As built since 2026-12-20: on a drive of
   GLOS's own file system, always for a fixed disk, the kernel reads it itself whoever asks; the caller's DOS only
-  elsewhere. As built (S7).)
+  elsewhere. As built (S7).) (Since 2026-12-31 at the program's first toolkit call, not before `main`: a program that
+  calls none maps nothing. As built (lazy map).)
 - **Versions:** 1.n. A library keeps every older export; an app needs at least the minor it was built with, and
   is refused with a plain message when GLOS's library is older.
 - **Kernel:** a new file `kernel/dpmi/shlib.c` and small hooks (about 4 KB of code, one static pointer; tables
@@ -2182,3 +2183,126 @@ unchanged).
 **What the plan had wrong, in short:** nothing in PKG's line; "says the minor it needs in its index entry" needed the
 zip to say it too (a file on the PC has no index, and an index may be older than its packages). The documents' list
 held; gui.h's two comments were owed by the fourth batch.
+
+## As built (lazy map, 2026-12-31)
+
+Branch lazy-map (from main b2955bb6): the owner's optional item, to GLOS's agreed design. The stub maps GUI.SHL at the
+program's first toolkit call instead of before `main`, so a program that never calls the toolkit (DISKS -backup and
+-restore, PKG's commands, WEB -dump, PLAYER -time) never loads it: the load (GLOS's figures: about 180 ms cold through
+DOS on the bf6's system VM, 735 ms on the 486) is saved at each such start, and the program runs with GUI.SHL missing
+or damaged. What was done, and what the design had to meet:
+
+1. **Thunks, not slots: the app had no slots to point at a resolver.** The design's "every import slot starts at a
+   resolver" took the app's calls to go through slots of its own; they went straight to the library's jump table
+   (abs.s's absolute symbols: a call to gui_window was `call 7F401010h`, into a window that is empty before MAP). Now
+   each exported function but gui_init is a thunk in the app, an archive member of its own in libguis.a
+   (`tools/mkshlib.py --generate`'s `thunks/NAME.s`, assembled by the Makefile):
+   `_NAME: jmp *word` / `lazy: pushl $word; jmp ___gui_resolve`, the word (data) the lazy entry's address until bound,
+   then beside it the slot it binds to (`___gui_slot_NAME`, abs.s's, which now names every slot and every variable).
+   16 bytes of code and, in COFF's 16-byte sections, 16 of data per function called; an app links only the thunks it
+   calls (CALC 45, PKG 28, CONTROLS 275, FILES 148). Bound, a call costs one indirect jump more than before (the
+   thunk's, then the slot's jump as before).
+2. **The resolver** (`sdk/gui/stub.c`'s `__gui_resolve`, i386 cdecl): entered with the word's address and then the
+   caller's return address and arguments on the stack; keeps EAX, ECX and EDX (cdecl passes nothing in them, but
+   they cost nothing), aligns the stack for the C call (`__gui_lazy`, which returns only when the library is bound),
+   binds the word to its slot and puts the slot's address where the word's was, so its RET goes into the slot with the
+   caller's return address on top and the arguments untouched: the function runs as if called directly (a structure
+   returned through the caller's hidden pointer and the callee's `ret 4`, a double on the x87 stack: the host test's).
+   Each word is bound at its own function's first call (the design's "binds all slots" at the first call would need
+   the words gathered in one place, which per-function members aren't): the first of all maps; every later first call
+   finds the library bound (a test, no lock, no MAP) and binds its word. As GLOS sees it, nothing differs: one MAP.
+3. **The lock:** `__gui_bind()` holds a flag taken by `xchg` round the MAP and the library's start; a thread that
+   finds it taken sleeps a millisecond (`glos_sleep`) and tries again, then finds the library bound and goes on (the
+   kernel refuses a second MAP, "mapped"). Not libglos's `glos_lock`, which is a GLOS handle and so an app's, while
+   the first call may come before INIT; the wait is only met with a second thread, which only an app has. Bound, no
+   lock is taken. A refusal is remembered and not tried again, as before.
+4. **gui_init and a refusal:** gui_init (the stub's own function) binds, then calls the library's gui_init: for an app
+   the MAP still comes before INIT ("GLOS-SHLIB map psp=" before "GLOS-APP start"), from the same thread, just later.
+   Refused, gui_init says the same line as before and returns -1. A first call that isn't gui_init, refused, says the
+   same line (and posts it, the program made an app if it isn't one: `glos_is_app() || glos_init()`) and ends the
+   program, exit code 1 (`_exit` if that comes again from an atexit function's toolkit call): there is nothing to call.
+   Without GLOS, gui_init says -1 alone, as the static toolkit's; any other first call says "NAME needs GLOS's
+   toolkit, and GLOS isn't running." and exits 1. The line is said once a program.
+5. **The variables are bound with the library, at the first function call** (they are absolute addresses in the
+   window: no access to one can be caught). No shared app reads one before its first toolkit call: each of the 22
+   calls gui_init first on every way into `main` that opens a window (BENCH, SKI, WEB, PKG, PLAYER and DISKS run some
+   of their own code first: arguments, the clock, `glos_home`, PKG's sources file), and their headless ways read none
+   (the walks below). A program that must read one first calls `__gui_bind()` (0 or -1, nothing said): SHLTEST does,
+   from a constructor of its own, in every mode but the new `lazy`, so its checks of the library's data and code
+   before gui_init, and the gdbshl case's write at its `main`, are as they were. docs/gui.md §1.15 says so for an
+   app's author.
+6. **The link line:** with a member per function, an object after libguis.a on the line that calls a toolkit function
+   none before it calls would find it nowhere (abs.o, linked whole, defined every export before), or, a `gfx_` or `cp_`
+   one, in libglos.a: a second copy of the library's code. The shared apps' `APP_SLIBS` end with libguis.a again (the
+   PDF Viewer's pdffont.c calls ttf_*, the apps/shared sources after the stub on the line); no shared app's map has
+   libglos's gfx or cp members; shlib_test.py's GUITEST check looks for them in libglos.a alone now (a thunk member is
+   named after its function, gfx_fill.o).
+7. **GLOS's note, in the stub's comment:** the window (base plus GLOS_MOD_AT) isn't reserved by the DPMI allocator;
+   mapping before `main` reserved it only by taking it first. DPMI blocks grow upward from 4 MB: a program would need
+   about 2 GB of allocations before its first toolkit call to collide, which the memory caps rule out.
+8. **A debugger's hook:** `__gui_bound()`, called once on the binding thread when the library is mapped and started.
+   gdb could set a breakpoint in the library's code at an app's `main` before; now it breaks at `__gui_bound` first
+   (shlib-gdb does). supervisor.md §12.8 and §19.2, docs/gui.md §1.15.
+
+**The headless ways, checked** (a walk of each program's own code from the way's function: every source compiled again
+with `-fno-inline -ffunction-sections -fdata-sections`, the graph each section's relocations, a toolkit export reached
+by name, a function or a variable, a hit; libglos, libhttp, libtls, BearSSL and libsshc name no toolkit symbol, by
+`nm -u`, and a callback the app hands them is an edge where its address is taken):
+
+- **WEB -dump** (`dump`): 88 sections, nothing of the toolkit.
+- **PLAYER -time** (`timing`): 321 sections, nothing.
+- **DISKS -backup and -restore** (`headless`): reaches `gui_task_progress`, `gui_task_cancelled` (`bk_tick`) and
+  `gui_task_post`, `gui_message`, `gui_ask_secret` (`ask`, by `asking`'s password callback), each behind `if (!j->t)
+  return`, the job's task, set only by the window's `work` (headless's job is zeroed): with those five left out,
+  nothing (the fourth batch's walk, held).
+- **PKG's commands** (`main` less `pkg_window`): reaches `pkg_status` (`pkg_say`, behind `if (windowed)`) and
+  `pkg_cancelled` (`stopped`, behind `windowed &&`); `windowed` is set only on the window's way: nothing else. The
+  window's way reads its sources (`load_sources`) before gui_init and calls nothing of the toolkit there.
+
+**Sizes:** GUI.SHL byte for byte main's (694,048 bytes; the library is unchanged). The 22 shared apps stripped (as
+installed): +1,024 to +9,216 bytes each, 71,680 in all (the thunks, 32 bytes each, in 512-byte steps); with symbols
+more (each thunk's three names). libguis.a 472,852 bytes (was 42,194: 630 members). The static copies (`make
+shared-statics`) byte for byte as before.
+
+**Tests,** 2026-12-31: `make -s -j8 all apps dos-tests build/apps/PKG.EXE` (-Werror; wrapcheck through the lock in
+each) and `make shared-statics` (the static copies byte for byte); `python3 tools/mkshlib.py --check` PASS (631
+functions, 13 variables, 111 imports, 59 structures); `make host-test-run` PASS (shlib_test.py 0 failures,
+shlib_stub_test 0 failures both ways, symcrash_test and pkgtool_test 0 failures); `make gui-goldens-run` PASS (the
+host's builds compile the toolkit in: no stub there). What the host checks hold:
+- `tests/host/shlib_stub_test.c` (both stubs, 1.n and 1.(n+1); now built `-m32 -no-pie -pthread`): its cases as
+  before, every one a lazy start (gui_init the first call), and through real thunks (the generated `thunks/gui_quit.s`
+  four times, with ELF's names and the function renamed, each bound to a slot of the test's own): no call, no MAP and
+  no limits opened; the first call (not gui_init) maps once, starts the library, binds its word and runs its slot with
+  the caller's arguments; again straight through the word; other functions' first calls bound with no MAP (a
+  structure and a double returned through thunks); gui_init after, the library's; two threads calling first, the
+  second held on the lock while the first is inside MAP: one MAP, both answers right; a refused MAP and no GLOS at a
+  first call (a child process): the line, the notice, exit 1, the slot never run; `__gui_bind` first, then a call: one
+  MAP. Mutations caught: the word left unbound (2 failures), the word's address read from the wrong place (a crash).
+- `tests/host/shlib/shlib_test.py`: GUITEST's toolkit functions thunks (`jmp *word`, the word's way in the resolver,
+  its slot the library's), exactly the functions its object calls, the slots and variables absolute where the library
+  has them, the stub with no constructor (nothing mapped before `main`); the test library's next cases with the slots'
+  names (gui_next_probe's slot the one new symbol of abs.s; SHLNEXT's gui_next_probe a thunk bound to it).
+- Loop A (written, not run here: the gate's):
+  - the native suite's `shlib-apps` and the batch cases' `shared-each-mapped`: `shlib_starts` as it was (every start,
+    an INIT, mapped before it; a program with no INIT is no start), its words for lazy mapping; checked against GLOS's
+    caveat: no shared app INITs before gui_init on a way that opens a window (WEB's and PKG's `glos_init` are their
+    headless ways'; no NET or AUDIO call before gui_init in a machine, which would INIT it implicitly);
+  - the shlib suite's S2 case: `SHLTEST lazy` (nothing at GLOS_MOD_AT at its main, the limits open; its first call,
+    gfx_text_width, maps, its code the file's, INFO's users one more; gfx_px's first call and gui_init after, no second
+    MAP): `lazy-one-map`, one load and one map;
+  - shlib-gdb breaks at `__gui_bound` (`at-bound`, was `at-main`) before the breakpoint at gui_button;
+  - headless runs map nothing (`shlib_tried`: no load, map, refuse or fallback line in their stretch of the log): the
+    sshc suite's backup case (`headless-no-shlib`, eight DISKS runs), the https suite's WEB -dump runs
+    (`web-dump-no-shlib`), the pkg suite's commands (`commands-no-shlib`), the audio suite's PLAYER -time
+    (`player-time-no-shlib`);
+  - dry runs (scratch, against made-up logs): shlib_starts (GUI starts in the system VM and a machine mapped; a start
+    with no map flagged; a headless run no start; an INIT before its map flagged, as its docstring says), shlib_tried
+    (load, map, refuse, fallback; not unmap, idle, free), CALC.EXE's `___gui_bound` and GUI.COF's gui_button for
+    shlib-gdb, and every name the changed cases read bound.
+
+**For GLOS:** nothing in the kernel changes. A program's first toolkit call may now come from any of its threads
+(none of the 22 does: each calls gui_init first, on its main thread) and at any time, not only before `main`: a MAP
+from a worker thread, or long after the start (with the window then free only by the allocator's distance). The
+headless ways' starts have no GLOS-SHLIB lines at all now. A window-create line in GLOS's log would let `shlib_starts`
+key on a map before an app's first window instead of before its INIT (for an app that INITs before its first toolkit
+call: none does today).
