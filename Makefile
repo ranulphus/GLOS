@@ -312,6 +312,15 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	  apps/shared/pdf.c apps/shared/pdfcrypt.c loader/inflate.c build/host/libpdfbr32.a -lm \
 	  && GLOS_HOST_DRIVES=build/host/rtext-drives build/host/rtext_test \
 	  && GLOS_HOST_DRIVES=build/host/rtext-bare build/host/rtext_test nofaces
+	@# (the rich-text view's incremental layout: docs/v1/toolkit-parity-plan.md 1, step R3. Random changes to a gui_rdoc
+	@# and a gui_rtext shown: each one's damage drawn alone is the window drawn whole, and the layout it left is the one
+	@# made whole; with the scaled fonts, and again with the bitmap faces alone)
+	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
+	  -DGLOSSHIM_NO_MAIN \
+	  -o build/host/richlay_test tests/host/richlay_test.c tests/host/glosshim.c $(GUI_SRCS) \
+	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) \
+	  && GLOS_HOST_DRIVES=build/host/rtext-drives build/host/richlay_test \
+	  && GLOS_HOST_DRIVES=build/host/rtext-bare build/host/richlay_test 120
 	@# (the toolkit's MDI: docs/v1/toolkit-parity-plan.md 5, step M2. A child's frame against the window manager's own:
 	@# kernel/wm/wm.c linked beside the shim's frame.c and theme.c, at 8, 16 and 32 bits; ICONS.DAT beside it)
 	@rm -rf build/host/mditest-drives && mkdir -p build/host/mditest-drives/C/GLOS \

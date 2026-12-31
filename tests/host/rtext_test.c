@@ -22,6 +22,8 @@
  * without the faces).
  *
  * Step R2's part: the document (sdk/gui/rtext.c) and its file, GRT (sdk/gui/rtfile.c), below ("Step R2"), run first;
+ * (R3) with the paragraphs' index checked against the text at each step of the fixed cases and the fuzz (every
+ * paragraph's start, and offsets anywhere found in their paragraph as the model finds them by reading its bytes);
  *
  *     rtext_test doc         ... that part alone (no faces needed: for AddressSanitizer's runs) */
 #include <stdio.h>
@@ -480,6 +482,14 @@ static int doc_is(struct gui_rtext *d, const struct model *m, const char *where)
         where, gui_rtext_length(d), m->n);
     DOC(runs_sound(d), "%s: the runs", where);
     DOC(gui_rtext_paras(d) == m->np, "%s: %ld paragraphs, the model's %ld", where, gui_rtext_paras(d), m->np);
+    DOC(rt_index_sound(d), "%s: the paragraphs' index (R3) isn't the text's", where);
+    for (i = 0; i < 18; i++) {                  /* (R3: offsets anywhere, the index's paragraph the model's, found by
+                                                   reading the text; the ends, and a fixed spread, so the fuzz's own
+                                                   draws stay as they were) */
+        at = i == 0 ? 0 : i == 1 ? m->n : (long)(((unsigned long)i * 2654435761u + (unsigned long)m->n) % (unsigned long)(m->n + 1));
+        DOC(gui_rtext_para_of(d, at) == m_para_of(m, at), "%s: offset %ld's paragraph %ld, the model's %ld", where, at,
+            gui_rtext_para_of(d, at), m_para_of(m, at));
+    }
     for (at = 0; at <= m->n; at = end > at ? end : at + 1) {
         long s = gui_rtext_run(d, at, &end, &f);
         DOC(s == at && (at == m->n ? end == at : end > at && end <= m->n), "%s: the run at %ld: %ld to %ld", where, at, s, end);

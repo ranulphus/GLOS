@@ -27,7 +27,10 @@
  * figure); one aligned right with the same end, its start; a mnemonic's mark kept, after it; moved, from the start; a
  * status line's, its end; a centred label, all of it; a label fitted to its width, all of it. (2026-12-31) A status
  * bar's section told a text, that section alone: its tail, the same text nothing, an icon or a text cut with "..."
- * the section; a progress bar's fill, the section, the same fill nothing. */
+ * the section; a progress bar's fill, the section, the same fill nothing. (2026-12-31, the parity plan's R3) A rich text
+ * view's change, what of it looks otherwise: a character typed onto a gui_rdoc's last paragraph, its line; a gui_rtext
+ * shown, a character typed into a paragraph, its line; the paragraph grown by a line, it and everything under it; a
+ * chat's line added while it is scrolled back, its bar alone. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -341,6 +344,65 @@ static void rich_focus(void)
     done(win);
 }
 
+
+/* (R3) A rich text view's change: the lines that look otherwise, and what is under a paragraph that grew. */
+static void rich_finer(void)
+{
+    struct gui_window *win = gui_window("rich finer", 360, 240, 0);
+    struct gui_widget *v = gui_richview(win->root), *c;
+    struct gui_rdoc *d = gui_rdoc_new();
+    struct gui_rtext *t = gui_rtext_new();
+    unsigned long n, line;
+    int i;
+    gui_grow(v, 1);
+    for (i = 0; i < 6; i++) {
+        gui_rdoc_block(d, GUI_RB_PARA, 0);
+        gui_rdoc_text(d, "Words of a paragraph, ", -1, 0, NULL);
+        gui_rdoc_text(d, "some of them bold", -1, GUI_RS_BOLD, NULL);
+        gui_rtext_insert(t, gui_rtext_length(t), i ? "\nWords of a paragraph, a short one" : "The first", -1, NULL);
+    }
+    gui_richview_set(v, d);
+    gui_show(win, 1);
+    settled(win, "a rich text view of six paragraphs");
+    line = (unsigned long)v->r.w * 24;          /* (a line's band: its height and 7 pixels more, across the view) */
+    damage_drawn();
+    gui_rdoc_text(d, "!", 1, GUI_RS_BOLD, NULL);
+    gui_richview_changed(v);
+    settled(win, "a character typed onto its last paragraph");
+    n = damage_drawn();
+    CHECK(n && n <= line, "a character typed onto a gui_rdoc: %lu pixels drawn, a line %lu", n, line);
+    gui_richview_set_rtext(v, t);
+    settled(win, "a gui_rtext of six paragraphs shown");
+    damage_drawn();
+    gui_rtext_insert(t, gui_rtext_para_start(t, 1) + 3, "x", 1, NULL);
+    settled(win, "a character typed into its second paragraph");
+    n = damage_drawn();
+    CHECK(n && n <= line, "a character typed into a gui_rtext: %lu pixels drawn, a line %lu", n, line);
+    gui_rtext_insert(t, gui_rtext_para_start(t, 1) + 3, " and words enough to take this paragraph past its line", -1,
+                     NULL);
+    settled(win, "its second paragraph grown by a line");
+    n = damage_drawn();
+    CHECK(n > area(v) / 2, "a gui_rtext's paragraph grown by a line: %lu pixels drawn, the view %lu", n, area(v));
+    gui_richview_set(v, NULL);
+    gui_rtext_free(t);
+    done(win);
+    win = gui_window("chat finer", 360, 240, 0);
+    c = gui_chatview(win->root, 100);
+    gui_grow(c, 1);
+    for (i = 0; i < 30; i++)
+        gui_chat_line(c, "alice", 0xC03020, "A line of the chat, said again");
+    gui_show(win, 1);
+    settled(win, "a chat of thirty lines");
+    gui_richview_set_pos(c, 0);
+    settled(win, "scrolled back to its start");
+    damage_drawn();
+    gui_chat_line(c, "bob", 0x208040, "One more");
+    settled(win, "a line added while it is scrolled back");
+    n = damage_drawn();
+    CHECK(n && n <= (unsigned long)GUI_SB * (unsigned long)c->r.h, "a chat's line added, scrolled back: %lu pixels drawn, "
+          "its bar %lu", n, (unsigned long)GUI_SB * (unsigned long)c->r.h);
+    done(win);
+}
 
 /* (2026-12-20) A widget on a hidden page told new text damages nothing (its place is the shown page's); the page shown,
    it is drawn whole there. */
@@ -764,6 +826,7 @@ int main(void)
     inside_damage();
     relayout();
     rich_focus();
+    rich_finer();
     hidden_page();
     line_damage();
     status_sections();
