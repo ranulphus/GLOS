@@ -2009,6 +2009,16 @@ void gui_rtext_watch(struct gui_rtext *d, void (*fn)(void *ctx, long para, long 
 int gui_rtext_load(struct gui_rtext *d, const char *bytes, long n, int format, char *err, int room);  /* (new
                                            function) */
 char *gui_rtext_save(struct gui_rtext *d, int format, long *n);        /* (new function) */
+/* (The parity plan's step R3) A rich-text view showing a gui_rtext (the app's: the view never frees it; NULL: none),
+   its paragraphs laid out with their formats (fonts at their sizes, colours, highlight, underline, strike, raised and
+   lowered; alignment, indents, spacing, line spacing, tabs, lists' marks, a quote's bar, code's shading; a picture its
+   shown size, its pixels if it has them at that size). Laid out again as the document changes, the paragraphs that
+   changed alone (it tells the view, as gui_rtext_watch tells the app: gui_richview_changed isn't needed), and only
+   what of them looks otherwise drawn again. Scrolled, its text chosen and copied, found and tinted as a gui_rdoc's
+   (a block is a paragraph, its bytes from the paragraph's start); read-only (the editor, R4, edits). The view given
+   a gui_rdoc (gui_richview_set), another gui_rtext or NULL shows it no more; so does another view given it, and its
+   own view as the document is freed. */
+void gui_richview_set_rtext(struct gui_widget *w, struct gui_rtext *d);        /* (new function) */
 /* (toolkit 2) A code editor: the text in a piece table (big files), a margin (numbers, marks with notes the pointer
    shows, fold boxes for what is indented under a line), colours from a lexer, brackets matched, columns chosen
    (Alt), zoom (Ctrl with the wheel, + and -), completion (Ctrl+Space asks the app; gui_code_complete shows its words)

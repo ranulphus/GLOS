@@ -495,6 +495,8 @@ static void told(struct gui_rtext *d, long para, long gone, long made)
     d->changes++;
     if (d->watch)
         d->watch(d->watch_ctx, para, gone, made);
+    if (d->lay_fn)
+        d->lay_fn(d->lay_ctx, para, gone, made);
 }
 
 static int prim_put(struct gui_rtext *d, const struct rt_op *o)       /* a splice's bytes put in */
@@ -783,6 +785,8 @@ void rt_free(struct gui_rtext *d)
 {
     if (!d)
         return;
+    if (d->lay_fn)                              /* (a view showing it shows it no more) */
+        d->lay_fn(d->lay_ctx, -1, 0, 0);
     if (d->pending)
         step_drop(d->pending);
     gui_undo_free(d->undo);                     /* (first: its steps hold formats) */

@@ -95,6 +95,10 @@ struct gui_rtext {
        starts between the two). pst has room for proom paragraphs, as paras has. */
     long *pst;
     long from, shift;
+    /* (R3) The view showing it (rtview.c's: its layout told which paragraphs changed, as `watch` is; -1 0 0 as the
+       document is freed) */
+    void (*lay_fn)(void *ctx, long para, long gone, long made);
+    void *lay_ctx;
 };
 
 /* rtext.c's, for rtfile.c */
