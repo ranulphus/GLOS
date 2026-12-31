@@ -231,7 +231,10 @@ static void churn_in(const struct gfx_fmt *f, const char *name, int framed, u32 
         if (framed) {
             struct gfx_region none = mp->dirty;
             wm_damage_all(mp);
+            mp->bottom_up = 1;                  /* (2026-12-31) with effects: bottom up alone, as before the top-down
+                                                   pass, the picture that pass must come to */
             wm_compose(mp, &ref);
+            mp->bottom_up = 0;
             mp->dirty = none;
         } else {
             model(mp, &ref);
@@ -380,6 +383,121 @@ static void effects(void)
         free(scr.pix);
     }
     wm_destroy(&m, top), wm_destroy(&m, under);
+}
+
+/* (2026-12-31, p4cuda: Notepad shown over TEXCUBE's presented window, listed and on the task bar but undrawn for
+   seconds, while the composer, bottom up with effects on, read TEXCUBE's pixels back from the card's memory first) A
+   window shown whose app hasn't drawn in it is in the very next composition: its frame as the theme draws it, its
+   client area its own pixels (white, a new window's), never what the screen had there (an app's frames presented
+   straight to it: here a colour of none of theirs). It is drawn before the window beneath it, whose client area was
+   damaged whole in the same turn (TEXCUBE's END outside a present), and nothing of that one is drawn under the new
+   window's solid part (its frame less its corners). Each theme, two depths, effects on and off. The window beneath
+   keeps its pixels where a spy engine sees each read of them (its sync), and looks at the screen then. */
+static struct wm *sf_m;
+static struct gfx_surface *sf_scr;
+static struct wm_window *sf_new, *sf_under_w;
+static int sf_drawn, sf_early, sf_under;
+
+static int spy_fill(struct gfx_surface *s, const struct gfx_rect *r, unsigned px)
+{
+    (void)s, (void)r, (void)px;
+    return 0;
+}
+
+static int spy_copy(struct gfx_surface *d, const struct gfx_rect *r, const struct gfx_surface *s, int sx, int sy)
+{
+    (void)d, (void)r, (void)s, (void)sx, (void)sy;
+    return 0;
+}
+
+static int spy_mono(struct gfx_surface *s, const struct gfx_rect *r, int x, int y, const unsigned char *bits, int w,
+                    int h, unsigned stride, unsigned fg, unsigned bg)
+{
+    (void)s, (void)r, (void)x, (void)y, (void)bits, (void)w, (void)h, (void)stride, (void)fg, (void)bg;
+    return 0;
+}
+
+static void spy_sync(const struct gfx_surface *s)
+{
+    struct gfx_rect c, at, core;
+    s32 r;
+    (void)s;
+    if (!sf_new)
+        return;                                 /* (not looking) */
+    sf_drawn++;
+    wm_client(sf_m, sf_new, &c);
+    if (gfx_get(sf_scr, c.x + c.w / 2, c.y + c.h / 2) != gfx_px(&sf_scr->fmt, 0xFFFFFF))
+        sf_early++;                             /* the window beneath drawn before the new one */
+    wm_client(sf_m, sf_under_w, &at);           /* (where its pixels land now: its client area in the clip) */
+    r = sf_m->look.effects ? sf_m->look.style.corner : 0;
+    core = sf_new->frame;
+    core.x += r, core.y += r, core.w -= 2 * r, core.h -= 2 * r;
+    if (gfx_rect_cut(&at, &sf_scr->clip) && gfx_rect_cut(&at, &core))
+        sf_under++;                             /* ... under the new one's solid part */
+}
+
+static const struct gfx_dev spy = { spy_fill, spy_copy, spy_mono, spy_sync };
+
+static void shown_first(void)
+{
+    static const struct gfx_fmt *const fmts[2] = { &gfx_fmt565, &gfx_fmt888 };
+    unsigned t, f, fx;
+    for (t = 0; t < themes_n; t++)
+        for (f = 0; f < 2; f++)
+            for (fx = 0; fx < 2; fx++) {
+                struct gfx_surface scr, ref;
+                struct theme_look c;
+                struct wm_window *under, *fresh;
+                struct gfx_rect cl;
+                struct wm m;
+                s32 x, y, r;
+                int white = 1;
+                wm_init(&m, &host, 320, 240, fmts[f]);
+                theme_look(&themes[t], &c);
+                wm_theme(&m, &c);
+                m.look.effects = (int)fx;
+                wm_bar(&m, 1);
+                screen_new(&scr, fmts[f], 320, 240);
+                screen_new(&ref, fmts[f], 320, 240);
+                under = wm_create(&m, 10, 8, 280, 170, "TEXCUBE", WF_FRAME, 0);
+                gfx_fill(&under->store, 0, 0, under->store.w, under->store.h, 0xCC2222);
+                under->store.dev = &spy;
+                wm_show(&m, under, 1);
+                wm_set_focus(&m, under);
+                wm_compose(&m, &scr);
+                fresh = wm_create(&m, 60, 40, 160, 100, "Notepad", WF_FRAME, 0);
+                wm_client(&m, fresh, &cl);
+                gfx_fill(&scr, fresh->frame.x, fresh->frame.y, fresh->frame.w, fresh->frame.h, 0x22CC22);  /* (frames) */
+                wm_show(&m, fresh, 1);                  /* (as desk_win_state: shown, the focus) */
+                wm_set_focus(&m, fresh);
+                wm_damage(&m, under, 0);
+                sf_m = &m, sf_scr = &scr, sf_new = fresh, sf_under_w = under;
+                sf_drawn = sf_early = sf_under = 0;
+                wm_compose(&m, &scr);
+                sf_new = 0;
+                r = fx ? m.look.style.corner : 0;      /* (a rounded corner may cut into the client area's own) */
+                for (y = 0; y < cl.h; y++)
+                    for (x = 0; x < cl.w; x++)
+                        if (white && gfx_get(&scr, cl.x + x, cl.y + y) != gfx_px(fmts[f], 0xFFFFFF)
+                            && ((cl.x + x >= fresh->frame.x + r && cl.x + x < fresh->frame.x + fresh->frame.w - r)
+                                || (cl.y + y >= fresh->frame.y + r && cl.y + y < fresh->frame.y + fresh->frame.h - r))) {
+                            printf("shown-first: client %d,%d is %06x\n", x, y,
+                                   gfx_rgb(fmts[f], gfx_get(&scr, cl.x + x, cl.y + y)));
+                            white = 0;
+                        }
+                wm_damage_all(&m);
+                m.bottom_up = 1;                        /* (bottom up alone: the whole picture, as ever) */
+                wm_compose(&m, &ref);
+                CHECK(white && screens_same(&scr, &ref));
+                CHECK(sf_drawn > 0 && !sf_early && !sf_under);
+                if (!white || !screens_same(&scr, &ref) || sf_early || sf_under)
+                    printf("FAIL shown-first %s %u bits%s: white %d same %d early %d under %d of %d\n", themes[t].name,
+                           fmts[f]->bpp, fx ? " effects" : "", white, screens_same(&scr, &ref), sf_early, sf_under,
+                           sf_drawn);
+                wm_destroy(&m, fresh), wm_destroy(&m, under);
+                wm_bar(&m, 0);
+                free(scr.pix), free(ref.pix);
+            }
 }
 
 static void places(void)
@@ -1260,6 +1378,7 @@ int main(void)
     }
     places();
     effects();
+    shown_first();
     tool_frames();
     groups();
     embeds();

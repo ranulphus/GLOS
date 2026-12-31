@@ -172,6 +172,8 @@ struct wm {
                                            ([desktop] bar, bar_hide); out now (phase D) */
     u8 bar_group;                       /* the bar's buttons grouped by app: WG_AUTO (when they don't fit), WG_ALWAYS,
                                            WG_NEVER ([desktop] group) */
+    u8 bottom_up;                       /* (2026-12-31, the host's tests) effects composed bottom up alone, without
+                                           the top-down pass first: the picture that pass must come to */
 };
 enum { WG_AUTO, WG_ALWAYS, WG_NEVER };
 

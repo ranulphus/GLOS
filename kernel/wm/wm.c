@@ -1249,6 +1249,27 @@ void wm_frame_again(struct wm *m, struct wm_window *w)
     bar_stale(m);
 }
 
+/* (2026-12-31) The focus came or went: its frame's look alone changes (the title bar, its boxes), so its frame less
+   its client area is drawn again, not its pixels (a presented window's from its front block in the card's memory, by
+   the CPU: seconds on p4cuda's 7600 GT). A window shown inside another's: that one's frame (draw_window's focus). */
+static void focus_damage(struct wm *m, struct wm_window *w)
+{
+    struct gfx_rect c, r;
+    if (w && (w->flags & WF_EMBED))
+        w = wm_find(m, w->parent);
+    if (!w || !shown(w) || !framed(w))
+        return;
+    wm_client(m, w, &c);
+    r = w->frame, r.h = c.y - r.y;                      /* its border and title bar above the client area */
+    damage(m, &r);
+    r.y = c.y + c.h, r.h = w->frame.y + w->frame.h - r.y;   /* ... below it */
+    damage(m, &r);
+    r.y = c.y, r.h = c.h, r.w = c.x - r.x;              /* ... left of it, and right */
+    damage(m, &r);
+    r.x = c.x + c.w, r.w = w->frame.x + w->frame.w - r.x;
+    damage(m, &r);
+}
+
 void wm_set_focus(struct wm *m, struct wm_window *w)
 {
     struct wm_window *was = m->focus, *modal;
@@ -1265,10 +1286,8 @@ void wm_set_focus(struct wm *m, struct wm_window *w)
     if (was == w)
         return;
     m->focus = w;
-    if (was && shown(was))
-        damage(m, &was->frame);
-    if (w)
-        damage(m, &w->frame);
+    focus_damage(m, was);
+    focus_damage(m, w);
     bar_stale(m);
     bar_fit(m);
 }
@@ -1862,8 +1881,42 @@ int wm_compose(struct wm *m, struct gfx_surface *scr)
     gfx_region_set(&m->dirty, 0);
     gfx_region_cut(&todo, &all);
     gfx_region_bounds(&todo, &bounds);
-    if (m->look.effects) {                      /* (2026-12-12) bottom up in each piece: shadows on what is beneath,
-                                                   corners showing it (the damage was grown for them: damage) */
+    if (m->look.effects) {
+        /* (2026-12-31, p4cuda: Notepad shown over TEXCUBE's window undrawn for seconds, the composer reading the
+           window beneath it back from the card's memory first) Top down first: where a window is solid (its frame
+           less its rounded corners) and nothing above it reaches (their frames, the shadows beside them), it alone
+           is drawn there, the pixels bottom up would end with, and that part is done: a window just shown is on the
+           screen before anything beneath it is drawn again, and what it covers isn't drawn at all. (A rough region
+           covers too much: more is drawn, never less. A part whose pieces have no room stays for the next pass.) */
+        todo.rough = 0;
+        for (w = m->bottom_up ? 0 : m->top; w && todo.n && !todo.rough; w = w->below) {
+            struct gfx_rect solid[2];
+            s32 c = fx_corner(m, w), k;
+            if (!shown(w))
+                continue;
+            solid[0] = solid[1] = w->frame;
+            solid[0].y += c, solid[0].h -= 2 * c;       /* (its rows between the corners, whole; its columns) */
+            solid[1].x += c, solid[1].w -= 2 * c;
+            for (k = 0; k < 2; k++) {
+                struct wm_window *v;
+                vis = todo;
+                gfx_region_cut(&vis, &solid[k]);
+                for (v = w->above; v && vis.n && !vis.rough; v = v->above) {
+                    struct gfx_rect reach = v->frame;
+                    reach.w += m->look.style.shadow, reach.h += m->look.style.shadow;
+                    if (shown(v))
+                        gfx_region_sub(&vis, &reach);
+                }
+                for (i = 0; i < vis.n && !vis.rough; i++) {
+                    gfx_clip(scr, &vis.r[i]);
+                    draw_window(m, scr, w);
+                    draw_pointer(m, scr);
+                    gfx_region_sub(&todo, &vis.r[i]);
+                }
+            }
+        }
+        /* (2026-12-12) The rest bottom up in each piece: shadows on what is beneath, corners showing it (the damage
+           was grown for them: damage). */
         for (i = 0; i < todo.n; i++) {
             struct gfx_rect r = todo.r[i];
             gfx_clip(scr, &r);
