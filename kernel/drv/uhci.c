@@ -621,6 +621,10 @@ static void pad_report(struct usb_dev *d, const u8 *r, u32 len)
     else
         jp.rx = jp.ry = 128, jp.right = 0;
     jp.buttons = s.buttons;
+    jp.guide = s.home;                          /* (D1: a HID pad's Home, the Guide's: its press the desktop's) */
+    if (s.home && !d->guide)
+        deskin_guide((u32)d->pad - 1);
+    d->guide = s.home;
     joy_pad(d->pad - 1, &jp);
 }
 

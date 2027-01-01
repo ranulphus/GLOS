@@ -98,6 +98,9 @@ int hid_parse(const u8 *d, u32 len, int want, struct hid_pad *pad)
                         pad->wheel.max = max, pad->wheel.is_signed = (u8)signed_;
                     } else if (u == GD_HAT && rsize <= 8 && !pad->hat.bits) {
                         pad->hat.bit = (u16)p, pad->hat.bits = (u8)rsize, pad->hat.min = lmin, pad->hat.max = max;
+                    } else if ((u == 0x00010085u || u == 0x000C0223u) && rsize == 1 && !pad->home) {
+                        pad->home_bit = (u16)p;         /* (D1: System Main Menu or AC Home, the Guide's) */
+                        pad->home = 1;
                     } else if ((u >> 16) == PAGE_BUTTON && rsize == 1 && (u & 0xFFFF) >= 1 && (u & 0xFFFF) <= 16) {
                         u32 b = (u & 0xFFFF) - 1;
                         if (!(pad->button_mask >> b & 1)) {
@@ -178,6 +181,7 @@ int hid_pad_read(const struct hid_pad *pad, const u8 *r, u32 len, struct hid_pad
     for (i = 0; i < 16; i++)
         if ((pad->button_mask >> i & 1) && bits_at(r, len, pad->button_bit[i], 1))
             s->buttons |= (u16)(1u << i);
+    s->home = (u8)(pad->home && bits_at(r, len, pad->home_bit, 1));
     s->hat = 8;                                 /* centred */
     if (pad->hat.bits) {
         s32 v = (s32)bits_at(r, len, pad->hat.bit, pad->hat.bits) - pad->hat.min;

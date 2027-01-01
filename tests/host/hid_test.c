@@ -53,6 +53,17 @@ int main(void)
     CHECK(hid_pad_read(&p, y_btn4, sizeof y_btn4, &s) == 0 && s.buttons == 0x008);
     CHECK(hid_pad_read(&p, up_left, sizeof up_left, &s) == 0 && s.axis[0] == 0 && s.axis[1] == 0);
     CHECK(hid_pad_read(&p, right_start, sizeof right_start, &s) == 0 && s.axis[0] == 255 && s.buttons == 0x201);
+    {                                           /* (2027-01-01, D1) a pad whose Home is System Main Menu: s.home alone */
+        static const u8 home_desc[] = { 0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, 0x05, 0x09, 0x19, 0x01, 0x29, 0x02, 0x15, 0x00,
+                                        0x25, 0x01, 0x75, 0x01, 0x95, 0x02, 0x81, 0x02, 0x05, 0x01, 0x09, 0x85, 0x95, 0x01,
+                                        0x81, 0x02, 0x75, 0x05, 0x95, 0x01, 0x81, 0x01, 0xC0 };
+        static const u8 h_down[1] = { 0x04 }, b1[1] = { 0x01 };
+        struct hid_pad hp;
+        memset(&hp, 0, sizeof hp);
+        CHECK(hid_pad_parse(home_desc, sizeof home_desc, &hp) == 0 && hp.home && hp.home_bit == 2);
+        CHECK(hid_pad_read(&hp, h_down, 1, &s) == 0 && s.home == 1 && s.buttons == 0);
+        CHECK(hid_pad_read(&hp, b1, 1, &s) == 0 && s.home == 0 && s.buttons == 0x001);
+    }
 
     CHECK(hid_pad_parse(pad, sizeof pad, &p) == 0);
     CHECK(p.report_id == 1 && p.axes == (0x01 | 0x02 | 0x04 | 0x20) && p.button_mask == 0xFFF);
