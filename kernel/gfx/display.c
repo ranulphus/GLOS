@@ -2141,9 +2141,16 @@ static int w5_desc(struct radeon_gpu_desc *rd, u32 phys)
     if (said != ((u32)pd->vendor << 16 | pd->device)) {
         said = (u32)pd->vendor << 16 | pd->device;
         for (i = 0; i < 6 && (pd->bar[i] & ~15u) != rd->bar0; i++) ;
-        kprintf("GLOS-DISPLAY w5 %04x:%04x mem=bar%u %08x+%xh regs=%08x+%xh vram=%uKB%s reserved=%d\n", pd->vendor,
-                pd->device, i, rd->bar0, rd->bar0_bytes, rb, rlen, vram / 1024,
-                rg_vram_measure(pd->vendor, pd->device, regs, 0, 0) ? "" : " (the BIOS's)", n);
+        char res[80];                           /* (2027-01-01, DOS-GL's W3 lines: "glwin", every family's since
+                                                   W3, not W5's alone; and the reserved ranges themselves) */
+        u32 m = 0;
+        int j;
+        res[0] = 0;
+        for (j = 0; j < n && m + 20 < sizeof res; j++)
+            m += (u32)ksnprintf(res + m, sizeof res - m, " %x+%x", w5_res[j].off, w5_res[j].bytes);
+        kprintf("GLOS-DISPLAY glwin %04x:%04x mem=bar%u %08x+%xh regs=%08x+%xh vram=%uKB%s reserved=%d%s\n",
+                pd->vendor, pd->device, i, rd->bar0, rd->bar0_bytes, rb, rlen, vram / 1024,
+                rg_vram_measure(pd->vendor, pd->device, regs, 0, 0) ? "" : " (the BIOS's)", n, res);
     }
     return 1;
 }

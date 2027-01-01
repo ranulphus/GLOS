@@ -431,7 +431,8 @@ void rgdesk_lent_sync(void)
         dev->sync();
     if (lent && dev)
         kept = 1;                               /* (synced once: nothing of the module's queued from here on) */
-    if (lent && lent_said != lent) {
+    if (lent && dev && lent_said != lent) {     /* (2027-01-01: a card with no 2D module's desktop is the CPU's
+                                                   all along: nothing to say, DOS-GL's W3 lines on the 7600 GT) */
         lent_said = lent;
         kprintf("GLOS-DISPLAY 2d desktop=cpu app=%u (lent to its windowed GL; the cursor kept)\n", lent);
     }
@@ -443,8 +444,9 @@ void rgdesk_unlend(void)
     if (!was)
         return;
     lent = 0;
+    if (lent_said)                              /* (said only where its lending was: a module's engine) */
+        kprintf("GLOS-DISPLAY 2d desktop=engine app=%u (its claim ended)\n", was);
     lent_said = 0;
-    kprintf("GLOS-DISPLAY 2d desktop=engine app=%u (its claim ended)\n", was);
     if (last.valid)
         rgdesk_up(last.f, last.phys, last.pitch, last.bpp, last.width, last.height);
 }
