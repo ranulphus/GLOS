@@ -32,6 +32,7 @@
 #include "mixgain.h"
 #include "nic.h"
 #include "vm.h"
+#include "shellwords.h"
 #include "desk.h"
 #include "theme.h"
 #include "dos.h"
@@ -799,11 +800,41 @@ static void apply_read(void)
 /* The desktop has come on (display.c, the VM thread): [desktop] start's programs, in GLOS's folder when they have
    no folder of their own, each a job of nobody's; the desktop told of each (FILES.EXE, its shell, is watched:
    kernel/wm/desknoshell.c). */
+/* (2027-01-01, the dashboard's D1, docs/v1/apps/dashboard-plan.md §9 item 2) This start's shell: the loader's
+   flags (F8's "Dashboard this time" or "Desktop this time", BOOTNEXT's words, [boot] shell = console's text start),
+   else GLOS.CFG's [boot] shell. */
+int kcfg_shell_mode(void)
+{
+    char v[16];
+    u32 fl = vm.bi ? vm.bi->flags : 0;
+    if (fl & BI_F_SHELL_DASH)
+        return 1;
+    if (fl & BI_F_SHELL_DESK)
+        return 0;
+    if (fl & BI_F_SHELL_CON)
+        return 2;
+    v[0] = 0;
+    if (kcfg_get("boot", "shell", v, sizeof v) == 1)
+        return !strcmp(v, "dashboard") ? 1 : !strcmp(v, "console") ? 2 : 0;
+    return 0;
+}
+
+/* (D1) DASH.EXE, GLOS's folder's, started as the shell: the desktop's no-shell notice watches it as FILES.EXE's */
+static void dash_start(const char *dir)
+{
+    char cmd[120];
+    u32 seq;
+    ksnprintf(cmd, sizeof cmd, "%s\\DASH.EXE", dir);
+    desk_shell_posted(cmd, dir, agent_post_detached(cmd, dir, &seq) == 0 ? seq : 0);
+    kprintf("GLOS-CFG desktop-start cmd=%s (the dashboard: [boot] shell)\n", cmd);
+}
+
 void kcfg_desktop_started(void)
 {
     char list[128], cmd[200], dir[80], v[8];
     u32 i, n, seq;
     const char *p, *slash = 0;
+    int dash, dashed = 0;
     desk_shell_posted(0, 0, 0);                 /* (a new start: no shell until one is posted) */
     for (p = c.path; *p; p++)
         if (*p == '\\')
@@ -811,10 +842,13 @@ void kcfg_desktop_started(void)
     n = slash ? (u32)(slash - c.path) : 0;
     memcpy(dir, c.path, n);
     dir[n] = 0;
+    dash = kcfg_shell_mode() == 1;
     /* Help's tour of the desktop, once ([desktop] tour: the installer's, for the first start), or else the tip of
-       the day ([desktop] tips). HELP.EXE is in GLOS's folder. */
+       the day ([desktop] tips). HELP.EXE is in GLOS's folder. Neither over the dashboard (D1): its own. */
     v[0] = 0;
-    if (kcfg_get("desktop", "tour", v, sizeof v) == 1 && !strcmp(v, "on")) {
+    if (dash) {
+        ;
+    } else if (kcfg_get("desktop", "tour", v, sizeof v) == 1 && !strcmp(v, "on")) {
         char why[64];
         ksnprintf(cmd, sizeof cmd, "%s\\HELP.EXE /TOUR", dir);
         agent_post_detached(cmd, dir, 0);
@@ -825,8 +859,11 @@ void kcfg_desktop_started(void)
         agent_post_detached(cmd, dir, 0);
         kprintf("GLOS-CFG desktop-tip cmd=%s\n", cmd);
     }
-    if (kcfg_get("desktop", "start", list, sizeof list) < 0 || !list[0])
+    if (kcfg_get("desktop", "start", list, sizeof list) < 0 || !list[0]) {
+        if (dash)                               /* (D1: the dashboard the shell, [desktop] start or none) */
+            dash_start(dir);
         return;
+    }
     for (p = list; *p; ) {
         u32 k = 0;
         while (*p == ' ')
@@ -841,10 +878,17 @@ void kcfg_desktop_started(void)
             k = (u32)ksnprintf(cmd, sizeof cmd, "%s\\", dir);
         memcpy(cmd + k, p, i);
         cmd[k + i] = 0;
+        p += i;
+        if (dash && shellw_is_shell(cmd)) {     /* (D1: the dashboard in the desktop's shell's place) */
+            dash_start(dir);
+            dashed = 1;
+            continue;
+        }
         desk_shell_posted(cmd, dir, agent_post_detached(cmd, dir, &seq) == 0 ? seq : 0);
         kprintf("GLOS-CFG desktop-start cmd=%s\n", cmd);
-        p += i;
     }
+    if (dash && !dashed)
+        dash_start(dir);
 }
 
 /* ---- listing */
