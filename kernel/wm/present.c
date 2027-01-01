@@ -490,11 +490,16 @@ int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_
         /* (W2, athlon64 12-19: DOS-GL drains before every BEGIN and calls no END after a refused one, so a kernel
            thread waiting for a Radeon claimant's engine saw no END until its second ran out (ends=0, at=late), and
            then met TEXCUBE's busy ring: its turn ends here instead, its engine idle) */
-        if (card(1) == &radeon_present_card) {
-            f = irq_save();
+        f = irq_save();
+        if (card(1) == &radeon_present_card)
             gpu_app_begin_turn(a);
-            irq_restore(f);
-        }
+        /* (2027-01-01, the Desktop session on p4cuda's W3 run: each busy refusal's END asked the desk for a fill of the
+           whole client from the front, read back by the CPU from uncached VRAM while it held the manager, so more
+           waiters, more busy refusals; every API call of Notepad's beside TEXCUBE cost one. A busy refusal's END is
+           now quiet as a desk refusal's: the screen keeps the frame before, the next BEGIN's AGAIN has it redrawn,
+           and any damage meanwhile is composed from the named front as it is) */
+        desk_refused_win = win, desk_refused_app = id;
+        irq_restore(f);
         return refuse(id, REFUSE_BUSY);         /* (a present open, GLOS on the screen: no waiting with the engine the
                                                    app's; its END names the frame's block) */
     }
@@ -614,7 +619,7 @@ static int end_outside(struct app *a, u32 win, const struct glos_present_end *q,
         || (ww && !front_fits(c, id, q->front_offset, q->front_pitch, ww, wh, bpp)))
         return GLOS_E_ARGUMENT;
     if (desk_refused_app == id && desk_refused_win == win) {
-        /* (its BEGIN found the manager busy, above: the front named but no fill asked for, PF_QUIET, the screen
+        /* (its BEGIN refused for the manager, or busy (2027-01-01), above: the front named but no fill asked for, PF_QUIET, the screen
            keeping the frame before until the next present. Not just no kick: off the Matrox the pointer is the desk
            thread's to draw, and over a presenting window each END's PF_POINTER gave the desk thread a turn, which
            filled the window by the CPU from a front a refused BEGIN's END had left: athlon64 474e33b5, 258 of
