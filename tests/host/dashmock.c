@@ -366,9 +366,8 @@ static void cover(struct pic *p, int motif, unsigned seed)
     case M_ARENA:                       /* Cushion: an arena's walls, a craft on its cushion */
         grad(p, 0, 0, p->w, p->h, 0x08363C, 0x021418);
         for (i = 0; i < 4; i++) {
-            struct pic *q = p;
             int m = (int)((0.08 + i * 0.09) * w);
-            rrect(q, m, m + (int)(0.1 * h), p->w - 2 * m, p->h - 2 * m - (int)(0.2 * h), 6, 2, 0x22D8E8, 200 - i * 40);
+            rrect(p, m, m + (int)(0.1 * h), p->w - 2 * m, p->h - 2 * m - (int)(0.2 * h), 6, 2, 0x22D8E8, 200 - i * 40);
         }
         ellipse(p, 0.5 * w, 0.56 * h, 0.17 * w, 0.075 * h, 0x101418, 256);
         ellipse(p, 0.5 * w, 0.52 * h, 0.15 * w, 0.065 * h, 0xF08A28, 256);
