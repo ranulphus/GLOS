@@ -3,7 +3,7 @@
 # its sizes from the screen's height (1024x768's own), the flat look at 8 bits, the full one at 16 and 32. The
 # Library, then the Store by RB's keys (Ctrl+Page Down); Esc ends it.
 screen 1024 768
-run DASH.EXE
+run DASH.EXE library
 wait "Dashboard"
 said DASH focus Library
 shot library "Dashboard"

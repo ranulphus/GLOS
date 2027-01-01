@@ -9,7 +9,7 @@
 # ms); RB the tab after the chosen one (the focus with it), LB the one before; up, nothing above the tabs; left twice
 # to the Library, A chooses it; LB round to the System; B, at the tab's top, ends the dashboard (an app on the
 # desktop).
-run DASH.EXE
+run DASH.EXE library
 wait "Dashboard"
 said DASH focus Library
 shot library "Dashboard"

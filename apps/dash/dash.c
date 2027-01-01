@@ -14,12 +14,23 @@
  *     otherwise; sizes from the screen's height; made again when the screen's size or the setting changes;
  *   - the keys (the toolkit's: gui_window_spatial, gui_pads): the arrows, a pad's D-pad and left stick move the focus
  *     to the nearest that way; Enter, Space or A chooses the focused tab; Ctrl+Page Up and Down, Ctrl+Tab, LB and RB
- *     the tab before and after (round); Esc, Backspace or B back: at a tab's top, as an app on the desktop, the
- *     dashboard ends. (In dashboard mode, as the shell, B at the top does nothing: the plan's asks 2 and 3, GLOS's.)
+ *     the tab before and after (round); Esc, Backspace or B back: in a page, to its tab; at a tab's top, as an app
+ *     on the desktop, the dashboard ends; as the shell, nothing (it can't end the shell).
  *
- *   DASH [library|store|hardware|controllers|system]     (the tab it starts at; the Library if none)
+ * D1's second part, the shell (the plan's 4; GLOS's API 2.46): started with no argument, as GLOS starts it in
+ * dashboard mode (and as Files is the desktop's shell with none), DASH asks to be the shell (GLOS_SHELL_DESKTOP);
+ * refused (Files or another is the shell), it is an app on the desktop. A tab's name as its argument: an app always.
+ * As the shell: the Guide button, Win+G, the Windows key and Ctrl+Esc (GLOS_SHELL_GUIDE, _LAUNCH) bring it in front at
+ * the Library's top; Ctrl+Alt+Del (_TASKS) Monitor's task list (the dashboard's own list is D4's); the System page's
+ * Switch to desktop hands the shell to FILES.EXE (SHELL HANDOVER). Told it went (GLOS_SHELL_HANDED, x 0), DASH is an
+ * app from then: on a PC of 24 MB or more it stays, minimised (the plan's answer to question 3: back at once by the
+ * Guide, Files' to bring in front: a hidden window can't be given the focus by another program), else it ends; told
+ * Files didn't register in 30 s (x 1), it says so and stays the shell.
  *
- * "DASH ..." lines on stdout for the tests: start, look, tab, focus, pad, network, end. */
+ *   DASH [library|store|hardware|controllers|system]     (the tab it starts at, as an app; none: the shell if it may)
+ *
+ * "DASH ..." lines on stdout for the tests: start, shell, look, tab, focus, pad, network, guide, launcher, handover,
+ * handed, end. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,6 +67,9 @@ static int tab;                                 /* the chosen tab */
 static int built_w, built_h, built_full = -1;   /* the frame as it was last made */
 static struct look_header hd;
 static struct gui_widget *page[TABS], *hints_box;
+static struct gui_widget *switch_btn;           /* the System page's Switch to desktop (the shell's), or NULL */
+static int shell;                               /* DASH is the desktop's shell (registered at its start) */
+static int handing;                             /* a hand-over to Files asked, its end not told yet */
 static struct look_hint hints[3];               /* (the footer's canvases read them as they draw) */
 static const char *says[3];
 static char cpu_text[64], audio_text[64], clock_now[16];
@@ -182,12 +196,27 @@ static void tab_pressed(struct gui_widget *w, int what)
         choose(w->id);
 }
 
+static void switch_pressed(struct gui_widget *w, int what);
+
+static void switch_add(struct gui_widget *pg)  /* (the shell's) System's Switch to desktop, under its words */
+{
+    struct gui_widget *row;
+    gui_space(pg, 0, look_s(28));
+    row = gui_hbox(pg, 0, 0);
+    gui_space(row, 0, 0);
+    switch_btn = look_button(row, GUI_T("Switch to desktop"),
+                             look_btn_style(dl.c.panel, dl.c.text, dl.c.line, look_fs(17, 11), 1, look_s(18), look_s(7)));
+    gui_on(switch_btn, switch_pressed, 0);
+    gui_space(row, 0, 0);
+}
+
 static void build(void)
 {
     const char *names[TABS];
     struct gui_widget *area, *row;
     int i, bpp = (int)win->s.fmt.bpp, full = look_full(bpp);
     gui_clear(win->root);
+    switch_btn = NULL;
     look_init(win->w, win->h, bpp, full);
     look_ground(win->root);
     for (i = 0; i < TABS; i++)
@@ -213,6 +242,8 @@ static void build(void)
         gui_space(row, 0, 0);
         look_label(row, GUI_T(tab_coming[i]), look_fs(17, 11), 0, dl.c.dim, 0);
         gui_space(row, 0, 0);
+        if (i == T_SYSTEM && shell)
+            switch_add(page[i]);
         gui_space(page[i], 0, 0);
         gui_visible(page[i], i == tab);
     }
@@ -241,9 +272,17 @@ static void choose(int t)
 
 /* ---- the window's and GLOS's news */
 
+static int on_tabs(const struct gui_widget *f)  /* the focus on the strip of tabs: a tab's top */
+{
+    int i;
+    for (i = 0; i < TABS; i++)
+        if (f == hd.tab[i])
+            return 1;
+    return 0;
+}
+
 static int on_key(struct gui_window *w, struct gui_ev *e)
 {
-    (void)w;
     if ((e->key == GUI_K_PGUP && e->mods == GLOS_MOD_CTRL)
         || (e->key == GUI_K_TAB && e->mods == (GLOS_MOD_CTRL | GLOS_MOD_SHIFT))) {
         choose((tab + TABS - 1) % TABS);        /* (LB) */
@@ -254,10 +293,79 @@ static int on_key(struct gui_window *w, struct gui_ev *e)
         return 1;
     }
     if ((e->key == GUI_K_ESC || e->key == GUI_K_BACK) && !e->mods) {
-        gui_quit(0);                            /* (B at a tab's top: as an app on the desktop, the dashboard ends) */
+        if (w->focus && !on_tabs(w->focus))
+            gui_focus(hd.tab[tab]);             /* (B in a page: back to its tab, the page's top) */
+        else if (!shell)
+            gui_quit(0);                        /* (B at a tab's top: as an app on the desktop, the dashboard ends; as
+                                                   the shell nothing: it can't end the shell) */
         return 1;
     }
     return 0;
+}
+
+/* ---- the shell's (the plan's 4; API 2.46) */
+
+static void front(const char *why)             /* the Guide, the launcher's keys: in front, at the Library's top */
+{
+    glos_show(win->id, GLOS_WS_FULL);           /* (shown and given the keyboard, minimised or not) */
+    choose(T_LIBRARY);
+    gui_focus(hd.tab[T_LIBRARY]);
+    say(why, tab_names[T_LIBRARY]);
+}
+
+static void switch_pressed(struct gui_widget *w, int what)     /* Switch to desktop: the shell handed to Files */
+{
+    int r;
+    (void)w;
+    if (what != GUI_ON_CLICK || handing || !shell)
+        return;
+    if ((r = glos_shell_handover("FILES.EXE", "")) != 0) {
+        printf("DASH handover refused %d\n", r);
+        fflush(stdout);
+        gui_message(win, GUI_T("Switch to desktop"), GUI_T("GLOS couldn't start the desktop."), GUI_MB_OK);
+        return;
+    }
+    handing = 1;
+    say("handover", "FILES.EXE");
+}
+
+static unsigned memory_mb(void)
+{
+    struct glos_sys_memory m;
+    memset(&m, 0, sizeof m);
+    if (glos_sys_stat(GLOS_STAT_MEMORY, &m, sizeof m, NULL, NULL) != 0)
+        return 0;
+    return m.total_kb / 1024;
+}
+
+static void handed(int failed)                  /* GLOS_SHELL_HANDED: Files the shell (0), or not in 30 s (1) */
+{
+    handing = 0;
+    if (failed) {
+        say("handed", "failed");
+        gui_message(win, GUI_T("Switch to desktop"), GUI_T("The desktop didn't start."), GUI_MB_OK);
+        return;                                 /* (the shell still) */
+    }
+    shell = 0;
+    if (switch_btn) {                           /* (an app now: no shell to hand over) */
+        gui_visible(switch_btn, 0);
+        gui_focus(hd.tab[tab]);
+    }
+    if (memory_mb() < 24) {                     /* (the plan's question 3: below 24 MB it ends) */
+        say("handed", "end");
+        gui_quit(0);
+        return;
+    }
+    say("handed", "away");
+    glos_show(win->id, GLOS_WS_MIN);            /* (kept, behind the desktop: the Guide brings it back) */
+}
+
+static void tasks(void)                         /* Ctrl+Alt+Del as the shell: Monitor's task list (D4: its own) */
+{
+    char cmd[160];
+    snprintf(cmd, sizeof cmd, "%s\\MONITOR.EXE -tasks", glos_home());
+    glos_job_run(cmd, glos_home(), 0, GLOS_RUN_HIDDEN, GLOS_RUNF_DETACH, 0);
+    say("tasks", "MONITOR.EXE");
 }
 
 static void on_focus(struct gui_window *w, struct gui_widget *to)
@@ -284,6 +392,16 @@ static void events(const struct glos_ev *ev)
             gui_visible(hd.pad_box, pads_any());
             say("pad", pads_any() ? "on" : "off");
         }
+    } else if (ev->kind == GLOS_EV_SHELL) {     /* (the shell's news: API 2.46's Guide and hand-over) */
+        const struct glos_ev_shell *s = (const struct glos_ev_shell *)ev;
+        if (s->what == GLOS_SHELL_GUIDE)
+            front("guide");
+        else if (s->what == GLOS_SHELL_LAUNCH)
+            front("launcher");
+        else if (s->what == GLOS_SHELL_TASKS)
+            tasks();
+        else if (s->what == GLOS_SHELL_HANDED)
+            handed(s->x != 0);
     } else if (ev->kind == GLOS_EV_SETTING) {   /* ([desktop] effects: the look again, if it changed) */
         const struct glos_ev_setting *s = (const struct glos_ev_setting *)ev;
         if (!strcmp(s->section, "desktop") && !strcmp(s->key, "effects")
@@ -320,6 +438,9 @@ int main(int argc, char **argv)
     for (i = 0; argc > 1 && i < TABS; i++)
         if (!strcasecmp(argv[1], tab_words[i]))
             tab = i;
+    if (argc <= 1)                              /* (no tab named: the shell, if GLOS lets it be: refused when Files or
+                                                   another is; a hand-over's new shell is let in) */
+        shell = glos_shell(1) == 0;
     gui_screen_size(&sw, &sh);
     win = gui_window(GUI_T("Dashboard"), sw, sh, GUI_W_FIXED);
     win->on_key = on_key;
@@ -337,6 +458,8 @@ int main(int argc, char **argv)
     gui_show(win, 1);
     glos_show(win->id, GLOS_WS_FULL);
     say("start", tab_names[tab]);
+    if (shell)
+        say("shell", "on");
     build();
     gui_idle(tick, NULL, 1000);
     gui_run();

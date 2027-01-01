@@ -1,0 +1,21 @@
+#host-only (SHELL HANDOVER's end is the shim's `handed`; the PC's memory the shim's `memory`)
+# The games dashboard as the shell on a PC of 16 MB (apps/dash; docs/v1/apps/dashboard-plan.md 4 and 7.4, the
+# plan's question 3): Switch to desktop, the hand-over done (GLOS_SHELL_HANDED, x 0), and DASH ends rather than
+# stay beside Files.
+shell none
+memory 16
+run DASH.EXE
+wait "Dashboard"
+said DASH shell on
+key ctrl+pgup
+said DASH tab System
+key down
+said DASH focus Switch to desktop
+key enter
+said DASH handover FILES.EXE
+handed 0
+said DASH handed end
+gone "Dashboard"
+expect DASH shell on
+expect DASH handed end
+expect DASH end

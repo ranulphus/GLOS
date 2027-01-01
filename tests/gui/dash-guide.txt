@@ -1,0 +1,29 @@
+#host-only (the shell's GLOS_SHELL_GUIDE is the shim's `guide`; natively Loop A's desk suite presses Win+G)
+# The Guide button for the games dashboard as the shell (apps/dash; docs/v1/apps/dashboard-plan.md 3, 4 and 9.1, API
+# 2.46: step D1's second part): on the System page with the focus on Switch to desktop, a pad's Guide (GLOS_SHELL_GUIDE,
+# x the pad) brings the dashboard in front at the Library's top: the Library chosen, its tab focused. The Store chosen,
+# the keyboard's Win+G (x -1) the same; and the launcher's keys (Ctrl+Esc, the Windows key: GLOS_SHELL_LAUNCH) too.
+config desktop effects off
+shell none
+run DASH.EXE
+wait "Dashboard"
+said DASH shell on
+key ctrl+pgup
+said DASH tab System
+key down
+said DASH focus Switch to desktop
+guide 0
+said DASH guide Library
+said DASH focus Library
+shot guide "Dashboard" 540 8 100 40 240 443 400 37
+key ctrl+pgdn
+said DASH tab Store
+guide
+said DASH guide Library
+key ctrl+pgdn
+said DASH tab Store
+launch
+said DASH launcher Library
+expect DASH shell on
+expect DASH guide Library
+expect DASH launcher Library

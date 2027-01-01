@@ -1,0 +1,15 @@
+#host-only (another program the shell: the shim's `shell other`; natively dash-start, the suite's desktop having none)
+# The games dashboard started with no argument while another program is the shell (apps/dash; API 2.46, step D1's
+# second part): its asking refused, it is an app on the desktop: no "DASH shell on", no Switch to desktop on the
+# System page (Down from its tab leaves the focus there), and Esc at a tab's top ends it.
+shell other
+run DASH.EXE
+wait "Dashboard"
+said DASH focus Library
+key ctrl+pgup
+said DASH tab System
+key down
+key esc
+gone "Dashboard"
+expect DASH start Library
+expect DASH end
