@@ -43,6 +43,7 @@
 #define   HCFS_RESET        (0u << 6)
 #define   HCFS_RESUME       (1u << 6)
 #define   HCFS_OPER         (2u << 6)
+#define   HCFS_SUSPEND      (3u << 6)
 #define   CTL_IR            (1u << 8)
 #define HcCommandStatus     0x08
 #define   CS_HCR            (1u << 0)
@@ -568,11 +569,34 @@ static void ohci_intr_on(struct hc *h, int on)
         R(o, HcInterruptDisable) = 0xC000007Fu;
 }
 
+/* (2026-12-31, usbidle.h) Suspended (USBSUSPEND), the controller stops its lists and its frames, and with them its
+   write of the frame number to the HCCA every millisecond; its root hub's registers keep the ports' status. Out of
+   it as Linux's ohci_rh_resume has it: USBRESUME 20 ms (USB 1.1 7.1.7.7) and a little, then USBOPERATIONAL, the
+   lists where they were (nothing on them: idle_look stops none with a device). */
+static void ohci_run(struct hc *h, int on)
+{
+    struct ohci *o = h->priv;
+    u32 ctl = R(o, HcControl);
+    if (!on) {
+        R(o, HcControl) = (ctl & ~CTL_HCFS) | HCFS_SUSPEND;
+        (void)R(o, HcControl);                  /* (the write posted) */
+        usb_wait_ms(7);
+        return;
+    }
+    if ((ctl & CTL_HCFS) == HCFS_OPER)
+        return;
+    R(o, HcControl) = (ctl & ~CTL_HCFS) | HCFS_RESUME;
+    usb_wait_ms(33);                            /* (20, and the 32 ms frame counter's 12 and 1: Linux's) */
+    R(o, HcControl) = (R(o, HcControl) & ~CTL_HCFS) | HCFS_OPER;
+    (void)R(o, HcControl);
+    usb_wait_ms(3);
+}
+
 static const struct hcd_ops ohci_ops = {
     "ohci", ohci_control, ohci_intr_arm, ohci_intr_done, ohci_intr_off, ohci_intr_out, ohci_bulk_ready, ohci_bulk,
     ohci_port_changed, ohci_port_connected, ohci_port_reset, ohci_leave, ohci_stat, ohci_detail, 0, 0, 0,
     ohci_intr, ohci_intr_on, ohci_out_start, ohci_out_done, ohci_out_off, ohci_in_start, ohci_in_done,
-    ohci_stream_start, ohci_stream_done, ohci_stream_off, ohci_stream_send,
+    ohci_stream_start, ohci_stream_done, ohci_stream_off, ohci_stream_send, ohci_run,
 };
 
 int ohci_take(struct hc *h, struct pci_dev *pd)

@@ -440,6 +440,17 @@ runs on in both, so only what the kernel measures by the TSC needs care, and the
   C2 (`GLOS-POWER idle=c2 asked=c3 why=no-arb`: the bf6's PIIX4); with C3 over 1000 us or no P_BLK, `no-c3`; a TSC
   whose rate wasn't measured, `no-clock`. While a DOS program runs it's C2 (`glos power`: "N for a program"). The
   T42s (C3 85 us, PM2_CNT 1020h) are where it will be proven, with the owner's OK; the Athlon 64's C1E is next.
+  **2026-12-31, t42pro (ICH4-M, main b2955bb6):** C3 entered 0 times in five minutes, all 382,823 idles C2 "for a
+  bus master" (the clock right: 300.3 s here, 300 s there; the owner saw the RV350's screen as ever): GLOS's three
+  UHCIs ran their schedules with nothing plugged in, each reading its frame list every millisecond, and BM_STS was
+  set at every look. So **a USB controller with nothing on its root ports for a second stops its schedule**
+  (`kernel/include/usbidle.h`, uhci.c's `idle_look`: UHCI's Run/Stop cleared, OHCI to USBSUSPEND, EHCI's
+  asynchronous schedule off; Linux's uhci-hcd AUTO_STOPPED and its OHCI's and EHCI's like it) and the USB thread's
+  look at the ports every 100 ms, by their registers, starts it again for a connection before the port's settle
+  and reset as ever; `glos usb`'s `schedule=stopped stops=N`, a `GLOS-USB uhci 00:1d.0 schedule=stopped` log line at
+  each change. A device plugged in (a USB mouse, a stick, mounted or not) keeps its controller running, and C3 off
+  while it's there, as Linux without selective suspend. Only controllers GLOS drives (none left to DOS or to the
+  BIOS is), and not one that died.
 
 In Loop A (ssh suite, SSH_ONLY=poweroff): on the bf6 C2 is entered (the count grows over five seconds) and `glos
 poweroff` turns 86Box's PIIX4 off (SLP_TYP 0, PM1a_CNT 4040h as the BF6's FADT gives it; 86Box's IDE disk has no
@@ -528,6 +539,12 @@ CPU nearly idle; on any K8 that passes every check). Off by default; at the next
     while a disk command may be in flight: the IDE hold taken around each switch (`ide_hold_for`) and `disk_busy()`
     0 with it held; a down-switch that can't have them is put off (glos power counts them), an up-switch waits 200 ms
     at most, then goes anyway (" disk=busy"; a program's TSC rate first).
+    **Not the cause, 12-31:** with the guard in, a 6th stall came on the first upload after a pstates=low boot with
+    no switch for 4.4 s before it and the CPU at full speed throughout; then, in DOS-GL's separating test (the
+    owner's OK), two more with **pstates off** (each boot checked), both on the first SFTP upload after a boot (21 s
+    and 14.6 min after it), the same LBA region. The trigger is bench H's first heavy write after a boot; the
+    switches were coincident (/srv/bulk/sep-test/RESULTS.md). The guard stays: a FID step's bus-master hold during
+    a transfer is still best avoided.
 - **The end's disk flush is bounded** (`power_flush`): it takes the IDE hold within 2 s (`ide_hold_for(2000)`), else
   `GLOS-END flush ... disks=skipped why=busy holder=`. Before, a BIOS INT 13h stuck under the hold made a forced
   reboot wait for ever (bench H, 12-30: it needed the owner's power cycle). A warm reset keeps the drive's power,
