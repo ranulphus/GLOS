@@ -901,6 +901,17 @@ int glos_shell_show(unsigned what)
     return raw(GLOS_SHELL_SHOW, &q, 0);
 }
 
+int glos_shell_handover(const char *program, const char *args)        /* (2.46, the dashboard's D1) */
+{
+    struct glos_shell_handover q;
+    memset(&q, 0, sizeof q);
+    q.size = sizeof q;
+    strncpy(q.program, program, sizeof q.program - 1);
+    if (args)
+        strncpy(q.args, args, sizeof q.args - 1);
+    return raw(GLOS_SHELL_HANDOVER, &q, 0);
+}
+
 int glos_help(const char *page)
 {
     struct glos_help q = { sizeof q, (unsigned)page };

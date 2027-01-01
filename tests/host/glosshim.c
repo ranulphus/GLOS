@@ -25,6 +25,13 @@
  *                              to a pipe or a terminal, it goes by way of OUTDIR/stdout-BPP.log)
  *   within SECONDS             (Loop A's) the next `said` waits so long, not two minutes: a job on a real drive
  *   launch, syskey             the shell's events: the launcher (Ctrl+Esc), the task list (Ctrl+Alt+Del)
+ *   guide [PAD]                (2.46, the dashboard's D1) the shell's GLOS_SHELL_GUIDE: a pad's Guide button (PAD 0
+ *                              or 1), none the keyboard's Win+G (x -1); Loop A presses Win+G (glos key)
+ *   handed X                   (2.46, host-only) SHELL HANDOVER's end for the app that asked: GLOS_SHELL_HANDED, x 0
+ *                              the next shell registered, 1 it didn't in 30 s
+ *   shell other|none           (2.46, host-only) another program is the shell (GLOS_SHELL_DESKTOP refused), or none
+ *                              (the app's asking let in: the start's state)
+ *   memory MB                  (host-only) the PC's memory as SYS STAT's MEMORY says it (64 MB: the start's)
  *   clip TEXT                  the clipboard's text (glos clip)
  *   shot NAME "TITLE" [X Y W H]   OUTDIR/NAME-BPP.png: that window's client area (the rectangle, if given,
  *                              black: what differs from run to run, a date, a count); the pointer first parked on
@@ -81,7 +88,8 @@ static const struct theme *shim_theme;  /* set by a script's `theme NAME`; else 
 static const struct theme *theme_now(void);  /* (the theme in force: glos_theme's, below) */
 
 enum { HEV_KEY = 1, HEV_MOUSE, HEV_FOCUS, HEV_RESIZE, HEV_CLOSE, HEV_LAUNCH, HEV_SYSKEY, HEV_THEME, HEV_POST, HEV_DND,
-       HEV_LOG, HEV_SETTING, HEV_OPEN, HEV_DRIVE, HEV_LEAVE, HEV_QUERY_END, HEV_END_CANCELLED, HEV_FS, HEV_PAD };
+       HEV_LOG, HEV_SETTING, HEV_OPEN, HEV_DRIVE, HEV_LEAVE, HEV_QUERY_END, HEV_END_CANCELLED, HEV_FS, HEV_PAD,
+       HEV_SHELL };
 struct hev {
     unsigned type, window, time;
     int x, y;
@@ -236,6 +244,7 @@ int glos_version(struct glos_version *v)
 int glos_running(void) { return 1; }
 int glos_init(const char *name, const char *help, const char *category) { (void)name, (void)help, (void)category; return 0; }
 static int last_error = GLOS_E_REFUSED;
+static unsigned shim_memory_kb = 65536;        /* SYS STAT's MEMORY's total (a script's `memory MB`) */
 int glos_error(void) { return last_error; }             /* (what gives a handle and gave none: not on the host; a
                                                            detached start is taken as made: glos_job_run) */
 unsigned glos_app(void) { return 1; }
@@ -2345,7 +2354,36 @@ __attribute__((weak)) int glos_job_status(glos_handle job, struct glos_job_statu
     out->out = (done ? fake_report[k].n : fake_report[k].ready) - fake_report[k].at;
     return 0;
 }
-int glos_shell(int on) { (void)on; return 0; }
+/* The shell (SHELL's DESKTOP): the app's asking let in unless a script said another program is it (`shell other`);
+   (2.46) SHELL HANDOVER the registered shell's alone, said for the script, its end the script's `handed X`. */
+static int shim_shell_other, shim_shell_on;
+int glos_shell(int on)
+{
+    if (on && shim_shell_other)
+        return last_error = GLOS_E_REFUSED;
+    shim_shell_on = on != 0;
+    return 0;
+}
+static char *word(char **p, char *out, size_t room);
+static void shim_pre_cmd(const char *cmd, char **p)    /* (a script's shell and memory, before its run too) */
+{
+    char b[16];
+    if (!strcmp(cmd, "shell")) {
+        if (!word(p, b, sizeof b) || (strcmp(b, "other") && strcmp(b, "none")))
+            fail("shell other|none");
+        shim_shell_other = !strcmp(b, "other");
+    } else {
+        if (!word(p, b, sizeof b) || atoi(b) < 1)
+            fail("memory MB");
+        shim_memory_kb = (unsigned)atoi(b) * 1024u;
+    }
+}
+int glos_shell_handover(const char *program, const char *args)
+{
+    printf("SHIM shell handover %s%s%s\n", program, args && args[0] ? " " : "", args ? args : "");
+    fflush(stdout);
+    return shim_shell_on ? 0 : (last_error = GLOS_E_REFUSED);
+}
 /* (A file opened with its program: nothing runs on the host; taken as started, as a detached job is.) */
 __attribute__((weak)) int glos_open(const char *path, const char *with, const char *verb)
 {
@@ -3388,7 +3426,7 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         struct glos_sys_memory m;
         memset(&m, 0, sizeof m);
         m.size = sizeof m;
-        m.total_kb = 65536, m.free_kb = 41216, m.heap_kb = 2048, m.vram_kb = 8192;
+        m.total_kb = shim_memory_kb, m.free_kb = 41216, m.heap_kb = 2048, m.vram_kb = 8192;
         m.kernel_kb = 1164, m.heap_max_kb = 16384, m.cache_kb = 12288;     /* (the cache: of what is free) */
         {                                       /* (2.33) whose the rest is (the two apps' as PROGRAMS has them, the
                                                    rest GLOS's other own); the cache's reads, found and not */
@@ -4384,6 +4422,19 @@ static int step(void)
             y = atoi(word(&p, b, sizeof b) ? b : "0");
             point(w->x + x, w->y + y);
             return 1;
+        } else if (!strcmp(cmd, "guide") || !strcmp(cmd, "handed")) {   /* (2.46) GLOS_EV_SHELL's GUIDE, HANDED */
+            struct hev e;
+            memset(&e, 0, sizeof e);
+            e.type = HEV_SHELL;
+            e.key = cmd[0] == 'g' ? GLOS_SHELL_GUIDE : GLOS_SHELL_HANDED;
+            e.x = word(&p, b, sizeof b) ? atoi(b) : cmd[0] == 'g' ? -1 : 0;
+            e.time = H.clock;
+            push(&e);
+            H.clock += 50;
+            return 1;
+        } else if (!strcmp(cmd, "shell") || !strcmp(cmd, "memory")) {  /* shell other|none (2.46), memory MB */
+            shim_pre_cmd(cmd, &p);
+            return 1;
         } else if (!strcmp(cmd, "launch") || !strcmp(cmd, "syskey")) {
             struct hev e;
             memset(&e, 0, sizeof e);
@@ -4773,6 +4824,10 @@ static int give(const struct hev *e, void *buf, unsigned room)
         u.ev.kind = GLOS_EV_SHELL, n = sizeof u.shell;
         u.shell.what = e->type == HEV_LAUNCH ? GLOS_SHELL_LAUNCH : GLOS_SHELL_TASKS;
         u.shell.x = e->x, u.shell.y = e->y;
+        break;
+    case HEV_SHELL:                     /* (2.46) GUIDE, HANDED */
+        u.ev.kind = GLOS_EV_SHELL, n = sizeof u.shell;
+        u.shell.what = e->key, u.shell.x = e->x;
         break;
     }
     u.ev.size = n;
@@ -5230,6 +5285,10 @@ int main(int argc, char **argv)
         if (!strcmp(buf, "update")) {           /* update ... before the run too (the Control Panel reads UPDATE at
                                                    its start): as the script's command */
             shim_update_cmd(&p);
+            continue;
+        }
+        if (!strcmp(buf, "shell") || !strcmp(buf, "memory")) {     /* (2.46: DASH asks to be the shell at its start) */
+            shim_pre_cmd(buf, &p);
             continue;
         }
         if (strcmp(buf, "run"))
