@@ -4,7 +4,8 @@
 session's to build; the kernel's, the loader's and the drivers' parts (section 9's asks) are the GLOS session's.
 **(2027-01-01) D1's first part is built** (branch d1): DASH.EXE's frame, the toolkit's focus by direction and pads as
 keys, `[boot] shell`, the Start menu's and the desktop's entries; asks 1-3 wait on the GLOS session ("As built" at the
-end).
+end). **D1's second part is built** (branch d1b, on GLOS's API 2.46 and its boot modes, branch dashk): the Guide and
+Win+G, the shell watched and handed over, Switch to desktop and back ("As built (D1, second part)").
 
 The owner, 2026-12-31, with two pictures of the idea (`GLOS-GamingMode.jpeg`, the home screen, and `GLOS-Store.jpeg`,
 the Store; kept outside the repository, with the MGA-Glide checkout's docs): a **games-console dashboard**, as
@@ -781,3 +782,66 @@ plan had wrong or left open:
 6. **Waiting on the GLOS session:** asks 1-3, and with them D1's other half: B at the top doing nothing in dashboard
    mode, Switch to desktop and back, the Guide bringing DASH in front, `shellwords_test`, the boot modes' Loop A
    cases, SETUP's row acted on at the next start.
+
+## As built (D1, second part: the Guide, the shell handed over; 2027-01-01)
+
+On branch d1b, with GLOS's branch dashk merged (627333ed: API 2.46's SHELL HANDOVER, GLOS_SHELL_HANDED and
+GLOS_SHELL_GUIDE, uhci.c's Guide press calling `deskin_guide`; 97663057 and 0c0c10cc: F8's and BOOTNEXT's shell for one
+start, `kcfg_shell_mode`, DASH.EXE started as the shell in dashboard mode). The Desktop session's half of asks 1 and 3:
+
+1. **The Guide in the kernel** (kernel/wm): `deskin_guide(pad)` in deskin.c (joy.h's; uhci.c's weak one replaced) may
+   be called from the USB interrupt or thread: it only notes the press (interrupts off) and kicks the desktop's thread.
+   A full-screen machine is switched away from at once (`ndm_screen_switch`, as Ctrl+Alt+Tab, when `nds_owner()` says
+   a machine has the screen) and the shell told when the desktop is back (or after 10 s); with no desktop, or a
+   session's program holding the screen (`display_held()` with no machine: an exclusive session), nothing. On the
+   desktop's thread (desknoshell.c's `desknoshell_guide`, built for size): `api2_shell_guide(pad)` tells the shell; with
+   none, DASH.EXE is started (`api2_shell_start`, as the clock's Control Panel is), not while the shell this start
+   posted is still starting (the 486's Files takes seconds to register) nor again within 15 s. "GLOS-DESK guide pad=P
+   to=shell|dash|none". **Win+G** is vkbc.c's (`hotkey`, where Ctrl+Alt+Tab and the kill keys are): the Windows keys
+   (E0 5B, E0 5C) held, G calls `deskin_guide(-1)` once a press and the G is nobody's, whatever has the keyboard (the
+   desktop, a full-screen machine). Not in deskin.c as the brief had it: a full-screen machine's keys never reach the
+   desktop's input. A pad's Guide can't be pressed by `glos joy` (its pads go to the game port, not through uhci.c):
+   Loop A presses Win+G.
+2. **The shell watched, not FILES.EXE by name** (desknoshell.c, shellwords.c): `shellw_is_shell` knows DASH.EXE (2) as
+   well as FILES.EXE (1), so the notice's watch arms for the dashboard config.c posts in dashboard mode. When another
+   program registers as the shell (a hand-over's next one, the Guide's DASH, one run by hand) its job is watched from
+   then (`app_began_as`, its name by `app_askable`; "GLOS-DESK shell now seq=N prog=P"), the old shell's end no news.
+   Nothing is said while `api2_shell_handing()` is 1. When the shell that ended was the dashboard the notice says "The
+   dashboard isn't running: ..." and its second button is **Desktop** (FILES.EXE started as the shell: "GLOS-DESK
+   noshell desktop"; the log's noshell line ends "shell=dash"). **Two buttons, not three** as section 4 drew it: a
+   notice is 240 pixels wide and holds two (Try again, Desktop); the text console stays Ctrl+Alt+Del's, as the text
+   says. The Guide's work on the desktop's thread is in desknoshell.c (built for size), deskin.c keeping the hook:
+   GLOSK.PAK 927,756 to 928,324 bytes (568 more; the image 2,059,248 to 2,060,784).
+3. **DASH as the shell** (apps/dash): started with no argument (as GLOS starts it, and as FILES is the shell with
+   none), it asks to be the shell (GLOS_SHELL_DESKTOP) and is let in when no other is, or as a hand-over's next one;
+   with a tab's name it is an app always (dash-start.txt and dash-frame's scripts now start it so: the native suite's
+   desktop has no shell, and the shim's lets every app in). As the shell: Guide, Win+G, the Windows key and Ctrl+Esc
+   (GLOS_SHELL_GUIDE, _LAUNCH) bring it in front at the Library's top; Ctrl+Alt+Del (_TASKS) Monitor's task list until
+   D4's own; B at a tab's top nothing, B in a page back to its tab. The System page holds **Switch to desktop** (the
+   shell's only): SHELL HANDOVER of FILES.EXE; told it went (HANDED x 0) it is an app: on 24 MB or more it stays,
+   **minimised, not hidden** (the plan's answer to question 3: a hidden window can't be given the focus by another
+   program, `wm_set_focus` refuses it, and WIN FOCUS by number brings a minimised one back), below 24 MB it ends; told
+   x 1, "The desktop didn't start." and it stays the shell.
+4. **Files** (apps/files): section 4 has the desktop's Dashboard entry start DASH as an app in desktop mode, so it is
+   not a hand-over (DASH.EXE with no argument, refused as the shell while Files is it). GLOS_SHELL_GUIDE: the Start
+   menu taken away, and the dashboard in front: the running DASH's window given the focus (PROGRAMS, then its windows,
+   then WIN FOCUS by number: the minimised one after a Switch to desktop comes back), or DASH.EXE started. HANDED x 0:
+   Files ends (nothing of Files hands over yet).
+5. **libglos:** `glos_shell_handover(program, args)`.
+6. **Tests:** host: `shellwords_test` (DASH.EXE a shell, its words and Desktop, a hand-over saying nothing, the next
+   shell watched from its registering), GUI scripts (#host-only) `dash-shell` (the shell: Esc nothing, Switch to desktop,
+   HANDED 1's message, HANDED 0 and minimised, then an app without the button), `dash-shell-small` (16 MB: it ends),
+   `dash-app` (another shell there: an app), `dash-guide` (the Guide from the System page's button, Win+G, the launcher:
+   the Library's top), `files-guide` (the Start menu taken away, DASH started; HANDED 0 ends Files). The shim's `guide
+   [PAD]`, `handed X`, `shell other|none` and `memory MB`; its HANDOVER says "SHIM shell handover P". Loop A (written,
+   not run here): the desk suite's `dashboard` case (DESK_ONLY=dashboard; bf6 with the G200): [boot] shell =
+   dashboard, DASH up as the shell, Win+G to it, Esc nothing, Switch to desktop and the hand-over with no notice, Win+G
+   through Files bringing the minimised DASH back, Files' end in its own words, Win+G with no shell starting DASH as
+   the shell, DASH's end and the notice's Desktop.
+7. **Found, the GLOS session's:** `kcfg_shell_mode` (config.c) compares `[boot] shell` with strcmp, where the schema
+   and the loader take any case (cfg_test writes `CONSOLE`): `shell = Dashboard` typed by hand starts the desktop (the
+   loader's flag covers console; dashboard has none from GLOS.CFG). And cfg_test, which includes config.c, no longer
+   linked after its part 2 (vm, shellw_is_shell): fixed here (20988b01).
+8. **Waiting:** nothing of GLOS's for D1 (its boot modes came while this was built); the Loop A dashboard case, the
+   native suite's dash-start with its argument, and a bench's real pad Guide (the 360's, GIP's) are the gate's and a
+   bench's to run.
