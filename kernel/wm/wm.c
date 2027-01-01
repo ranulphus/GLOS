@@ -1766,11 +1766,13 @@ static void draw_window(const struct wm *m, struct gfx_surface *scr, struct wm_w
         if (gfx_rect_cut(&part, &keep))
             w->drawn++;
     }
-    if (w->has_ext && w->ext.dev && m->host.ext_own && m->host.ext_own(w))
+    if (w->has_ext && m->host.ext_own && m->host.ext_own(w))
         gfx_fill(scr, c.x, c.y, c.w, c.h, 0x000000);    /* (W1b: the app that owns the engine presents its own
                                                    pixels, its next present told to give them all (drawn, above);
                                                    the CPU's read of the card's memory to show them took ~270 ms on
-                                                   the bf6 and starved PrBoom's sound) */
+                                                   the bf6 and starved PrBoom's sound. On every card since
+                                                   2027-01-01: ext.dev is the Matrox's alone, and off it the read went
+                                                   through RetroGPU's uncached window (p4cuda's 7600 GT, seconds)) */
     else if (w->has_ext && !fmt_same(&w->ext.fmt, &scr->fmt))
         blit_convert(scr, c.x, c.y, &w->ext, c.w, c.h);
     else
