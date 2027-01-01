@@ -58,10 +58,16 @@ int look_fs(double px, int least)
     return r < least ? least : r;
 }
 
+/* (2027-01-01) Without PDFFONTS.DAT the bitmap face's size nearest px; without FONTS.DAT too (the small and the large
+   size not there: gui_font_get's NULL) its normal size, built into the toolkit (every GUI.SHL's): never NULL. The Loop
+   A desk suite's dashboard case had neither file beside DASH.EXE, and DASH faulted measuring the clock's text. */
 const struct gfx_font *look_font(int px, int bold)
 {
+    int face = bold ? GUI_FONT_BOLD : GUI_FONT_SANS;
     const struct gfx_font *f = gui_font_scaled(GUI_FAMILY_SANS, bold ? GUI_FS_BOLD : 0, px);
-    return f ? f : gui_font_get(bold ? GUI_FONT_BOLD : GUI_FONT_SANS, px >= 14 ? 2 : px >= 11 ? 1 : 0);
+    if (!f)
+        f = gui_font_get(face, px >= 14 ? 2 : px >= 11 ? 1 : 0);
+    return f ? f : gui_font_get(face, 1);
 }
 
 unsigned rgb_mix(unsigned a, unsigned b, int t)

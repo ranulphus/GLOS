@@ -32,7 +32,8 @@ extern struct dash_look dl;
 void look_init(int w, int h, int bpp, int full);       /* dl for this screen and look (the ground's picture freed) */
 int look_s(double v);                   /* a size at this screen (at least 1 when v is more than 0) */
 int look_fs(double px, int least);      /* a font's size: never below least */
-const struct gfx_font *look_font(int px, int bold);    /* the scaled Sans at px (a bitmap face without PDFFONTS.DAT) */
+const struct gfx_font *look_font(int px, int bold);    /* the scaled Sans at px (a bitmap face without PDFFONTS.DAT):
+                                                          never NULL */
 unsigned rgb_mix(unsigned a, unsigned b, int t);        /* t 0 (a) to 256 (b) */
 
 /* ---- pictures in memory: drawn into with coverage (the full look's edges smoothed; the flat look's at a half's

@@ -1,0 +1,20 @@
+#host-only (C:\GLOS without the toolkit's font files: #fixture nofonts, tests/gui/mknofonts.py)
+#fixture nofonts
+# The games dashboard (apps/dash) on a GLOS with none of the toolkit's font files beside it: no FONTS.DAT, SMOOTH.DAT
+# or PDFFONTS.DAT, as the Loop A desk suite's dashboard case had DASH.EXE alone till 2027-01-01, where it faulted
+# building its page (the clock's text measured in the NULL font gui_font_get gave it for the large size). Every size
+# of its text in the bitmap faces' normal size, built into the toolkit (look.c's look_font), in 1 bit; the look by the
+# host's CPU rating, as dash-frame's: flat at 8 bits, full at 16 and 32. The Library, the Store; Esc at the tab's top
+# ends it (an app on the desktop).
+run DASH.EXE library
+wait "Dashboard"
+said DASH focus Library
+shot library "Dashboard"
+key ctrl+pgdn
+said DASH tab Store
+shot store "Dashboard"
+key esc
+gone "Dashboard"
+expect DASH start Library
+expect DASH look 640x480x16 full
+expect DASH end
