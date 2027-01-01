@@ -815,7 +815,7 @@ int kcfg_shell_mode(void)
         return 2;
     v[0] = 0;
     if (kcfg_get("boot", "shell", v, sizeof v) == 1)
-        return !strcmp(v, "dashboard") ? 1 : !strcmp(v, "console") ? 2 : 0;
+        return same(v, "dashboard") ? 1 : same(v, "console") ? 2 : 0;     /* (any case, as the schema and the loader) */
     return 0;
 }
 
