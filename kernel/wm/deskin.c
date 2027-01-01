@@ -41,11 +41,15 @@
 #include "kapi.h"
 #include "app.h"
 #include "deskint.h"
+#include "display.h"
 #include "idle.h"
 #include "io.h"
+#include "joy.h"
 #include "kcfg.h"
 #include "keymap.h"
 #include "kprintf.h"
+#include "ndm.h"
+#include "ndscreen.h"
 #include "timer.h"
 #include "vm.h"
 #include "vnc.h"
@@ -205,6 +209,42 @@ static int to_shell(struct wm *m, unsigned type)
     }
     app_event(shell, &e);
     return 1;
+}
+
+/* (2.46, the dashboard's D1: docs/v1/apps/dashboard-plan.md 3, 4, §9 item 1) A pad's Guide button (uhci.c, at its
+   press: its thread or interrupt) or the Windows key with G (vkbc.c's keys): the shell told (GLOS_SHELL_GUIDE), or
+   with none DASH.EXE started as [desktop] start's programs are (desknoshell.c's desknoshell_guide). A full-screen
+   machine is switched away from first (as Ctrl+Alt+Tab), the shell told when the desktop is back (or in 10 s); with no
+   desktop, or a session's program holding the screen (an exclusive one), nothing. Asked here from any context, done
+   by the desktop's thread. */
+static volatile u8 guide_due;
+static volatile signed char guide_pad;
+static u32 guide_at;
+
+void deskin_guide(u32 pad)
+{
+    u32 f;
+    if (!display_desktop_bpp() || (display_held() && !nds_owner()))
+        return;
+    if (nds_owner())
+        ndm_screen_switch();
+    f = irq_save();
+    guide_pad = pad < JOY_PADS ? (signed char)pad : -1;
+    guide_at = timer_ticks();
+    guide_due = 1;
+    irq_restore(f);
+    desk_kick();
+}
+
+static void guide_turn(void)
+{
+    u32 f = irq_save();
+    int pad = guide_pad, due = guide_due && (!display_held() || timer_ticks() - guide_at > 10 * 1024u);
+    if (due)
+        guide_due = 0;
+    irq_restore(f);
+    if (due)
+        desknoshell_guide(pad);                 /* (desknoshell.c, built for size: the shell told, or DASH started) */
 }
 
 static void send_focus(struct app *a, u32 id, int got)
@@ -1080,6 +1120,8 @@ void deskin_turn(struct wm *m)
         woke_mouse = was && !asleep && (e.what == DESK_MOUSE || e.what == DESK_POINT);
     }
     asleep = 0;
+    if (guide_due)
+        guide_turn();                           /* (the Guide: the shell told, or DASH.EXE started) */
     if (drag && !wm_find(m, drag_id))           /* (the window went while it was being moved) */
         drag_stop(m);
     pointer_shape(m);

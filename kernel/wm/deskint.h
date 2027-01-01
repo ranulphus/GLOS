@@ -91,6 +91,10 @@ void desknoshell_turn(void);            /* each turn */
 enum { NSK_LAUNCH, NSK_SYSKEY, NSK_ENTER };
 int desknoshell_key(struct wm *m, int key);     /* a key the shell would have had with none (the launcher's, the task
                                                    list's), or Enter with no app's window in front: 1 if used here */
+void desknoshell_guide(int pad);        /* (D1) a Guide press (pad 0-1, -1 Win+G), on the desktop's thread: the shell
+                                           told (GLOS_SHELL_GUIDE), or DASH.EXE started */
+int api2_shell_guide(int pad);          /* (kernel/app/api2int.h's, 2.46) GLOS_SHELL_GUIDE to the shell: 1, 0 none */
+int api2_shell_handing(void);           /* (... 2.46) a SHELL HANDOVER under way */
 
 /* deskupd.c: GLOS's updates (docs/v1/update-plan.md 3): an update staged (UPDATE\PENDING.TXT) as the tray's icon, its
    menu (restart to install, what's new, later) and its notice; after a restart, the update installed or put back. */

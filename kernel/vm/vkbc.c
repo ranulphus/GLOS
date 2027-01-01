@@ -37,6 +37,7 @@
  * for the keyboard's own, and F5h there turns the keyboard off. */
 #include "desk.h"
 #include "io.h"
+#include "joy.h"
 #include "lcon.h"
 #include "kprintf.h"
 #include "timer.h"
@@ -72,7 +73,7 @@ static u8 desk_acks;                            /* the mouse's answers to the de
 static u8 kbd_acks;                             /* ... and the keyboard's (the desktop's key repeat, M9) */
 static u8 typematic = 0x2C;                     /* [input] repeat_delay and repeat_rate as F3h's byte: 500 ms, 10.0 */
 
-enum { M_CTRL = 1, M_ALT = 2, M_LSHIFT = 4, M_RSHIFT = 8 };
+enum { M_CTRL = 1, M_ALT = 2, M_LSHIFT = 4, M_RSHIFT = 8, M_WIN = 16, M_GUIDE = 32 };   /* (M_GUIDE: Win+G's G held) */
 
 /* The last things that passed through here, for the log when the program
    sits with its interrupts off (GLOS-WARN vif-stuck: the BIOS waiting for
@@ -190,6 +191,15 @@ static int hotkey(u8 b)
     case 0x38: mods = (u8)(brk ? mods & ~M_ALT : mods | M_ALT); return 0;
     case 0x2A: if (!ext) mods = (u8)(brk ? mods & ~M_LSHIFT : mods | M_LSHIFT); return 0;
     case 0x36: if (!ext) mods = (u8)(brk ? mods & ~M_RSHIFT : mods | M_RSHIFT); return 0;
+    case 0x5B: case 0x5C: if (ext) mods = (u8)(brk ? mods & ~M_WIN : mods | M_WIN); return 0;
+    case 0x22:                                  /* (2.46, the dashboard's D1) Win+G: the Guide, as a pad's (deskin.c),
+                                                   wherever the keys go; its G nobody's, once a press */
+        if (ext || !(mods & (M_WIN | M_GUIDE)))
+            return 0;
+        if (!brk && !(mods & M_GUIDE))
+            deskin_guide((u32)-1);
+        mods = (u8)(brk ? mods & ~M_GUIDE : mods | M_GUIDE);
+        return 1;
     case 0x01:
         if (!brk && (mods & M_CTRL) && (mods & M_ALT) && (mods & (M_LSHIFT | M_RSHIFT))) {
             static u32 last_kill;               /* (one kill a press: an Esc made again within a second, by the
