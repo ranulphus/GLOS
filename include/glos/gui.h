@@ -271,6 +271,8 @@ struct gui_window {
                                            saved: gui_window_modified's to set (it tells GLOS), the app's to read */
     int (*on_save)(struct gui_window *w);       /* (2.40; at the end) gui_window_on_save's: its document saved when
                                            the user says Save as GLOS ends (NULL: no Save offered) */
+    unsigned nav;                       /* (the dashboard plan's 8.1, 8.2; at the end: 5.4's rule) gui_window_spatial's
+                                           and gui_pads' bits. Not the app's to set */
 };
 
 int gui_init(int argc, char **argv);    /* the app (glos_init): 0, or -1 without GLOS (an app on the shared toolkit,
@@ -317,6 +319,27 @@ void gui_focus(struct gui_widget *w);
    something of the app's still hides it (gui_visible off on it or round it, a docked pane put away): nothing is
    scrolled for it, and the focus stays where it was. For a field a check refused, a setting found by its name. */
 int gui_reveal(struct gui_widget *w);
+/* (new functions; docs/v1/apps/dashboard-plan.md 8.1 and 8.2) A television's keys, each the window's to ask for (a
+   window that doesn't keeps Tab's order and hears no pad, as before):
+     - gui_window_spatial: the arrows move the focus to the nearest widget in Tab's order that way (by the rectangles'
+       centres, one overlapping the way along preferred: Down from a tab reaches what is under it), where the widget
+       with the focus doesn't take the arrow itself (a list, a field, radio buttons keep theirs); none that way, the
+       key goes on to on_key. Ctrl+Page Up, Ctrl+Page Down and Ctrl+Tab in such a window with no tabs widget go on to
+       its on_key too (a strip of its own: the dashboard's tabs);
+     - gui_pads: GLOS's pads (GLOS_EV_PAD) as keys to the window while it (or a dialog or pop-up of it) has the
+       keyboard: the D-pad and the left stick the arrows, held: again after 400 ms, then every 80 ms; A Enter, B Esc,
+       X F2, Y F3, LB Ctrl+Page Up, RB Ctrl+Page Down, Menu the Menu key (the context menu); the right stick Page Up and
+       Page Down; View, Guide, the sticks' clicks and any other button GUI_K_PAD + its number, which no widget takes
+       (the app's on_key). Each a press, then a release (on_key_up). The app's gui_on_event still gets each GLOS_EV_PAD
+       (a pad plugged in or taken out). GLOS's pad events are asked for (glos_pads with GLOS_PADS_EVENTS): an app that
+       polls glos_pads too passes that flag, or the events stop. */
+void gui_window_spatial(struct gui_window *w, int on);
+void gui_pads(struct gui_window *w, int on);
+#define GUI_K_PAD        0x200          /* (gui_pads) a pad's button n as a key: GUI_K_PAD + n, above GLOS's key codes */
+#define GUI_K_PAD_VIEW   (GUI_K_PAD + 7)        /* View (Back) */
+#define GUI_K_PAD_LS     (GUI_K_PAD + 9)        /* the left stick pressed */
+#define GUI_K_PAD_RS     (GUI_K_PAD + 10)       /* the right stick pressed */
+#define GUI_K_PAD_GUIDE  (GUI_K_PAD + 11)       /* Guide (the plan's ask 1: button 11, once GLOS passes it) */
 void gui_enable(struct gui_widget *w, int on);
 void gui_visible(struct gui_widget *w, int on);
 void gui_set_text(struct gui_widget *w, const char *text);     /* a label's, a button's, a field's */

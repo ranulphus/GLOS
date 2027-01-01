@@ -463,6 +463,14 @@ extern int gui_tracing;
 void gui_trace(struct gui_window *win, const char *what, int x, int y, int w, int h);
 
 extern int (*gui_dnd_hook)(const struct glos_ev *ev);  /* (core.c) DND's events: 1 if taken; NULL until used */
+/* ---- nav.c (the dashboard plan's 8.1, 8.2): a window's nav bits, core.c's hooks (NULL until a window asks) */
+#define GUI_NAV_SPATIAL 1               /* gui_window_spatial: the arrows move the focus by direction */
+#define GUI_NAV_PADS    2               /* gui_pads: the pads' keys */
+extern int (*gui_nav_hook)(struct gui_window *w, struct gui_ev *e);    /* (core.c's key_in) a key no widget took, in
+                                                   a window with nav bits: 1 if taken */
+extern int (*gui_pad_hook)(const struct glos_ev *ev);  /* (core.c's gui_step) GLOS_EV_PAD: its keys made */
+void gui_key_as(struct gui_window *w, unsigned key, unsigned mods, int down, int repeat);   /* (core.c) a key made by
+                                                   the toolkit to w, as GLOS gives one (dispatched) */
 void gui_dnd_register(struct gui_window *win);  /* the window's DND target made again from its widgets' */
 int gui_drag_start(struct gui_widget *w);       /* (a class's) its chosen things dragged: 1 if a drag began */
 

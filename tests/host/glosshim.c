@@ -81,7 +81,7 @@ static const struct theme *shim_theme;  /* set by a script's `theme NAME`; else 
 static const struct theme *theme_now(void);  /* (the theme in force: glos_theme's, below) */
 
 enum { HEV_KEY = 1, HEV_MOUSE, HEV_FOCUS, HEV_RESIZE, HEV_CLOSE, HEV_LAUNCH, HEV_SYSKEY, HEV_THEME, HEV_POST, HEV_DND,
-       HEV_LOG, HEV_SETTING, HEV_OPEN, HEV_DRIVE, HEV_LEAVE, HEV_QUERY_END, HEV_END_CANCELLED, HEV_FS };
+       HEV_LOG, HEV_SETTING, HEV_OPEN, HEV_DRIVE, HEV_LEAVE, HEV_QUERY_END, HEV_END_CANCELLED, HEV_FS, HEV_PAD };
 struct hev {
     unsigned type, window, time;
     int x, y;
@@ -91,6 +91,8 @@ struct hev {
     char path[200], verb[16];           /* (HEV_OPEN, 2.31) the file handed to the app, and the verb */
     unsigned dwhat, dletter, dslot, dlost, dletters;    /* (HEV_DRIVE, 2.35) GLOS_EV_DRIVE's */
     unsigned ask, why;                  /* (HEV_QUERY_END, HEV_END_CANCELLED; 2.40) the asking's */
+    struct glos_pad pad;                /* (HEV_PAD, the dashboard's D1) GLOS_EV_PAD's: the pad as it is now, which */
+    unsigned pindex, pchanged;          /* pad, its buttons that changed */
 };
 
 struct hwin {
@@ -485,11 +487,13 @@ int glos_audio_devices(struct glos_audio_device *out, unsigned room, unsigned *c
     return 0;
 }
 
-/* (The pads: none plugged in, but for the first while a script's `pad` has it there.) */
+/* (The pads: none plugged in, but for the first while a script's `pad` has it there. (2027-01-01, the dashboard's
+   D1) Asked with events, as GLOS's PADS is, the app is told of each change by GLOS_EV_PAD: the toolkit's gui_pads.) */
 static struct glos_pad script_pad;
+static int shim_pad_events;
 int glos_pads(struct glos_pads *p, int events)
 {
-    (void)events;
+    shim_pad_events = events != 0;
     memset(p->pad, 0, sizeof p->pad);
     p->pad[0] = script_pad;
     return 0;
@@ -4413,12 +4417,23 @@ static int step(void)
                                                    joy pad=0,...: a USB pad as if plugged in) */
             if (!word(&p, b, sizeof b))
                 fail("pad: what?");
-            memset(&script_pad, 0, sizeof script_pad);
-            if (strcmp(b, "off")) {
-                script_pad.present = 1;
-                script_pad.lx = atoi(b);
-                script_pad.ly = word(&p, b, sizeof b) ? atoi(b) : 0;
-                script_pad.buttons = word(&p, b, sizeof b) ? (unsigned)strtoul(b, NULL, 0) : 0;
+            {
+                struct glos_pad was = script_pad;
+                memset(&script_pad, 0, sizeof script_pad);
+                if (strcmp(b, "off")) {
+                    script_pad.present = 1;
+                    script_pad.lx = atoi(b);
+                    script_pad.ly = word(&p, b, sizeof b) ? atoi(b) : 0;
+                    script_pad.buttons = word(&p, b, sizeof b) ? (unsigned)strtoul(b, NULL, 0) : 0;
+                }
+                if (shim_pad_events && memcmp(&was, &script_pad, sizeof was)) {    /* (an app that asked: told, as
+                                                   GLOS tells the one with the focus; no window's: handle 0) */
+                    struct hev e;
+                    memset(&e, 0, sizeof e);
+                    e.type = HEV_PAD, e.time = H.clock;
+                    e.pad = script_pad, e.pindex = 0, e.pchanged = was.buttons ^ script_pad.buttons;
+                    push(&e);
+                }
             }
             return 1;
         } else if (!strcmp(cmd, "within")) {    /* (Loop A's: how long the next `said` waits; here work is done
@@ -4663,6 +4678,7 @@ static int give(const struct hev *e, void *buf, unsigned room)
         struct glos_ev_drive drive;
         struct glos_ev_query_end qend;
         struct glos_ev_end_cancelled qcancel;
+        struct glos_ev_pad pad;
     } u;
     unsigned n = sizeof u.ev;
     memset(&u, 0, sizeof u);
@@ -4732,6 +4748,10 @@ static int give(const struct hev *e, void *buf, unsigned room)
     case HEV_END_CANCELLED:
         u.ev.kind = GLOS_EV_END_CANCELLED, n = sizeof u.qcancel;
         u.qcancel.ask = e->ask;
+        break;
+    case HEV_PAD:                       /* (the dashboard's D1: gui_pads) */
+        u.ev.kind = GLOS_EV_PAD, n = sizeof u.pad;
+        u.pad.index = e->pindex, u.pad.pad = e->pad, u.pad.changed = e->pchanged;
         break;
     case HEV_POST:
         u.ev.kind = GLOS_EV_POST, n = sizeof u.post;
@@ -5015,11 +5035,43 @@ void glosshim_unit(int bpp)
     H.sw = 640, H.sh = 480;
     H.clock = 1000;
 }
+
+/* (2027-01-01, the dashboard's D1: nav_test) A pad's new state, told by GLOS_EV_PAD at the unit test's next
+   glos_event if the app asked for pads' events (else only what glos_pads reads); the events of a unit test's other
+   kinds are not given (none are, as before). ms: the shim's clock moved on first. 0, or -1 with no room. */
+static struct hev unit_pads[16];
+static unsigned unit_pads_n;
+int glosshim_pad(unsigned index, int present, int lx, int ly, unsigned buttons, unsigned ms);
+int glosshim_pad(unsigned index, int present, int lx, int ly, unsigned buttons, unsigned ms)
+{
+    struct glos_pad was = script_pad;
+    H.clock += ms;
+    if (!index) {
+        memset(&script_pad, 0, sizeof script_pad);
+        script_pad.present = (unsigned)present, script_pad.lx = lx, script_pad.ly = ly, script_pad.buttons = buttons;
+    }
+    if (!shim_pad_events)
+        return 0;
+    if (unit_pads_n == sizeof unit_pads / sizeof *unit_pads)
+        return -1;
+    memset(&unit_pads[unit_pads_n], 0, sizeof *unit_pads);
+    unit_pads[unit_pads_n].type = HEV_PAD, unit_pads[unit_pads_n].time = H.clock, unit_pads[unit_pads_n].pindex = index;
+    unit_pads[unit_pads_n].pad.present = (unsigned)present, unit_pads[unit_pads_n].pad.lx = lx;
+    unit_pads[unit_pads_n].pad.ly = ly, unit_pads[unit_pads_n].pad.buttons = buttons;
+    unit_pads[unit_pads_n].pchanged = index ? buttons : was.buttons ^ buttons;
+    unit_pads_n++;
+    return 0;
+}
 #endif
 
 int glos_event(void *buf, unsigned room, unsigned wait_ms, unsigned areas)
 {
 #ifdef GLOSSHIM_NO_MAIN
+    if (!H.script && unit_pads_n) {             /* (a unit test's pads: glosshim_pad) */
+        struct hev e = unit_pads[0];
+        memmove(unit_pads, unit_pads + 1, --unit_pads_n * sizeof *unit_pads);
+        return give(&e, buf, room);
+    }
     if (!H.script) {                            /* (a unit test's: no events) */
         (void)buf, (void)room, (void)areas;
         H.clock += wait_ms != 0xFFFFFFFFu ? wait_ms : 1;

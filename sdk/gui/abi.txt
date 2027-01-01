@@ -31,7 +31,7 @@ struct gui_widget grow-at-end 136
     ext                    104     4
     spare                  108    28
 
-struct gui_window grow-at-end 1172
+struct gui_window grow-at-end 1176
     next                     0     4
     owner                    4     4
     modal_prev               8     4
@@ -82,6 +82,7 @@ struct gui_window grow-at-end 1172
     on_focus              1160     4
     modified              1164     4
     on_save               1168     4
+    nav                   1172     4
 
 struct gui_ev grow-at-end 48
     type                     0     4

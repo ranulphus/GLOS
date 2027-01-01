@@ -2087,6 +2087,8 @@ static int key_in(struct gui_window *w, struct gui_ev *e)
        menu: it has on_key) has a window's keys from here on: Tab, Alt and a letter, its buttons, on_key. */
     if (w->flags & GUI_W_POPUP && !w->on_key)
         return 1;
+    if (w->nav && gui_nav_hook && gui_nav_hook(w, e))
+        return 1;                               /* (an arrow in a window that asked: the focus by direction, nav.c) */
     if (!child && gui_menubar_key(w, e, 1))
         return 1;
     if ((e->key == GUI_K_MENU && !e->mods) || (e->key == GUI_K_F10 && e->mods == GLOS_MOD_SHIFT)) {
@@ -2101,8 +2103,13 @@ static int key_in(struct gui_window *w, struct gui_ev *e)
         if (t && t != w->focus && gui_event_to(t, e))
             return 1;
     }
-    if ((e->key == GUI_K_TAB || e->key == GUI_K_PGUP || e->key == GUI_K_PGDN) && e->mods & GLOS_MOD_CTRL)
-        return tabs_key(w, e) || !child;
+    if ((e->key == GUI_K_TAB || e->key == GUI_K_PGUP || e->key == GUI_K_PGDN) && e->mods & GLOS_MOD_CTRL) {
+        if (tabs_key(w, e))
+            return 1;
+        if (!(w->nav & GUI_NAV_SPATIAL))        /* (a window of the focus by direction with no tabs widget: its on_key's,
+                                                   below, for a strip of its own; the dashboard plan's 8.7) */
+            return !child;
+    }
     if (e->key == GUI_K_TAB && !(e->mods & (GLOS_MOD_CTRL | GLOS_MOD_ALT))) {
         if (child && !first_focus(w->root))
             return 0;
@@ -2151,6 +2158,22 @@ static int key_in(struct gui_window *w, struct gui_ev *e)
 }
 
 int gui_win_key(struct gui_window *win, struct gui_ev *e) { return key_in(win, e); }
+
+static void dispatch(const struct os_event *ev);
+
+/* (nav.c's: the dashboard plan's 8.2) A key made by the toolkit (a pad's), to window w as GLOS gives one: w's dialog
+   or pop-up's, a modal window's deafness, a menu opening, a key let go of. */
+void gui_key_as(struct gui_window *w, unsigned key, unsigned mods, int down, int repeat)
+{
+    struct os_event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = OS_KEY, ev.window = w->id, ev.time = gui_now();
+    ev.key = key, ev.mods = mods, ev.down = down != 0, ev.repeat = repeat != 0;
+    dispatch(&ev);
+}
+
+int (*gui_nav_hook)(struct gui_window *w, struct gui_ev *e);
+int (*gui_pad_hook)(const struct glos_ev *ev);
 
 static void key(struct gui_window *w, const struct os_event *ev)
 {
@@ -2697,6 +2720,10 @@ int gui_step(unsigned wait_ms)
         } else if (how == 0 && u.ev.kind == GLOS_EV_POST && gui_post_hook
                    && gui_post_hook(((const struct glos_ev_post *)&u.ev)->code)) {
             /* (the tasks' own: what they had for this thread is done) */
+        } else if (how == 0 && u.ev.kind == GLOS_EV_PAD && gui_pad_hook) {
+            gui_pad_hook(&u.ev);                /* (a pad's keys to the window that asked: nav.c; then the app's turn) */
+            if (app_events)
+                app_events(&u.ev);
         } else if (how == 0 && app_events)
             app_events(&u.ev);
     }
