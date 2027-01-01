@@ -200,6 +200,45 @@ int ide_reset_busy(void)
     return n;
 }
 
+/* (2027-01-01, athlon64's SSD stalls, all within ~15 minutes of a power-up) A VIA VT6420-family SATA controller's
+   (the VT8237A's 1106:0591, 3149, 5337, 5372, 7372: Linux's vt6420 type, drivers/ata/sata_via.c's facts) links kept
+   out of partial and slumber: SControl's IPM set to 3 (both forbidden), as Linux writes 300h when it loads; DET left
+   0 (a non-zero DET would reset the link) and SPD as it was. Its registers can hang the PC if touched mid-command
+   (sata_via.c's note): only under the hold, taken within a second, so no BIOS call of the cache's or command of
+   GLOS's is on the channel. Each port said, SStatus and SControl before and after. The ports changed, -1 the hold
+   not had. */
+int ide_sata_ipm_off(void)
+{
+    static const u16 ids[] = { 0x0591, 0x3149, 0x5337, 0x5372, 0x7372 };
+    struct pci_dev *d;
+    int i, k, port, n = 0;
+    if (ide_hold_for(1000) != 0) {
+        kprintf("GLOS-IDE sata-power: the disks busy a second: left as the BIOS has it\n");
+        return -1;
+    }
+    for (i = 0; (d = pci_at(i)) != NULL; i++) {
+        if (d->vendor != 0x1106)
+            continue;
+        for (k = 0; k < (int)(sizeof ids / sizeof ids[0]) && ids[k] != d->device; k++) ;
+        if (k == (int)(sizeof ids / sizeof ids[0]) || !(d->bar[5] & 1) || !(d->bar[5] & ~3u))
+            continue;
+        for (port = 0; port < 2; port++) {
+            u16 b = (u16)((d->bar[5] & ~3u) + (u32)port * 0x80u);
+            u32 st = inl(b), ct = inl((u16)(b + 8)), nw;
+            if ((st & 0xF) != 3)                /* (no device and its link there: nothing to keep awake) */
+                continue;
+            nw = (ct & ~0xF0Fu) | 0x300u;       /* IPM 3, DET 0, SPD as it was */
+            if ((ct & 0xF0F) != 0x300)
+                outl((u16)(b + 8), nw);
+            kprintf("GLOS-IDE sata-power %02x:%02x.%u port=%d sstatus=%03x scontrol=%03x>%03x: partial and slumber "
+                    "forbidden\n", d->bus, d->dev, d->fn, port, st & 0xFFF, ct & 0xFFF, inl((u16)(b + 8)) & 0xFFF);
+            n++;
+        }
+    }
+    ide_hold(0);
+    return n;
+}
+
 /* (glos irq, 12-30) the hold's holder thread's name, or "-" */
 const char *ide_holder(void) { return holder ? (holder->name ? holder->name : "?") : "-"; }
 

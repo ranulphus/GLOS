@@ -174,6 +174,9 @@ const struct cfg_key cfg_schema[] = {
     { "cache", "driver", CFG_CHOICE, CFG_NOW, 0, 0, "bios|glos|glos-read", "bios", "Disk dri&ver",
       "How the cache reads and writes IDE hard disks: through the BIOS, or by GLOS's own driver (a trial: "
       "each disk it can match to the BIOS's); glos-read: GLOS's driver reads, the BIOS writes" },
+    { "cache", "sata_power", CFG_CHOICE, CFG_NOW, 0, 0, "bios|off", "bios", "SATA link &power",
+      "off: a VIA SATA controller's (the VT8237A's family) links never enter their power-saving states, as Linux "
+      "keeps them (a trial, for a disk that hangs soon after a power-up); bios: as the BIOS left them" },
     { "cache", "recover", CFG_CHOICE, CFG_NOW, 0, 0, "off|on", "off", "Disk &recovery",
       "A hard disk that stays busy under the BIOS's call for 20 seconds (a drive that hangs, which the BIOS never "
       "resets) has its channel reset once, and GLOS's log says so: a trial for PCs whose disk hangs" },

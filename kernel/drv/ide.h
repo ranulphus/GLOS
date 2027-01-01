@@ -22,6 +22,8 @@ void ide_wait_hook(void (*fn)(void), void (*nap)(void));
 void ide_hold(int on);
 int ide_hold_for(unsigned ms);              /* (12-30) the hold within ms: 0 held (ide_hold(0) ends it), -1 not */
 int ide_reset_busy(void);                   /* (2027-01-01) ATA soft reset on each channel whose drive reads busy */
+int ide_sata_ipm_off(void);                 /* (2027-01-01) a VIA VT6420 family's SATA links kept out of partial and
+                                               slumber (SControl IPM 3): the ports changed, -1 the hold not had */
 void ide_note(const struct ata_dev *d, unsigned resets0, int writing, unsigned long lba, unsigned long n);
                                                 /* after a call: a timeout it had, in the log */
 unsigned ide_hold_depth(void);           /* (diagnostics) the hold's depth; bit 31: this thread's */

@@ -1279,6 +1279,12 @@ void cache_apply(const char *key, const char *v)
             set_mode(m);
             kprintf("GLOS-CACHE mode=%s\n", mode_name[c.mode]);
         }
+    } else if (!strcmp(key, "sata_power")) {
+        static u8 done;                         /* (once a start: at GLOS.CFG's reading, or when first set) */
+        if (!strcmp(v, "off") && !done) {
+            done = 1;
+            ide_sata_ipm_off();
+        }
     } else if (!strcmp(key, "recover")) {
         static u8 made, said;
         recover_on = (u8)!strcmp(v, "on");
