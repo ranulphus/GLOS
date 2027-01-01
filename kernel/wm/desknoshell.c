@@ -13,12 +13,20 @@
  * start): only its end counts, never a time. One automatic start again, if it crashed (255) after running 30 s as
  * the shell; none for a program that failed at its start. Nothing either when GLOS is ending its apps (glos exit,
  * restart, reboot: app.c's app_exit_asked), or with no FILES.EXE in [desktop] start. shellwords.c decides (the host's
- * test). Lines in the log: "GLOS-DESK shell up seq=N secs=S", "GLOS-DESK noshell why=W code=C by=end|key",
+ * test). Lines in the log: "GLOS-DESK shell up seq=N secs=S", "GLOS-DESK noshell why=W code=C by=end|key[ shell=dash]",
  * "GLOS-DESK noshell again seq=N [auto] [failed]", "GLOS-DESK noshell console".
  *
  * (API 2.42) And the toolkit's fallback: when GLOS's MAP maps GUI.PRV, the library an update kept, because GUI.SHL is
  * missing or damaged (shlib.c: desk_shl_fallback, whoever maps it: an app, the system VM, a machine's client), a notice
- * once a boot says so, its button Update the Control Panel's Updates page: "GLOS-DESK toolkit previous name=N why=W". */
+ * once a boot says so, its button Update the Control Panel's Updates page: "GLOS-DESK toolkit previous name=N why=W".
+ *
+ * (2027-01-01, the dashboard's D1: docs/v1/apps/dashboard-plan.md 4, §9 item 3) The shell may be DASH.EXE (dashboard
+ * mode: config.c posts it as FILES'), and what is watched is the registered shell: when another program registers
+ * (SHELL HANDOVER's next shell, or one started by hand) its job is watched from then ("GLOS-DESK shell now seq=N
+ * prog=P"), the old one's end no news. Nothing is said while a hand-over is under way (api2_shell_handing). When the
+ * shell that ended was the dashboard, the notice's second button is Desktop (FILES.EXE started as the shell: "GLOS-DESK
+ * noshell desktop", then its "again" line), the text console still Ctrl+Alt+Del's, as its text says. And the Guide's
+ * turn (desknoshell_guide, deskin.c's deskin_guide): the shell told, or DASH.EXE started. */
 #include <string.h>
 
 #include "agent.h"
@@ -39,6 +47,7 @@ static struct {
     u32 seq;                            /* its job (0: its post failed) */
     u32 gen;                            /* a new desktop's start: counted */
     u32 end, code;                      /* its end (tick |1) and exit code */
+    u8 dash;                            /* (D1) it is DASH.EXE */
 } sh;
 static u8 hooked;
 static char fb_name[9], fb_why[16];     /* (2.42) the library mapped from NAME.PRV, NAME.SHL's why */
@@ -47,6 +56,7 @@ static volatile u8 fb;                  /* ... 1 to be said, 2 said (once a boot
 /* The desktop's thread's alone. */
 static struct shellw w;
 static u32 gen, note;                   /* sh.gen taken; the notice's id */
+static u32 seen;                        /* (D1) the registered shell last looked at (its app id) */
 
 static void done(u32 seq, u32 code)     /* (agent_on_done: every job's end, the VM thread's or an app's) */
 {
@@ -62,7 +72,8 @@ static void done(u32 seq, u32 code)     /* (agent_on_done: every job's end, the 
 void desk_shell_posted(const char *cmd, const char *dir, u32 seq)
 {
     u32 f;
-    if (cmd && !shellw_is_shell(cmd))
+    int k = cmd ? shellw_is_shell(cmd) : 0;
+    if (cmd && !k)
         return;
     if (!hooked) {
         hooked = 1;
@@ -75,6 +86,7 @@ void desk_shell_posted(const char *cmd, const char *dir, u32 seq)
     sh.seq = seq;
     sh.end = cmd && !seq ? timer_ticks() | 1 : 0;      /* (not posted: as if it couldn't be run) */
     sh.code = 126;
+    sh.dash = k == 2;
     sh.gen++;
     irq_restore(f);
     desk_kick();
@@ -117,9 +129,9 @@ static void tell(const char *by)
     const char *why = shellw_text(&w, shlib_gui_refused, w.code == 255 && at && w.ended - at < 10 * 1024u, text,
                                   sizeof text);
     if (by)
-        kprintf("GLOS-DESK noshell why=%s code=%u by=%s\n", why, w.code, by);
+        kprintf("GLOS-DESK noshell why=%s code=%u by=%s%s\n", why, w.code, by, w.dash ? " shell=dash" : "");
     drop();
-    note = deskshell_note_two("No desktop shell", text, "Try again", "Text console", told, 60);
+    note = deskshell_note_two("No desktop shell", text, "Try again", shellw_second(&w), told, 60);
 }
 
 static void again(int automatic)
@@ -146,6 +158,57 @@ static void again(int automatic)
     kprintf("GLOS-DESK noshell again seq=%u%s%s\n", e ? 0 : sh.seq, automatic ? " auto" : "", e ? " failed" : "");
 }
 
+static void desktop(void)                       /* (D1) the dashboard's notice's Desktop: Files the shell this time */
+{
+    u32 f = irq_save();
+    ksnprintf(sh.cmd, sizeof sh.cmd, "%s\\FILES.EXE", sh.dir);
+    sh.dash = 0;
+    irq_restore(f);
+    w.dash = 0;
+    kprintf("GLOS-DESK noshell desktop\n");
+    again(0);
+}
+
+/* (D1) Another program registered as the shell: its job watched from now, its name for the words and Try again */
+static void adopt(struct app *a, u32 id, u32 now)
+{
+    void *own = a;
+    u32 ids[8], n, i, seq = app_began_as(id), f;
+    char names[8][16];
+    if (!seq || seq == sh.seq)
+        return;                         /* (the one started as the shell: watched already) */
+    f = irq_save();
+    n = app_askable(&own, 1, ids, names, 8);
+    for (i = 0; i < n && ids[i] != id; i++) ;
+    if (i < n)
+        ksnprintf(sh.cmd, sizeof sh.cmd, "%s\\%s", sh.dir, names[i]);
+    sh.seq = seq;
+    sh.end = 0;
+    sh.code = 126;
+    sh.dash = i < n && shellw_is_shell(names[i]) == 2;
+    irq_restore(f);
+    shellw_adopt(&w, now, sh.dash);
+    kprintf("GLOS-DESK shell now seq=%u prog=%s\n", seq, i < n ? names[i] : "?");
+}
+
+/* (D1) A pad's Guide or Win+G (deskin.c's deskin_guide, on the desktop's thread): GLOS_SHELL_GUIDE to the shell; with
+   none DASH.EXE started as [desktop] start's programs are, not while the shell this start posted is still on its way
+   (it registers in a moment: the 486's Files takes seconds), nor again within 15 s of the last (it is starting).
+   "GLOS-DESK guide pad=P to=shell|dash|none". */
+void desknoshell_guide(int pad)
+{
+    static u32 dash_at;
+    const char *to = "shell";
+    if (!api2_shell_guide(pad)) {
+        to = "none";
+        if (!(w.posted && !w.up && !w.ended) && !(dash_at && timer_ticks() - dash_at < 15 * 1024u)) {
+            dash_at = timer_ticks() | 1;
+            to = api2_shell_start("DASH.EXE", "") ? "dash failed" : "dash";
+        }
+    }
+    kprintf("GLOS-DESK guide pad=%d to=%s\n", pad, to);
+}
+
 static void console(void)
 {
     kprintf("GLOS-DESK noshell console\n");
@@ -162,6 +225,8 @@ static void told(struct wm *m, u32 what)        /* (the notice gone from the scr
         return;
     if (what == NOTE_ACTION1)
         again(0);
+    else if (what == NOTE_ACTION2 && w.dash)
+        desktop();
     else if (what == NOTE_ACTION2)
         console();
     else if (what == NOTE_TIMEOUT)
@@ -191,8 +256,11 @@ int desknoshell_key(struct wm *m, int key)
 
 void desknoshell_turn(void)
 {
-    u32 f = irq_save(), now = timer_ticks(), g = sh.gen, end = sh.end, code = sh.code;
+    struct app *s;
+    u32 f = irq_save(), now = timer_ticks(), g = sh.gen, end, code, id;
     int want = sh.cmd[0] != 0;
+    s = desk_shell_app();
+    id = s ? app_id(s) : 0;
     irq_restore(f);
     if (fb == 1) {
         char text[NOTE_TEXT];
@@ -206,12 +274,21 @@ void desknoshell_turn(void)
         drop();
         memset(&w, 0, sizeof w);
         w.posted = want ? now | 1 : 0;
+        w.dash = sh.dash;
+        seen = 0;
     }
+    if (s && w.posted && id != seen) {
+        seen = id;
+        adopt(s, id, now);              /* (D1: a hand-over's next shell, or one started by hand) */
+    }
+    f = irq_save();
+    end = sh.end, code = sh.code;
+    irq_restore(f);
     if (end && !w.ended)
         w.ended = end, w.code = code;
     if (!w.posted)
         return;
-    if (desk_shell_app()) {
+    if (s) {
         if (!w.up) {
             w.up = now | 1;
             kprintf("GLOS-DESK shell up seq=%u secs=%u\n", sh.seq, (now - w.posted) >> 10);
@@ -219,7 +296,7 @@ void desknoshell_turn(void)
         if (note)
             drop();
     }
-    switch (shellw_next(&w, desk_shell_app() != 0, app_exit_asked())) {
+    switch (shellw_next(&w, s != 0, app_exit_asked() || api2_shell_handing())) {
     case SW_RETRY:
         w.retried = 1;
         again(1);

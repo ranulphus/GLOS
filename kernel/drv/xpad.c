@@ -7,7 +7,9 @@
  *   Xbox 360 (interface FFh/5Dh/01h): type 00h, length 14h, then buttons (byte 2: D-pad up down left right, Start,
  *     Back, the sticks' clicks; byte 3: LB, RB, Guide, -, A, B, X, Y), LT and RT (8 bits), and the sticks as GIP's.
  * Buttons as the port takes them: 1 A, 2 B, 3 X, 4 Y, then 5 LB, 6 RB, 7 View/Back, 8 Menu/Start, 9-10 the sticks'
- * clicks. Each stick has a dead zone (XInput's: 7849 left, 8689 right), outside which it runs 0-255; the D-pad
+ * clicks. (2027-01-01, the dashboard's D1) The Guide button is never one of them: jp->guide, the 360's from its
+ * report's byte 3, GIP's from a message of its own (type 07h, flags, sequence, length, then 1 down or 0 up), for which
+ * the answer is 1 (the Guide alone, the rest of jp as it was). Each stick has a dead zone (XInput's: 7849 left, 8689 right), outside which it runs 0-255; the D-pad
  * overrides the left stick. */
 #include "joy.h"
 #include "xpad.h"
@@ -52,9 +54,14 @@ static void dpad(int up, int down, int left, int right, struct joy_pad *jp)
 int xpad_read(int kind, const u8 *r, u32 len, struct joy_pad *jp)
 {
     u32 b;
+    if (kind == XPAD_GIP && len >= 5 && r[0] == 0x07) {
+        jp->guide = (u8)(r[4] & 1);             /* (the Xbox button: its message of its own) */
+        return 1;
+    }
     if (kind == XPAD_GIP) {
         if (len < 18 || r[0] != 0x20)
             return -1;
+        jp->guide = 0;                          /* (not in its reports: the caller keeps the last 07h's) */
         b = r[4] | (u32)r[5] << 8;
         sticks(r, 10, jp);
         dpad(b >> 8 & 1, b >> 9 & 1, b >> 10 & 1, b >> 11 & 1, jp);
@@ -66,6 +73,7 @@ int xpad_read(int kind, const u8 *r, u32 len, struct joy_pad *jp)
         if (len < 14 || r[0] != 0x00 || r[1] < 0x14)
             return -1;
         sticks(r, 6, jp);
+        jp->guide = (u8)(r[3] >> 2 & 1);        /* (byte 3: LB, RB, Guide) */
         dpad(r[2] & 1, r[2] >> 1 & 1, r[2] >> 2 & 1, r[2] >> 3 & 1, jp);
         jp->buttons = (u16)((r[3] >> 4 & 0xF) | (r[3] & 3) << 4 | (r[2] >> 5 & 1) << 6 | (r[2] >> 4 & 1) << 7
                             | (r[2] >> 6 & 3) << 8);

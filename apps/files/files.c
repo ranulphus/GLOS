@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "files.h"
 #include "site.h"
@@ -53,6 +54,8 @@ static const struct { const char *title, *exe; int kind, desk; } apps[] = {
     { "Notepad", "NOTEPAD.EXE", IC_NOTEPAD, 1 }, { "Calculator", "CALC.EXE", IC_CALC, 1 },
     { "Images", "IMAGES.EXE", IC_IMAGES, 1 }, { "Monitor", "MONITOR.EXE", IC_MONITOR, 1 },
     { "Control Panel", "CONTROL.EXE", IC_CONTROL, 1 }, { "Paint", "PAINT.EXE", IC_PAINT, 1 },
+    { "Dashboard", "DASH.EXE", IC_GAME, 1 },   /* (the games dashboard, 2027-01-01: docs/v1/apps/dashboard-plan.md 4,
+                                           one step from the desktop: its icon, the Start menu) */
     { "Mixer", "MIXER.EXE", IC_SOUND, 0 }, { "Sound Recorder", "RECORDER.EXE", IC_SOUND, 0 },
     { "Player", "PLAYER.EXE", IC_SOUND, 0 }, { "MIDI Studio", "STUDIO.EXE", IC_SOUND, 0 },
     { "PDF Viewer", "PDF.EXE", IC_IMAGES, 0 }, { "Games", "GAMES.EXE", IC_GAME, 0 }, { "Chat", "CHAT.EXE", IC_NETWORK, 0 },
@@ -511,6 +514,30 @@ void files_run_typed(const char *typed)
         files_run(cmd, NULL);
 }
 
+/* (the dashboard's D1, docs/v1/apps/dashboard-plan.md 4; API 2.46) The Guide button or Win+G with Files the shell
+   (GLOS_SHELL_GUIDE): the dashboard in front. The one running (minimised by its Switch to desktop, or behind the
+   windows) is given the keyboard (WIN FOCUS by its number brings a minimised window back); with none, DASH.EXE is
+   started, an app beside Files the shell. */
+static void dash_front(void)
+{
+    static struct glos_program p[48];
+    struct glos_win_info wi[4];
+    unsigned n = 0, k, i;
+    int r = glos_programs(p, sizeof p, &n);
+    for (i = 0; (r == 0 || r == GLOS_E_ROOM) && i < n && i < 48; i++) {
+        if (p[i].kind != GLOS_PROG_APP || strcasecmp(p[i].name, "DASH.EXE"))
+            continue;
+        k = 0;
+        r = glos_windows(p[i].id, wi, 4, &k);
+        if ((r == 0 || r == GLOS_E_ROOM) && k && glos_focus_id(wi[0].id) == 0) {
+            say("dashboard", "front");
+            return;
+        }
+        break;
+    }
+    run_app("DASH.EXE", NULL);
+}
+
 static void app_event(const struct glos_ev *ev)
 {
     const struct glos_ev_shell *sh = (const struct glos_ev_shell *)ev;
@@ -522,6 +549,17 @@ static void app_event(const struct glos_ev *ev)
         } else if (sh->what == GLOS_SHELL_TASKS) {
             say("tasks", "");
             run_app("MONITOR.EXE -tasks", NULL);
+        } else if (sh->what == GLOS_SHELL_GUIDE) {             /* (2.46) a pad's Guide, Win+G: the dashboard */
+            say("guide", "");
+            start_hide();
+            dash_front();
+        } else if (sh->what == GLOS_SHELL_HANDED) {            /* (2.46) a hand-over's end: x 0, the next shell
+                                                                   registered and Files let go: it ends */
+            say("handed", sh->x ? "failed" : "");
+            if (!sh->x) {
+                start_end();
+                gui_quit(0);
+            }
         }
         break;
     case GLOS_EV_FS:

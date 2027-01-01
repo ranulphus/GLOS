@@ -1,0 +1,9 @@
+# The games dashboard's Store, mocked (tests/host/dashmock.c; docs/v1/apps/dashboard-plan.md, D0). `make dash-mock`
+# runs it at each of its screens (a "screen W H" line, and font smoothing for the full look, put before it), and the
+# shot becomes docs/v1/apps/dashboard-mock/store-WxHxB.png. Host-only: not one of tests/gui's (no golden, no Loop A).
+run DASHMOCK.EXE -screen store
+wait "Dashboard"
+said DASHMOCK ready store
+shot store "Dashboard"
+key alt+f4
+gone "Dashboard"

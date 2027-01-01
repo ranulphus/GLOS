@@ -259,6 +259,11 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	  -DGLOSSHIM_NO_MAIN \
 	  -o build/host/damage_test tests/host/damage_test.c tests/host/glosshim.c $(GUI_SRCS) \
 	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/damage_test
+	@# (a television's keys, the dashboard plan's 8.1 and 8.2: the focus by direction, pads as keys; sdk/gui/nav.c)
+	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
+	  -DGLOSSHIM_NO_MAIN \
+	  -o build/host/nav_test tests/host/nav_test.c tests/host/glosshim.c $(GUI_SRCS) \
+	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/nav_test
 	@# (checks and their marks: docs/v1/toolkit-parity-plan.md 3, step V3)
 	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
 	  -DGLOSSHIM_NO_MAIN \
@@ -333,7 +338,10 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/backup_test tests/host/backup_test.c apps/shared/backup.c \
 	  && rm -rf build/host/bk && mkdir -p build/host/bk && build/host/backup_test build/host/bk
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Itests/host/kstub -Ikernel/include -Iinclude \
-	  -o build/host/cfg_test tests/host/cfg_test.c $(CFG_SRCS) && build/host/cfg_test
+	  -o build/host/cfg_test tests/host/cfg_test.c kernel/wm/shellwords.c $(CFG_SRCS) && build/host/cfg_test
+	@# (the games dashboard's words for the PC's processor and sound card: apps/dash/facts.c, D1)
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/dashfacts_test tests/host/dashfacts_test.c apps/dash/facts.c \
+	  && build/host/dashfacts_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Itests/host/kstub -Ikernel/include -Iinclude \
 	  -o build/host/cnq_test tests/host/cnq_test.c kernel/drv/k8pstate.c && build/host/cnq_test
 # (SETUP's fields' checks, parity plan V5: with cfg.c, and with the copy SETUP links, its schema's rows SETUP_CFG_KEEP)
@@ -534,7 +542,7 @@ build/host/guitest: tests/dos/guitest.c $(GUI_SRCS) sdk/gui/guiint.h sdk/gui/vli
 	  $(CFG_SRCS) $(CP_SRCS)
 # The native apps (apps/NAME/NAME.c, M9): on the host for their goldens, as GUITEST.
 APPS := notepad calc images term files monitor control paint mixer recorder player studio pdf games chat web disks help ski bench \
-        controls reports
+        controls reports dash
 APP_MARK_term := --system               # (N6g.6b: the Terminal the system VM's: its ROM fonts (the VGA BIOS's),
                                         # its machines' screens; GLOS's machines run what it starts)
 # (TERM is a terminal alone since S2c: the shell is the kernel's, a session opened as a job. On the host the
@@ -626,6 +634,39 @@ tour-pictures:
 	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) tour-pictures-run
 tour-pictures-run: gui-goldens-run build/host/wm-desk-32.png
 	$(Q)python3 tools/mktourpics.py
+# The games dashboard's mock screens (docs/v1/apps/dashboard-plan.md, step D0: a proposal, nothing of it shipped): a
+# host-only prototype, tests/host/dashmock.c, drawn by the real toolkit on the shim, its scripts tests/host/dashmock/.
+# `make dash-mock` (the dev container's, as gui-goldens) draws the Library and the Store at 640x480x8 (the flat look),
+# 800x600x16 and 1024x768x32 (the full one) into build/host/dashmock-shots/, and tests/host/dashmock/pack.py writes them,
+# packed, into docs/v1/apps/dashboard-mock/ (committed: the plan shows them). Not in APPS, not in gui-goldens or Loop
+# A's suites, never built for GLOS: nothing of it is in GLOS's image.
+DASHMOCK_SCREENS := 640:480:8:flat 800:600:16:full 1024:768:32:full
+.PHONY: dash-mock dash-mock-run
+dash-mock:
+	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) dash-mock-run
+build/host/dashmock: tests/host/dashmock.c apps/dash/look.c apps/dash/look.h $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h \
+                     include/glos/glos.h tests/host/glosshim.c $(LIBGLOS_GFX) kernel/wm/theme.c kernel/include/theme.h \
+                     $(GUI_WM_DEPS) kernel/include/keymap.h $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h \
+                     sdk/config/assoc.c
+	@mkdir -p build/host
+	$(Q)$(GUI_HOST) -Dmain=app_main -c -o build/host/dashmock-app.o tests/host/dashmock.c
+	$(Q)$(GUI_HOST) -o $@ build/host/dashmock-app.o apps/dash/look.c tests/host/glosshim.c $(GUI_SRCS) $(LIBGLOS_GFX) \
+	  kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) sdk/config/assoc.c -lm
+dash-mock-run: build/host/dashmock build/apps/PDFFONTS.DAT
+	@rm -rf build/host/dashmock-shots && mkdir -p build/host/dashmock-shots
+	@set -e; for z in $(DASHMOCK_SCREENS); do set -- $$(echo $$z | tr : ' '); w=$$1 h=$$2 b=$$3 look=$$4; \
+	  for t in library store; do d=build/host/dashmock-shots/$$t-$${w}x$${h}x$$b; mkdir -p $$d; \
+	    rm -rf build/host/dashmock-drives; cp -r tests/gui/drives build/host/dashmock-drives; \
+	    cp sdk/gui/fonts/SMOOTH.DAT sdk/gui/fonts/FONTS.DAT sdk/gui/fonts/ICONS.DAT build/apps/PDFFONTS.DAT \
+	      build/host/dashmock-drives/C/GLOS/; \
+	    { echo "screen $$w $$h"; [ $$look = flat ] || echo "config display font_smoothing on"; \
+	      cat tests/host/dashmock/$$t.txt; } > $$d/script.txt; \
+	    GLOS_HOST_DRIVES=build/host/dashmock-drives build/host/dashmock $$d/script.txt $$d $$b > $$d/run.log \
+	      || { echo "dash-mock: $$t at $${w}x$${h}x$$b:"; cat $$d/run.log; exit 1; }; \
+	    grep -qx "DASHMOCK look $${w}x$${h}x$$b $$look" $$d/run.log \
+	      || { echo "dash-mock: $$t at $${w}x$${h}x$$b: not the $$look look"; cat $$d/run.log; exit 1; }; \
+	  done; done
+	$(Q)python3 tests/host/dashmock/pack.py build/host/dashmock-shots docs/v1/apps/dashboard-mock
 # GLOS's own wallpapers (owner, 2026-11-26): four synthwave scenes at 1600 by 1200, drawn by tools/mkwalls.py from
 # nothing (no outside picture), into GLOS's WALLS folder; the desktop's default stays the theme's colour.
 WALL_NAMES := SUNSET.PNG NIGHTCTY.PNG NEONROAD.PNG STARGRID.PNG
@@ -2352,7 +2393,9 @@ APP_AFTER_games := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/G
 # S8): build/sdk/libguis.a, the stub, in place of libgui.a (the toolkit is GLOS's GUI.SHL, mapped at the app's start),
 # with libglos's lock round the C library (@build/sdk/gloswrap.opt: the stub's import table names the app's malloc,
 # so it is the lock's) and the link's map checked (wrapcheck.py); libglos.a after them, as for every app.
-SHARED_APPS := calc notepad mixer monitor recorder help ski bench paint studio player images games pdf chat web term disks control pkg controls files
+SHARED_APPS := calc notepad mixer monitor recorder help ski bench paint studio player images games pdf chat web term disks control pkg controls files \
+               dash                     # (the games dashboard, D1: docs/v1/apps/dashboard-plan.md; a new app, shared from
+                                        # its start)
 # (S4) Each app's way of linking in a stamp, build/apps/NAME.link ("shared" or "static"), rewritten only when it changes:
 # an app moved into SHARED_APPS (or out) is linked again, though its EXE is newer than libguis.a. (PKG's too: S8.)
 $(shell mkdir -p build/apps; $(foreach a,$(APPS) pkg,h=$(if $(filter $(a),$(SHARED_APPS)),shared,static); \

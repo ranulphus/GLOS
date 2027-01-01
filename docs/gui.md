@@ -169,6 +169,15 @@ menu that would cross the screen's right edge or the task bar moves left or open
   The window's `on_focus` (parity plan B4) is told each time the keyboard moves to another widget (Tab, a press, a
   letter, `gui_focus`, `gui_reveal`): a line that says what the focused widget does follows it without polling (the
   Control Panel's).
+- **A television's keys** (docs/v1/apps/dashboard-plan.md 8.1 and 8.2, 2027-01-01), each a window's to ask for, so
+  that every other window keeps Tab's order and hears no pad: `gui_window_spatial` moves the focus by the arrows to
+  the nearest widget in Tab's order that way (by the rectangles, one overlapping across the way preferred: the rule
+  of Android's FocusFinder), where the focused widget doesn't take the arrow itself; and in such a window with no
+  tabs widget Ctrl+Page Up, Ctrl+Page Down and Ctrl+Tab go on to its `on_key` (a strip of its own). `gui_pads` makes
+  GLOS's pads (`GLOS_EV_PAD`) keys for the window while it, or a dialog or pop-up of it, has the keyboard: the D-pad and
+  left stick the arrows (again after 400 ms, then every 80), A Enter, B Esc, X F2, Y F3, LB Ctrl+Page Up, RB
+  Ctrl+Page Down, Menu the Menu key, the right stick Page Up and Down, the rest `GUI_K_PAD` + the button's number
+  (`GUI_K_PAD_VIEW`, `GUI_K_PAD_GUIDE`) for the app's `on_key`. The dashboard (DASH.EXE) is their first user.
 - **Menus** have icons where their commands do, a tick or (for one of a group) a dot, and submenus
   (`gui_menu_sub`): the open menus are a stack, a choice closes them all, Left or Esc goes back one.
 - **The toolbar** (`gui_toolbar`) is under the menu bar: icons, texts beside them if asked, a command with no

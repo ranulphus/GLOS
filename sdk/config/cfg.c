@@ -270,6 +270,11 @@ const struct cfg_key cfg_schema[] = {
     { "shell", "options", CFG_TEXT, CFG_RESTART, 0, 79, "line", "", "&Flags",
       "The loader's flags: /DPMITRACE, /NOVME, /GDB, /DIRECT" },
     /* [boot] (native GLOS's start-up menu: the loader reads them, GLOSLDR.SYS; 2026-11-25) */
+    /* (2027-01-01, the games dashboard's D1: docs/v1/apps/dashboard-plan.md 4; the loader's and the desktop's to act
+       on, the plan's asks 2 and 3. T: the Start-up page's S, W, G and D are the keys below, P Apply's, H Help's) */
+    { "boot", "shell", CFG_CHOICE, CFG_RESTART, 0, 0, "desktop|dashboard|console", "desktop", "GLOS s&tarts with",
+      "What GLOS shows when it starts: the desktop; the games dashboard, full screen (the desktop a step away); or the "
+      "text console, no desktop ([display] mode kept: glos display on brings the desktop at it)" },
     { "boot", "default", CFG_TEXT, CFG_RESTART, 1, 12, "boot", "glos", "&Start",
       "What the start-up menu starts when nobody chooses: glos, dos (the DOS on GLOS's volume), or partition N" },
     { "boot", "timeout", CFG_NUMBER, CFG_RESTART, 0, 60, "off", "5", "&Wait (seconds)",

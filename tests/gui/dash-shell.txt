@@ -1,0 +1,52 @@
+#host-only (SHELL HANDOVER's end is the shim's `handed`; natively the Loop A desk suite's dashboard case hands over)
+# The games dashboard as the desktop's shell (apps/dash; docs/v1/apps/dashboard-plan.md 3 and 4, API 2.46: step D1's
+# second part). Started with no argument and no other shell, it asks to be the shell and is let in ("DASH shell on").
+# Esc (B) at a tab's top does nothing: it can't end the shell. The System page holds Switch to desktop: Down from its
+# tab to it, Esc back to the tab, Down again and Enter (A): SHELL HANDOVER of FILES.EXE. GLOS says Files didn't
+# register in 30 s (GLOS_SHELL_HANDED, x 1): "The desktop didn't start." and DASH stays the shell (Esc at the top
+# still nothing). Asked again, the hand-over done (x 0): an app from then, on this PC of 64 MB kept, minimised (the
+# plan's question 3); its System page without the button, and Esc at the top ends it.
+config desktop effects off
+shell none
+run DASH.EXE
+wait "Dashboard"
+said DASH shell on
+said DASH focus Library
+key esc
+key ctrl+pgup
+said DASH tab System
+key down
+said DASH focus Switch to desktop
+shot system "Dashboard" 540 8 100 40 240 443 400 37
+key esc
+said DASH focus System
+key down
+said DASH focus Switch to desktop
+key enter
+said DASH handover FILES.EXE
+said SHIM shell handover FILES.EXE
+handed 1
+said DASH handed failed
+wait "Switch to desktop"
+shot failed "Switch to desktop"
+key enter
+gone "Switch to desktop"
+key esc
+key esc
+key down
+said DASH focus Switch to desktop
+key enter
+said DASH handover FILES.EXE
+handed 0
+said DASH handed away
+key down
+shot system-app "Dashboard" 540 8 100 40 240 443 400 37
+key esc
+gone "Dashboard"
+expect DASH start Library
+expect DASH shell on
+expect DASH look 640x480x16 flat
+expect DASH handover FILES.EXE
+expect DASH handed failed
+expect DASH handed away
+expect DASH end

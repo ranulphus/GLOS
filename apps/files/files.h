@@ -39,6 +39,7 @@ void wall_draw(struct gfx_surface *s, int ox, int oy, int w, int h);    /* it, o
 /* start.c: the Start menu (phase D) */
 void start_open(int x, int y);          /* at the task bar's edge (GLOS_SHELL_LAUNCH); up already: away */
 void start_end(void);                   /* the shell is ending: its window goes */
+void start_hide(void);                  /* (the dashboard's D1) taken away if it is up (the Guide) */
 
 /* folder.c */
 void folder_open(const char *dir);      /* its window (spatial: one a folder), or brought to the front */

@@ -204,7 +204,8 @@ static int there(const char *path)
 
 int kernel_try(const char *name, const char *opt, char *why, u32 room)
 {
-    static const char *const opts[] = { "normal", "safe", "safe-text", "text", "verbose", 0 };
+    static const char *const opts[] = { "normal", "safe", "safe-text", "text", "verbose", "dashboard", "desktop",
+                                        "console", 0 };     /* (2027-01-01: the dashboard's D1's three) */
     char k[110], next[110], line[64], home[80];
     u32 i;
     if (in_folder(k, sizeof k, name) != 0 || !there(k)) {
@@ -213,7 +214,7 @@ int kernel_try(const char *name, const char *opt, char *why, u32 room)
     }
     for (i = 0; opt && opt[0] && opts[i] && strcmp(opts[i], opt); i++) ;
     if (opt && opt[0] && !opts[i]) {
-        ksnprintf(why, room, "%s isn't a start's option (normal, safe, safe-text, text, verbose)", opt);
+        ksnprintf(why, room, "%s isn't a start's option (normal, safe, safe-text, text, verbose, dashboard, desktop, console)", opt);
         return -1;
     }
     vm_glos_home(home, sizeof home);

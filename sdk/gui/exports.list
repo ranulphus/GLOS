@@ -650,3 +650,5 @@ gui_combo_add_value             function    1.0
 gui_tour2                       function    1.0
 gui_label_fit                   function    1.0
 gui_richview_set_rtext          function    1.0
+gui_window_spatial              function    1.0
+gui_pads                        function    1.0

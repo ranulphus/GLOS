@@ -1,0 +1,16 @@
+#host-only (a screen of 1024 by 768: the host's `screen`)
+# The games dashboard's frame (apps/dash; docs/v1/apps/dashboard-plan.md 2.1 and 7: step D1) on a 1024x768 screen:
+# its sizes from the screen's height (1024x768's own), the flat look at 8 bits, the full one at 16 and 32. The
+# Library, then the Store by RB's keys (Ctrl+Page Down); Esc ends it.
+screen 1024 768
+run DASH.EXE library
+wait "Dashboard"
+said DASH focus Library
+shot library "Dashboard"
+key ctrl+pgdn
+said DASH tab Store
+shot store "Dashboard"
+key esc
+gone "Dashboard"
+expect DASH look 1024x768x16 full
+expect DASH end

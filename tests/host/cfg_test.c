@@ -76,6 +76,7 @@ void net_sntp_restart(void) { snprintf(applied, sizeof applied, "sntp again"); }
 void cache_apply(const char *k, const char *v) { snprintf(applied, sizeof applied, "cache %s=%s", k, v); }
 int agent_post_detached(const char *cmd, const char *dir, u32 *seq) { snprintf(applied, sizeof applied, "start %s", cmd); (void)dir; if (seq) *seq = 1; return 0; }
 void desk_shell_posted(const char *cmd, const char *dir, u32 seq) { (void)cmd; (void)dir; (void)seq; }
+struct vm vm;                                   /* (kcfg_shell_mode's loader flags: no bootinfo here, vm.bi 0) */
 
 /* The DOS server, at once, on host files: open, read, create, write, close (dos.c's calls as config.c makes them). */
 static FILE *handle[8];
@@ -176,6 +177,10 @@ static const struct { const char *sec, *key, *val; int ok; } values[] = {
     { "boot", "default", "partition 9", 0 }, { "boot", "default", "partition", 0 }, { "boot", "default", "windows", 0 },
     { "boot", "timeout", "0", 1 }, { "boot", "timeout", "off", 1 }, { "boot", "timeout", "61", 0 },
     { "boot", "dos_name", "Windows 98", 1 },
+    /* [boot] shell (2027-01-01, the games dashboard's D1) */
+    { "boot", "shell", "desktop", 1 }, { "boot", "shell", "dashboard", 1 }, { "boot", "shell", "Console", 1 },
+    { "boot", "shell", "files", 0 }, { "boot", "shell", "", 0 }, { "boot", "shell", "dash", 0 },
+    { "boot", "shell", "desktop dashboard", 0 },
     { "display", "mode", "800x600x16", 1 }, { "display", "mode", "none", 1 }, { "display", "mode", "800x600x24", 1 }, { "display", "mode", "800x600x12", 0 },
     { "display", "mode", "100x600x16", 0 }, { "display", "mode", "800x600", 0 }, { "display", "accel", "OFF", 1 },
     { "display", "accel", "maybe", 0 }, { "display", "gpu_watchdog", "500", 1 }, { "display", "gpu_watchdog", "off", 1 },
@@ -427,6 +432,36 @@ int main(void)
         CHECK(c.loaded && kcfg_get("power", "idle", v, sizeof v) == 1 && !strcmp(v, "c2"), "read back: %s", v);
         CHECK(kcfg_set("power", "idle", 0, why, sizeof why) == CFG_RESTART && kcfg_get("power", "idle", v, sizeof v) == 0
               && !strcmp(v, "hlt"), "unset: the default again: %s", v);
+    }
+    {                                           /* [boot] shell (2027-01-01, the games dashboard's D1: the plan's
+                                                   section 4): desktop, dashboard or console, at the next start; beside
+                                                   the start-up menu's keys in [boot], written and read back */
+        char *t;
+        CHECK(cfg_find("boot", "shell") && cfg_find("boot", "shell")->when == CFG_RESTART, "[boot] shell, at a start");
+        CHECK(kcfg_get("boot", "shell", v, sizeof v) == 0 && !strcmp(v, "desktop"), "shell's default: %s", v);
+        why[0] = 0;
+        CHECK(kcfg_set("boot", "shell", "tv", why, sizeof why) < 0 && strstr(why, "desktop|dashboard|console"),
+              "tv refused, the words in its refusal: %s", why);
+        CHECK(kcfg_get("boot", "shell", v, sizeof v) == 0, "nothing set by a refusal");
+        CHECK(kcfg_set("boot", "timeout", "10", why, sizeof why) == CFG_RESTART, "the menu's wait set");
+        CHECK(kcfg_set("boot", "shell", "dashboard", why, sizeof why) == CFG_RESTART, "set boot shell (at the next start)");
+        CHECK(kcfg_get("boot", "shell", v, sizeof v) == 1 && !strcmp(v, "dashboard"), "boot shell: %s", v);
+        CHECK(kcfg_shell_mode() == 1, "this start's shell the dashboard (no loader's flags)");
+        CHECK(kcfg_set("boot", "shell", "CONSOLE", why, sizeof why) == CFG_RESTART, "set again, in place");
+        CHECK(save() == 0, "written with [boot] shell");
+        t = file_text(path);
+        CHECK(strstr(t, "\r\n[boot]\r\n") && strstr(t, "shell = CONSOLE\r\n") && strstr(t, "timeout = 10\r\n")
+              && strstr(strstr(t, "shell = ") + 1, "shell = ") == NULL, "[boot] in the file, the key once: %s", t);
+        free(t);
+        for (i = 0; i < c.n; i++)               /* (the file read again, as GLOS's next start reads it) */
+            kfree(c.line[i]);
+        c.n = 0, c.loaded = 0;
+        load();
+        CHECK(c.loaded && kcfg_get("boot", "shell", v, sizeof v) == 1 && !strcmp(v, "CONSOLE"), "read back: %s", v);
+        CHECK(kcfg_get("boot", "timeout", v, sizeof v) == 1 && !strcmp(v, "10"), "the wait beside it: %s", v);
+        CHECK(kcfg_set("boot", "shell", 0, why, sizeof why) == CFG_RESTART && kcfg_get("boot", "shell", v, sizeof v) == 0
+              && !strcmp(v, "desktop"), "unset: the default again: %s", v);
+        kcfg_set("boot", "timeout", 0, why, sizeof why);
     }
     {                                           /* (parity plan V1) a class's check alone, as a form's field has it */
         static const struct { const char *cls, *val; int ok; } C[] = {

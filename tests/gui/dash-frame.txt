@@ -1,0 +1,63 @@
+#host-only (the look by the host's CPU rating, 6: full at 16 and 32 bits; natively a PC's own decides: dash-start)
+# The games dashboard's frame (apps/dash; docs/v1/apps/dashboard-plan.md 2.1, 3, 7, 8.1 and 8.2: step D1) at 640x480:
+# the header (the wordmark, the tabs, the network's mark, the clock at the host's 00:00), the Library's page (what D2
+# brings), the footer (A Launch, X Config, B Back; the host's made-up PC: a Pentium II at 350 MHz, the Crystal chip).
+# The flat look at 8 bits, the full one at 16 and 32. By the keys: Right moves the focus along the tabs to the Store,
+# Enter chooses it (A Select, X Preview, B Back); Down, with nothing under the tabs yet, leaves the focus; Ctrl+Page
+# Down the next tab (Hardware: A Details, B Back), Ctrl+Page Up back, Ctrl+Tab on. By a pad (the toolkit's pads as
+# keys): plugged in, its mark in the header; the D-pad right moves the focus, held it moves again (the repeat's 400
+# ms); RB the tab after the chosen one (the focus with it), LB the one before; up, nothing above the tabs; left twice
+# to the Library, A chooses it; LB round to the System; B, at the tab's top, ends the dashboard (an app on the
+# desktop).
+run DASH.EXE library
+wait "Dashboard"
+said DASH focus Library
+shot library "Dashboard"
+key right
+said DASH focus Store
+shot focus-store "Dashboard"
+key enter
+said DASH tab Store
+shot store "Dashboard"
+key down
+key ctrl+pgdn
+said DASH tab Hardware
+shot hardware "Dashboard"
+key ctrl+pgup
+said DASH tab Store
+key ctrl+tab
+said DASH tab Hardware
+pad 0 0 0
+said DASH pad on
+shot pad "Dashboard"
+pad 127 0 0
+said DASH focus Controllers
+pause 450
+said DASH focus System
+pad 0 0 0
+pad 0 0 32
+said DASH tab Controllers
+pad 0 0 0
+pad 0 0 16
+said DASH tab Hardware
+pad 0 0 0
+pad 0 -127 0
+pad -127 0 0
+said DASH focus Store
+pad 0 0 0
+pad -127 0 0
+said DASH focus Library
+pad 0 0 0
+pad 0 0 1
+said DASH tab Library
+pad 0 0 0
+pad 0 0 16
+said DASH tab System
+shot system "Dashboard"
+pad 0 0 0
+pad 0 0 2
+gone "Dashboard"
+pad off
+expect DASH start Library
+expect DASH look 640x480x16 full
+expect DASH end

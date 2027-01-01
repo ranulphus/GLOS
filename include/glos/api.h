@@ -56,7 +56,10 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 45           /* (2.45: DRAW CACHE's GLOS_CACHE_WT, write-through, for a locked XMS block on a CPU
+#define GLOS_MINOR 46           /* (2.46: the dashboard's D1 (docs/v1/apps/dashboard-plan.md): SHELL HANDOVER, the next
+                                   shell started and the registered one let go when it registers (GLOS_SHELL_HANDED);
+                                   GLOS_EV_SHELL's GLOS_SHELL_GUIDE, a pad's Guide button (or Win+G) for the shell.
+                                   2.45: DRAW CACHE's GLOS_CACHE_WT, write-through, for a locked XMS block on a CPU
                                    without the PAT: a ring a card fetches by AGP on bench A's PII, DOS-GL's.
                                    2.44: DRAW_VRAM's op 2, GLOS_VRAM_OP_SCREEN: a block the card's 2D engine and display
                                    reach (W5: the SiS 6326's low 4 MB), and windowed GL on the SiS 6326 and the
@@ -2291,6 +2294,7 @@ struct glos_ev_saver {
 #define GLOS_SHELL_RECENT   GLOS_FN(GLOS_AREA_SHELL, 8) /* struct glos_recent: the documents opened lately */
 #define GLOS_SHELL_SCHEDULE GLOS_FN(GLOS_AREA_SHELL, 9) /* struct glos_schedule: commands GLOS runs at times */
 #define GLOS_SHELL_SHOW     GLOS_FN(GLOS_AREA_SHELL, 10) /* (2.14) struct glos_shell_show: a part of the shell shown */
+#define GLOS_SHELL_HANDOVER GLOS_FN(GLOS_AREA_SHELL, 11) /* (2.46) struct glos_shell_handover: the next shell, started */
 /* (2.14) SHOW: the shell (the desktop's app) told to show a part of itself as the user's key or press would:
    GLOS_SHELL_LAUNCH, the launcher (the Start menu), as the Start button does. GLOS_E_NOT_FOUND: no shell. */
 struct glos_shell_show {
@@ -2302,6 +2306,19 @@ struct glos_shell_desktop {
     unsigned size;
     unsigned on;                /* 1: the app is the shell (GLOS_E_REFUSED: another is, or it isn't GLOS's own); 0: no
                                    longer */
+};
+
+/* (2.46) SHELL HANDOVER, the registered shell's alone (GLOS_E_REFUSED otherwise): GLOS starts `program` (its
+   arguments after it) as a GLOS app, the way [desktop] start's programs start. The caller stays the shell until the
+   new program registers with GLOS_SHELL_DESKTOP on = 1 (allowed then though a shell is registered): at that moment
+   the caller is let go and told, GLOS_EV_SHELL with what = GLOS_SHELL_HANDED and x = 0; it may end, or stay as an
+   app. If the new program hasn't registered within 30 seconds (it didn't start, or never asked), the caller stays
+   the shell and is told so: GLOS_SHELL_HANDED with x = 1. One hand-over at a time (GLOS_E_BUSY). The dashboard's
+   "Switch to desktop" (FILES.EXE) and the desktop's "Dashboard" (DASH.EXE). */
+struct glos_shell_handover {
+    unsigned size;
+    char program[128];          /* its path, or a name along GLOS's folder and PATH, as [desktop] start's */
+    char args[128];             /* its command tail, "" none */
 };
 
 struct glos_tray {
@@ -2452,7 +2469,8 @@ struct glos_ev_notify {
 struct glos_ev_shell {
     struct glos_ev ev;
     unsigned what;              /* GLOS_SHELL_ */
-    int x, y;                   /* LAUNCH: where the menu's bottom left goes */
+    int x, y;                   /* LAUNCH: where the menu's bottom left goes. (2.46) GUIDE: x the pad (0-3), -1 the
+                                   keyboard's Win+G; HANDED: x 0, the new shell registered, 1 it didn't in 30 s */
     unsigned window, app;       /* HUNG, ANSWERS: the window's number and its app's id */
 };
 #define GLOS_SHELL_LAUNCH  1    /* the launcher: the Start button, the Windows key or Ctrl+Esc */
@@ -2461,6 +2479,9 @@ struct glos_ev_shell {
 #define GLOS_SHELL_ANSWERS 4    /* ... and takes them again */
 #define GLOS_SHELL_ENTRIES 5    /* a program's profile changed: the Start menu's entries may have */
 #define GLOS_SHELL_RECENTS 6    /* the recent documents changed */
+#define GLOS_SHELL_GUIDE   7    /* (2.46) a pad's Guide button (the 360's, GIP's, a HID pad's Home) or Win+G */
+#define GLOS_SHELL_HANDED  8    /* (2.46) SHELL HANDOVER's end: x 0, the new shell registered and this one let go; x 1,
+                                   it didn't within 30 seconds, and this one stays the shell */
 
 /* ================================================================== CLIP (05h): the clipboard
  *
