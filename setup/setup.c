@@ -252,6 +252,8 @@ static void hex(char *out, const unsigned char *b, unsigned n)
 
 static char name[16], password[64];          /* ([net] hostname: 15 at most) */
 static int start_glos = 1, wait_secs = 5;
+static int shell_way;                           /* [boot] shell: 0 desktop (GLOS's default), 1 dashboard, 2 console */
+static const char *const shell_words[] = { "desktop", "dashboard", "console" };
 
 /* (parity plan V5) checked as SET checks [net] hostname: setup/fields.c, sdk/config's cfg_check */
 static int ask_name(void)
@@ -268,6 +270,9 @@ static int ask_start(void)
     static const char *const how[] = { "GLOS", "DOS (or Windows)" };
     static const char *const waits[] = { "3 seconds", "5 seconds", "10 seconds", "30 seconds" };
     static const int secs[] = { 3, 5, 10, 30 };
+    static const char *const shells[] = { "The desktop", "The games dashboard (the desktop a step away)",
+                                          "The text console (no desktop)" };   /* ([boot] shell: the dashboard plan's
+                                                   section 4; GLOS's default the desktop, as a fresh install's) */
     int c, w;
 
     c = tui_choose("Starting the PC", "GLOS's start-up menu appears when the PC starts. Which should it start if "
@@ -281,6 +286,12 @@ static int ask_start(void)
         return -1;
     stir();
     wait_secs = secs[w];
+    w = tui_choose("Starting the PC", "What should GLOS show when it starts? (The Control Panel's Start-up page "
+                   "changes it later.)", shells, 3, (unsigned)shell_way, 0);
+    if (w < 0)
+        return -1;
+    stir();
+    shell_way = w;
     return 0;
 }
 
@@ -512,6 +523,9 @@ static int put_files(int update, const unsigned char *keep_mbr, int disk_no)
     cfg_set("boot", "default", start_glos ? "glos" : "dos");
     snprintf(line, sizeof line, "%d", wait_secs);
     cfg_set("boot", "timeout", line);
+    if (shell_way || cfg_get("boot", "shell", line, sizeof line) == 0)     /* (the default left unwritten, unless
+                                                   the medium's file says otherwise) */
+        cfg_set("boot", "shell", shell_words[shell_way]);
     if (t_data("GLOS\\GLOS.CFG", cfg, (unsigned)strlen(cfg)) != 0)
         return -1;
     make_keys(line, sizeof line, sd);
@@ -801,21 +815,38 @@ static int under_glos(void)
     return o && !stricmp(o, "GLOS");
 }
 
+/* The medium's GLOS.CFG (or GLOS's default, def, where it hasn't the key) has the key so. */
+static int cfg_is(const char *section, const char *key, const char *def, const char *value)
+{
+    char v[24];
+
+    if (cfg_get(section, key, v, sizeof v) != 0)
+        snprintf(v, sizeof v, "%s", def);
+    return !stricmp(v, value);
+}
+
 static int install_by_disk(int erase, int disk_no)
 {
     static char env_pw[240], env_seed[96], cmd[128], *envp[64];
     char line[200], hs[72], *comspec = getenv("COMSPEC");
     unsigned char sd[32];
     unsigned n = 0, i;
-    int rc;
+    int rc, sets_default, sets_timeout;
 
     if (!comspec || !comspec[0]) {
         snprintf(msg, sizeof msg, "COMSPEC isn't set: GLOS's COMMAND.COM can't be found.");
         return -1;
     }
-    snprintf(cmd, sizeof cmd, "DISK %d INSTALL %s%s%s /SET:net.hostname=%s /SET:boot.default=%s "
-             "/SET:boot.timeout=%d /Y", disk_no, erase ? "/ERASE" : "/FREE", from_cd ? " /FROM:" : "",
-             from_cd ? src : "", name, start_glos ? "glos" : "dos", wait_secs);
+    snprintf(line, sizeof line, "%d", wait_secs);      /* (the shell only when it isn't the default, and then room on
+                                                   DOS's short line made by leaving out what the medium's GLOS.CFG,
+                                                   which DISK copies, has already) */
+    sets_default = !shell_way || !cfg_is("boot", "default", "glos", start_glos ? "glos" : "dos");
+    sets_timeout = !shell_way || !cfg_is("boot", "timeout", "5", line);
+    snprintf(cmd, sizeof cmd, "DISK %d INSTALL %s%s%s /SET:net.hostname=%s%s%s%s%s%s%s /Y", disk_no,
+             erase ? "/ERASE" : "/FREE", from_cd ? " /FROM:" : "", from_cd ? src : "", name,
+             sets_default ? " /SET:boot.default=" : "", sets_default ? (start_glos ? "glos" : "dos") : "",
+             sets_timeout ? " /SET:boot.timeout=" : "", sets_timeout ? line : "",
+             shell_way ? " /SET:boot.shell=" : "", shell_way ? shell_words[shell_way] : "");
     if (strlen(cmd) > 120) {                    /* (a DOS command line's 126 bytes, with "/C ") */
         snprintf(msg, sizeof msg, "The DISK command is too long for DOS's command line (GLOS's folder %s).", src);
         return -1;
@@ -987,9 +1018,10 @@ int main(int argc, char **argv)
             if (ask_name() != 0 || ask_start() != 0 || ask_password() != 0)
                 continue;
             snprintf(msg, sizeof msg, "Ready to install:\n\n  Disk:          %d, partition %u (%lu MB, %s)\n  Name:          %s\n"
-                    "  Menu starts:   %s after %d seconds\n  Password:      set\n\n%s Enter installs; Esc goes back.",
+                    "  Menu starts:   %s after %d seconds\n  GLOS shows:    its %s\n  Password:      set\n\n%s Enter "
+                    "installs; Esc goes back.",
                     disk_no, D.slot + 1, D.made.sectors / 2048, D.made.sectors > FAT16_MOST ? "FAT32" : "FAT16", name,
-                    start_glos ? "GLOS" : "DOS", wait_secs,
+                    start_glos ? "GLOS" : "DOS", wait_secs, shell_words[shell_way],
                     erase ? "Everything on the disk is erased." : "The disk's other partitions are not changed; its "
                     "first sector as it was is kept in GLOS's folder.");
             if (!tui_button("Install?", msg, erase, "Install"))
@@ -1008,9 +1040,9 @@ int main(int argc, char **argv)
         if (ask_name() != 0 || ask_start() != 0 || ask_password() != 0)
             continue;
         snprintf(msg, sizeof msg, "Ready to install:\n\n  Drive:         %c:\\GLOS\n  Name:          %s\n  Menu starts:   %s after "
-                "%d seconds\n  Password:      set\n\nDOS's files are not changed. The drive's boot sector is kept as "
-                "%c:\\GLOS\\BOOTSECT.DOS. Enter installs; Esc goes back.", 'A' + n - 1, name,
-                start_glos ? "GLOS" : "DOS", wait_secs, 'A' + n - 1);
+                "%d seconds\n  GLOS shows:    its %s\n  Password:      set\n\nDOS's files are not changed. The drive's boot "
+                "sector is kept as %c:\\GLOS\\BOOTSECT.DOS. Enter installs; Esc goes back.", 'A' + n - 1, name,
+                start_glos ? "GLOS" : "DOS", wait_secs, shell_words[shell_way], 'A' + n - 1);
         if (!tui_button("Install?", msg, 0, "Install"))
             continue;
         if (install(n, 0) != 0)

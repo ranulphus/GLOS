@@ -1,0 +1,26 @@
+# The Control Panel's [boot] shell (2027-01-01, the games dashboard's D1: docs/v1/apps/dashboard-plan.md 4): "GLOS
+# starts with" on the Start-up page, the first of its rows (the start-up menu's keys under it); CONTROL BOOT shows
+# it. The search finds it by "starts with" (its label; F3, after the Services page's "Programs GLOS starts with
+# itself") and by "dashboard" (its description: Ctrl+F, Enter); Alt+T and
+# the list's second choice, dashboard; Apply writes it, at GLOS's next start (as the line under the pages says while
+# it has the keyboard). Esc: nothing more is set. (The letter is T: S, W, G and D are the menu's keys', P Apply's, H
+# the Help menu's.)
+run CONTROL.EXE boot
+wait "Control Panel"
+shot page "Control Panel"
+key ctrl+f
+type starts with\n
+key f3
+shot found "Control Panel"
+key ctrl+f
+type dashboard\n
+shot found-desc "Control Panel"
+key alt+t home down
+shot chosen "Control Panel"
+key alt+p
+shot applied "Control Panel"
+key esc
+gone "Control Panel"
+expect CONTROL start
+expect CONTROL set [boot] shell = dashboard
+expect CONTROL end

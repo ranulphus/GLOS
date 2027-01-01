@@ -23,6 +23,9 @@ It uses DOS's calls only, so it runs under any DOS and in GLOS's own DOS.
 - **It asks for:**
   - the PC's name (`[net] hostname`);
   - the start-up menu's default and how long it waits (`[boot] default`, `[boot] timeout`);
+  - what GLOS shows when it starts (`[boot] shell`: the desktop, GLOS's default; the games dashboard; the text console;
+    the dashboard plan's section 4, 2027-01-01): a third screen titled as those two, written only when it isn't the
+    desktop (or the medium's file has the key);
   - a password.
 - **A password set at install, plus keys.** SSH logs in as `glos` with the password or with keys in
   `KEYS\AUTHKEYS`.
@@ -53,7 +56,7 @@ Enter. Nothing else of SETUP's screens changed.
 | File | What |
 |---|---|
 | `X:\GLOS\...` | GLOS's files from SETUP's folder (or its `GLOS` folder), less those below |
-| `X:\GLOS\GLOS.CFG` | the medium's, with `[net] hostname`, `[boot] default` (`glos` or `dos`), `[boot] timeout` set |
+| `X:\GLOS\GLOS.CFG` | the medium's, with `[net] hostname`, `[boot] default` (`glos` or `dos`), `[boot] timeout` set, and `[boot] shell` when it isn't `desktop` |
 | `X:\GLOS\KEYS\PASSWD` | `glos:pbkdf2-sha256:10000:<salt, 32 hex>:<derived key, 64 hex>`, CRLF |
 | `X:\GLOS\KEYS\SEED.BIN` | 32 raw bytes for GLOS's random numbers (the loader's bootinfo `seed[32]`) |
 | `X:\GLOS\BOOTSECT.DOS` | the volume's first sector as it was: the start-up menu starts DOS from it |
@@ -160,7 +163,9 @@ which is this `SETUP.EXE` (it replaced `SETUP.BAT`, 2026-12-04). SETUP knows it 
   stick's), and DISK takes the running GLOS's own files.
 - **The ways:**
   - in a disk's free space, and on a whole disk: the same questions as from DOS, then GLOS's
-    `DISK n INSTALL /FREE` or `/ERASE` with `/SET:net.hostname=`, `/SET:boot.default=` and `/SET:boot.timeout=`;
+    `DISK n INSTALL /FREE` or `/ERASE` with `/SET:net.hostname=`, `/SET:boot.default=` and `/SET:boot.timeout=` (and
+    `/SET:boot.shell=` when it isn't `desktop`, and then, for room on DOS's command line, no `boot.default` or
+    `boot.timeout` that the medium's GLOS.CFG, which DISK copies, has already);
   - update: as from DOS (DOS's file calls only), the medium's own drive never offered as an installed GLOS;
   - beside DOS on a drive: greyed ("from DOS only": its boot sector is SETUP's own write).
 - **How DISK runs:** by EXEC of `%COMSPEC% /C "DISK ..."`, GLOS's COMMAND.COM. Its session makes DISK's DOS

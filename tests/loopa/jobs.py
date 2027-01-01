@@ -14010,6 +14010,7 @@ def setupexe_native(agent, way_key, name, erase, since, disk_limit=900, wrong=No
         named += ["type " + wrong, "key 0x1c", "@HX-SETUP refused=The PC's name why=", backspaces(len(wrong))]
     steps += [("The PC's name", 1, named + ["type " + name, "key 0x1c"]),
               ("Starting the PC", 1, ["key 0x1c"]), ("Starting the PC", 2, ["key 0x1c"]),
+              ("Starting the PC", 3, ["key 0x1c"]),     # ([boot] shell, the dashboard's D1: the desktop, the default)
               ("A password", 1, ["type secret12", "key 0x1c"]), ("A password", 2, ["type secret12", "key 0x1c"]),
               ("Install?", 1, ["key 0x1c"])]
     for screen_name, nth, acts in steps:
@@ -15172,6 +15173,7 @@ def nboot_setupexe_disk_case(profile, card, erase):
         "@HX-SETUP screen=Which disk?", enter] + (["@HX-SETUP screen=Erase the disk?", enter] if erase else []) + [
         "@HX-SETUP screen=The PC's name", typed_keys("\b\b\b\bsetup2\n", start=0.6),
         "@HX-SETUP screen=Starting the PC", enter, "@HX-SETUP screen=Starting the PC", enter,
+        "@HX-SETUP screen=Starting the PC", enter,      # ([boot] shell, the dashboard's D1: the desktop, the default)
         "@HX-SETUP screen=A password", typed_keys("secret12\n", start=0.6),
         "@HX-SETUP screen=A password", typed_keys("secret12\n", start=0.6),
         "@HX-SETUP screen=Install?", enter, "@HX-SETUP screen=Done", "0.6:0x150", "1.2:0x1c"])
@@ -15296,8 +15298,9 @@ def nboot_setupexe_case(profile, card="ne2kpci"):
     r"""SETUP.EXE from plain DOS (docs/v1/setup.md, S1: the owner's choices, 2026-12-03). A hard disk with FreeDOS on
     its one (active) partition, C:\SETUP\SETUP.EXE and GLOS's files in C:\SETUP\GLOS; FreeDOS's AUTOEXEC.BAT runs
     SETUP /LOG, and the keys (each screen says its name on COM1) take it through "beside DOS on a drive": C:, the
-    name setup1, the menu starting GLOS after 5 seconds, a password typed twice. Then on the disk: C:\GLOS with
-    GLOS's files and its GLOS.CFG ([net] hostname, [boot] default and timeout), KEYS\PASSWD whose PBKDF2-HMAC-SHA256
+    name setup1, the menu starting GLOS after 5 seconds, GLOS showing its games dashboard ([boot] shell, the
+    dashboard's D1: the third screen's second choice), a password typed twice. Then on the disk: C:\GLOS with
+    GLOS's files and its GLOS.CFG ([net] hostname, [boot] default, timeout and shell), KEYS\PASSWD whose PBKDF2-HMAC-SHA256
     is the password's (checked here with Python's), KEYS\SEED.BIN's 32 bytes, no host key copied; BOOTSECT.DOS the
     volume's first sector as it was, GLOSLDR.SYS in C:\, and the volume's first sector now GLOS's boot code, its
     parameters kept. The PC started again from the disk: GLOS's start-up menu, and native GLOS by itself, which makes
@@ -15328,6 +15331,7 @@ def nboot_setupexe_case(profile, card="ne2kpci"):
         "@HX-SETUP screen=Welcome", enter, "@HX-SETUP screen=How?", enter, "@HX-SETUP screen=Which drive?", enter,
         "@HX-SETUP screen=The PC's name", typed_keys("\b\b\b\bsetup1\n", start=0.6),
         "@HX-SETUP screen=Starting the PC", enter, "@HX-SETUP screen=Starting the PC", enter,
+        "@HX-SETUP screen=Starting the PC", down, enter,     # ([boot] shell, the dashboard's D1: the dashboard)
         "@HX-SETUP screen=A password", typed_keys("secret12\n", start=0.6),
         "@HX-SETUP screen=A password", typed_keys("secret12\n", start=0.6),
         "@HX-SETUP screen=Install?", enter, "@HX-SETUP screen=Done", down, "1.2:0x1c"])
@@ -15350,7 +15354,7 @@ def nboot_setupexe_case(profile, card="ne2kpci"):
 
     g = mt("::GLOS/GLOS.CFG").decode("latin-1")
     checks["cfg"] = re.search(r"hostname = setup1\r?\n", g) is not None and re.search(r"default = glos", g) is not None \
-        and re.search(r"timeout = 5", g) is not None
+        and re.search(r"timeout = 5", g) is not None and re.search(r"shell = dashboard\r?\n", g) is not None
     pw = mt("::GLOS/KEYS/PASSWD").decode("latin-1").strip().split(":")
     checks["passwd"] = len(pw) == 5 and pw[0] == "glos" and pw[1] == "pbkdf2-sha256" and pw[2] == "10000" and \
         hashlib.pbkdf2_hmac("sha256", b"secret12", bytes.fromhex(pw[3]), 10000).hex() == pw[4]
