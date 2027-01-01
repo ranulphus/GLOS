@@ -4490,6 +4490,40 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             }
             ssh_chan_exit(ch, 0);
         }
+    } else if (!strcmp(cmd, "glos sata")) {
+        /* (2027-01-01, athlon64's SSD stalls, all within ~15 minutes of a power-up: whether its link had gone to a
+           power state the controller couldn't wake it from) A VIA VT6420-family SATA controller's (the VT8237A's
+           1106:0591, 3149, 5337, 5372, 7372: Linux's vt6420 type) own link registers, read only: per port at BAR 5
+           + port * 80h, SStatus (+0: DET the link, SPD its speed, IPM active, partial or slumber), SError (+4) and
+           SControl (+8: IPM's bits forbid partial and slumber; Linux writes 300h, both forbidden, as it loads). Said
+           for a baseline and at a stall, never written. */
+        static const u16 ids[] = { 0x0591, 0x3149, 0x5337, 0x5372, 0x7372 };
+        static const char *const ipm[] = { "none", "active", "partial", "?", "?", "?", "slumber" };
+        struct pci_dev *d;
+        char t[160];
+        int i, k, port, said = 0;
+        for (i = 0; (d = pci_at(i)) != NULL; i++) {
+            if (d->vendor != 0x1106)
+                continue;
+            for (k = 0; k < (int)(sizeof ids / sizeof ids[0]) && ids[k] != d->device; k++) ;
+            if (k == (int)(sizeof ids / sizeof ids[0]) || !(d->bar[5] & 1) || !(d->bar[5] & ~3u))
+                continue;
+            for (port = 0; port < 2; port++) {
+                u16 b = (u16)((d->bar[5] & ~3u) + (u32)port * 0x80u);
+                u32 st = inl(b), er = inl((u16)(b + 4)), ct = inl((u16)(b + 8));
+                ksnprintf(t, sizeof t, "sata %02x:%02x.%u %04x:%04x port=%d sstatus=%03x (det=%u spd=%u ipm=%s) "
+                          "serror=%08x scontrol=%03x (ipm=%u: %s)\n", d->bus, d->dev, d->fn, d->vendor, d->device, port,
+                          st & 0xFFF, st & 0xF, st >> 4 & 0xF, (st >> 8 & 0xF) < 7 ? ipm[st >> 8 & 0xF] : "?", er,
+                          ct & 0xFFF, ct >> 8 & 0xF, (ct >> 8 & 3) == 3 ? "partial and slumber forbidden"
+                          : (ct >> 8 & 3) == 0 ? "partial and slumber allowed" : (ct >> 8 & 1) ? "partial forbidden"
+                          : "slumber forbidden");
+                say(ch, 0, t);
+                said++;
+            }
+        }
+        if (!said)
+            say(ch, 0, "sata: no VIA VT6420-family SATA controller with its BAR 5 here\n");
+        ssh_chan_exit(ch, 0);
     } else if (!strcmp(cmd, "glos pci")) {
         /* The PC's PCI functions as GLOS found them: where each is, what it is, its interrupt line, its first
            memory and I/O ranges, and who keeps it (docs/devices.md). For a card GLOS has no driver for yet. */
