@@ -2,6 +2,9 @@
 
 **Status (2026-12-31): plan and mock screens (step D0), for the owner's review; nothing is built.** The Desktop
 session's to build; the kernel's, the loader's and the drivers' parts (section 9's asks) are the GLOS session's.
+**(2027-01-01) D1's first part is built** (branch d1): DASH.EXE's frame, the toolkit's focus by direction and pads as
+keys, `[boot] shell`, the Start menu's and the desktop's entries; asks 1-3 wait on the GLOS session ("As built" at the
+end).
 
 The owner, 2026-12-31, with two pictures of the idea (`GLOS-GamingMode.jpeg`, the home screen, and `GLOS-Store.jpeg`,
 the Store; kept outside the repository, with the MGA-Glide checkout's docs): a **games-console dashboard**, as
@@ -701,3 +704,80 @@ The others below stand with the recommendations given in this page until the own
 11. **F8's menu:** "Dashboard this time" and "Desktop this time" among its entries?
 12. **PLAY NATIVE's name** for GLOS's own apps and DOS-GL programs too (all "native" full screen), with PLAY IN A
     WINDOW the other?
+
+## As built (D1, first part: the frame, the toolkit's keys, the setting; 2027-01-01)
+
+On branch d1 (from dash-plan). D1's kernel-independent half; asks 1-3 (the Guide button, the boot modes' loader and
+desktop side, the shell handed over) are the GLOS session's, asked for at the same time. What was done, and what the
+plan had wrong or left open:
+
+1. **DASH.EXE** (`apps/dash`: `dash.c`, `look.c`, `facts.c`), a new app on the shared toolkit from its start
+   (SHARED_APPS; its static copy by `make shared-statics`), in GLOS's programs (`tools/floppy/install.py`) and the native
+   suite's NATIVE_APPS. Full screen (`GLOS_WS_FULL`), as 2.1 draws it:
+   - **the header:** the wordmark (the full look's glow, the flat look's label), the tabs (the chosen one amber), the
+     pad's mark while a pad is plugged in (GLOS_EV_PAD's news: a box shown or hidden), the network's (NETIFS: an
+     interface up with an address, its link not down; looked at every 5 seconds; struck through in red when down) and
+     the clock (TIME and REGION: 24 or 12 hours), its width the widest time's, so the strip doesn't move as it ticks;
+   - **the pages:** each tab's empty but for its name and what it will hold ("Coming in D2: your games on a shelf,
+     Quick Launch, and PLAY NATIVE"; D5 the Store; D4 the rest);
+   - **the footer:** the pad's buttons that do something on the tab (A Launch, X Config, B Back; the Store A Select,
+     X Preview, B Back; Hardware A Details; Controllers and System A Select; each with B Back), and the pills: the CPU
+     (SYSTEM's `cpu_name` tidied: the brand string's marks, "CPU", "Processor", the maker and its own clock taken out,
+     or a CPU without one named by its family and model, "GenuineIntel family 6 model 5" a Pentium II; then
+     `cpu_mhz` as "350 MHz" or "1.4 GHz") and the AUDIO (`glos audio`'s `card=`, STAT AUDIO, by the driver's word:
+     "Sound Blaster 16", "Ensoniq AudioPCI" ...). Not DEVICE_LIST's audio device as 2.1 said: DEVICE_LIST names a PCI
+     card only by PCIIDS.DAT, and the card the mixer plays on is `glos audio`'s;
+   - **the looks** by the desktop's rule itself, computed by DASH (`[desktop] effects` on or off says; auto: 16 or 32
+     bits and a CPU rating of 1 or more), not the theme's `effects` as 7.1 said: a theme without corners or shadows
+     (Terminal, Ninety-Eight; the host's) has its `effects` always 0, which would give such a desktop the flat look on
+     a Pentium 4. Made again when the screen's size or the setting changes;
+   - **the keys:** the arrows, the D-pad and the left stick move the focus by direction (the tabs, in D1); Enter, Space
+     or A chooses the focused tab; Ctrl+Page Up and Down, Ctrl+Tab, LB and RB the tab before and after, round (as the
+     toolkit's tabs); Esc, Backspace or B at a tab's top ends DASH, an app on the desktop. In dashboard mode B at the
+     top is to do nothing (section 3): DASH can't know it is the shell until ask 2 starts it so, and ask 3 hands over;
+   - **`DASH [library|store|hardware|controllers|system]`** starts at that tab; "DASH ..." lines for the tests.
+   - **The mocks' drawing moved into `look.c`** (the pictures in memory, the ground, the wordmark's glow, the pad's and
+     the network's marks, the hints' rings, the pills, the header and the footer); `tests/host/dashmock.c` draws its
+     Library and Store inside that frame, and `make dash-mock`'s six pictures are byte for byte the committed ones.
+2. **The toolkit (8.1, 8.2), `sdk/gui/nav.c`:** two new functions, appended to `exports.list`; one import appended
+   (`glos_pads`); `struct gui_window` grew at its end by `nav` (1172 to 1176 bytes, 5.4's grow-at-end; abi.txt written
+   again); GUI.SHL 1.0 still (nothing released). `gui_window_spatial(win, on)`: the arrows to the nearest focusable
+   widget that way where the focus doesn't take them, by Android's FocusFinder rule (a candidate overlapping the focus
+   across the way wins, always left and right, up and down while its near edge is nearer than the other's far edge;
+   else 13 times the gap along the way squared plus the centres' distance across it squared); none that way, the key
+   goes on to `on_key`; and Ctrl+Page Up, Ctrl+Page Down and Ctrl+Tab in such a window with no tabs widget reach its
+   `on_key` (the dashboard's strip: 8.7's tabs' style later). `gui_pads(win, on)`: GLOS_EV_PAD asked for and made
+   keys for the window while it (or its dialog or pop-up) has the keyboard, as section 3's table: the D-pad and left
+   stick the arrows (again after 400 ms, then every 80), A Enter, B Esc, X F2, Y F3, LB and RB Ctrl+Page Up and Down,
+   the right stick Page Up and Down; **Menu the Menu key** (the context menu, which the toolkit acts on already) rather
+   than a code of its own as 8.2 listed it; View, Guide (button 11, once ask 1 passes it), the sticks' clicks and the
+   rest `GUI_K_PAD + n` for the app. A window that asks for neither is as before: every GUI script's pictures are
+   unchanged (grip's two differ run to run as they did: a folder's time). **Not done: Controls' page for them**
+   (section 8's "in Controls, a page each").
+3. **`[boot] shell = desktop|dashboard|console`** (CFG_CHOICE, CFG_RESTART, default desktop) in the schema's existing
+   `[boot]`, its first key: the Control Panel's Start-up page by itself ("GLOS s&tarts with", T: S, W, G and D are the
+   menu's keys', P Apply's, H Help's); the loader and the kernel take it as a known key (no `GLOS-WARN cfg-key`) and do
+   nothing with it yet (ask 2). **SETUP** asks it on a third "Starting the PC" screen (the desktop, the games
+   dashboard, the text console), says it on the summary, writes it only when it isn't the desktop (or the medium's
+   GLOS.CFG has it); under GLOS its DISK line carries `/SET:boot.shell=` only then, and to keep inside DOS's 126
+   bytes drops a `boot.default` or `boot.timeout` the medium's GLOS.CFG (which DISK copies) has already. SETUP.EXE
+   about 1 KB larger (79,860 bytes).
+4. **The Start menu's and the desktop's entries:** "Dashboard" (DASH.EXE, the game icon) in FILES' list of GLOS's own
+   programs, on the desktop after Paint, not a DASH.EXE profile (`menu = 1`, `desktop = 1`, `group = Games`) as
+   section 4 said: GLOS's own programs are FILES' list; the Games entry stays GAMES.EXE's until D2 retires it.
+5. **Tests:** host: `nav_test` (the focus by direction: a window that didn't ask unchanged, a grid's neighbours, an
+   edge to `on_key`, the beam rule against the distances alone, hidden, disabled and Tab-less widgets passed over, a
+   list's own arrows; pads: nothing before `gui_pads`, each button's key, a held button not pressing, the stick and its
+   repeat, a pad taken out letting go, the app still told), `dashfacts_test` (the CPU's and the card's words),
+   `cfg_test` (`[boot] shell`: its values, a refusal's words, written beside the menu's keys and read back, unset);
+   GUI scripts `dash-frame` (#host-only, 640x480: the tabs by the arrows, Enter, Ctrl+Page Up and Down and Ctrl+Tab,
+   and by a pad: plugged in, the D-pad held, RB, LB, A, B; flat at 8 bits, full at 16 and 32), `dash-frame-big`
+   (#host-only, 1024x768), `dash-start` (native too: flat by `[desktop] effects off`, the PC's own parts masked, a
+   pad's B ending it) and `control-boot` (the row, Find by its label and its description, the choice, Apply's line).
+   The shim tells an app that asks (GLOS_PADS_EVENTS) of each `pad` as GLOS_EV_PAD, and answers STAT AUDIO (the
+   Crystal chip its devices have). Loop A (not run here): the native suite runs dash-start and control-boot; SETUP's
+   three cases take the third screen (the plain-DOS one chooses the dashboard and finds `shell = dashboard` in the
+   installed GLOS.CFG).
+6. **Waiting on the GLOS session:** asks 1-3, and with them D1's other half: B at the top doing nothing in dashboard
+   mode, Switch to desktop and back, the Guide bringing DASH in front, `shellwords_test`, the boot modes' Loop A
+   cases, SETUP's row acted on at the next start.
