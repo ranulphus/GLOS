@@ -3179,6 +3179,17 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             *length = sizeof disp - 1;
         return sizeof disp - 1 > room ? GLOS_E_ROOM : 0;
     }
+    if (kind == GLOS_STAT_AUDIO) {              /* (2027-01-01, the dashboard's D1: glos audio's lines, made up as the
+                                                   devices below have it: the Crystal chip GLOS drives, its virtual
+                                                   Sound Blaster for DOS's programs, FM out) */
+        static const char aud[] = "audio idle rate=22050 period=512 periods=0 irqs=0 card=crystal errors=0 kicks=0\n"
+            "blaster virtual A220 I5 D1 H5 T6\nmidi fm\n";
+        unsigned n = sizeof aud - 1 < room ? sizeof aud - 1 : room;
+        memcpy(out, aud, n);
+        if (length)
+            *length = sizeof aud - 1;
+        return sizeof aud - 1 > room ? GLOS_E_ROOM : 0;
+    }
     if (kind == GLOS_STAT_PCI) {                /* (made up: the PC DEVICES has above, bench-g400's, a sound card
                                                    nobody drives, an NEC card's USB controller (OHCI), and (2026-12-18)
                                                    a second network card, p4cuda's Davicom, that DOS keeps: the Control

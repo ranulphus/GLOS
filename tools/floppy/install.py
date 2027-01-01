@@ -37,7 +37,8 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import shipstrip                                # noqa: E402  (the programs as they leave the build: stripped)
 APPS = ["FILES", "TERM", "NOTEPAD", "CALC", "IMAGES", "PAINT", "MONITOR", "CONTROL", "MIXER", "RECORDER", "PLAYER", "STUDIO", "PDF", "GAMES", "CHAT", "WEB", "DISKS", "HELP", "SKI", "HVCRAFT", "PKG", "FETCH", "REPORT", "UPDATE", "BENCH",
         "CONTROLS",                     # (Controls, the toolkit's reference: in every GLOS, parity plan P1)
-        "REPORTS"]                      # (the crash dialog and Send a Report: REPORT's desktop side, 2026-12-17)
+        "REPORTS",                      # (the crash dialog and Send a Report: REPORT's desktop side, 2026-12-17)
+        "DASH"]                         # (the games dashboard, 2027-01-01: docs/v1/apps/dashboard-plan.md, D1)
 SAVERS = ["STARS", "PIPES", "TEXT", "OBJECTS", "MAZE"]                      # (apps/savers: NAME.SCR, GLOS's folder)
 
 

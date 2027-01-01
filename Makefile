@@ -330,6 +330,9 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	  && rm -rf build/host/bk && mkdir -p build/host/bk && build/host/backup_test build/host/bk
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Itests/host/kstub -Ikernel/include -Iinclude \
 	  -o build/host/cfg_test tests/host/cfg_test.c $(CFG_SRCS) && build/host/cfg_test
+	@# (the games dashboard's words for the PC's processor and sound card: apps/dash/facts.c, D1)
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/dashfacts_test tests/host/dashfacts_test.c apps/dash/facts.c \
+	  && build/host/dashfacts_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Itests/host/kstub -Ikernel/include -Iinclude \
 	  -o build/host/cnq_test tests/host/cnq_test.c kernel/drv/k8pstate.c && build/host/cnq_test
 # (SETUP's fields' checks, parity plan V5: with cfg.c, and with the copy SETUP links, its schema's rows SETUP_CFG_KEEP)
@@ -530,7 +533,7 @@ build/host/guitest: tests/dos/guitest.c $(GUI_SRCS) sdk/gui/guiint.h sdk/gui/vli
 	  $(CFG_SRCS) $(CP_SRCS)
 # The native apps (apps/NAME/NAME.c, M9): on the host for their goldens, as GUITEST.
 APPS := notepad calc images term files monitor control paint mixer recorder player studio pdf games chat web disks help ski bench \
-        controls reports
+        controls reports dash
 APP_MARK_term := --system               # (N6g.6b: the Terminal the system VM's: its ROM fonts (the VGA BIOS's),
                                         # its machines' screens; GLOS's machines run what it starts)
 # (TERM is a terminal alone since S2c: the shell is the kernel's, a session opened as a job. On the host the
@@ -632,14 +635,14 @@ DASHMOCK_SCREENS := 640:480:8:flat 800:600:16:full 1024:768:32:full
 .PHONY: dash-mock dash-mock-run
 dash-mock:
 	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) dash-mock-run
-build/host/dashmock: tests/host/dashmock.c $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h \
+build/host/dashmock: tests/host/dashmock.c apps/dash/look.c apps/dash/look.h $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h \
                      include/glos/glos.h tests/host/glosshim.c $(LIBGLOS_GFX) kernel/wm/theme.c kernel/include/theme.h \
                      $(GUI_WM_DEPS) kernel/include/keymap.h $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h \
                      sdk/config/assoc.c
 	@mkdir -p build/host
 	$(Q)$(GUI_HOST) -Dmain=app_main -c -o build/host/dashmock-app.o tests/host/dashmock.c
-	$(Q)$(GUI_HOST) -o $@ build/host/dashmock-app.o tests/host/glosshim.c $(GUI_SRCS) $(LIBGLOS_GFX) kernel/lib/png.c \
-	  $(CFG_SRCS) $(CP_SRCS) sdk/config/assoc.c -lm
+	$(Q)$(GUI_HOST) -o $@ build/host/dashmock-app.o apps/dash/look.c tests/host/glosshim.c $(GUI_SRCS) $(LIBGLOS_GFX) \
+	  kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) sdk/config/assoc.c -lm
 dash-mock-run: build/host/dashmock build/apps/PDFFONTS.DAT
 	@rm -rf build/host/dashmock-shots && mkdir -p build/host/dashmock-shots
 	@set -e; for z in $(DASHMOCK_SCREENS); do set -- $$(echo $$z | tr : ' '); w=$$1 h=$$2 b=$$3 look=$$4; \
@@ -2360,7 +2363,9 @@ APP_AFTER_games := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/G
 # S8): build/sdk/libguis.a, the stub, in place of libgui.a (the toolkit is GLOS's GUI.SHL, mapped at the app's start),
 # with libglos's lock round the C library (@build/sdk/gloswrap.opt: the stub's import table names the app's malloc,
 # so it is the lock's) and the link's map checked (wrapcheck.py); libglos.a after them, as for every app.
-SHARED_APPS := calc notepad mixer monitor recorder help ski bench paint studio player images games pdf chat web term disks control pkg controls files
+SHARED_APPS := calc notepad mixer monitor recorder help ski bench paint studio player images games pdf chat web term disks control pkg controls files \
+               dash                     # (the games dashboard, D1: docs/v1/apps/dashboard-plan.md; a new app, shared from
+                                        # its start)
 # (S4) Each app's way of linking in a stamp, build/apps/NAME.link ("shared" or "static"), rewritten only when it changes:
 # an app moved into SHARED_APPS (or out) is linked again, though its EXE is newer than libguis.a. (PKG's too: S8.)
 $(shell mkdir -p build/apps; $(foreach a,$(APPS) pkg,h=$(if $(filter $(a),$(SHARED_APPS)),shared,static); \

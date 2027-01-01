@@ -1,0 +1,21 @@
+# The games dashboard starts, shows and ends (apps/dash; docs/v1/apps/dashboard-plan.md, step D1), as an app started
+# on the desktop: full screen, in its flat look at every depth ([desktop] effects off: the desktop's rule, the same on
+# every PC, whatever its CPU rating). What is the PC's own is masked: the network's mark and the clock, the footer's
+# pills (its processor and its sound card). Ctrl+Page Down: the Store. Then a pad plugged in (natively glos joy's,
+# GLOS's GLOS_EV_PAD through the toolkit's pads as keys) and its B: at the tab's top, the dashboard ends.
+config desktop effects off
+run DASH.EXE
+wait "Dashboard"
+said DASH focus Library
+shot start "Dashboard" 540 8 100 40 240 443 400 37
+key ctrl+pgdn
+said DASH tab Store
+shot store "Dashboard" 540 8 100 40 240 443 400 37
+pad 0 0 0
+said DASH pad on
+pad 0 0 2
+gone "Dashboard"
+pad off
+expect DASH start Library
+expect DASH look 640x480x16 flat
+expect DASH end
