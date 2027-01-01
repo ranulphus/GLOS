@@ -15683,6 +15683,14 @@ def nboot_dual_case(profile, card, msdos=False):
         if not checks["f8-safe"]:
             info += " f8-safe=%r" % [l for l in serial.split("\n") if "GLOS-BOOT" in l or "aside" in l
                                      or "step=c" in l or "GLOS-DISPLAY on" in l][:12]
+        # (2027-01-01, the dashboard's D1: F8's 6, "Dashboard this time": the kernel's shell the dashboard, DASH.EXE
+        # started in the desktop's shell's place; not there in this tree, its job's refusal is its own)
+        serial = opts_run("m", "0x07")
+        checks["f8-dashboard"] = "GLOS-BOOT options chosen=dashboard" in serial \
+            and re.search(r"GLOS-CFG desktop-start cmd=\S*DASH\.EXE \(the dashboard", serial) is not None \
+            and "GLOS-PANIC" not in serial
+        if not checks["f8-dashboard"]:
+            info += " f8-dashboard=%r" % [l for l in serial.split("\n") if "GLOS-BOOT" in l or "desktop-start" in l][:10]
         # 10: BOOTNEXT, a once (GRUB's grub-reboot): GLOS's folder has "glos safe-text" (as ECHO ... > writes it),
         # the menu's default DOS: this start is GLOS's, safe with the console only, and the file's first byte is
         # then '-'; the start after it is the usual one, FreeDOS.
