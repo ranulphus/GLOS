@@ -53,6 +53,8 @@ static const struct { const char *title, *exe; int kind, desk; } apps[] = {
     { "Notepad", "NOTEPAD.EXE", IC_NOTEPAD, 1 }, { "Calculator", "CALC.EXE", IC_CALC, 1 },
     { "Images", "IMAGES.EXE", IC_IMAGES, 1 }, { "Monitor", "MONITOR.EXE", IC_MONITOR, 1 },
     { "Control Panel", "CONTROL.EXE", IC_CONTROL, 1 }, { "Paint", "PAINT.EXE", IC_PAINT, 1 },
+    { "Dashboard", "DASH.EXE", IC_GAME, 1 },   /* (the games dashboard, 2027-01-01: docs/v1/apps/dashboard-plan.md 4,
+                                           one step from the desktop: its icon, the Start menu) */
     { "Mixer", "MIXER.EXE", IC_SOUND, 0 }, { "Sound Recorder", "RECORDER.EXE", IC_SOUND, 0 },
     { "Player", "PLAYER.EXE", IC_SOUND, 0 }, { "MIDI Studio", "STUDIO.EXE", IC_SOUND, 0 },
     { "PDF Viewer", "PDF.EXE", IC_IMAGES, 0 }, { "Games", "GAMES.EXE", IC_GAME, 0 }, { "Chat", "CHAT.EXE", IC_NETWORK, 0 },
