@@ -376,6 +376,9 @@ void gui_focus_next(struct gui_window *win, int back);
 void gui_work_area(int *x, int *y, int *w, int *h);    /* the screen less the task bar (glos_screen's work area) */
 
 /* ---- draw.c */
+/* (2027-01-01) The font the toolkit's text calls draw and measure in: f, or with none (NULL: gui_font_get's for a size
+   there is no FONTS.DAT to give, passed on, as DASH's was) the UI's, gui_font; gfx_text's own NULL is gfx_font_ui. */
+static inline const struct gfx_font *gui_font_or_ui(const struct gfx_font *f) { return f ? f : gui_font; }
 void gui_fill(struct gfx_surface *s, const struct gfx_rect *r, unsigned rgb);
 void gui_frame(struct gfx_surface *s, const struct gfx_rect *r, unsigned rgb);
 void gui_text_latin1(struct gfx_surface *s, int x, int y, const struct gfx_font *f, const char *bytes, int n,

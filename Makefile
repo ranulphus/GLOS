@@ -305,8 +305,10 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	  -o build/host/style_test tests/host/style_test.c tests/host/glosshim.c $(GUI_SRCS) \
 	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && GLOS_HOST_DRIVES=build/host/style-drives build/host/style_test
 	@# (the scaled fonts against the PDF Viewer's drawing: docs/v1/toolkit-parity-plan.md 1, step R1; PDFFONTS.DAT,
-	@# FONTS.DAT and SMOOTH.DAT beside it, and again without PDFFONTS.DAT)
-	@rm -rf build/host/rtext-drives build/host/rtext-bare && mkdir -p build/host/rtext-drives/C/GLOS build/host/rtext-bare/C/GLOS \
+	@# FONTS.DAT and SMOOTH.DAT beside it, and again without PDFFONTS.DAT; 2027-01-01, and with none of them: a NULL
+	@# font in the text calls, the built-in size alone)
+	@rm -rf build/host/rtext-drives build/host/rtext-bare build/host/rtext-none \
+	  && mkdir -p build/host/rtext-drives/C/GLOS build/host/rtext-bare/C/GLOS build/host/rtext-none/C/GLOS \
 	  && cp sdk/gui/fonts/FONTS.DAT sdk/gui/fonts/SMOOTH.DAT build/host/rtext-drives/C/GLOS/ \
 	  && cp sdk/gui/fonts/FONTS.DAT sdk/gui/fonts/SMOOTH.DAT build/host/rtext-bare/C/GLOS/ \
 	  && python3 tools/mkpdffonts.py --pack apps/pdf/fonts build/host/rtext-drives/C/GLOS/PDFFONTS.DAT
@@ -316,7 +318,8 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) apps/shared/pdfdraw.c apps/shared/pdffont.c apps/shared/psfont.c \
 	  apps/shared/pdf.c apps/shared/pdfcrypt.c loader/inflate.c build/host/libpdfbr32.a -lm \
 	  && GLOS_HOST_DRIVES=build/host/rtext-drives build/host/rtext_test \
-	  && GLOS_HOST_DRIVES=build/host/rtext-bare build/host/rtext_test nofaces
+	  && GLOS_HOST_DRIVES=build/host/rtext-bare build/host/rtext_test nofaces \
+	  && GLOS_HOST_DRIVES=build/host/rtext-none build/host/rtext_test nofonts
 	@# (the rich-text view's incremental layout: docs/v1/toolkit-parity-plan.md 1, step R3. Random changes to a gui_rdoc
 	@# and a gui_rtext shown: each one's damage drawn alone is the window drawn whole, and the layout it left is the one
 	@# made whole; with the scaled fonts, and again with the bitmap faces alone)

@@ -1564,8 +1564,13 @@ struct gui_file_opts {
 int gui_file_dialog_ex(struct gui_window *owner, const char *title, int save, char *path, int room,
                        struct gui_file_opts *o);
 /* Fonts for an app's own text (toolkit 2): GLOS's three faces at three sizes (0 small, 9 pixels; 1 normal, 11; 2
-   large, 14). gui_font_get: NULL if that size isn't there (FONTS.DAT is beside the program, as the toolkit's
-   small and large text want). */
+   large, 14). gui_font_get: NULL for a face or a size out of range, and for the small or the large size when it
+   isn't there (no FONTS.DAT beside the program, where the toolkit's small and large text want it, or no memory to
+   read it). The normal size is built in and always there: an app's chain of fonts ends at gui_font_get(face, 1), or
+   at gui_font, gui_bold or gui_mono, never at a NULL. (2027-01-01) A NULL passed on anyway doesn't fault: the text
+   calls (gui_draw_text, gui_text_w, gui_char_w, gui_text_fit) take it for gui_font, gfx_text and gfx_text_width for
+   gfx_font_ui; gui_label_style keeps the label's font; gui_editor_font and gui_term_font take the mono face. But a
+   widget's own measures from the font an app holds (its height, its ascent) are the app's: DASH's faulted there. */
 enum { GUI_FONT_SANS, GUI_FONT_BOLD, GUI_FONT_MONO };
 struct gui_fontspec { int face, size; };
 const struct gfx_font *gui_font_get(int face, int size);
@@ -1580,8 +1585,9 @@ const struct gfx_font *gui_font_get(int face, int size);
      - its height the face's ascender and descender, rounded up; its advances whole pixels;
      - some 250 characters (ASCII, Latin-1, Windows' extras, a few signs): any other is drawn as the face's box.
    NULL for a family, style or size it can't have, without PDFFONTS.DAT, or without memory: the caller falls back to
-   gui_font_get. The window's thread's, as gui_font. The bitmap faces stay the UI's own fonts; scaled ones are for
-   styles (gui_style_font with a size in pixels) and documents. */
+   gui_font_get (at a size FONTS.DAT gives, NULL without it: then gui_font_get(face, 1)). The window's thread's, as
+   gui_font. The bitmap faces stay the UI's own fonts; scaled ones are for styles (gui_style_font with a size in
+   pixels) and documents. */
 #define GUI_FAMILY_SANS   0x10
 #define GUI_FAMILY_SERIF  0x20
 #define GUI_FAMILY_MONO   0x30
@@ -2365,7 +2371,8 @@ int gui_end_ask(struct gui_window *owner, const char *name);
 
 /* ---- drawing, for widgets of an app's own */
 void gui_draw_text(struct gfx_surface *s, int x, int y, const struct gfx_font *f, const char *text, unsigned rgb);
-                                        /* with "&x" drawn as x underlined ("&&": "&") */
+                                        /* with "&x" drawn as x underlined ("&&": "&"); f NULL: gui_font, in
+                                           each of the text calls here (gui_font_get's note) */
 int gui_text_w(const struct gfx_font *f, const char *text);    /* ... its width */
 void gui_draw_focus(struct gfx_surface *s, const struct gfx_rect *r);  /* a dotted line inside r */
 void gui_draw_box(struct gfx_surface *s, const struct gfx_rect *r, unsigned face, int pressed);   /* a button's */

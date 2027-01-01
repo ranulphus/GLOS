@@ -133,7 +133,8 @@ unsigned char gfx_pal_dither(unsigned rgb, int x, int y);       /* the cube's co
 
 /* ---- font.c */
 /* Text from the pen at (x, y), y the top of the font's rows: UTF-8, n bytes
-   (-1: to the NUL). The pen's x afterwards. */
+   (-1: to the NUL). The pen's x afterwards. f NULL (2027-01-01: a size of
+   gui_font_get's that isn't there, passed on): gfx_font_ui, for both. */
 int gfx_text(struct gfx_surface *s, int x, int y, const struct gfx_font *f, const char *text, int n, unsigned rgb);
 int gfx_text_width(const struct gfx_font *f, const char *text, int n);
 

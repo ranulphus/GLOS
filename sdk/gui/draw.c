@@ -40,7 +40,7 @@ int gui_char_w(const struct gfx_font *f, unsigned c)
         b[1] = (char)(0x80 | (c & 0x3F));
         n = 2;
     }
-    return gfx_text_width(f, b, n);
+    return gfx_text_width(gui_font_or_ui(f), b, n);
 }
 
 void gui_strip_amp(char *out, const char *in, int room)
@@ -62,7 +62,7 @@ int gui_text_w(const struct gfx_font *f, const char *text)
 {
     char buf[256];
     gui_strip_amp(buf, text ? text : "", sizeof buf);
-    return gfx_text_width(f, buf, -1);
+    return gfx_text_width(gui_font_or_ui(f), buf, -1);
 }
 
 void gui_draw_text(struct gfx_surface *s, int x, int y, const struct gfx_font *f, const char *text, unsigned rgb)
@@ -71,6 +71,7 @@ void gui_draw_text(struct gfx_surface *s, int x, int y, const struct gfx_font *f
     int pen = x;
     if (!text)
         return;
+    f = gui_font_or_ui(f);
     for (p = text; *p; ) {
         int len;
         unsigned c;
@@ -95,6 +96,7 @@ int gui_text_pen(const struct gfx_font *f, const char *text, int upto)
 {
     const char *p = text;
     int pen = 0, len;
+    f = gui_font_or_ui(f);
     while (*p && (upto < 0 || p - text < upto)) {      /* (gui_draw_text's pieces, measured as gfx_text moves) */
         if (*p == '&' && p[1] && p[1] != '&') {
             utf8(p + 1, &len);
@@ -177,6 +179,7 @@ void gui_text_latin1(struct gfx_surface *s, int x, int y, const struct gfx_font 
 {
     char buf[256];
     int i = 0;
+    f = gui_font_or_ui(f);
     while (i < n) {
         int o = 0;
         while (i < n && o < (int)sizeof buf - 2) {
@@ -207,7 +210,9 @@ int gui_latin1_w(const struct gfx_font *f, const char *bytes, int n)
 void gui_text_fit(struct gfx_surface *s, int x, int y, int w, const struct gfx_font *f, const char *text,
                   unsigned rgb)
 {
-    int n = (int)strlen(text), dots = gfx_text_width(f, "...", 3);
+    int n, dots;
+    f = gui_font_or_ui(f);
+    n = (int)strlen(text), dots = gfx_text_width(f, "...", 3);
     if (gfx_text_width(f, text, n) <= w) {
         gfx_text(s, x, y, f, text, n, rgb);
         return;

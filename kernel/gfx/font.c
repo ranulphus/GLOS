@@ -3,7 +3,8 @@
  * when the toolkit has given them (M10, gfx_smooth). A code point the font
  * hasn't got is drawn as its box; a byte that isn't UTF-8 is taken for the
  * Latin-1 character it would be. A font with `need` (the toolkit's scaled
- * fonts) is asked for the text's glyphs before they are drawn. */
+ * fonts) is asked for the text's glyphs before they are drawn. No font (NULL:
+ * a size an app asked for that isn't there) is gfx_font_ui, built in. */
 #include "gfx.h"
 
 /* The code point at p (of n bytes), and the bytes it took. */
@@ -51,6 +52,8 @@ static s32 length(const char *text, s32 n)
 s32 gfx_text_width(const struct gfx_font *f, const char *text, s32 n)
 {
     s32 i, used, w = 0;
+    if (!f)
+        f = &gfx_font_ui;
     n = length(text, n);
     for (i = 0; i < n; i += used)
         w += glyph(f, utf8((const u8 *)text + i, n - i, &used))->advance;
@@ -103,6 +106,8 @@ s32 gfx_text(struct gfx_surface *s, s32 x, s32 y, const struct gfx_font *f, cons
 {
     const struct gfx_aa *aa = 0;
     s32 i, used;
+    if (!f)
+        f = &gfx_font_ui;
     n = length(text, n);
     if (f->need)                                /* (R1: the toolkit's scaled fonts: the text's glyphs made first) */
         f->need(f, text, n);

@@ -15,6 +15,8 @@
  *
  *     rtext_test             (GLOS_HOST_DRIVES: C:\GLOS with PDFFONTS.DAT, FONTS.DAT and SMOOTH.DAT)
  *     rtext_test nofaces     (... without PDFFONTS.DAT: no scaled font, a style falls back to the bitmap faces)
+ *     rtext_test nofonts     (... with none of the three: the built-in size alone, and a NULL font in the text calls;
+ *                             2027-01-01, nofonts_tests)
  *
  * It prints the time a glyph takes to rasterise on this machine, at four sizes.
  *
@@ -1421,6 +1423,97 @@ static void fit_tests(int nofaces)
     printf("rtext_test: labels that fit: %d checks, %d failed\n", checks - c0, fails - f0);
 }
 
+/* ---- (2027-01-01) No font file at all beside the program: no FONTS.DAT, SMOOTH.DAT or PDFFONTS.DAT (a program copied
+   alone, as the Loop A desk suite's dashboard case had DASH.EXE, which faulted in gfx_text_width with the NULL font
+   gui_font_get gave it for the large size). The normal size alone, built in; gui_font_get NULL for the small and the
+   large one (gui.h's contract). A NULL font given to the toolkit's text calls draws and measures as the UI's font,
+   gui_font, whatever it holds (a style's mono here); given to gfx_text and gfx_text_width, as gfx_font_ui; an editor
+   given none keeps its own, the mono face. */
+
+static unsigned nf_a[320 * 34], nf_b[320 * 34];
+
+static void nf_two(struct gfx_surface *a, struct gfx_surface *b)      /* both white */
+{
+    int i;
+    for (i = 0; i < 320 * 34; i++)
+        nf_a[i] = nf_b[i] = 0xFFFFFF;
+    gfx_init(a, nf_a, 320, 34, 320 * 4, &gfx_fmt888);
+    gfx_init(b, nf_b, 320, 34, 320 * 4, &gfx_fmt888);
+}
+
+static int nf_inked(void)                       /* something drawn, the same in both */
+{
+    int i;
+    for (i = 0; i < 320 * 34 && nf_a[i] == 0xFFFFFF; i++) ;
+    return i < 320 * 34 && !memcmp(nf_a, nf_b, sizeof nf_a);
+}
+
+static struct gui_window *nf_editor(int none, const char *text)       /* a window of an editor, drawn */
+{
+    struct gui_window *win = gui_window("No fonts", 300, 120, 0);
+    struct gui_widget *e = gui_editor(win->root);
+    gui_grow(e, 1);
+    if (none)
+        gui_editor_font(e, NULL);
+    gui_editor_set(e, text, strlen(text));
+    gui_show(win, 1);
+    gui_step(0);
+    return win;
+}
+
+static void nofonts_tests(void)
+{
+    static const char t[] = "The quick brown fox jumps", amp[] = "&Open the file \xC3\xA9";
+    struct gfx_surface a, b;
+    struct gfx_aa list[3];
+    struct gui_fontstate theirs;
+    struct gui_window *w1, *w2;
+    unsigned long len;
+    int i, x1, x2, c0 = checks, f0 = fails;
+    CHECK(!gui_font_face(GUI_FAMILY_SANS, 0, &len) && !gui_font_scaled(GUI_FAMILY_SANS, GUI_FS_BOLD, 22),
+          "nofonts: a scaled font without PDFFONTS.DAT");
+    for (i = 0; i < 3; i++)
+        CHECK(!gui_font_get(i, 0) && !gui_font_get(i, 2) && gui_font_get(i, 1), "nofonts: face %d's sizes", i);
+    CHECK(gui_font_get(GUI_FONT_SANS, 1) == &gfx_font_ui && gui_font_get(GUI_FONT_BOLD, 1) == &gfx_font_bold
+          && gui_font_get(GUI_FONT_MONO, 1) == &gfx_font_mono, "nofonts: the normal size, built in");
+    CHECK(!gui_font_get(3, 1) && !gui_font_get(-1, 1) && !gui_font_get(GUI_FONT_SANS, 3), "nofonts: out of range");
+    CHECK(gui_font->glyph == gfx_font_ui.glyph, "nofonts: the UI's font %s", gui_font->name);
+    /* the 2D library: NULL is gfx_font_ui */
+    CHECK(gfx_text_width(NULL, t, -1) == gfx_text_width(&gfx_font_ui, t, -1) && gfx_text_width(NULL, t, -1) > 0,
+          "nofonts: gfx_text_width's NULL %d", gfx_text_width(NULL, t, -1));
+    nf_two(&a, &b);
+    x1 = gfx_text(&a, 2, 2, NULL, t, -1, 0);
+    x2 = gfx_text(&b, 2, 2, &gfx_font_ui, t, -1, 0);
+    CHECK(x1 == x2 && nf_inked(), "nofonts: gfx_text's NULL (the pen at %d, %d)", x1, x2);
+    /* the toolkit: NULL is gui_font, whatever the slot holds (a style's mono: not gfx_font_ui) */
+    gui_fonts_save(&theirs);
+    gui_fonts_style(GUI_FONT_MONO, 0, 0, list);
+    CHECK(gui_font->glyph == gfx_font_mono.glyph, "nofonts: the style's mono in the UI's slot: %s", gui_font->name);
+    CHECK(gui_text_w(NULL, amp) == gui_text_w(gui_font, amp) && gui_text_w(NULL, amp) != gui_text_w(&gfx_font_ui, amp),
+          "nofonts: gui_text_w's NULL %d (the slot's %d)", gui_text_w(NULL, amp), gui_text_w(gui_font, amp));
+    CHECK(gui_text_w(NULL, NULL) == 0, "nofonts: gui_text_w of no text");
+    CHECK(gui_char_w(NULL, 'W') == gui_char_w(gui_font, 'W') && gui_char_w(NULL, 0xE9) == gui_char_w(gui_font, 0xE9),
+          "nofonts: gui_char_w's NULL");
+    nf_two(&a, &b);
+    gui_draw_text(&a, 2, 2, NULL, amp, 0);
+    gui_draw_text(&b, 2, 2, gui_font, amp, 0);
+    CHECK(nf_inked(), "nofonts: gui_draw_text's NULL (\"&O\" underlined)");
+    nf_two(&a, &b);
+    gui_text_fit(&a, 2, 2, 90, NULL, t, 0);
+    gui_text_fit(&b, 2, 2, 90, gui_font, t, 0);
+    CHECK(nf_inked(), "nofonts: gui_text_fit's NULL (cut with \"...\")");
+    gui_fonts_load(&theirs);
+    CHECK(gui_font->glyph == gfx_font_ui.glyph, "nofonts: the theme's fonts back: %s", gui_font->name);
+    /* an editor given no font: its own (gui_mono), drawn as one never given a font */
+    w1 = nf_editor(1, "Some text\n\tand a tab");
+    w2 = nf_editor(0, "Some text\n\tand a tab");
+    CHECK(w1->w == w2->w && w1->h == w2->h && !memcmp(w1->back_mem, w2->back_mem, (size_t)w1->w * w1->h * 4),
+          "nofonts: an editor given no font");
+    gui_close(w1);
+    gui_close(w2);
+    printf("rtext_test: no font files: %d checks, %d failed\n", checks - c0, fails - f0);
+}
+
 int main(int argc, char **argv)
 {
     static const struct face_case cases[] = {
@@ -1445,6 +1538,11 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "doc")) {         /* (the document alone) */
         doc_tests();
         printf("rtext_test (the document): %d checks, %d failed\n", checks, fails);
+        return fails != 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "nofonts")) {     /* (no font file at all) */
+        nofonts_tests();
+        printf("rtext_test (no font files): %d checks, %d failed\n", checks, fails);
         return fails != 0;
     }
     if (!nofaces)

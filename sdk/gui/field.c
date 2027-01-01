@@ -1802,8 +1802,8 @@ void gui_editor_wrap(struct gui_widget *w, int on)
 void gui_editor_font(struct gui_widget *w, const struct gfx_font *f)
 {
     struct editor *e = ED(w);
-    e->font = f;
-    e->tabw = 8 * gui_char_w(f, ' ');
+    e->font = f ? f : gui_mono;                 /* (NULL: its own again, as gui_editor made it) */
+    e->tabw = 8 * gui_char_w(e->font, ' ');
     gui_editor_wrap(w, e->wrap);
 }
 
