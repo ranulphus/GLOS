@@ -73,6 +73,12 @@ typedef unsigned int   bi_u32;
 #define BI_F_KMODLATE    0x200000               /* /KMODLATE (a test's, K5b): the drivers' graphics turn 8 s late, so a
                                                    boot desktop comes up before its module, which gives it its engine
                                                    after (display.c late_engine) */
+/* (2027-01-01, the dashboard's D1: docs/v1/apps/dashboard-plan.md §9 item 2) This start's shell, F8's or BOOTNEXT's,
+   over GLOS.CFG's [boot] shell (kcfg_shell_mode): the desktop, the dashboard; console, GLOS.CFG's [boot] shell =
+   console made a text start by the loader ([display] mode left as the file has it). An older loader sets none. */
+#define BI_F_SHELL_DESK  0x400000
+#define BI_F_SHELL_DASH  0x800000
+#define BI_F_SHELL_CON   0x1000000
 
 /* glos_call() functions (the ARPL at bp_call_off, AX = fn, EBX = arg). */
 #define GLOS_CALL_LEAVE  1                      /* stop the VM, back to real mode; arg = exit code */

@@ -27,6 +27,8 @@ u32 kcfg_stat(char *buf, u32 max);
 u32 kcfg_dir(char *out, u32 room);    /* GLOS's folder (GLOS.CFG's, GLOSK.BIN's), no slash at its end */
 void kcfg_apply(const char *section, const char *key, const char *value);   /* a setting in effect now */
 void kcfg_desktop_started(void);        /* [desktop] start's programs started */
+int kcfg_shell_mode(void);              /* (2027-01-01, the dashboard's D1) this start's shell: 0 the desktop, 1 the
+                                           dashboard, 2 the console (F8's or BOOTNEXT's, else [boot] shell) */
 void kcfg_on_change(void (*apply)(const char *section, const char *key, const char *value));
 
 struct region;

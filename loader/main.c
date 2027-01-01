@@ -187,9 +187,11 @@ static struct bootinfo bi;
 
 /* The start-up menu's F8 (docs/v1/native-dos.md, the boot manager; the owner's entries, 2026-12-01): how GLOS starts
    this time. Applied as the bootinfo is finished, after GLOS.CFG's settings are in it: never written to the file. */
-enum { OPT_NORMAL, OPT_SAFE, OPT_SAFE_TEXT, OPT_TEXT, OPT_VERBOSE, OPT_N };
+enum { OPT_NORMAL, OPT_SAFE, OPT_SAFE_TEXT, OPT_TEXT, OPT_VERBOSE, OPT_DASH, OPT_DESK, OPT_N };
 static int boot_opt;
-static const char *const opt_word[OPT_N] = { "normal", "safe", "safe-text", "text", "verbose" };
+static const char *const opt_word[OPT_N] = { "normal", "safe", "safe-text", "text", "verbose", "dashboard", "desktop" };
+static int cfg_shell;                           /* (2027-01-01, D1) GLOS.CFG's [boot] shell: 0 desktop, 1 dashboard,
+                                                   2 console */
 
 static void aside(const char *line)            /* (one more setting set aside: bootinfo's cfg_aside) */
 {
@@ -233,6 +235,20 @@ static void boot_opt_apply(void)
     }
     if (boot_opt == OPT_VERBOSE)
         bi.flags |= BI_F_VERBOSE;
+    /* (2027-01-01, the dashboard's D1) This start's shell: F8's or BOOTNEXT's dashboard or desktop, for the kernel
+       (kcfg_shell_mode) over [boot] shell; and [boot] shell = console a text start unless one of those two was
+       chosen, [display] mode set aside for it, not changed in the file */
+    if (boot_opt == OPT_DASH)
+        bi.flags |= BI_F_SHELL_DASH;
+    else if (boot_opt == OPT_DESK)
+        bi.flags |= BI_F_SHELL_DESK;
+    else if (cfg_shell == 2) {
+        bi.flags |= BI_F_SHELL_CON | BI_F_NODESK;
+        if (bi.display_w) {
+            bi.display_w = bi.display_h = bi.display_bpp = 0;
+            aside("display.mode=none");
+        }
+    }
 }
 static unsigned buf_seg, tab_seg;                       /* the kernel image and the first page tables */
 static int shell;                                       /* GLOS is the shell and the agent (all but /ROUNDTRIP) */
@@ -895,6 +911,7 @@ static void read_cfg(const char *self)
     const char *slash = strrchr(self, '\\');
     size_t n = slash ? (size_t)(slash - self + 1) : 0;
     int in_shell = 0, in_net = 0, in_display = 0, in_sound = 0, in_cache = 0, in_memory = 0, in_devices = 0;
+    int in_boot = 0;
     struct bi_profile *prof = NULL;
     char sec[24], why[64];
     const struct cfg_key *ck;
@@ -921,6 +938,7 @@ static void read_cfg(const char *self)
             in_cache = !strnicmp(k, "[cache]", 7);
             in_memory = !strnicmp(k, "[memory]", 8);
             in_devices = !strnicmp(k, "[devices]", 9);
+            in_boot = !strnicmp(k, "[boot]", 6);
             prof = NULL;
             if (!strnicmp(k, "[program", 8) && (e = strchr(k, ']')) != NULL) {
                 *e = 0;
@@ -932,8 +950,8 @@ static void read_cfg(const char *self)
             }
             continue;
         }
-        if ((!in_shell && !prof && !in_net && !in_display && !in_sound && !in_cache && !in_memory && !in_devices)
-            || !(v = strchr(k, '=')))
+        if ((!in_shell && !prof && !in_net && !in_display && !in_sound && !in_cache && !in_memory && !in_devices
+             && !in_boot) || !(v = strchr(k, '=')))
             continue;
         for (e = v; e > k && (e[-1] == ' ' || e[-1] == '\t'); e--) ;
         *e = 0;
@@ -942,6 +960,11 @@ static void read_cfg(const char *self)
         *e = 0;
         if (!(ck = cfg_find(sec, k)) || cfg_check(ck, v, why, sizeof why) != 0) {      /* (the schema's rules: M9) */
             say("GLOS-WARN cfg-key section=%s key=%s%s%s", sec, k, ck ? " why=" : "", ck ? why : "");
+            continue;
+        }
+        if (in_boot) {                          /* (2027-01-01, D1) shell = desktop | dashboard | console */
+            if (!stricmp(k, "shell"))
+                cfg_shell = !stricmp(v, "dashboard") ? 1 : !stricmp(v, "console") ? 2 : 0;
             continue;
         }
         if (in_display) {                       /* mode = WIDTHxHEIGHTxBITS: the desktop's (M6); none: text mode */
@@ -1327,7 +1350,7 @@ int native_sector(unsigned long lba, void *buf);
 int native_sector_out(unsigned long lba, void *buf);
 
 /* BOOTNEXT in GLOS's folder (ECHO glos safe > C:\GLOS\BOOTNEXT, from GLOS's shell, over SSH, or DOS's: its first
-   line "glos [OPTION]", "dos" or "partition N", OPTION one of F8's: normal, safe, safe-text, text, verbose): this
+   line "glos [OPTION]", "dos" or "partition N", OPTION one of F8's: normal, safe, safe-text, text, verbose, dashboard, desktop, or console, F8's text): this
    start's choice, once, as GRUB's grub-reboot is. Read, then marked used in place ('-' over its first byte: the one
    sector written, no FAT or folder), so that a start that goes wrong is followed by the usual one. The menu's count
    is 0 for it: what it names starts at once. */
@@ -1382,6 +1405,8 @@ static void read_next(void)
     for (i = 0; o[0] && i < OPT_N; i++)
         if (!stricmp(o, opt_word[i]))
             boot_opt = i;
+    if (o[0] && !stricmp(o, "console"))         /* (D1: the console this time, F8's text) */
+        boot_opt = OPT_TEXT;
     /* (the native rescue, 2026-12-09: "glos [OPTION] KERNEL", a kernel in GLOS's folder tried once; if it never
        comes up, the start after a power cycle is the usual kernel's again) */
     if (k[0] && boot_kind == 'g') {
@@ -1729,19 +1754,22 @@ static int rx_kernel(unsigned x, unsigned y, unsigned w)
 static int native_options(const char *gname)
 {
     static const char *const item[OPT_N] = { "Normal start", "Safe start", "Safe start, console only",
-                                             "Text console only", "Show every step" };
+                                             "Text console only", "Show every step", "Dashboard this time",
+                                             "Desktop this time" };
     static const char *const about[OPT_N] = {
         "GLOS as GLOS.CFG says.",
         "GLOS's own drivers set aside: disks by the BIOS, no cache, the card by its BIOS.",
         "As a safe start, and no desktop: GLOS's prompt on this screen.",
         "No desktop this time: GLOS's prompt on this screen.",
-        "The kernel's start-up log on this screen, to see where it stops." };
+        "The kernel's start-up log on this screen, to see where it stops.",
+        "The games dashboard as the shell this time, whatever GLOS.CFG says.",
+        "The desktop this time, whatever GLOS.CFG says (from a dashboard or a console)." };
     unsigned x0 = 6, w = 68, h = OPT_N + 6, y0 = (25 - h) / 2, i, key;
     int sel = 0, was = -1;
 
     unsigned long __far *ticks = (unsigned long __far *)MK_FP(0x40, 0x6C), t0 = *ticks;
 
-    menu_frame(gname, " \x18\x19 Choose   Enter Start   1-5 That one   R Receive a kernel   Esc Back");
+    menu_frame(gname, " \x18\x19 Choose   Enter Start   1-7 That one   R Receive a kernel   Esc Back");
     menu_dialog(x0, y0, w, h, "Start GLOS how?");
     log_line("GLOS-BOOT options shown");
     for (i = 0; i < OPT_N; i++)                 /* (for a terminal on COM1, which sees no screen) */
