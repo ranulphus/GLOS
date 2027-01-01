@@ -9565,8 +9565,12 @@ def desk_case(profile, vcard, card):
         for i in range(6 if area else 0):       # (the composer has its own thread: a moment)
             pic = shot("blank-%d" % i)
             x, y, bw, bh = area
+            # (every client pixel but the bottom row's ends: effects round the frame's corners, and at the bottom,
+            # below a 2-pixel border, the rounding takes the client's corner pixels (gate18: (0,119) and (199,119) the
+            # desk's colour, all else white))
             white = bool(pic) and pic[:2] == (640, 480) and all(
-                pic[2][((y + j) * 640 + x) * 3:((y + j) * 640 + x + bw) * 3] == b"\xff" * (3 * bw) for j in range(bh))
+                pic[2][((y + j) * 640 + x) * 3:((y + j) * 640 + x + bw) * 3] == b"\xff" * (3 * bw) for j in range(bh - 1)) \
+                and pic[2][((y + bh - 1) * 640 + x + 3) * 3:((y + bh - 1) * 640 + x + bw - 3) * 3] == b"\xff" * (3 * (bw - 6))
             if white:
                 break
             time.sleep(1)
