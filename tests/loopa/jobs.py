@@ -19103,11 +19103,14 @@ def dashboard_case(profile, vcard, card):
     told = "GLOS-DESK noshell why="
     mark = 0
 
-    def until(test, limit):
-        t0 = time.time()
-        while time.time() - t0 < limit:
-            if test():
+    def until(test, limit):                     # (2027-01-01: a glos desk every 20 s of the wait, whose exec GLOS logs: a
+        t0 = poked = time.time()                # line that never comes fails its check. gate19's first run waited 300 s
+        while time.time() - t0 < limit:         # for `handed` on the log alone, and the Agent's idle 300 s of a silent
+            if test():                          # log ended the run as a hang, every check after it failed)
                 return True
+            if time.time() - poked > 20:
+                desk()
+                poked = time.time()
             time.sleep(1)
         return bool(test())
 
@@ -19116,6 +19119,19 @@ def dashboard_case(profile, vcard, card):
 
     def desk():
         return agent.ssh("glos desk")[1].replace("\r", "")
+
+    def end_shell(at):                          # the registered shell's job ended (glos kill), once more if it had run
+        killed = False                          # 30 s as the shell and was started again by itself (shellwords.h's
+        for _ in range(2):                      # SHELLW_RAN): True if the first kill was taken
+            fm = re.findall(r"GLOS-DESK shell (?:now|up) seq=(\d+)", agent.log())
+            if not fm or agent.ssh("glos kill " + fm[-1])[0] != 0:
+                break
+            killed = True
+            until(lambda: told in since(at) or re.search(r"GLOS-DESK noshell again seq=\d+ auto", since(at)), 60)
+            if told in since(at):
+                break
+            until(lambda: len(re.findall(r"GLOS-DESK shell (?:now|up) seq=", agent.log())) > len(fm), 300)
+        return killed
 
     def dash_win(d=None):                       # the dashboard's window: (its id, focused, shown) or None
         d = d if d is not None else desk()
@@ -19180,14 +19196,12 @@ def dashboard_case(profile, vcard, card):
         keys("0:0x150")
         time.sleep(1)
         keys("0:0x1C")
+        # (until's True or False: `is not None` after it, as these had it till 2027-01-01, passed them always)
         checks["handover"] = until(lambda: re.search(r"GLOS-SHELL handover from=\d+ cmd=C:\\TEST\\FILES\.EXE seq=\d+",
-                                                     since(m2)), 60) is not None
-        checks["handed"] = until(lambda: re.search(r"GLOS-SHELL handover from=\d+ to=\d+ done", since(m2)), 300) \
-            is not None
-        checks["watch-files"] = until(lambda: re.search(r"GLOS-DESK shell now seq=\d+ prog=FILES\.EXE", since(m2)), 30) \
-            is not None
-        checks["files-desktop"] = until(lambda: re.search(r"^window \d+ shown desktop at ", desk(), re.M), 60) \
-            is not None
+                                                     since(m2)), 60)
+        checks["handed"] = until(lambda: re.search(r"GLOS-SHELL handover from=\d+ to=\d+ done", since(m2)), 300)
+        checks["watch-files"] = until(lambda: re.search(r"GLOS-DESK shell now seq=\d+ prog=FILES\.EXE", since(m2)), 30)
+        checks["files-desktop"] = until(lambda: re.search(r"^window \d+ shown desktop at ", desk(), re.M), 60)
         time.sleep(3)
         w = dash_win()
         checks["dash-kept"] = w is not None and not w[1] and not w[2]   # (64 MB: minimised, not ended)
@@ -19202,14 +19216,7 @@ def dashboard_case(profile, vcard, card):
         # Files, the shell watched since the hand-over, ended: the notice in its words (glos kill again if it had run
         # 30 s as the shell and was started again by itself)
         m4 = len(agent.log())
-        for _ in range(2):
-            fm = re.findall(r"GLOS-DESK shell (?:now|up) seq=(\d+)", agent.log())
-            if not fm or agent.ssh("glos kill " + fm[-1])[0] != 0:
-                break
-            until(lambda: told in since(m4) or re.search(r"GLOS-DESK noshell again seq=\d+ auto", since(m4)), 60)
-            if told in since(m4):
-                break
-            until(lambda: len(re.findall(r"GLOS-DESK shell (?:now|up) seq=", agent.log())) > len(fm), 300)
+        end_shell(m4)
         m = re.search(r"GLOS-DESK noshell why=(\w+) code=255 by=end(.*)", since(m4))
         checks["files-told"] = m is not None and m.group(2) == "" and until(ours, 60)
         # The Guide with no shell: DASH.EXE started, the shell from its registering
@@ -19217,23 +19224,25 @@ def dashboard_case(profile, vcard, card):
         keys(WIN_G_KEYS)
         checks["guide-none"] = until(lambda: "GLOS-DESK guide pad=-1 to=dash" in since(m5), 60)
         checks["dash-shell"] = until(lambda: re.search(r"GLOS-DESK shell now seq=\d+ prog=DASH\.EXE", since(m5)), 300) \
-            is not None and until(lambda: not ours(), 30) and until(front, 60)
+            and until(lambda: not ours(), 30) and until(front, 60)
         m6 = len(agent.log())
         keys(WIN_G_KEYS)
         checks["guide-dash2"] = until(lambda: "GLOS-DESK guide pad=-1 to=shell" in since(m6), 60)
-        # ... ended: the dashboard's notice, Desktop its second button (at the notice's bottom right: notes.c's PAD 8)
+        # ... ended (once more if it had run 30 s, as Files above: the Guide's wait, its window's fonts on a slow PC):
+        # the dashboard's notice, Desktop its second button (at the notice's bottom right: notes.c's PAD 8)
         m7 = len(agent.log())
-        dm = re.search(r"GLOS-DESK shell now seq=(\d+) prog=DASH\.EXE", since(m5))
-        checks["kill-dash"] = dm is not None and agent.ssh("glos kill " + dm.group(1))[0] == 0
+        checks["kill-dash"] = re.search(r"GLOS-DESK shell now seq=\d+ prog=DASH\.EXE", since(m5)) is not None \
+            and end_shell(m7)
         checks["dash-told"] = until(lambda: re.search(r"GLOS-DESK noshell why=\w+ code=255 by=end shell=dash", since(m7)),
-                                    60) is not None and until(ours, 60)
+                                    60) and until(ours, 60)
         n = note()
+        m8 = len(agent.log())                   # (the Desktop button's lines from here: not a restarted DASH's)
         if n and n[0]:
             x, y, w, h = n[0]
             click(x + w - 8 - 6, y + h - 8 - 9)
-        checks["desktop"] = until(lambda: "GLOS-DESK noshell desktop" in since(m7), 30) \
-            and until(lambda: re.search(r"GLOS-DESK noshell again seq=\d+\n", since(m7)), 30) is not None \
-            and until(lambda: "GLOS-DESK shell up seq=" in since(m7), 300) and until(lambda: not ours(), 30)
+        checks["desktop"] = until(lambda: "GLOS-DESK noshell desktop" in since(m8), 30) \
+            and until(lambda: re.search(r"GLOS-DESK noshell again seq=\d+\n", since(m8)), 30) \
+            and until(lambda: "GLOS-DESK shell up seq=" in since(m8), 300) and until(lambda: not ours(), 30)
         mark = len(agent.log())
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
