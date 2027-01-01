@@ -26545,8 +26545,10 @@ def main():
         if os.environ.get("LOOPA_AUDIO_SOUND"):    # e.g. LOOPA_AUDIO_SOUND=cs4236b,cs4232
             cases = [c for c in cases if (c[3] if len(c) > 3 else "sb16") in os.environ["LOOPA_AUDIO_SOUND"].split(",")]
         res = matrix(audio_case, cases, a.jobs)
-        if not os.environ.get("LOOPA_AUDIO_SOUND"):     # ... and with the virtual Sound Blaster off: the card handed
-            res += matrix(audio_case, [c for c in [("bf6", "g200", "ne2kpci", "sb16", False),      # to a session
+        if not os.environ.get("LOOPA_AUDIO_SOUND") or "real" in os.environ["LOOPA_AUDIO_SOUND"].split(","):
+            # ... and with the virtual Sound Blaster off: the card handed to a session (LOOPA_AUDIO_SOUND=real: these
+            # alone, 2027-01-01)
+            res += matrix(audio_case, [c for c in [("bf6", "g200", "ne2kpci", "sb16", False),
                                                    ("bf6", "g200", "ne2kpci", "cs4236b", False)]
                                        if not a.profile or c[0] in a.profile], a.jobs)
         if not os.environ.get("LOOPA_AUDIO_SOUND") or "sharedos" in os.environ["LOOPA_AUDIO_SOUND"].split(","):
