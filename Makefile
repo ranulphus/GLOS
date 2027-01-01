@@ -329,7 +329,7 @@ host-test-run: build/host/libpdfbr32.a build/apps/HELP.DAT
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/backup_test tests/host/backup_test.c apps/shared/backup.c \
 	  && rm -rf build/host/bk && mkdir -p build/host/bk && build/host/backup_test build/host/bk
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Itests/host/kstub -Ikernel/include -Iinclude \
-	  -o build/host/cfg_test tests/host/cfg_test.c $(CFG_SRCS) && build/host/cfg_test
+	  -o build/host/cfg_test tests/host/cfg_test.c kernel/wm/shellwords.c $(CFG_SRCS) && build/host/cfg_test
 	@# (the games dashboard's words for the PC's processor and sound card: apps/dash/facts.c, D1)
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/dashfacts_test tests/host/dashfacts_test.c apps/dash/facts.c \
 	  && build/host/dashfacts_test

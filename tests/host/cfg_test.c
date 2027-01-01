@@ -76,6 +76,7 @@ void net_sntp_restart(void) { snprintf(applied, sizeof applied, "sntp again"); }
 void cache_apply(const char *k, const char *v) { snprintf(applied, sizeof applied, "cache %s=%s", k, v); }
 int agent_post_detached(const char *cmd, const char *dir, u32 *seq) { snprintf(applied, sizeof applied, "start %s", cmd); (void)dir; if (seq) *seq = 1; return 0; }
 void desk_shell_posted(const char *cmd, const char *dir, u32 seq) { (void)cmd; (void)dir; (void)seq; }
+struct vm vm;                                   /* (kcfg_shell_mode's loader flags: no bootinfo here, vm.bi 0) */
 
 /* The DOS server, at once, on host files: open, read, create, write, close (dos.c's calls as config.c makes them). */
 static FILE *handle[8];
@@ -445,6 +446,7 @@ int main(void)
         CHECK(kcfg_set("boot", "timeout", "10", why, sizeof why) == CFG_RESTART, "the menu's wait set");
         CHECK(kcfg_set("boot", "shell", "dashboard", why, sizeof why) == CFG_RESTART, "set boot shell (at the next start)");
         CHECK(kcfg_get("boot", "shell", v, sizeof v) == 1 && !strcmp(v, "dashboard"), "boot shell: %s", v);
+        CHECK(kcfg_shell_mode() == 1, "this start's shell the dashboard (no loader's flags)");
         CHECK(kcfg_set("boot", "shell", "CONSOLE", why, sizeof why) == CFG_RESTART, "set again, in place");
         CHECK(save() == 0, "written with [boot] shell");
         t = file_text(path);
