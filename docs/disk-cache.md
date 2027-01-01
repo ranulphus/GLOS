@@ -284,6 +284,15 @@ through it, so the two stay coherent.
     BIOS: 08h, 15h, 41h and 48h as the BIOS answered them at the switch, resets, seeks and the like as done,
     01h the last status, verifies by the drive's READ VERIFY; formatting, long reads and writes and what the
     cache can't decode still go to the BIOS. Taken up at the next INT 13h. A trial until the rest of N1c.
+  - `recover = off|on`, default `off` (2027-01-01, athlon64's Adtron SSD, which wedged busy on the first heavy write
+    after each boot: the BIOS never resets a drive, so each INT 13h timed out, about 30 s, and was made again for
+    ever). With `on`, a hard disk's BIOS call still inside after 20 s has ATA's soft reset pulsed on each channel whose
+    drive reads busy (ide.c's `ide_reset_busy`: SRST with nIEN, 5 µs, then the drive's interrupt on again; up to 5 s
+    for BSY to clear), logged before (`GLOS-CACHE recover: INT 13h AH on drive DL inside N s`, `GLOS-IDE reset
+    chan=BASE/CTL alt=.. tf=..`) and after (`alt=.. after N ms`). Once: not again until a hard disk's call succeeds
+    (`GLOS-CACHE recover: a hard disk's call succeeded again`). The watch is a thread of its own (`diskwatch`), made
+    when the setting is first on, asleep until a call begins while it is idle and then until that call's bound: no
+    wake for each call. At once.
 - **Commands** (kernel/ssh/sshd.c):
   - `glos cache`: one JSON line, in the form of `glos stat`: `{"mode":"on","direct":0,"kb":..,"blocks":..,
     "protected":..,"hits":..,"misses":..,"hit_sectors":..,"miss_sectors":..,"write_sectors":..,"drops":..,

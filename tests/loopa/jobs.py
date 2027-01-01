@@ -1264,6 +1264,20 @@ def cache(profile, boot):
             rc2, mem_out, _ = agent.ssh("glos mem")
             checks["agent-on"] = j0.get("mode") == "on" and j0.get("buffer") == 4096 and j1.get("hits", 0) > 0 \
                 and json.loads(st_out)["mem"]["cache_kb"] > 0 and re.search(r"\ncache kb=[1-9]", mem_out) is not None
+            # (2027-01-01, [cache] recover: a hard disk the BIOS leaves hung has its channel reset once. 86Box can't
+            # hang a drive, so: the setting and its watch thread, then ordinary BIOS disk work with no reset said and
+            # the watch asleep through it, a wake or two, not one a call)
+            agent.ssh("glos config set cache recover on")
+            agent.ssh("glos run C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN 0")
+            rc, ps_out, _ = agent.ssh("glos ps")
+            m_w = re.search(r"thread diskwatch \S+ \S+ ticks=(\d+)", ps_out.replace("\r", ""))
+            lg = agent.log()
+            checks["recover"] = "GLOS-CACHE recover=on" in lg and m_w is not None and int(m_w.group(1)) < 50 \
+                and "GLOS-CACHE recover:" not in lg and "GLOS-IDE reset" not in lg
+            if not checks["recover"]:
+                print("    %s recover: watch=%r %r" % (tag, m_w.group(0) if m_w else None,
+                                                     [l for l in lg.splitlines() if "recover" in l or "GLOS-IDE reset" in l][-3:]))
+            agent.ssh("glos config set cache recover off")
             agent.ssh("glos config set cache enabled verify")
             agent.ssh("glos run C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN 0")    # (N6g.5: INT 13h, the system VM's)
             j2 = js()

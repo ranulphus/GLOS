@@ -174,6 +174,9 @@ const struct cfg_key cfg_schema[] = {
     { "cache", "driver", CFG_CHOICE, CFG_NOW, 0, 0, "bios|glos|glos-read", "bios", "Disk dri&ver",
       "How the cache reads and writes IDE hard disks: through the BIOS, or by GLOS's own driver (a trial: "
       "each disk it can match to the BIOS's); glos-read: GLOS's driver reads, the BIOS writes" },
+    { "cache", "recover", CFG_CHOICE, CFG_NOW, 0, 0, "off|on", "off", "Disk &recovery",
+      "A hard disk that stays busy under the BIOS's call for 20 seconds (a drive that hangs, which the BIOS never "
+      "resets) has its channel reset once, and GLOS's log says so: a trial for PCs whose disk hangs" },
     /* [memory]: upper memory (docs/upper-memory.md) */
     { "memory", "stub_page", CFG_TEXT, CFG_RESTART, 3, 4, "page", "off", "&Upper memory page",
       "GLOS's resident part (2.6 KB) in a free 4 KB page above 640 KB: auto finds one from C800, or name it (D800). "
