@@ -20,7 +20,14 @@ struct joy_pad {
     u8 lx, ly, rx, ry;                  /* 0-255, 128 the centre */
     u8 right;                           /* it has a right stick */
     u16 buttons;                        /* bit n: button n + 1 */
+    u8 guide;                           /* (2027-01-01, the dashboard's D1) the Guide button down: never a button of
+                                           buttons, the game port's or an app's pad; the desktop's (deskin_guide) */
 };
+
+/* (2.46, the dashboard's D1, docs/v1/apps/dashboard-plan.md §9 item 1) A pad's Guide button pressed (its press, once):
+   the desktop's to take, kernel/wm/deskin.c (the shell told, GLOS_SHELL_GUIDE, else DASH.EXE started). A weak default
+   (nothing) in uhci.c until the desktop's is linked in. */
+void deskin_guide(u32 pad);
 
 #define JOY_PADS        2
 

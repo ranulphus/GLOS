@@ -55,6 +55,17 @@ int main(void)
     CHECK(xpad_read(XPAD_360, x360, 20, &p) == 0 && p.lx == 255 && p.buttons == 0);
     x360[0] = 0x01;                             /* an LED message: not input */
     CHECK(xpad_read(XPAD_360, x360, 20, &p) == -1);
+    {                                           /* (2027-01-01, the dashboard's D1) the Guide: jp->guide alone */
+        static const u8 g_down[6] = { 0x07, 0x20, 0x05, 0x02, 0x01, 0x5B }, g_up[6] = { 0x07, 0x20, 0x06, 0x02, 0x00, 0x5B };
+        x360[0] = 0x00, x360[3] = 0x04 | 0x10;  /* 360: Guide and A */
+        CHECK(xpad_read(XPAD_360, x360, 20, &p) == 0 && p.guide == 1 && p.buttons == 0x001);
+        x360[3] = 0x10;
+        CHECK(xpad_read(XPAD_360, x360, 20, &p) == 0 && p.guide == 0 && p.buttons == 0x001);
+        gip(r, 0x0010, 0, 0, 0, 0);             /* GIP: A, then its Guide message: the rest of p as it was */
+        CHECK(xpad_read(XPAD_GIP, r, 36, &p) == 0 && p.guide == 0 && p.buttons == 0x001);
+        CHECK(xpad_read(XPAD_GIP, g_down, 6, &p) == 1 && p.guide == 1 && p.buttons == 0x001);
+        CHECK(xpad_read(XPAD_GIP, g_up, 6, &p) == 1 && p.guide == 0);
+    }
 
     printf("xpad_test: %d failures\n", fails);
     return fails != 0;

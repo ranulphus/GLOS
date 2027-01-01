@@ -709,13 +709,25 @@ static void pipes_poll(struct hc *h)
                 last_len[i] = (u8)len;
                 if (!d->kind)
                     pad_report(d, r, len);
-                else if (xpad_read(d->kind, r, len, &jp) == 0)
-                    joy_pad(d->pad - 1, &jp);
+                else {
+                    int k = xpad_read(d->kind, r, len, &jp);
+                    if (k >= 0) {                /* (the Guide's press, once: the desktop's, never the pad's) */
+                        int g = d->kind == XPAD_GIP && k == 0 ? d->guide : jp.guide;
+                        if (g && !d->guide)
+                            deskin_guide((u32)d->pad - 1);
+                        d->guide = (u8)g;
+                    }
+                    if (k == 0)
+                        joy_pad(d->pad - 1, &jp);
+                }
             }
         }
         pipe_arm(h, d);
     }
 }
+
+/* (2.46) The desktop's Guide button, until kernel/wm/deskin.c's is linked in: nothing. */
+__attribute__((weak)) void deskin_guide(u32 pad) { (void)pad; }
 
 /* A pipe slot on the device's controller: 0, or -1 if none is free. */
 static int pipe_slot(struct usb_dev *d)

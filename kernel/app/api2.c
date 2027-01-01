@@ -478,8 +478,8 @@ static int version(const struct app *a, int in_machine, struct trapframe *tf)
                                                            MONITOR (2.17), PRESENT_BEGIN and _END (2.28), PRESENT_RECTS
                                                            (2.43) */
     v.functions[GLOS_AREA_INPUT][0] = 0x1F;             /* KEYS, CAPTURE, PADS, GAMEPORT, MODE */
-    v.functions[GLOS_AREA_SHELL][0] = 0x7FF;            /* DESKTOP, TRAY, NOTIFY, POINT, HELP, OPEN, ASSOC, ENTRY,
-                                                           RECENT, SCHEDULE, SHOW (2.14) */
+    v.functions[GLOS_AREA_SHELL][0] = 0xFFF;            /* DESKTOP, TRAY, NOTIFY, POINT, HELP, OPEN, ASSOC, ENTRY,
+                                                           RECENT, SCHEDULE, SHOW (2.14), HANDOVER (2.46) */
     v.functions[GLOS_AREA_CLIP][0] = 0x1F;              /* OPEN, PUT, GET, FORMATS, FORMAT */
     v.functions[GLOS_AREA_DND][0] = 0x07;               /* DRAG, TARGET, ANSWER */
     v.functions[GLOS_AREA_THREAD][0] = 0x3FF;           /* CREATE to SELF */
