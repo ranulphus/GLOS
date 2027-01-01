@@ -1014,6 +1014,8 @@ void start_open(int x, int y)
 }
 
 /* The shell is ending (its desktop window closed): the menu's window goes too, hidden as it may be. */
+void start_hide(void) { hide(); }             /* (the Guide: the dashboard in front) */
+
 void start_end(void)
 {
     if (start)

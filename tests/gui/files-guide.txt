@@ -1,0 +1,21 @@
+#host-only (the shell's GLOS_SHELL_GUIDE and GLOS_SHELL_HANDED are the shim's `guide` and `handed`; Loop A's desk
+# suite presses Win+G natively)
+# Files as the shell and the games dashboard (apps/files; docs/v1/apps/dashboard-plan.md 4, API 2.46: step D1's second
+# part): the Start menu up, a pad's Guide (GLOS_SHELL_GUIDE) takes it away and brings the dashboard in front; none
+# running here (no other program runs on the host), DASH.EXE is started, an app beside Files. Then a hand-over's end
+# told (GLOS_SHELL_HANDED, x 0: the next shell registered and Files let go): Files ends.
+run FILES.EXE
+wait "Desktop"
+launch
+wait "Start"
+guide 0
+said FILES guide 
+gone "Start"
+said FILES run C:\GLOS\DASH.EXE
+handed 0
+gone "Desktop"
+expect FILES shell C:\GLOS
+expect FILES guide 
+expect FILES run C:\GLOS\DASH.EXE
+expect FILES handed 
+expect FILES end 
