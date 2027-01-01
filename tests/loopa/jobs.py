@@ -18994,6 +18994,186 @@ def noshell_case(profile, vcard, card):
                              info if not bad else " failed: " + " ".join(bad) + info), not bad
 
 
+DASHBOARD_CASES = [("bf6", "g200", "ne2kpci")]
+WIN_G_KEYS = "0:0x15B:down,0.1:0x22,0.3:0x15B:up"       # (the Windows key with G: the Guide's, API 2.46)
+
+
+def dashboard_case(profile, vcard, card):
+    """The games dashboard as the desktop's shell (docs/v1/apps/dashboard-plan.md 3, 4, §9 items 1-3; step D1's second
+    part: kernel/wm/desknoshell.c, deskin.c's deskin_guide, vkbc.c's Win+G, apps/dash, apps/files). GLOS.CFG's [boot]
+    shell = dashboard, [desktop] start = FILES.EXE: the desktop comes on with DASH.EXE in Files' place, registered
+    (GLOS-DESK shell up). Win+G (glos key: a pad's Guide can't be pressed by glos joy, whose pads are the game port's)
+    goes to it (GLOS-DESK guide to=shell), its window in front; Esc at a tab's top does nothing (it can't end the
+    shell). System's Switch to desktop: SHELL HANDOVER of FILES.EXE, Files up and registered, DASH let go (GLOS-SHELL
+    handover ... done), the watch on Files from then (GLOS-DESK shell now ... prog=FILES.EXE), no notice of a missing
+    shell; DASH kept, minimised (the PC's 64 MB, the plan's question 3), not in front. Win+G again, to Files now: DASH
+    brought back (the focus its window's), no second one started, the Start menu the Windows key opened taken away.
+    Esc ends DASH, an app now. Files ended (glos kill; once more if it had run 30 s and was started again by itself):
+    the notice in Files' words (no shell=dash). Win+G with no shell: DASH.EXE started (GLOS-DESK guide to=dash), which
+    registers (shell now prog=DASH.EXE), the notice gone; Win+G to it. DASH ended: the notice in the dashboard's words
+    (shell=dash), its second button Desktop: Files started as the shell (GLOS-DESK noshell desktop) and up. glos exit:
+    no notice as GLOS ends its apps; and no GLOS-WARN cfg-key for [boot] shell (the schema's row, read by the loader)."""
+    import time
+    tag = "%s-%s" % (profile, vcard)
+    cfg = batfile("dashboard-%s/GLOS.CFG" % tag, ["; jobs.py desk, the games dashboard as the shell (D1)", "[boot]",
+                                                  "shell = dashboard", "[desktop]", "start = FILES.EXE"])
+    agent = Agent("dashboard-" + tag, profile, card, ["--card", vcard, "--file", cfg + "=/TEST/GLOS.CFG",
+        "--file", "build/apps/FILES.EXE=/TEST/FILES.EXE", "--file", "build/apps/DASH.EXE=/TEST/DASH.EXE",
+        "--cmd", "SERSAY HX-START dashboard", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+        timeout=1500)
+    checks, info = {"listen": agent.listening()}, ""
+    told = "GLOS-DESK noshell why="
+    mark = 0
+
+    def until(test, limit):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if test():
+                return True
+            time.sleep(1)
+        return bool(test())
+
+    def since(at):
+        return agent.log()[at:]
+
+    def desk():
+        return agent.ssh("glos desk")[1].replace("\r", "")
+
+    def dash_win(d=None):                       # the dashboard's window: (its id, focused, shown) or None
+        d = d if d is not None else desk()
+        m = re.search(r'^window (\d+) (shown|hidden)[^"\n]* at [^"\n]*"Dashboard"$', d, re.M)
+        f = re.search(r"^desk \S+ windows=\d+ focus=(\d+)", d, re.M)
+        return (m.group(1), bool(f) and f.group(1) == m.group(1), m.group(2) == "shown") if m else None
+
+    def front():
+        w = dash_win()
+        return w is not None and w[1] and w[2]
+
+    def popup_up():
+        return re.search(r"^window \d+ shown popup ", desk(), re.M) is not None
+
+    def note():                                 # the notification on the screen: ((x, y, w, h) or None, its title)
+        d = desk()
+        m = re.search(r'^note \d+ win=(\d+) \w+ "(.*)"$', d, re.M)
+        if not m:
+            return None
+        w = re.search(r"^window %s \w+(?: \w+)? at (-?\d+),(-?\d+) (\d+)x(\d+) " % m.group(1), d, re.M)
+        return (tuple(int(v) for v in w.groups()) if w else None), m.group(2)
+
+    def ours():
+        n = note()
+        return n is not None and n[1] == "No desktop shell"
+
+    def point(x, y):
+        m = re.search(r"pointer=(-?\d+),(-?\d+)", desk())
+        px, py = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+        agent.ssh("glos mouse %d %d" % (x - px, y - py))
+
+    def click(x, y):                            # (then the pointer parked at the bottom left: noshell_case's why)
+        point(x, y)
+        agent.ssh("glos mouse 0 0 1")
+        agent.ssh("glos mouse 0 0 0")
+        m = re.search(r"^desk (\d+)x(\d+)x", desk(), re.M)
+        point(0, int(m.group(2)) - 1 if m else 479)
+
+    def starts():                               # DASH's starts as an app, so far
+        return len(re.findall(r"GLOS-APP start id=\d+ prog=DASH\.EXE", agent.log()))
+
+    def keys(spec):
+        agent.ssh("glos key " + spec)
+
+    try:
+        mark = len(agent.log())
+        checks["on"] = agent.ssh("glos display on 640x480x16")[0] == 0
+        checks["dash-posted"] = until(lambda: "GLOS-CFG desktop-start cmd=C:\\TEST\\DASH.EXE (the dashboard" in since(mark),
+                                      120)
+        checks["dash-up"] = until(lambda: "GLOS-DESK shell up seq=" in since(mark), 300) and until(front, 60)
+        checks["no-files"] = "cmd=C:\\TEST\\FILES.EXE" not in since(mark)
+        m1 = len(agent.log())
+        keys(WIN_G_KEYS)
+        checks["guide-dash"] = until(lambda: "GLOS-DESK guide pad=-1 to=shell" in since(m1), 60) and until(front, 30)
+        keys("0:0x01")                          # (Esc at the Library's top: nothing, as the shell)
+        time.sleep(3)
+        checks["esc-nothing"] = front()
+        # System's Switch to desktop: Ctrl+Page Up (the tab before the Library, round), Down to it, Enter
+        m2 = len(agent.log())
+        keys("0:0x1D:down,0.1:0x149,0.3:0x1D:up")
+        time.sleep(1)
+        keys("0:0x150")
+        time.sleep(1)
+        keys("0:0x1C")
+        checks["handover"] = until(lambda: re.search(r"GLOS-SHELL handover from=\d+ cmd=C:\\TEST\\FILES\.EXE seq=\d+",
+                                                     since(m2)), 60) is not None
+        checks["handed"] = until(lambda: re.search(r"GLOS-SHELL handover from=\d+ to=\d+ done", since(m2)), 300) \
+            is not None
+        checks["watch-files"] = until(lambda: re.search(r"GLOS-DESK shell now seq=\d+ prog=FILES\.EXE", since(m2)), 30) \
+            is not None
+        checks["files-desktop"] = until(lambda: re.search(r"^window \d+ shown desktop at ", desk(), re.M), 60) \
+            is not None
+        time.sleep(3)
+        w = dash_win()
+        checks["dash-kept"] = w is not None and not w[1] and not w[2]   # (64 MB: minimised, not ended)
+        checks["handover-quiet"] = told not in since(mark) and not ours()
+        m3 = len(agent.log())
+        keys(WIN_G_KEYS)                        # (to Files now: DASH back, not another)
+        checks["guide-files"] = until(lambda: "GLOS-DESK guide pad=-1 to=shell" in since(m3), 60) and until(front, 60)
+        checks["one-dash"] = starts() == 1
+        checks["menu-away"] = until(lambda: not popup_up(), 10)
+        keys("0:0x01")                          # (Esc: an app now, it ends)
+        checks["dash-ends"] = until(lambda: dash_win() is None, 60)
+        # Files, the shell watched since the hand-over, ended: the notice in its words (glos kill again if it had run
+        # 30 s as the shell and was started again by itself)
+        m4 = len(agent.log())
+        for _ in range(2):
+            fm = re.findall(r"GLOS-DESK shell (?:now|up) seq=(\d+)", agent.log())
+            if not fm or agent.ssh("glos kill " + fm[-1])[0] != 0:
+                break
+            until(lambda: told in since(m4) or re.search(r"GLOS-DESK noshell again seq=\d+ auto", since(m4)), 60)
+            if told in since(m4):
+                break
+            until(lambda: len(re.findall(r"GLOS-DESK shell (?:now|up) seq=", agent.log())) > len(fm), 300)
+        m = re.search(r"GLOS-DESK noshell why=(\w+) code=255 by=end(.*)", since(m4))
+        checks["files-told"] = m is not None and m.group(2) == "" and until(ours, 60)
+        # The Guide with no shell: DASH.EXE started, the shell from its registering
+        m5 = len(agent.log())
+        keys(WIN_G_KEYS)
+        checks["guide-none"] = until(lambda: "GLOS-DESK guide pad=-1 to=dash" in since(m5), 60)
+        checks["dash-shell"] = until(lambda: re.search(r"GLOS-DESK shell now seq=\d+ prog=DASH\.EXE", since(m5)), 300) \
+            is not None and until(lambda: not ours(), 30) and until(front, 60)
+        m6 = len(agent.log())
+        keys(WIN_G_KEYS)
+        checks["guide-dash2"] = until(lambda: "GLOS-DESK guide pad=-1 to=shell" in since(m6), 60)
+        # ... ended: the dashboard's notice, Desktop its second button (at the notice's bottom right: notes.c's PAD 8)
+        m7 = len(agent.log())
+        dm = re.search(r"GLOS-DESK shell now seq=(\d+) prog=DASH\.EXE", since(m5))
+        checks["kill-dash"] = dm is not None and agent.ssh("glos kill " + dm.group(1))[0] == 0
+        checks["dash-told"] = until(lambda: re.search(r"GLOS-DESK noshell why=\w+ code=255 by=end shell=dash", since(m7)),
+                                    60) is not None and until(ours, 60)
+        n = note()
+        if n and n[0]:
+            x, y, w, h = n[0]
+            click(x + w - 8 - 6, y + h - 8 - 9)
+        checks["desktop"] = until(lambda: "GLOS-DESK noshell desktop" in since(m7), 30) \
+            and until(lambda: re.search(r"GLOS-DESK noshell again seq=\d+\n", since(m7)), 30) is not None \
+            and until(lambda: "GLOS-DESK shell up seq=" in since(m7), 300) and until(lambda: not ours(), 30)
+        mark = len(agent.log())
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["exit-quiet"] = told not in text[mark:]
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    checks["boot-key"] = "GLOS-WARN cfg-key section=boot" not in text      # ([boot] shell the schema's: no warning)
+    if not all(checks.values()):
+        info += " lines: %r" % re.findall(r"GLOS-(?:DESK (?:shell|noshell|guide)|SHELL) .*", text)[:16]
+    warns = re.findall(r"GLOS-WARN.*", text)
+    if warns:
+        info += " (warnings: %r)" % warns[:3]
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % ("dashboard-" + tag, "PASS" if not bad else "FAIL",
+                             info if not bad else " failed: " + " ".join(bad) + info), not bad
+
+
 def reportsguard_case(profile, vcard, card):
     """Crash reports with a REPORTS that crashes (kernel/wm/deskcrash.c's guard; the Desktop session, 2026-12-20):
     [report] send = ask, C:\\TEST\\REPORTS.EXE a stand-in that faults (CRASHME). A program's crash: the desktop starts
@@ -19666,6 +19846,8 @@ class GuiDriver:
                 self.until(lambda d: any(w["shown"] and w["kind"] == "popup" for w in d["win"]), 5)
             elif cmd == "syskey":
                 self.agent.ssh("glos key 0x1D:down,0.05:0x38:down,0.1:0x153,0.25:0x38:up,0.3:0x1D:up")
+            elif cmd == "guide":                # (2.46, the dashboard's D1) the Guide: Win+G, the keyboard's (a pad's
+                self.agent.ssh("glos key " + WIN_G_KEYS)        # Guide isn't glos joy's)
             elif cmd == "clip":
                 self.agent.ssh("glos clip " + line.split(None, 1)[1].rstrip("\n"))
             elif cmd == "picture":              # picture NAME: the screen kept in out/ as SCRIPT-NAME.png, for a person
@@ -26370,7 +26552,7 @@ def main():
         cases = [c for c in DESK_CASES if not a.profile or c[0] in a.profile]
         res = [] if os.environ.get("DESK_ONLY") in ("hover", "hoverpair", "tour", "saver", "termrom", "termmach",
                                                     "termgfx", "termalt", "termfull", "childfull", "vgastat", "s3lfb",
-                                                    "termsnap", "bench", "noshell", "repguard") \
+                                                    "termsnap", "bench", "noshell", "repguard", "dashboard") \
             else matrix(desk_case, cases, a.jobs)
         # (the G100 since RetroGPU d51210f, 2026-11-18: its window's first lock divided by nothing, and on the real
         # card the memory's size was misread)
@@ -26416,6 +26598,9 @@ def main():
             return 0 if all(r[1] for r in matrix(noshell_case, noshells, a.jobs)) else 1
         if os.environ.get("DESK_ONLY") == "repguard":   # (DESK_ONLY=repguard: a REPORTS that crashes, 2026-12-20)
             return 0 if all(r[1] for r in matrix(reportsguard_case, tours, a.jobs)) else 1
+        dashes = [c for c in DASHBOARD_CASES if not a.profile or c[0] in a.profile]
+        if os.environ.get("DESK_ONLY") == "dashboard":  # (DESK_ONLY=dashboard: the games dashboard as the shell, D1)
+            return 0 if all(r[1] for r in matrix(dashboard_case, dashes, a.jobs)) else 1
         res += matrix(saver_case, savers, a.jobs)       # ... and a saver that is a program (phase D)
         res += matrix(hover_case, hovers, a.jobs)
         res += matrix(hover_pair_case, pairs, a.jobs)
@@ -26431,6 +26616,7 @@ def main():
         res += matrix(termsnap_case, roms, a.jobs)      # ... and sized in whole characters (API 2.18)
         res += matrix(bench_case, benches, a.jobs)      # ... and GLOS Bench's smoke run on the G400 (G6)
         res += matrix(noshell_case, noshells, a.jobs)   # ... and the desktop with no shell (Desktop 12-20)
+        res += matrix(dashboard_case, dashes, a.jobs)   # ... and the games dashboard as the shell (D1, 2027-01-01)
         res += matrix(reportsguard_case, tours, a.jobs) # ... and a REPORTS that crashes (Desktop 12-20)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "win":
