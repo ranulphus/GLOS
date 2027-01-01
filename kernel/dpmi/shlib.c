@@ -336,13 +336,13 @@ check:
 /* The payload into s's frames (the code's, then the initialised data's), its CRC checked: 0, or why not. */
 static const char *load(struct rd *f, struct shlib *s)
 {
-    u32 total = s->h.code + s->h.data, off, k, crc = 0, at, i, j;
+    u32 total = s->h.code + s->h.data, off, k, crc = 0, at, i, j, napped = timer_ticks();
     const u8 *p;
     u8 *q;
 
     for (off = 0; off < total; off += k) {
         k = total - off < 4096 ? total - off : 4096;
-        if (off && !(off & 0x3FFF)) {           /* (12-20: an API call's trap path has interrupts off; read from the
+        if (off && (!(off & 0x3FFF) || timer_ticks() - napped >= 2)) {   /* (12-20: an API call's trap path has interrupts off; read from the
                                                    disk cache, the fsv path never naps: loads said ms=0 in Loop A,
                                                    no clock tick in all 660 KB. Every 16 KB a nap to the next tick,
                                                    as a disk wait's: the interrupts and the other threads have their
@@ -352,8 +352,14 @@ static const char *load(struct rd *f, struct shlib *s)
                                                    backup-486 died once returning to DISKS with a real-mode GS in its
                                                    frame (#GP 00C0 at trap_exit), an IRQ's work on the VM thread
                                                    mid-trap the likeliest way; never seen again in four runs) */
-            if (current->user == TU_APP)        /* (12-23: an app's own thread alone: PATIENT) */
-                thread_sleep_until(timer_ticks() + 1);
+            /* (12-23: an app's own thread alone, as PATIENT, for that #GP. 2027-01-01: its cause was rm_call's
+               frame built below ESP and overwritten by an IRQ's work, fixed 2026-12-29 (51a0671e), not a thread
+               switch; and on the system VM's thread, a program not yet an app (MIXER's first MAP), no nap left the
+               mixer's refills waiting through the whole load: the Desktop session's gate18, the Crystal's stream 11
+               underruns in a 135 ms load. Now both threads, and sooner: every 16 KB, or whenever two ticks have
+               gone since the last nap (a disk read lets the clock run), as the shlnap trial of 12-21 had it) */
+            thread_sleep_until(timer_ticks() + 1);
+            napped = timer_ticks();
         }
         if (current == vm.thread && app_vm_pending() && !(vm.indos && vm_rd8(vm.indos))) {
             app_vm_idle_turn(0);                /* (12-20: the apps' calls, between pieces: above) */
