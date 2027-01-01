@@ -384,11 +384,20 @@ static void g_release(u32 id, int was_owner, int final)
     }
     if (!final)                                 /* (its program's end, a trap's context: no line from there) */
         return;
-    if (mine)                                   /* (said once, at the app's release or end: when, and what) */
-        kprintf("GLOS-RGPU release app=%u settle=%d%s%s%s%s drains=%u rbbm=%08x>%08x rptr=%x wptr=%x csq-stat=%08x\n",
-                id, settled_how, at_exit ? " at-exit" : "", id == r.claimant ? " claim-end" : "",
+    if (mine) {                                 /* (said once, at the app's release or end: when, and what; the
+                                                   Radeon's registers on a Radeon alone, DOS-GL's W3 lines 2027-01-01) */
+        static const char *const how[] = { "idle", "drained", "reset" };
+        char regs[96];
+        regs[0] = 0;
+        if (r.c.vendor == 0x1002)
+            ksnprintf(regs, sizeof regs, " rbbm=%08x>%08x rptr=%x wptr=%x csq-stat=%08x", rel_rbbm, rel_after, rel_rptr,
+                      rel_wptr, rel_csq);
+        kprintf("GLOS-RGPU release app=%u vendor=%04x settle=%s%s%s%s%s drains=%u%s\n", id, r.c.vendor,
+                settled_how >= 0 && settled_how <= 2 ? how[settled_how] : settled_how == RG_SETTLE_DEAD ? "dead" : "?",
+                at_exit ? " at-exit" : "", id == r.claimant ? " claim-end" : "",
                 kill_id == id && kill_note ? " kill=" : "", kill_id == id && kill_note ? kill_note : "", rel_drains,
-                rel_rbbm, rel_after, rel_rptr, rel_wptr, rel_csq);
+                regs);
+    }
     if (mine && rel_pm2_out)
         kprintf("GLOS-DISPLAY 3dlabs out-fifo words=%u when=release app=%u\n", rel_pm2_out, id);
     if (settled_for == id)

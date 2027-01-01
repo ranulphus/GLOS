@@ -13346,7 +13346,8 @@ def api_present_case(profile, vcard, card, bits):
     if not checks["cases"]:
         info += " cases=%d failed-cases=%s" % (len(cases), ";".join(c + w.rstrip() for c, k, w in cases if k != "1"))
     checks["done"] = bool(re.search(r"HX-APITEST done pass=\d+ fail=0", text))
-    checks["gpuwin"] = bool(re.search(r"GLOS-GPU gpuwin app=\d+\r?$", text, re.M)) and "released" in text
+    checks["gpuwin"] = bool(re.search(r"GLOS-GPU gpuwin app=\d+ vendor=[0-9a-f]{4} engine=(owned|shared)\r?$", text, re.M)) \
+        and "released" in text                  # (2027-01-01: the card and its engine said, DOS-GL's W3 lines)
     checks["no-limit"] = "present-limit" not in text
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "GLOS-WARN" not in text
     bad = [k for k, v in checks.items() if not v]

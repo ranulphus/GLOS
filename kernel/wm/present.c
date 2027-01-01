@@ -366,8 +366,7 @@ void present_gpu(struct app *a, struct glos_gpu *g, u32 want)
            wants the engine, a compositor window's, passes 0, as libglos's glos_gpu() does), until it ends or
            lets it go. */
         if (win && want == 1) {
-            if (!gpuwin_app)
-                kprintf("GLOS-GPU gpuwin app=%u\n", app_id(a));
+            int first = !gpuwin_app;
             gpuwin_app = app_id(a);
             g->gpuwin = 1;
             if (lent_card && lent_card != s.c)
@@ -377,6 +376,9 @@ void present_gpu(struct app *a, struct glos_gpu *g, u32 want)
             if (s.c->owned)                     /* (2.30, W1b: the Matrox's handovers from an app settle its ring
                                                    and WARPs, mga_handover; W2: a Radeon's its CP, radeon_gpu.c) */
                 g->engine = GLOS_GPU_ENGINE_OWNED;
+            if (first)                          /* (2027-01-01, DOS-GL's W3 lines: the card and its engine said) */
+                kprintf("GLOS-GPU gpuwin app=%u vendor=%04x engine=%s\n", gpuwin_app, s.c->vendor,
+                        s.c->owned ? "owned" : "shared");
         }
     }
     irq_restore(f);

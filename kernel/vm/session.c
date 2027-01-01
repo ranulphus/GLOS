@@ -536,7 +536,10 @@ static void end(const char *why)
     }
     ticks = clock_right();
     kprintf("GLOS-SESSION end n=%u prog=%s why=%s mode=%02x%s vectors=%u ticks=%u t=%u irq=%s\n", ses.n, ses.prog, why,
-            mode, remode ? " remode=1" : "", fixed, ticks, timer_ticks() - ses.t0, irq_left());
+            mode, remode ? " remode=1" : "", fixed, ticks,
+            (s32)(timer_ticks() - ses.t0) > 0 ? timer_ticks() - ses.t0 : 0u,     /* (t0 is |1: a session begun and
+                                                   ended within one even tick said t=4294967295, DOS-GL's W3 lines) */
+            irq_left());
     if (ses.learn)
         learn_direct();
     ses.ending = 0;
