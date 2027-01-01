@@ -724,7 +724,9 @@ static int gpu_release(struct app *a, struct trapframe *tf)
     if (!a->gpu.share)
         return a2_ok(tf, 0);                    /* (nothing held) */
     present_gpu_release(a);
-    for (from = 0; mga_app_next(app_id(a), from, &start, &bytes); from = start + bytes)
+    /* (2026-12-31: the desktop's card's blocks, gpucard.h's next: mga_app_next found none on a Radeon, a SiS, a
+       Permedia 2 or an NVIDIA card, whose windows went on showing blocks given back) */
+    for (from = 0; gpu_card()->next(app_id(a), from, &start, &bytes); from = start + bytes)
         desk_app_vram_gone(a, start, bytes);
     gpu_app_release(a);
     return a2_ok(tf, 0);
@@ -738,8 +740,8 @@ static int vram(struct app *a, struct trapframe *tf)
     if (a2_rd(tf, &q, sizeof q, &size) != 0 || q.op > GLOS_VRAM_OP_SCREEN)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     if (q.op == GLOS_VRAM_OP_FREE) {
-        if (mga_app_block(app_id(a), q.offset, 1, &off, &bytes) && off == q.offset)
-            desk_app_vram_gone(a, off, bytes);  /* (no window may show it after) */
+        if (gpu_card()->block(app_id(a), q.offset, 1, &off, &bytes) && off == q.offset)
+            desk_app_vram_gone(a, off, bytes);  /* (no window may show it after; the card's block, as above) */
         return (r = gpu_vram_free(a, q.offset)) != 0 ? a2_fail(tf, (u32)r) : a2_ok(tf, 0);
     }
     if ((r = gpu_vram_alloc(a, q.least, q.most, q.align, q.op == GLOS_VRAM_OP_SCREEN, &off, &bytes)) != 0)

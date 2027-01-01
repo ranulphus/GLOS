@@ -685,6 +685,11 @@ int ehci_drive(struct hc *h, int i)
     h->pci = e->pci;
     h->ports = (u8)ports;
     h->bulk_buf = x->pool + 4096;
+    /* (2026-12-31, ROSS's usbstop: a driven EHCI's function stayed DOS's, never claimed as uhci.c's take() and
+       ohci_take() claim theirs: shown to DOS, which a DOS USB driver could take over under GLOS, and DOS's in the
+       device list) GLOS's from here, its function read as absent to DOS */
+    e->pci->keeper = DEV_GLOS;
+    pci_claim(e->pci);
     kprintf("GLOS-USB ehci %s driven ports=%u hcc=%08x (high-speed disks; the rest to the companions)\n",
             pci_where(e->pci, w), ports, *(volatile u32 *)(e->cap + CAP_HCCPARAMS));
     dev_note(pci_where(e->pci, w), "ehci", DEVS_ON, "driven", 0);

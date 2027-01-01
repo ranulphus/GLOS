@@ -617,7 +617,10 @@ u32 vm_irq_report(char *b, u32 max)
                                     d->fn, d->vendor, d->device, d->keeper < 3 ? keep[d->keeper] : "?");
                 first = 0;
             }
-        n += (u32)ksnprintf(b + n, max - n, "%s\n", first ? "-" : "");
+        n += (u32)ksnprintf(b + n, max - n, "%s", first ? "-" : "");
+        if (irq == 7 || irq == 15)              /* (12-31: the 8259's spurious ones, counted in n, never passed on) */
+            n += (u32)ksnprintf(b + n, max - n, " spurious=%u", irq_spurious_count((int)irq));
+        n += (u32)ksnprintf(b + n, max - n, "\n");
     }
     /* (2026-12-24, athlon64's stuck system VM: IRQ 10's deliveries to DOS stopped, its SATA's BIOS waiting) What the
        lines above can't say, on lines of their own (a suite reads the irq= lines as they were): when each line DOS

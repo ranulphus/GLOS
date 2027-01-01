@@ -1264,6 +1264,20 @@ def cache(profile, boot):
             rc2, mem_out, _ = agent.ssh("glos mem")
             checks["agent-on"] = j0.get("mode") == "on" and j0.get("buffer") == 4096 and j1.get("hits", 0) > 0 \
                 and json.loads(st_out)["mem"]["cache_kb"] > 0 and re.search(r"\ncache kb=[1-9]", mem_out) is not None
+            # (2027-01-01, [cache] recover: a hard disk the BIOS leaves hung has its channel reset once. 86Box can't
+            # hang a drive, so: the setting and its watch thread, then ordinary BIOS disk work with no reset said and
+            # the watch asleep through it, a wake or two, not one a call)
+            agent.ssh("glos config set cache recover on")
+            agent.ssh("glos run C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN 0")
+            rc, ps_out, _ = agent.ssh("glos ps")
+            m_w = re.search(r"thread diskwatch \S+ \S+ ticks=(\d+)", ps_out.replace("\r", ""))
+            lg = agent.log()
+            checks["recover"] = "GLOS-CACHE recover=on" in lg and m_w is not None and int(m_w.group(1)) < 50 \
+                and "GLOS-CACHE recover:" not in lg and "GLOS-IDE reset" not in lg
+            if not checks["recover"]:
+                print("    %s recover: watch=%r %r" % (tag, m_w.group(0) if m_w else None,
+                                                     [l for l in lg.splitlines() if "recover" in l or "GLOS-IDE reset" in l][-3:]))
+            agent.ssh("glos config set cache recover off")
             agent.ssh("glos config set cache enabled verify")
             agent.ssh("glos run C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN 0")    # (N6g.5: INT 13h, the system VM's)
             j2 = js()
@@ -7925,6 +7939,21 @@ def sess_agent(profile, card):
         t0 = time.time()
         while time.time() - t0 < 120 and "HX-SESS armed" not in agent.log():
             time.sleep(0.5)
+        # (2026-12-31, DOS-GL on athlon64: a new SFTP session asked the system VM for its home and, with a job holding
+        # the VM, waited without a word.) Natively, on a fixed drive, the home comes from GLOS's DOS's tables: an SFTP
+        # session answers at once beside the hanging job.
+        t1 = time.time()
+        try:
+            p = subprocess.run(["sftp", "-P", str(agent.port)] + agent.base[3:] + ["-i", agent.key, "-b", "-",
+                                "glos@127.0.0.1"], input=b"pwd\n", capture_output=True, timeout=90)
+            o = p.stdout.decode(errors="replace")
+            checks["sftp-home-busy"] = p.returncode == 0 and "Remote working directory: /C" in o \
+                and time.time() - t1 < 30
+            if not checks["sftp-home-busy"]:
+                print("    sftp beside a job: rc=%d %.1f s %r" % (p.returncode, time.time() - t1, o[-200:]))
+        except subprocess.TimeoutExpired:
+            checks["sftp-home-busy"] = False
+            print("    sftp beside a job: no answer in 90 s")
         checks["kill"] = agent.ssh("glos kill")[0] == 0 and hang.wait(timeout=120) == 255
         checks["panic-refused"] = agent.ssh("glos panic")[0] == 2      # (the suites' own, under /SELFTEST alone)
         checks["exit"] = agent.ssh("glos exit")[0] == 0

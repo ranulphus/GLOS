@@ -164,6 +164,42 @@ void ide_note(const struct ata_dev *d, unsigned resets0, int writing, unsigned l
     }
 }
 
+/* (2027-01-01, DOS-GL on athlon64: its SSD wedged busy on the first heavy write after a boot, and the BIOS, which
+   never resets a drive, timed its INT 13h out and was called again for ever) ATA's soft reset on each channel whose
+   drive reads busy (its alternate status BSY; a channel that reads FFh has none): for cache.c's [cache] recover.
+   Each said before (the task file as the stuck command left it) and after. Thread context: up to 5 s a channel for
+   its BSY to clear. The hold is not taken: the BIOS's stuck call has it, and the channel is what is stuck. The
+   number reset. */
+int ide_reset_busy(void)
+{
+    int i, n = 0;
+    for (i = 0; i < nchans; i++) {
+        u16 ctl = (u16)chans[i].ctl, base = (u16)chans[i].base;
+        u8 alt, st;
+        u32 t0, k;
+        if (!ctl || !base)
+            continue;
+        alt = inb(ctl);
+        if (alt == 0xFF || !(alt & 0x80))
+            continue;
+        kprintf("GLOS-IDE reset chan=%x/%x alt=%02x tf=%02x/%02x/%02x/%02x/%02x/%02x: busy under the BIOS's call\n",
+                base, ctl, alt, inb((u16)(base + 1)), inb((u16)(base + 2)), inb((u16)(base + 3)),
+                inb((u16)(base + 4)), inb((u16)(base + 5)), inb((u16)(base + 6)));
+        outb(ctl, 0x06);                        /* SRST, nIEN */
+        for (k = 0; k < 8; k++)
+            inb(0x80);                          /* (5 us at least) */
+        outb(ctl, 0x00);                        /* SRST off, the drive's interrupt on as the BIOS has it */
+        thread_sleep_until(timer_ticks() + 3);  /* (2 ms before BSY means anything: ATA-4 9.2) */
+        t0 = timer_ticks();
+        while (((st = inb(ctl)) & 0x80) && timer_ticks() - t0 < 5u * 1024u)
+            thread_sleep_until(timer_ticks() + 16);
+        kprintf("GLOS-IDE reset chan=%x/%x alt=%02x after %u ms%s\n", base, ctl, st,
+                (timer_ticks() - t0) * 1000u / 1024u, (st & 0x80) ? " (still busy)" : "");
+        n++;
+    }
+    return n;
+}
+
 /* (glos irq, 12-30) the hold's holder thread's name, or "-" */
 const char *ide_holder(void) { return holder ? (holder->name ? holder->name : "?") : "-"; }
 

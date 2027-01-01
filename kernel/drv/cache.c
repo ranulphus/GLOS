@@ -405,6 +405,55 @@ static void ports(int on)
         cpu_io_trap(c.ports[i], on);
 }
 
+/* (2027-01-01, DOS-GL on athlon64: its Adtron SSD wedged busy on the first heavy write after each boot, and the BIOS,
+   which never resets a drive, timed each INT 13h out (about 30 s) to be called again for ever: the system VM stuck,
+   a forced restart the only way out) [cache] recover = on: a hard disk's BIOS call inside RECOVER_S seconds has ATA's
+   soft reset pulsed on each channel whose drive reads busy (ide_reset_busy), once, and not again until a hard disk's
+   call succeeds. The watch is a thread of its own made when the setting is first on, asleep until a call begins
+   while it's idle, then until that call's bound: no wake for each call. Off by default: a trial. */
+#define RECOVER_S 20
+static volatile u8 recover_on, watch_idle, recover_armed = 1;
+static struct waitq watchq = WAITQ("diskwatch");
+
+static void recover_watch(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        u32 f = irq_save(), at;
+        int stuck;
+        while (!recover_on || !recover_armed || !c.inside || c.bios_dl < 0x80) {
+            watch_idle = 1;
+            thread_block(&watchq);
+        }
+        watch_idle = 0;
+        at = c.bios_at;
+        irq_restore(f);
+        thread_sleep_until(at + RECOVER_S * 1024u);     /* (the call's bound; at once if it's past) */
+        f = irq_save();
+        stuck = recover_on && recover_armed && c.inside && c.bios_at == at && c.bios_dl >= 0x80
+                && (s32)(timer_ticks() - at) >= (s32)(RECOVER_S * 1024u);
+        if (stuck)
+            recover_armed = 0;                  /* (once, until a hard disk's call succeeds) */
+        irq_restore(f);
+        if (stuck) {
+            kprintf("GLOS-CACHE recover: INT 13h %02x on drive %02x inside %u s\n", c.bios_ah, c.bios_dl,
+                    (timer_ticks() - at) / 1024u);
+            if (!ide_reset_busy())
+                kprintf("GLOS-CACHE recover: no channel's drive reads busy: nothing reset\n");
+        }
+    }
+}
+
+static void watch_wake(void)                    /* (the VM thread, a call beginning: only if the watch is idle) */
+{
+    if (watch_idle) {
+        u32 f = irq_save();
+        watch_idle = 0;
+        thread_wake(&watchq);
+        irq_restore(f);
+    }
+}
+
 /* One BIOS call made as the caller's INT was. 0, the BIOS's error (AH) + 100h, or 1FFh if it can't be made. */
 static u32 bios(const struct call *k, struct rmregs *r)
 {
@@ -424,6 +473,8 @@ static u32 bios(const struct call *k, struct rmregs *r)
     ports(0);
     c.bios_ah = (u8)(r->eax >> 8), c.bios_dl = (u8)r->edx, c.bios_at = timer_ticks();
     c.inside = 1;
+    if (recover_on && hard)
+        watch_wake();
     c.busy_at = rm_nesting_vm() + 1;          /* (the VM thread's nesting: its BIOS calls, N6d) */
     rc = rm_call(k->from, r, k->kind, 0x13, 0, 0);
     c.busy_at = 0;
@@ -436,6 +487,10 @@ static u32 bios(const struct call *k, struct rmregs *r)
     c.calls++;
     if (rc != 0)
         return 0x1FF;
+    if (hard && !(r->flags & FL_CF) && !recover_armed) {
+        recover_armed = 1;                      /* (a hard disk's call succeeded: the recovery may act again) */
+        kprintf("GLOS-CACHE recover: a hard disk's call succeeded again\n");
+    }
     return (r->flags & FL_CF) ? 0x100 | ((r->eax >> 8) & 0xFF) : 0;
 }
 
@@ -1223,6 +1278,18 @@ void cache_apply(const char *key, const char *v)
         } else if (m != c.mode && c.nd) {
             set_mode(m);
             kprintf("GLOS-CACHE mode=%s\n", mode_name[c.mode]);
+        }
+    } else if (!strcmp(key, "recover")) {
+        static u8 made, said;
+        recover_on = (u8)!strcmp(v, "on");
+        if (recover_on && !made) {
+            made = 1;
+            thread_create("diskwatch", PRIO_BULK, recover_watch, 0);
+        }
+        if (recover_on != said) {               /* (said when it changes: the default's off says nothing) */
+            said = recover_on;
+            kprintf("GLOS-CACHE recover=%s (a hard disk's BIOS call stuck %u s: ATA's soft reset once)\n",
+                    recover_on ? "on" : "off", RECOVER_S);
         }
     } else if (!strcmp(key, "driver")) {
         c.want_driver = (u8)(!strcmp(v, "glos") ? 1 : !strcmp(v, "glos-read") ? 2 : 0);  /* (at the next INT 13h) */

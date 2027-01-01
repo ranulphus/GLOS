@@ -278,6 +278,10 @@ void cpu_set_cr4(u32 set, u32 clear)
 }
 
 void set_irq_handler(int irq, void (*fn)(struct trapframe *)) { irq_fn[irq] = fn; }
+
+/* (12-31) IRQ 7's and IRQ 15's spurious ones since the start, dropped (glos irq) */
+static u32 irq_spurious[2];
+u32 irq_spurious_count(int irq) { return irq == 7 ? irq_spurious[0] : irq == 15 ? irq_spurious[1] : 0; }
 void set_trap_handler(int vec, int (*fn)(struct trapframe *)) { trap_fn[vec] = fn; }
 
 /* (2026-12-23, t42pro: two idle panics, vec 2, on two kernels) An NMI's reason: port 61h's bits (7: a PCI SERR# or
@@ -533,10 +537,21 @@ static void dispatch(struct trapframe *tf)
         int irq = (int)(v - IRQ_BASE_MASTER);
         irq_n[irq]++;
         random_event(v);
-        if ((irq == 7 || irq == 15) && !irq_fn[irq]) {     /* spurious unless in service */
-            outb(irq == 7 ? 0x20 : 0xA0, 0x0B);
-            if (!(inb(irq == 7 ? 0x20 : 0xA0) & 0x80)) {
-                if (irq == 15) outb(0x20, 0x20);
+        /* An 8259's IRQ 7 or 15 is spurious unless in service (its ISR bit). (2026-12-31, DOS-GL's athlon64 stall test:
+           IRQ 7 reached DOS 31,484 times under network load, 1 in 27 minutes without it) Tested whether a handler is
+           set or not: the system VM sets vm_irq_line on every line it passes to DOS, so with the test kept to lines
+           without one it never ran, and each spurious IRQ 7 went to DOS as a real one (a Sound Blaster's line). The
+           chips' read register is put back to the requests after, their default (v86.c's disk_state reads IRR). */
+        if (irq == 7 || irq == 15) {
+            u16 pic = irq == 7 ? 0x20 : 0xA0;
+            u8 isr;
+            outb(pic, 0x0B);
+            isr = inb(pic);
+            outb(pic, 0x0A);
+            if (!(isr & 0x80)) {
+                irq_spurious[irq == 15]++;
+                if (irq == 15)
+                    outb(0x20, 0x20);           /* (the master's cascade, IRQ 2, was in service) */
                 goto out;
             }
         }

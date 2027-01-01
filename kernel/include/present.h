@@ -80,5 +80,6 @@ struct present_front { u32 win, app, off, pitch, bpp, how; };
 int present_front_take(struct present_front *f);       /* the next: 1, or 0 */
 void *present_front_ptr(u32 app, u32 off, u32 pitch, s32 w, s32 h, u32 bpp);   /* the block as a window's pixels
                                                    of that size: its address, or NULL (not the app's now) */
+void *present_vram_ptr(u32 off);              /* (12-31) the present card's address of an offset in its memory, 0 none */
 
 #endif

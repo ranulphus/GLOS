@@ -305,7 +305,9 @@ void desk_app_vram_gone(struct app *a, u32 off, u32 bytes)
     struct wm_window *w;
     for (w = m->bottom; w; w = w->above)
         if (w->owner == a && w->has_ext) {
-            u32 at = (u32)((u8 *)w->ext.pix - (u8 *)mga_vram_ptr(0));
+            /* (12-31: by the present card's own mapping, which a front's pixels are in, present_front_ptr: the
+               Matrox's base was 0 on any other card, so no window let go of a block given back) */
+            u32 at = (u32)((u8 *)w->ext.pix - (u8 *)present_vram_ptr(0));
             if (at >= off && at - off < bytes)
                 wm_ext(m, w, 0);
         }

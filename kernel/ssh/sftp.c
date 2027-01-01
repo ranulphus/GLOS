@@ -23,6 +23,7 @@
 
 #include "dos.h"
 #include "dosnat.h"
+#include "vdos.h"
 #include "kprintf.h"
 #include "mm.h"
 #include "sftp.h"
@@ -103,6 +104,8 @@ struct sftp {
     struct handle h[NHANDLES];
     u32 gen;
     char home[NAMES];                           /* "/C/DIR", for relative paths */
+    char home_cur[80];                          /* (12-31) natively: the system VM's drive and folder, "C:\\TEST",
+                                                   read from GLOS's DOS's tables (vdos_current_folder); "" not */
     char path[NAMES], path2[NAMES];             /* normalised, "/C/..." */
     char dos1[NAMES], dos2[NAMES];              /* as DOS paths */
     u8 dta[43];
@@ -928,6 +931,31 @@ struct sftp *sftp_open(struct ssh_chan *ch)
    clear and BX's bit 14); the current directory (47h, or 7147h's long names). */
 static void home_ask(struct sftp *s)
 {
+    /* (2026-12-31, DOS-GL on athlon64: a new session asked the system VM for its home, and while a glos run job had
+       the VM it waited without a word, 600 s once beside a copy job, looking to its client like a disk stall)
+       Natively, with the system VM's drive a fixed one: its drive and folder read from GLOS's DOS's own tables
+       (vdos_current_folder: no DOS call), the long names' probe on the session's own DOS (begin's to_nat), the
+       folder as DOS keeps it (its short names): nothing waits for the system VM. A floppy's or a CD's home, or not
+       native: asked of the system VM's DOS as before. */
+    if (s->homing == 1 && s->nat && vdos_current_folder(s->home_cur, sizeof s->home_cur) == 0
+        && dosnat_has(s->nat, s->home_cur)) {
+        s->drive = s->probe = (u8)(s->home_cur[0] - 'A');
+        s->homing = 2;
+    } else if (s->homing == 1)
+        s->home_cur[0] = 0;
+    if (s->homing == 3 && s->home_cur[0]) {
+        u32 i, n = 0;
+        s->homing = 0;
+        s->home[n++] = '/';
+        s->home[n++] = s->home_cur[0];
+        for (i = 3; s->home_cur[i] && n < sizeof s->home - 2; i++) {
+            if (i == 3)
+                s->home[n++] = '/';
+            s->home[n++] = s->home_cur[i] == '\\' ? '/' : s->home_cur[i];
+        }
+        s->home[n] = 0;
+        return;
+    }
     s->to_nat = 0;                              /* (the drive and folder the system VM's DOS is in: the server's) */
     if (s->homing == 1) {
         memset(&s->req, 0, sizeof s->req);
