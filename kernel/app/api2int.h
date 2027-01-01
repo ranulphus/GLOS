@@ -116,6 +116,8 @@ void api2_shell_close(struct app *a, int kind, void *obj);     /* CLOSE of a tra
 void api2_shell_gone(struct app *a);                            /* the app is no more: its icons, its notifications */
 void api2_shell_1x(struct app *a, u32 type, int x, int y);     /* the desktop's launcher and task-list events */
 void api2_shell_news(unsigned what);                            /* GLOS_EV_SHELL to the shell: entries, recents */
+int api2_shell_guide(int pad);                  /* (2.46) GLOS_SHELL_GUIDE to the shell (pad, -1 Win+G): 1, 0 none to tell */
+int api2_shell_handing(void);                   /* (2.46) a SHELL HANDOVER under way */
 void api2_shell_changed(const char *section);                   /* a setting changed: the shell may be told */
 /* api2start.c: the Start menu's data and the schedule */
 int api2_start(struct app *a, struct trapframe *tf, u32 fn);   /* ENTRY, RECENT, SCHEDULE */

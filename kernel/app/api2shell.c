@@ -19,6 +19,8 @@
 #include "kprintf.h"
 #include "mm.h"
 #include "notes.h"
+#include "sched.h"
+#include "timer.h"
 #include "vm.h"
 #include "wm.h"
 
@@ -56,20 +58,120 @@ static u32 handle_of(struct app *a, u8 kind, u32 id)
     return 0;
 }
 
-/* ---- DESKTOP */
+static void shell_event(struct app *a, unsigned what, int x, int y, u32 window, u32 app);
+
+/* ---- DESKTOP, and (2.46) HANDOVER: the dashboard's D1, docs/v1/apps/dashboard-plan.md §9 item 3 */
+
+static struct {
+    u32 from;                                   /* the shell that handed over (its app id), 0 none under way */
+    u32 seq;                                    /* the next one's detached job */
+    u32 gen;                                    /* (the timeout's: this hand-over's, not a later one's) */
+} ho;
+
+static void handed(u32 from, int failed)        /* (the old shell told, if it's still there) */
+{
+    u32 f = irq_save();
+    struct app *o = app_by_id(from);
+    if (o && !o->kill)
+        shell_event(o, GLOS_SHELL_HANDED, failed, 0, 0, 0);
+    irq_restore(f);
+}
+
+static void handover_timeout(void *arg)         /* (a thread of its own a hand-over: 30 s, then said if not done) */
+{
+    u32 gen = (u32)arg, from = 0;
+    thread_sleep_until(timer_ticks() + 30u * 1024u);
+    {
+        u32 f = irq_save();
+        if (ho.from && ho.gen == gen) {
+            from = ho.from;
+            ho.from = 0;
+        }
+        irq_restore(f);
+    }
+    if (from) {
+        kprintf("GLOS-SHELL handover from=%u failed: the next shell didn't register in 30 s\n", from);
+        handed(from, 1);
+    }
+    thread_exit();
+}
 
 static int desktop(struct app *a, struct trapframe *tf)
 {
     struct glos_shell_desktop q;
-    u32 size;
+    struct app *old;
+    u32 size, from = 0;
     if (a2_rd(tf, &q, sizeof q, &size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     if (!q.on) {
         desk_shell_set(a, 0);
         return a2_ok(tf, 0);
     }
-    if (!app_own(a) || desk_shell_set(a, 1) != 0)       /* (GLOS's own programs only; one at a time) */
+    if (!app_own(a))
+        return a2_fail(tf, GLOS_E_REFUSED);     /* (GLOS's own programs only) */
+    {                                           /* (2.46: a hand-over under way: the next shell registering takes
+                                                   it from the one that handed over) */
+        u32 f = irq_save();
+        old = desk_shell_app();
+        if (ho.from && old && app_id(old) == ho.from && old != a) {
+            from = ho.from;
+            ho.from = 0;
+        }
+        irq_restore(f);
+    }
+    if (from)
+        desk_shell_set(old, 0);
+    if (desk_shell_set(a, 1) != 0)              /* (one at a time) */
         return a2_fail(tf, GLOS_E_REFUSED);
+    if (from) {
+        kprintf("GLOS-SHELL handover from=%u to=%u done\n", from, app_id(a));
+        handed(from, 0);
+    }
+    return a2_ok(tf, 0);
+}
+
+/* (2.46) A hand-over under way (the desktop's no-shell notice says nothing meanwhile: desknoshell.c) */
+int api2_shell_handing(void) { return ho.from != 0; }
+
+static int handover(struct app *a, struct trapframe *tf)
+{
+    struct glos_shell_handover q;
+    char cmd[300], dir[80], home[80];
+    u32 size, seq = 0, gen, f;
+    const char *p;
+    int pathed = 0;
+    if (a2_rd(tf, &q, sizeof q, &size) != 0 || size < sizeof q)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    q.program[sizeof q.program - 1] = q.args[sizeof q.args - 1] = 0;
+    if (!q.program[0])
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (desk_shell_app() != a)
+        return a2_fail(tf, GLOS_E_REFUSED);     /* (the registered shell's alone) */
+    f = irq_save();
+    if (ho.from) {
+        irq_restore(f);
+        return a2_fail(tf, GLOS_E_BUSY);
+    }
+    ho.from = app_id(a);
+    gen = ++ho.gen;
+    irq_restore(f);
+    for (p = q.program; *p; p++)
+        if (*p == '\\' || *p == ':')
+            pathed = 1;
+    vm_glos_home(home, sizeof home);            /* (a bare name is GLOS's folder's, as [desktop] start's) */
+    ksnprintf(dir, sizeof dir, "%s", home);
+    ksnprintf(cmd, sizeof cmd, "%s%s%s%s%s", pathed ? "" : home, pathed ? "" : "\\", q.program,
+              q.args[0] ? " " : "", q.args);
+    if (agent_post_detached(cmd, dir, &seq) != 0) {
+        f = irq_save();
+        if (ho.gen == gen)
+            ho.from = 0;
+        irq_restore(f);
+        return a2_fail(tf, GLOS_E_MEMORY);
+    }
+    ho.seq = seq;
+    kprintf("GLOS-SHELL handover from=%u cmd=%s seq=%u\n", app_id(a), cmd, seq);
+    thread_create("handover", PRIO_NORMAL, handover_timeout, (void *)gen);
     return a2_ok(tf, 0);
 }
 
@@ -275,6 +377,21 @@ static void shell_event(struct app *a, unsigned what, int x, int y, u32 window, 
 void api2_shell_1x(struct app *a, u32 type, int x, int y)       /* (KEV_LAUNCH and KEV_SYSKEY, from the desktop) */
 {
     shell_event(a, type == KEV_LAUNCH ? GLOS_SHELL_LAUNCH : GLOS_SHELL_TASKS, x, y, 0, 0);
+}
+
+/* (2.46, the dashboard's D1) A pad's Guide button or Win+G (deskin.c's deskin_guide): GLOS_SHELL_GUIDE to the
+   registered shell, x the pad (-1 the keyboard). 1 told, 0 no shell to tell (deskin starts DASH.EXE then). */
+int api2_shell_guide(int pad)
+{
+    struct app *shell;
+    int told = 0;
+    u32 f = irq_save();
+    if ((shell = desk_shell_app()) != 0 && shell->v2 && !shell->kill) {
+        shell_event(shell, GLOS_SHELL_GUIDE, pad, 0, 0, 0);
+        told = 1;
+    }
+    irq_restore(f);
+    return told;
 }
 
 void api2_shell_news(unsigned what)             /* (ENTRIES, RECENTS: one waiting stands for the next; any thread) */
@@ -591,6 +708,8 @@ int api2_shell(struct app *a, struct trapframe *tf, u32 n)
         return point(tf);
     case GLOS_SHELL_SHOW:
         return show(tf);
+    case GLOS_SHELL_HANDOVER:                   /* (2.46) */
+        return app_in_machine(a) ? a2_fail(tf, GLOS_E_REFUSED) : handover(a, tf);
     case GLOS_SHELL_HELP:
         return help(a, tf);
     case GLOS_SHELL_OPEN:

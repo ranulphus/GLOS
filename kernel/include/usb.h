@@ -158,6 +158,7 @@ struct usb_dev {
     const char *is;                     /* hid-keyboard, hid-mouse, hid, xbox360, xbox-gip, hub, other */
     /* an interrupt IN pipe (a pad's: J4) */
     u8 pipe, toggle, pad;               /* pipe: its slot + 1 (0 none); pad: the joystick pad it is + 1 */
+    u8 guide;                           /* (2027-01-01) an Xbox pad's Guide button down, as last read (its press edge) */
     u8 kind, toggle_out;                /* kind: 0 a HID pad, XPAD_360 or XPAD_GIP (xpad.h), or USB_KIND_ */
     /* where it is: on a root port (port, parent 0), or on port hport of the hub that is device parent - 1 */
     u8 hc_i, parent, hport;
