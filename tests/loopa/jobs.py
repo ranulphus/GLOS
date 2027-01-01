@@ -19088,8 +19088,15 @@ def dashboard_case(profile, vcard, card):
     tag = "%s-%s" % (profile, vcard)
     cfg = batfile("dashboard-%s/GLOS.CFG" % tag, ["; jobs.py desk, the games dashboard as the shell (D1)", "[boot]",
                                                   "shell = dashboard", "[desktop]", "start = FILES.EXE"])
+    # (2027-01-01) The toolkit's data files beside the programs, as an installed GLOS has them in C:\GLOS and the
+    # native suite gives its apps (gui_case, native_case): the bitmap sizes, their smoothing, the icons and the
+    # scaled faces. Without them (gate19) DASH faulted building its page: a NULL font from gui_font_get measured
+    # (look.c's look_font and the toolkit's text calls since: rtext_test nofonts, dash-nofonts.txt).
+    data = ["sdk/gui/fonts/%s=/TEST/%s" % (f, f) for f in ("FONTS.DAT", "SMOOTH.DAT", "ICONS.DAT")] \
+        + ["build/apps/PDFFONTS.DAT=/TEST/PDFFONTS.DAT"]
     agent = Agent("dashboard-" + tag, profile, card, ["--card", vcard, "--file", cfg + "=/TEST/GLOS.CFG",
-        "--file", "build/apps/FILES.EXE=/TEST/FILES.EXE", "--file", "build/apps/DASH.EXE=/TEST/DASH.EXE",
+        "--file", "build/apps/FILES.EXE=/TEST/FILES.EXE", "--file", "build/apps/DASH.EXE=/TEST/DASH.EXE"]
+        + [a for f in data for a in ("--file", f)] + [
         "--cmd", "SERSAY HX-START dashboard", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
         timeout=1500)
     checks, info = {"listen": agent.listening()}, ""
