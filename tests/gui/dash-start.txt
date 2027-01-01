@@ -4,6 +4,7 @@
 # pills (its processor and its sound card). Ctrl+Page Down: the Store. Then a pad plugged in (natively glos joy's,
 # GLOS's GLOS_EV_PAD through the toolkit's pads as keys) and its B: at the tab's top, the dashboard ends. Started at
 # the Library by name, an app (with no argument it asks to be the shell: the suite's desktop has none; dash-shell).
+# Its look line says the screen's depth, the native case's own (8, 16 or 32 bits: %BITS%), flat at each.
 config desktop effects off
 run DASH.EXE library
 wait "Dashboard"
@@ -18,5 +19,5 @@ pad 0 0 2
 gone "Dashboard"
 pad off
 expect DASH start Library
-expect DASH look 640x480x16 flat
+expect DASH look 640x480x%BITS% flat
 expect DASH end

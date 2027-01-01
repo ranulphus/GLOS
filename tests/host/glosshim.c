@@ -39,7 +39,8 @@
  *   shot NAME "TITLE" pointer [X Y W H]   ... the pointer left where it is: what it lights shown (its arrow, in
  *                              GLOS's picture, 12 by 19 from where it points, among the masks)
  *   gone "TITLE"               (Loop A: until it is gone)
- *   expect TEXT                (Loop A: a line the app wrote, checked when it has ended)
+ *   expect TEXT                (Loop A: a line the app wrote, checked when it has ended; %BITS% in it the depth
+ *                              the script runs at, the Makefile's 16 here: its check reads the 16-bit run's lines)
  *   file PATH TEXT             the file's bytes are TEXT (C escapes: \r \n \t \\ \xNN)
  *   nofile PATH                (host-only) nothing by that name there, file or folder
  *   queryend WHY, endcancel    (2.40, host-only) GLOS asks whether it may end (restart, poweroff, exit, update),

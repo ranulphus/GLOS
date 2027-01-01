@@ -802,7 +802,8 @@ build/host/files build/apps/FILES.EXE build/host/control build/apps/CONTROL.EXE:
 GUI_SCRIPTS := $(wildcard tests/gui/*.txt)
 # (A:, C:\HX, C:\OUT and C:\TEST are the Loop A machine's own, which the file manager's tree shows. A script's
 # `#fixture NAME` lines: tests/gui/mkNAME.py makes more on the drives' copy for its runs alone, mkbig.py's C:\BIG,
-# or takes some away, mknofaces.py's C:\GLOS\PDFFONTS.DAT.)
+# or takes some away, mknofaces.py's C:\GLOS\PDFFONTS.DAT. An `expect` line's %BITS% is 16 here, the run it is
+# checked against; Loop A's native suite puts its case's depth there.)
 gui-goldens:
 	$(Q)$(DEV) $(MAKE) -s RETROGPU=$(RETROGPU) gui-goldens-run
 gui-goldens-run: build/host/guitest $(addprefix build/host/,$(APPS)) build/host/pkg build/apps/PDFFONTS.DAT build/apps/HELP.DAT \
@@ -818,7 +819,7 @@ gui-goldens-run: build/host/guitest $(addprefix build/host/,$(APPS)) build/host/
 	    GLOS_HOST_DRIVES=build/host/gui-drives GLOS_HOST_REMOTE=build/host/gui-remote build/host/$$prog $$t build/host/gui/$$n $$b \
 	      > build/host/gui/$$n-$$b.log \
 	      || { echo "gui-goldens: $$n at $$b bits:"; cat build/host/gui/$$n-$$b.log; exit 1; }; done; \
-	  grep -q '^#loopa-only' $$t || sed -n 's/^expect //p' $$t | while IFS= read -r e; do \
+	  grep -q '^#loopa-only' $$t || sed -n 's/^expect //p' $$t | sed 's/%BITS%/16/g' | while IFS= read -r e; do \
 	    grep -qxF -- "$$e" build/host/gui/$$n-16.log || { echo "gui-goldens: $$n: no line '$$e'"; exit 1; }; done; \
 	  echo "gui-goldens: $$n $$(grep -c ^SHOT build/host/gui/$$n-8.log) shots"; done
 

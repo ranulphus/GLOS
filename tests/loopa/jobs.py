@@ -19952,8 +19952,8 @@ class GuiDriver:
                 v = [int(x) for x in args[3 if keep else 2:]]
                 self.shot(args[0], args[1], [tuple(v[i:i + 4]) for i in range(0, len(v) - 3, 4)], park=not keep)
 
-            elif cmd == "expect":
-                self.expects.append(line.split(None, 1)[1].rstrip("\n"))
+            elif cmd == "expect":               # (%BITS% in it: the depth this case runs the script at, 2027-01-01)
+                self.expects.append(line.split(None, 1)[1].rstrip("\n").replace("%BITS%", str(self.bits)))
             elif cmd == "file":                 # a file's bytes, fetched over SFTP once the app has written it
                 rest = line.split(None, 2)[2].rstrip("\n") if len(line.split(None, 2)) > 2 else ""
                 want = re.sub(r"\\(x[0-9a-fA-F]{2}|.)", lambda m: chr(int(m.group(1)[1:], 16)) if m.group(1)[0] == "x"
