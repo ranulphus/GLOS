@@ -12,6 +12,7 @@
 #include "arch.h"
 #include "kmod.h"
 #include "kfile.h"
+#include "cache.h"
 #include "kprintf.h"
 #include "power.h"
 #include "nic.h"
@@ -141,6 +142,15 @@ void starts_deliberate(void)
 {
     if (!path[0] || (vm.bi->flags & BI_F_OTHERKERNEL) || count == (u32)-1 || !count)
         return;
+    /* (2027-01-01, DOS-GL on athlon64: glos reboot --force after a disk stall hung for good in here, the count's
+       write queued behind the stuck drive, in sshd's thread: every ssh closed after, and ROSS's bounded flush never
+       reached) With a disk command in flight (disk_busy: the BIOS inside the cache's INT 13h, another thread's IDE
+       hold) the count is left as it is, and said: the end goes on. Only a start's first two minutes lose by it
+       (their end still counts as one that died). */
+    if (disk_busy()) {
+        kprintf("GLOS-BOOT starts count=%u kept: a disk command is in flight (the end goes on)\n", count);
+        return;
+    }
     if (put(0) == 0) {
         count = 0;
         kprintf("GLOS-BOOT starts count=0: a deliberate restart\n");
