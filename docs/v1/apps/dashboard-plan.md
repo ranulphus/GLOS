@@ -671,6 +671,19 @@ dashboard uses them.
 
 ## 12. Open questions for the owner
 
+**Answered 2027-01-01 (question tool), after the owner saw the mocks and this page:**
+- **4 (in part):** the owner's dgk games (Fifth Wheel, Echoes of the Void, Pilot Islands) are **free in the Store's
+  first release**, each once it's ready (their own timelines still stand). The rest of the first catalogue stays open.
+- **5:** **yes**: the Store fetches its signed catalogue and its covers from GLOS's own server (updates.nulph.dev),
+  cached on the PC; the Library works offline with what is cached. This supersedes 2026-11-06's "nothing online in v1"
+  for the Store's art (cleared with its rights holders, as 6 says).
+- **7:** the catalogue has **its own signing key**, apart from the key that signs packages and updates; GLOS ships its
+  public half.
+- **8:** **a short slide** (~150 ms) when the focus moves, in the full look only; the flat look jumps at once.
+
+The others below stand with the recommendations given in this page until the owner says otherwise.
+
+
 1. **The setting:** `[boot] shell = desktop|dashboard|console` ("GLOS starts with")?
 2. **The Guide's stand-ins:** the Windows key with G on a keyboard, Select and Start held on a pad without a Guide?
 3. **After Switch to desktop:** the dashboard stays running, hidden (back at once), on a PC of 24 MB or more, and ends
